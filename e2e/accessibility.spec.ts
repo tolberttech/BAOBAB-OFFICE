@@ -14,7 +14,9 @@ async function scan(page: Page, screen: string) {
     const caret = (id: string, target: string) => id === 'scrollable-region-focusable' && document.querySelector(target)?.closest('[contenteditable=true]');
     // The initials on the account button are a picture hidden from screen readers; this experimental rule reads them as the button's words.
     const initials = (id: string, target: string) => id === 'label-content-name-mismatch' && document.querySelector(`${target} > .avatar[aria-hidden]`);
-    return violations.map((v) => ({ ...v, nodes: v.nodes.filter((n) => !caret(v.id, n.target.join(' ')) && !initials(v.id, n.target.join(' '))) })).filter((v) => v.nodes.length).map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+    // The number of a row that is half scrolled away: axe compares it with what is drawn past the edge.
+    const cut = (id: string, target: string) => id === 'color-contrast' && target.startsWith('.head') && (() => { const e = document.querySelector(target)?.getBoundingClientRect(), g = document.querySelector('.glass')?.getBoundingClientRect(); return !!e && !!g && e.bottom > g.bottom; })();
+    return violations.map((v) => ({ ...v, nodes: v.nodes.filter((n) => !caret(v.id, n.target.join(' ')) && !initials(v.id, n.target.join(' ')) && !cut(v.id, n.target.join(' '))) })).filter((v) => v.nodes.length).map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
   });
   expect(found, screen).toEqual([]);
 }
@@ -45,6 +47,13 @@ for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 
     await expect(page.getByRole('link', { name: /Project proposal/ })).toBeVisible();
     await expect(page.getByText('waiting to reach the server')).toHaveCount(0);
     await scan(page, `${name}-home`);
+    await page.getByRole('button', { name: 'Monthly budget' }).click();
+    await expect(page.locator('#cell-0-0')).toBeVisible(); await expect(page.locator('.saved')).toHaveText('Saved');
+    await scan(page, `${name}-sheets`);
+    for (const panel of ['Chart', 'Colour rules', 'Functions']) { await page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name: panel }).click(); if (panel === 'Chart') { await page.locator('.sheet-area .grid').evaluate((g) => g.scrollTo(600, 0)); await page.getByRole('button', { name: /Change the chart/ }).focus(); await page.keyboard.press('Enter'); } if (panel === 'Colour rules') expect((await page.locator('.rules li').first().boundingBox())!.height).toBeLessThan(70); await scan(page, `${name}-sheets-${panel}`); }
+    await page.getByRole('complementary').getByRole('button', { name: 'Close' }).click();
+    // Escape and Tab lead out of the cells, so nobody is caught there without a mouse.
+    await page.getByRole('grid').focus(); await page.keyboard.press('Escape'); await page.keyboard.press('Tab'); expect(await page.evaluate(() => document.activeElement?.getAttribute('role'))).not.toBe('grid');
     await page.goto('/settings');
     await expect(page.getByRole('heading', { name: 'Settings' }).or(page.getByRole('heading').first())).toBeVisible();
     await scan(page, `${name}-settings`);

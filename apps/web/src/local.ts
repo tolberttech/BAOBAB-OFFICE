@@ -3,13 +3,13 @@
  * so people sharing a computer do not see each other's files, and signing out deletes theirs.
  */
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { FileInfo } from './api.ts';
+import type { FileInfo, Kind } from './api.ts';
 
 export interface Upload { key: string; file: string; kind: 'asset' | 'original'; hash: string; name: string }
 interface Schema extends DBSchema {
   files: { key: string; value: FileInfo };
   /** Files made on this device that the server has not been told about. */
-  creates: { key: string; value: { id: string; title: string } };
+  creates: { key: string; value: { id: string; title: string; /** Missing in entries from before spreadsheets existed. */ kind?: Kind } };
   uploads: { key: string; value: Upload };
   blobs: { key: string; value: { hash: string; blob: Blob } };
   /** Documents with changes the server has not confirmed. */

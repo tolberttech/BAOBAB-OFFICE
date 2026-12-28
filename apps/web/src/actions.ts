@@ -1,12 +1,12 @@
 /** Things that can be started from several places: the home page, the command window and the editor. */
 import type { User } from './api.ts';
 import { messageOf } from './api.ts';
-import { createDocument } from './documents.ts';
+import { createDocument, createSpreadsheet } from './documents.ts';
 import { t } from './i18n.ts';
 import { go } from './router.ts';
 import { toast } from './ui/kit.tsx';
-import type { ImportWarning } from '@baobab/docs/docx';
 import { TEMPLATES, templateContent } from '@baobab/docs/templates';
+import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
 
 export async function newDocument(user: User, template?: string) {
   try {
@@ -15,21 +15,43 @@ export async function newDocument(user: User, template?: string) {
   } catch (e) { toast(messageOf(e), { error: true }); }
 }
 
-/** What an import could not keep, shown once when the document opens. */
-export const importNotes = new Map<string, ImportWarning[]>();
+export async function newSpreadsheet(user: User, template = 'blank') {
+  try {
+    const chosen = SHEET_TEMPLATES.find((x) => x.id === template)!, sign = localCurrency();
+    go(`/s/${await createSpreadsheet(chosen.make(sign), { owner: user.name })}`);
+  } catch (e) { toast(messageOf(e), { error: true }); }
+}
+/** The money sign for the country this device is set to, when that is known. */
+function localCurrency(): string | undefined {
+  const region = navigator.languages.map((l) => { try { return new Intl.Locale(l).region; } catch { return undefined; } }).find(Boolean);
+  return region && ({ NG: '₦', GH: 'GH₵', KE: 'KSh', UG: 'USh', TZ: 'TSh', ZA: 'R', RW: 'FRw', ZM: 'ZK', EG: 'E£', ET: 'Br', ER: 'Nfk', LR: 'L$', SL: 'Le', GB: '£', US: '$' } as Record<string, string>)[region];
+}
+
+/** What an import could not keep, shown once when the file opens. */
+export const importNotes = new Map<string, { code: string; message: string }[]>();
+export const IMPORTS = '.docx,.xlsx,.xlsm,.csv,.tsv';
 export async function importFile(user: User, file: File) {
   try {
-    if (!/\.docx$/i.test(file.name)) throw new Error(t('Only Word documents ending in .docx can be opened for now.'));
+    const type = /\.(docx|xlsx|xlsm|csv|tsv)$/i.exec(file.name)?.[1]?.toLowerCase();
+    if (!type) throw new Error(t('Baobab opens Word documents (.docx), Excel spreadsheets (.xlsx) and tables of text (.csv).'));
     if (file.size > 50 * 1024 * 1024) throw new Error(t('This file is larger than 50 MB.'));
     toast(t('Opening {name}…', { name: file.name }));
-    const { importDocx } = await import('@baobab/docs/docx');
-    const { warnings, assets, ...content } = await importDocx(new Uint8Array(await file.arrayBuffer()), file.name);
-    const id = await createDocument(content, { assets, original: file, owner: user.name });
-    if (warnings.length) importNotes.set(id, warnings);
-    go(`/d/${id}`);
+    const bytes = new Uint8Array(await file.arrayBuffer()), done = (id: string, path: string, warnings: { code: string; message: string }[]) => { if (warnings.length) importNotes.set(id, warnings); go(path); };
+    if (type === 'docx') {
+      const { importDocx } = await import('@baobab/docs/docx'), { warnings, assets, ...content } = await importDocx(bytes, file.name), id = await createDocument(content, { assets, original: file, owner: user.name });
+      return done(id, `/d/${id}`, warnings);
+    }
+    if (type.startsWith('xls')) {
+      const { importXlsx } = await import('@baobab/sheets/xlsx'), { workbook, warnings } = await importXlsx(bytes, file.name), id = await createSpreadsheet(workbook, { original: file, owner: user.name });
+      return done(id, `/s/${id}`, warnings);
+    }
+    // Older programs save CSV in the Windows alphabet; text that is not valid UTF-8 is read that way.
+    let text: string; try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { text = new TextDecoder('windows-1252').decode(bytes); }
+    const { csvWorkbook } = await import('@baobab/sheets'), id = await createSpreadsheet(csvWorkbook(text, file.name.replace(/\.[^.]+$/, '').slice(0, 200)), { original: file, owner: user.name });
+    done(id, `/s/${id}`, []);
   } catch (e) { toast(messageOf(e), { error: true }); }
 }
 export function pickFile(accept: string): Promise<File | null> {
   return new Promise((done) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => done(i.files?.[0] ?? null); i.oncancel = () => done(null); i.click(); });
 }
-export const importPicked = async (user: User) => { const f = await pickFile('.docx'); if (f) await importFile(user, f); };
+export const importPicked = async (user: User) => { const f = await pickFile(IMPORTS); if (f) await importFile(user, f); };

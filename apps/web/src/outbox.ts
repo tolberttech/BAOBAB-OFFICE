@@ -13,7 +13,7 @@ let creating: Promise<void> | null = null;
 export const sendCreates = (): Promise<void> => (creating ??= (async () => {
   const d = await local();
   for (const c of await d.getAll('creates')) {
-    const info = await api<FileInfo>('PUT', `/files/${c.id}`, { title: c.title });
+    const info = await api<FileInfo>('PUT', `/files/${c.id}`, { title: c.title, kind: c.kind ?? 'document' });
     await keepInfo([info]);
     await d.delete('creates', c.id);
   }

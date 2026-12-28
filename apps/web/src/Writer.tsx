@@ -2,58 +2,35 @@ import { Collaboration } from '@tiptap/extension-collaboration';
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret';
 import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
-import { ArrowLeft, Cloud, CloudOff, Download, FileText, History, ListTree, LoaderCircle, MessageSquare, Printer, Settings2, Star, UserPlus, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Download, FileText, History, ListTree, MessageSquare, Printer, Settings2, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_META, HEADINGS, PAGE_MM, PARAGRAPH, plainText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
-import { importNotes } from './actions.ts';
-import { api, ApiError, messageOf, request, type FileInfo, type User } from './api.ts';
+import { ApiError, messageOf, request, type User } from './api.ts';
 import { assetBytes, assetUrl, claimAsset, keepAsset, preparePicture } from './assets.ts';
 import { createDocument } from './documents.ts';
 import { documentExtensions } from './editor/extensions.ts';
 import { FindBar } from './editor/FindBar.tsx';
-import { Comments, Outline, PageSetup, Versions } from './editor/Panels.tsx';
-import { Share } from './editor/Share.tsx';
+import { Comments, Outline, PageSetup, Preview } from './editor/Panels.tsx';
 import { Toolbar } from './editor/Toolbar.tsx';
+import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Versions } from './Frame.tsx';
+import { FALLBACK } from './fonts.ts';
 import { t } from './i18n.ts';
-import { forget, local } from './local.ts';
-import { go } from './router.ts';
-import { DocSession, type SessionState } from './session.ts';
-import { Avatar, Button, colorOf, Dialog, download, IconButton, MenuItem, Popover, toast } from './ui/kit.tsx';
+import type { DocSession, SessionState } from './session.ts';
+import { colorOf, download, IconButton, MenuItem, toast } from './ui/kit.tsx';
 
+async function rescue(session: DocSession, title: string, user: User) {
+  const { yXmlFragmentToProsemirrorJSON } = await import('@tiptap/y-tiptap');
+  return `/d/${await createDocument({ doc: yXmlFragmentToProsemirrorJSON(session.doc.getXmlFragment('body')) as Node, meta: { ...session.state.meta, title } }, { owner: user.name })}`;
+}
 export default function Writer({ file, user }: { file: string; user: User }) {
-  const [session, setSession] = useState<DocSession | null>(null);
-  useEffect(() => { const s = new DocSession(file); setSession(s); return () => { setSession(null); s.destroy(); }; }, [file]);
-  return session ? <Open session={session} user={user} /> : <Splash />;
-}
-const Splash = () => <div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>;
-
-function Open({ session, user }: { session: DocSession; user: User }) {
-  const state = useSyncExternalStore(session.subscribe, session.snapshot);
-  if (state.phase === 'loading') return <Splash />;
-  if (state.phase === 'unavailable') return <Sorry icon={<CloudOff />} title={t('This document is not on this device yet')}>{t('Connect to the internet once to open it. After that it also works offline.')}</Sorry>;
-  if ((state.phase === 'denied' || state.phase === 'deleted') && state.saved) return <Sorry icon={<FileText />} title={t('This document is not available')}>{t('It was deleted, or it is no longer shared with you. Ask its owner if you need it.')}</Sorry>;
-  if (state.phase !== 'ready') return <Rescue session={session} user={user} />;
-  return <Document session={session} state={state} user={user} />;
-}
-const Sorry = ({ icon, title, children, more }: { icon: ReactNode; title: string; children: ReactNode; more?: ReactNode }) => <main className="sorry">{icon}<h1>{title}</h1><p>{children}</p>{more}<Button look="primary" onClick={() => go('/')}>{t('Go to Home')}</Button></main>;
-
-/** Access ended while this device still held changes nobody else has. They are offered back instead of being dropped. */
-function Rescue({ session, user }: { session: DocSession; user: User }) {
-  const keep = async () => {
-    const { yXmlFragmentToProsemirrorJSON } = await import('@tiptap/y-tiptap');
-    const doc = yXmlFragmentToProsemirrorJSON(session.doc.getXmlFragment('body')) as Node, meta = session.state.meta;
-    const id = await createDocument({ doc, meta: { ...meta, title: t('{title} (my changes)', { title: meta.title }).slice(0, 200) } }, { owner: user.name });
-    await forget(session.file);
-    go(`/d/${id}`, true);
-  };
-  return <Sorry icon={<FileText />} title={t('You can no longer change this document')} more={<Button look="gold" onClick={keep}>{t('Keep my changes as a new document')}</Button>}>{t('This device has changes that were not sent before your access ended.')}</Sorry>;
+  return <OpenFile file={file} rescue={(s, title) => rescue(s, title, user)}>{(session, state) => <Document session={session} state={state} user={user} />}</OpenFile>;
 }
 
 type Panel = 'comments' | 'outline' | 'versions' | 'page' | null;
 
 function Document({ session, state, user }: { session: DocSession; state: SessionState; user: User }) {
   const { file } = session, { meta, role, info } = state, editable = role !== 'viewer';
-  const [panel, setPanel] = useState<Panel>(null), [share, setShare] = useState(false), [find, setFind] = useState(false), [zoom, setZoom] = useState(1), [notes, setNotes] = useState(() => importNotes.get(file) ?? null), [draft, setDraft] = useState<string | null>(null), [making, setMaking] = useState(false), [starred, setStarred] = useState(info?.starred ?? false);
+  const [panel, setPanel] = useState<Panel>(null), [find, setFind] = useState(false), [zoom, setZoom] = useState(1), [draft, setDraft] = useState<string | null>(null), [making, setMaking] = useState(false);
   const live = useRef({ editable }); live.current.editable = editable;
 
   const addPictures = useCallback(async (files: File[], editor: Editor, at?: number) => {
@@ -124,32 +101,17 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       download(await (await request('GET', `/files/${file}/export?format=pdf`)).blob(), `${meta.title}.pdf`);
     } catch (e) { toast(messageOf(e), { error: true, action: { label: t('Print'), run: () => print() } }); } finally { setMaking(false); }
   };
-  const saveOriginal = async () => { try {
-    // Until it has been uploaded, the only copy is the one here.
-    const d = await local(), waiting = await d.get('uploads', `${file}/original`), blob = waiting && (await d.get('blobs', waiting.hash))?.blob;
-    if (waiting && blob) { download(blob, waiting.name); return; }
-    download(await (await request('GET', `/files/${file}/original`)).blob(), info?.original ?? 'original.docx'); } catch (e) { toast(messageOf(e), { error: true }); } };
-  const star = async () => { setStarred(!starred); try { await api<FileInfo>('PATCH', `/files/${file}`, { starred: !starred }); } catch (e) { setStarred(starred); toast(messageOf(e), { error: true }); } };
   const toggle = (p: Panel) => setPanel(panel === p ? null : p);
   const open = comments.filter((c) => !c.parent && !c.resolved).length;
 
   return (
     <div className="writer">
       <PaperStyle meta={meta} resolved={comments.filter((c) => c.resolved).map((c) => c.id)} />
-      <header className="bar">
-        <IconButton label={t('Home')} onClick={() => go('/')}><ArrowLeft /></IconButton>
-        <Title value={meta.title} editable={editable} onChange={(title) => session.setMeta({ title })} />
-        <IconButton label={starred ? t('Remove star') : t('Star')} active={starred} className="star" onClick={star}><Star /></IconButton>
-        <Saved state={state} />
-        <span className="space" />
-        <People session={session} me={user} />
-        <Popover menu align="right" label={t('Download')} disabled={making} button={making ? <LoaderCircle className="spin" /> : <Download />}>{() => <>
-          <MenuItem icon={<FileText />} onClick={saveDocx}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
-          {info?.original && <MenuItem icon={<FileText />} onClick={saveOriginal}>{t('The file it was imported from')}</MenuItem>}</>}</Popover>
-        <Button look="primary" icon={<UserPlus />} onClick={() => setShare(true)}>{t('Share')}</Button>
-      </header>
-      {editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => setFind(true)} /> : <p className="notice reading">{info?.trashedAt ? t('This document is in the trash. Restore it from Home to make changes.') : t('You can read this document. Ask {name} if you need to change it.', { name: info?.owner ?? t('the owner') })}</p>}
-      {notes && <Dialog title={t('Some parts were changed to open this file')} onClose={() => { importNotes.delete(file); setNotes(null); }}><ul className="warnings">{notes.map((w) => <li key={w.code}>{t(w.message)}</li>)}</ul><p>{t('The file you imported is kept unchanged. Find it under Download.')}</p><footer><Button look="primary" onClick={() => { importNotes.delete(file); setNotes(null); }}>{t('Continue')}</Button></footer></Dialog>}
+      <FileBar session={session} state={state} user={user} usual={DEFAULT_META.title} making={making} downloads={<>
+        <MenuItem icon={<FileText />} onClick={saveDocx}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
+        {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
+      {editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => setFind(true)} /> : <ReadingNotice info={info} />}
+      <ImportNotes file={file} />
       <div className="desk">
         <div className="scroll">
           {find && <FindBar editor={editor} editable={editable} onClose={() => { setFind(false); editor.commands.focus(); }} />}
@@ -163,7 +125,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
         {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), outline: t('Outline'), versions: t('Versions'), page: t('Page setup') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
           {panel === 'comments' && <Comments session={session} editor={editor} user={user} comments={comments} editable={editable} draft={draft} onDraft={setDraft} />}
           {panel === 'outline' && <Outline editor={editor} />}
-          {panel === 'versions' && <Versions session={session} editor={editor} editable={editable} connected={state.connected} />}
+          {panel === 'versions' && <Versions<DocumentContent> session={session} editable={editable} connected={state.connected} preview={(c) => <Preview file={file} content={c} />} restore={(c) => { session.setMeta(c.meta); editor.commands.setContent(c.doc); }} />}
           {panel === 'page' && <PageSetup meta={meta} editable={editable} onChange={(m) => session.setMeta(m)} />}
         </aside>}
         <nav className="rail" aria-label={t('Panels')}>
@@ -174,7 +136,6 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
         </nav>
       </div>
       <Status editor={editor} zoom={zoom} onZoom={setZoom} />
-      {share && <Share file={file} title={meta.title} user={user} role={role} onClose={() => setShare(false)} />}
     </div>
   );
 }
@@ -200,34 +161,6 @@ ${resolved.filter((r) => /^[\w-]+$/.test(r)).map((r) => `.commented[data-comment
 ${meta.header ? `@top-left{content:${quote(meta.header)};font:9pt ${font};color:#4a5568}` : ''}${meta.footer ? `@bottom-${where === 'left' ? 'right' : 'left'}{content:${quote(meta.footer)};font:9pt ${font};color:#4a5568}` : ''}${where !== 'none' ? `@bottom-${where}{content:counter(page);font:9pt ${font}}` : ''}}`;
   }, [meta, resolved.join()]);
   return <style>{css}</style>;
-}
-/** Fonts with the same letter widths, so lines break in the same places on a computer without Microsoft's fonts. */
-const FALLBACK: Record<string, string> = { Calibri: 'Carlito, "Segoe UI", sans-serif', Cambria: 'Caladea, Georgia, serif', Arial: '"Liberation Sans", Helvetica, sans-serif', 'Times New Roman': '"Liberation Serif", Times, serif', Georgia: 'Gelasio, serif', 'Courier New': '"Liberation Mono", monospace' };
-
-function Title({ value, editable, onChange }: { value: string; editable: boolean; onChange: (s: string) => void }) {
-  const [text, setText] = useState(value), [editing, setEditing] = useState(false);
-  useEffect(() => { if (!editing) setText(value); }, [value, editing]);
-  return <input className="title" aria-label={t('Name of the document')} value={text} maxLength={200} readOnly={!editable} size={Math.min(40, Math.max(8, text.length))} onFocus={(e) => { setEditing(true); if (value === DEFAULT_META.title && editable) e.target.select(); }} onChange={(e) => setText(e.target.value)}
-    onBlur={() => { setEditing(false); const next = text.trim(); if (next && next !== value) onChange(next); else setText(value); }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setText(value); setTimeout(() => (document.activeElement as HTMLElement).blur()); } }} />;
-}
-
-function Saved({ state }: { state: SessionState }) {
-  const { connected, saved, role, kept, full } = state;
-  const text = role === 'viewer' ? (connected ? t('View only') : t('Offline')) : connected ? (saved ? t('Saved') : t('Saving…')) : saved ? t('Offline') : full ? t('This device is full. Not saved!') : kept ? t('Offline. Saved on this device') : t('Saving…');
-  return <span className="saved" role="status" data-state={connected ? (saved ? 'saved' : 'saving') : 'offline'}>{connected ? <Cloud /> : <CloudOff />}<span>{text}</span></span>;
-}
-
-function People({ session, me }: { session: DocSession; me: User }) {
-  const [names, setNames] = useState<{ name: string; color: string }[]>([]);
-  useEffect(() => {
-    const f = () => {
-      const others = [...session.awareness.getStates()].filter(([id]) => id !== session.doc.clientID).map(([, s]) => s.user as { name?: unknown; color?: unknown } | undefined).filter((u) => typeof u?.name === 'string');
-      setNames([...new Map(others.map((u) => [String(u!.name).slice(0, 100), { name: String(u!.name).slice(0, 100), color: /^#[0-9a-f]{6}$/i.test(String(u!.color)) ? String(u!.color) : '#1f4d8f' }])).values()]);
-    };
-    f(); session.awareness.on('change', f);
-    return () => session.awareness.off('change', f);
-  }, [session, me]);
-  return <span className="people" role="group" aria-label={t('Also here')}>{names.slice(0, 5).map((n) => <Avatar key={n.name} {...n} />)}{names.length > 5 && <small>+{names.length - 5}</small>}</span>;
 }
 
 /** Re-reads something from the document shortly after typing pauses. */

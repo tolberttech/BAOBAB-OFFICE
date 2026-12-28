@@ -1,16 +1,16 @@
 import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Check, RotateCcw, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { outline, type Comment, type DocumentContent, type Meta } from '@baobab/docs';
-import { api, messageOf, type User } from '../api.ts';
+import type { User } from '../api.ts';
 import { assetUrl } from '../assets.ts';
 import { t, when } from '../i18n.ts';
 import type { DocSession } from '../session.ts';
-import { Avatar, Button, Dialog, IconButton, toast } from '../ui/kit.tsx';
+import { Avatar, Button, IconButton } from '../ui/kit.tsx';
 import { useDocument } from '../Writer.tsx';
 import { documentExtensions } from './extensions.ts';
-import { FONTS } from './Toolbar.tsx';
+import { FONTS } from '../fonts.ts';
 
 /** The first place in the text that carries a comment. */
 function placeOf(editor: Editor, id: string): { from: number; text: string } | null {
@@ -68,33 +68,8 @@ export function PageSetup({ meta, editable, onChange }: { meta: Meta; editable: 
   );
 }
 
-interface Version { id: string; name: string | null; at: string; by: string | null }
-export function Versions({ session, editor, editable, connected }: { session: DocSession; editor: Editor; editable: boolean; connected: boolean }) {
-  const [list, setList] = useState<Version[] | null>(null), [open, setOpen] = useState<{ version: Version; content: DocumentContent } | null>(null), url = `/files/${session.file}/versions`;
-  const load = useCallback(() => { api<Version[]>('GET', url).then(setList).catch(() => setList(null)); }, [url]);
-  useEffect(load, [load, connected]);
-  const look = async (v: Version) => { try { setOpen({ version: v, content: await api('GET', `${url}/${v.id}`) }); } catch (e) { toast(messageOf(e), { error: true }); } };
-  const restore = async ({ version, content }: NonNullable<typeof open>) => {
-    try {
-      if (!(await session.whenSaved(8000))) throw new Error(t('Wait until the document is saved, then try again.'));
-      await api('POST', url, { name: t('Before going back to {date}', { date: new Date(version.at).toLocaleString() }).slice(0, 100) });
-      // An ordinary change to the shared document, so everyone sees it at once and it can be undone.
-      session.setMeta(content.meta);
-      editor.commands.setContent(content.doc);
-      setOpen(null); load(); toast(t('This is the document as it was. The later version is kept in the list.'));
-    } catch (e) { toast(messageOf(e), { error: true }); }
-  };
-  if (!connected) return <p className="hint">{t('Versions are kept on the server. Connect to see them.')}</p>;
-  return (
-    <div className="versions">
-      {editable && <form onSubmit={(e) => { e.preventDefault(); const f = e.currentTarget, name = String(new FormData(f).get('name')); void (async () => { try { await session.whenSaved(8000); await api('POST', url, { name }); f.reset(); load(); toast(t('Version saved.')); } catch (err) { toast(messageOf(err), { error: true }); } })(); }}><label className="field">{t('Name this version')}<input name="name" required maxLength={100} placeholder={t('For example: sent to the board')} /></label><Button type="submit">{t('Save version')}</Button></form>}
-      <ul>{list?.map((v) => <li key={v.id}><button type="button" onClick={() => look(v)}><b>{v.name ?? new Date(v.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</b><small>{[v.name && when(v.at), v.by].filter(Boolean).join(' · ')}</small></button></li>)}</ul>
-      {list && !list.length && <p className="hint">{t('Versions are saved by themselves while you work.')}</p>}
-      {open && <Dialog wide title={open.version.name ?? new Date(open.version.at).toLocaleString()} onClose={() => setOpen(null)}><Preview file={session.file} content={open.content} /><footer><Button onClick={() => setOpen(null)}>{t('Close')}</Button>{editable && <Button look="primary" icon={<RotateCcw />} onClick={() => restore(open)}>{t('Go back to this version')}</Button>}</footer></Dialog>}
-    </div>
-  );
-}
-function Preview({ file, content }: { file: string; content: DocumentContent }) {
+/** A version of a document, only to look at. */
+export function Preview({ file, content }: { file: string; content: DocumentContent }) {
   const editor = useEditor({ extensions: documentExtensions({ load: (a) => assetUrl(file, a) }), content: content.doc, editable: false });
   return <div className="version-text"><EditorContent editor={editor} /></div>;
 }

@@ -20,7 +20,7 @@ async function person(browser: Browser, name: string) { const context = await br
 const text = (page: Page) => page.getByRole('textbox', { name: 'Document text' });
 const saved = (page: Page) => expect(page.locator('.saved')).toHaveText('Saved');
 async function blank(page: Page) { await page.getByRole('button', { name: 'Blank document' }).click(); await expect(text(page)).toBeVisible(); await text(page).click(); }
-const title = async (page: Page, name: string) => { await page.getByLabel('Name of the document').fill(name); await page.keyboard.press('Enter'); };
+const title = async (page: Page, name: string) => { await page.getByLabel('Name of the file').fill(name); await page.keyboard.press('Enter'); };
 
 // A mistake in the page's own code fails the test, whatever the test was looking at.
 test.beforeEach(({ page }) => { page.on('pageerror', (e) => { throw e; }); });
@@ -43,7 +43,7 @@ test('write, format, reopen: nothing is lost', async ({ page }) => {
   await saved(page);
   const before = await text(page).innerHTML();
   await page.reload();
-  await expect(page.getByLabel('Name of the document')).toHaveValue('Harvest report');
+  await expect(page.getByLabel('Name of the file')).toHaveValue('Harvest report');
   await expect(text(page).locator('h1')).toHaveText('Results');
   await expect(text(page).locator('strong')).toHaveText('twelve percent');
   await expect(text(page).locator('li')).toHaveCount(2);
@@ -119,16 +119,16 @@ test('two people share a document, write together and discuss it', async ({ brow
 
   await ama.page.getByRole('button', { name: 'Share' }).click();
   await ama.page.getByLabel('What Kofi Boateng can do').selectOption('viewer');
-  await expect(kofi.page.getByText('You can read this document.')).toBeVisible();
+  await expect(kofi.page.getByText('You can read this file.')).toBeVisible();
   await expect(kofi.page.getByRole('toolbar')).toHaveCount(0);
   await ama.page.getByRole('button', { name: 'Stop sharing with Kofi Boateng' }).click();
-  await expect(kofi.page.getByText('This document is not available')).toBeVisible();
+  await expect(kofi.page.getByText('This file is not available')).toBeVisible();
 });
 
 test('open a Word file, change it, and download Word and PDF', async ({ page }) => {
   await register(page);
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open Word file' }).click();
+  await page.getByRole('button', { name: 'Open Word or Excel file' }).click();
   await (await chooser).setFiles('packages/docs/test/fixtures/word-template.docx');
   await expect(text(page).locator('h1')).toHaveText('Farm report 2026');
   await expect(text(page).locator('td').first()).toContainText('R1C1');

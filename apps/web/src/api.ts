@@ -1,6 +1,9 @@
 export type Role = 'owner' | 'editor' | 'viewer';
 export interface User { id: string; email: string; name: string; mfa: boolean; createdAt: string }
-export interface FileInfo { id: string; kind: 'document'; title: string; preview: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null }
+export type Kind = 'document' | 'spreadsheet';
+export interface FileInfo { id: string; kind: Kind; title: string; preview: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null }
+/** Where a file opens. */
+export const pathOf = (f: { id: string; kind: Kind }) => `/${f.kind === 'spreadsheet' ? 's' : 'd'}/${f.id}`;
 export type View = 'recent' | 'mine' | 'shared' | 'starred' | 'trash';
 export interface Person { id: string; name: string; email: string; role: Role }
 

@@ -1,0 +1,69 @@
+/** Where a cell is typed: on the sheet itself or in the bar above it. Both show the same text. */
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { FUNCTIONS } from '@baobab/sheets';
+import { t } from '../i18n.ts';
+import type { Desk } from './desk.ts';
+
+/** The ones most people want come first. */
+const COMMON = ['SUM', 'AVERAGE', 'IF', 'COUNT', 'COUNTA', 'MAX', 'MIN', 'ROUND', 'SUMIF', 'SUMIFS', 'COUNTIF', 'COUNTIFS', 'VLOOKUP', 'XLOOKUP', 'INDEX', 'MATCH', 'IFERROR', 'TODAY', 'DATE', 'AND', 'OR', 'CONCAT', 'TEXT', 'LEFT', 'RIGHT', 'MID', 'TRIM', 'PMT'].filter((n) => n in FUNCTIONS);
+const NAMES = [...COMMON, ...Object.keys(FUNCTIONS).filter((n) => !COMMON.includes(n)).sort()];
+/** The beginning of a function name before the caret, when there is one. */
+const half = (text: string, caret: number): string | null => (text.startsWith('=') ? /(?:^=|[(,;+\-*/^&<>=\s])([A-Za-z][A-Za-z0-9.]*)$/.exec(text.slice(0, caret).replace(/"[^"]*"/g, ''))?.[1] ?? null : null);
+/** The function the caret is inside, and which of its arguments. */
+function within(text: string, caret: number): { name: string; arg: number } | null {
+  if (!text.startsWith('=')) return null;
+  const stack: { name: string; arg: number }[] = []; let quoted = false, word = '';
+  for (const ch of text.slice(1, caret)) {
+    if (ch === '"') quoted = !quoted;
+    if (quoted) continue;
+    if (/[A-Za-z0-9.]/.test(ch)) { word += ch; continue; }
+    if (ch === '(') stack.push({ name: word.toUpperCase(), arg: 0 }); else if (ch === ')') stack.pop(); else if ((ch === ',' || ch === ';') && stack.length) stack.at(-1)!.arg++;
+    word = '';
+  }
+  return stack.reverse().find((x) => x.name in FUNCTIONS) ?? null;
+}
+
+export function TextBox({ desk, where, style, shown }: { desk: Desk; where: 'cell' | 'bar'; style?: CSSProperties; /** What the bar shows when nothing is being typed. */ shown?: string }) {
+  const { typing } = desk, ref = useRef<HTMLTextAreaElement>(null), [pick, setPick] = useState(0), [closed, setClosed] = useState(''), mine = typing?.where === where;
+  useLayoutEffect(() => { const el = ref.current; if (!typing || !mine || !el) return; if (document.activeElement !== el) el.focus({ preventScroll: true }); el.setSelectionRange(typing.caret, typing.caret); }, [desk.caret, mine]);
+  const word = mine && typing ? half(typing.text, typing.caret) : null, options = useMemo(() => (word ? NAMES.filter((n) => n.startsWith(word.toUpperCase())).slice(0, 8) : []), [word]), open = options.length > 0 && closed !== word && !typing?.pick, at = Math.min(pick, options.length - 1), inside = mine && typing && !open ? within(typing.text, typing.caret) : null;
+  const take = (name: string) => { const y = desk.typing!, from = y.caret - word!.length, next = `${y.text.slice(0, from)}${name}(${y.text.slice(y.caret).replace(/^\(/, '')}`; desk.write(next, from + name.length + 1); desk.caret++; desk.moveCaret(from + name.length + 1); setPick(0); requestAnimationFrame(() => ref.current?.setSelectionRange(from + name.length + 1, from + name.length + 1)); };
+
+  // Near the bottom of the screen the help opens upwards, where it can be seen.
+  const [up, setUp] = useState(false);
+  useLayoutEffect(() => { if (mine && where === 'cell') setUp(innerHeight - ref.current!.getBoundingClientRect().bottom < 330); }, [mine, where]);
+
+  const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    e.stopPropagation();
+    if (e.nativeEvent.isComposing) return;
+    const y = desk.typing; if (!y) return;
+    const ctrl = e.ctrlKey || e.metaKey, arrow = ({ ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] } as Record<string, [number, number]>)[e.key];
+    if (open) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setPick((at + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length); return; }
+      if (e.key === 'Tab' || (e.key === 'Enter' && options[at] !== word!.toUpperCase())) { e.preventDefault(); take(options[at]!); return; }
+      if (e.key === 'Escape') { e.preventDefault(); setClosed(word!); return; }
+    }
+    if (e.key === 'Enter' && (e.altKey || (where === 'bar' && e.shiftKey))) { e.preventDefault(); const el = e.currentTarget, from = el.selectionStart; desk.write(`${y.text.slice(0, from)}\n${y.text.slice(el.selectionEnd)}`, from + 1); desk.caret++; desk.moveCaret(from + 1); requestAnimationFrame(() => el.setSelectionRange(from + 1, from + 1)); return; }
+    if (e.key === 'Enter') { e.preventDefault(); desk.finish(e.shiftKey ? -1 : 1, 0, { fill: ctrl }); return; }
+    if (e.key === 'Tab') { e.preventDefault(); desk.finish(0, e.shiftKey ? -1 : 1); return; }
+    if (e.key === 'Escape') { e.preventDefault(); desk.cancel(); return; }
+    if (e.key === 'F4') { e.preventDefault(); desk.lock(); return; }
+    if (e.key === 'F2') { e.preventDefault(); desk.settle(); return; }
+    if (arrow && y.quick && !ctrl && !e.altKey) { e.preventDefault(); if (desk.canPoint) desk.pointBy(arrow[0], arrow[1], e.shiftKey); else desk.finish(arrow[0], arrow[1]); }
+  };
+  const value = typing ? typing.text : shown ?? '', hint = mine ? typing?.error ?? null : null, id = `${where}-hint`;
+  return (
+    <div className={`text-box ${where === 'bar' ? 'top-box' : where}${up ? ' up' : ''}`} style={style} data-own>
+      <textarea ref={ref} value={value} readOnly={!desk.editable} rows={1} spellCheck={false} autoCapitalize="off" autoComplete="off" aria-label={where === 'bar' ? t('Formula or value') : t('Edit cell')} aria-invalid={!!hint} aria-describedby={hint || inside ? id : undefined}
+        {...(open ? { role: 'combobox', 'aria-expanded': true, 'aria-controls': `${where}-functions`, 'aria-activedescendant': `${where}-f-${at}` } : {})}
+        onFocus={(e) => { if (typing) { if (!mine) desk.write(typing.text, e.currentTarget.selectionStart, where); } else if (desk.editable && desk.s) { const c = e.currentTarget.selectionStart; desk.begin(undefined, where); if (desk.typing) desk.typing = { ...desk.typing, caret: c }; } }}
+        onChange={(e) => { const el = e.currentTarget; setPick(0); setClosed(''); desk.write(el.value, el.selectionStart, where); }} onSelect={(e) => { if (typing && mine) desk.moveCaret(e.currentTarget.selectionStart); }} onPointerDown={() => desk.settle()} onKeyDown={key} />
+      {open && <ul id={`${where}-functions`} role="listbox" aria-label={t('Functions')} className="functions">{options.map((n, i) => <li key={n} id={`${where}-f-${i}`} role="option" aria-selected={i === at} onPointerDown={(e) => { e.preventDefault(); take(n); }}><b>{n}</b><small>{FUNCTIONS[n]!.hint}</small></li>)}</ul>}
+      {!open && (hint || inside) && <div id={id} className={hint ? 'hint-box error' : 'hint-box'} role={hint ? 'alert' : undefined}>{hint ?? <Hint name={inside!.name} arg={inside!.arg} />}</div>}
+    </div>
+  );
+}
+function Hint({ name, arg }: { name: string; arg: number }) {
+  const parts = FUNCTIONS[name]!.hint.split(', ').filter(Boolean), at = Math.min(arg, parts.length - 1);
+  return <>{name}({parts.map((p, i) => <span key={i}>{i > 0 && ', '}{i === at ? <b>{p}</b> : p}</span>)})</>;
+}

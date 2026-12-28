@@ -26,7 +26,10 @@ Facts about the Grandpa AI API that shape Phase 5:
 | Editor | Tiptap 3 on ProseMirror, our own document model. | MIT licence, proven with Yjs, works on phones and offline. |
 | ONLYOFFICE or Collabora as the editor? | **Not as the core.** Possible later as an optional high-fidelity editor. | Both need a server for every keystroke, so neither works offline. See [Licensing](LICENSING.md) for cost and limits. |
 | DOCX | Our own importer; the `docx` library for export. | Both run in the browser, so Word files open and download offline. The importer names everything it cannot keep. |
-| PDF | LibreOffice on the server, given only DOCX that we produced. | Good page layout without passing strangers' files to a large native program. Browser printing is the fallback offline. |
+| Spreadsheet engine | Our own, in `packages/sheets`. | HyperFormula needs a paid licence or the GPL. Results are compared with LibreOffice's in the tests. |
+| Spreadsheet grid | Page elements, only those on screen. **Not canvas**, as first planned. | Screen readers, browser zoom and text entry work without a second copy of the sheet. A test opens 10 000 rows and jumps to the last. |
+| Rows and columns in a shared sheet | Each has a permanent id, and stored formulas refer to those ids. | Two people can insert rows offline at the same time and every formula still points at the right cells. |
+| PDF | LibreOffice on the server, given only DOCX and XLSX that we produced. | Good page layout without passing strangers' files to a large native program. Browser printing is the fallback offline. |
 | Server | Node 22 running TypeScript directly, Fastify, one process. | One language across the product. No build step on the server. |
 | Database | PostgreSQL. PGlite, the same engine embedded, for trials and tests. | One set of SQL. The tests run on both. |
 | S3 storage | **Not yet.** Pictures and originals are in PostgreSQL. | One thing to back up. Drive (Phase 6) brings large files and moves bytes to S3-compatible storage behind the functions in `files.ts`. |
@@ -38,7 +41,7 @@ Facts about the Grandpa AI API that shape Phase 5:
 ```mermaid
 flowchart LR
   subgraph Device
-    UI[Home and Writer] --> Y[Yjs document]
+    UI[Home, Writer and Sheets] --> Y[Yjs file]
     Y --> IDB[(IndexedDB)]
     UI --> OUT[Outbox]
     OUT --> IDB
@@ -63,6 +66,8 @@ flowchart LR
 **Access.** Every read and write passes through `Files.access`. Open connections are checked again every 30 seconds, and closed at once when sharing changes.
 
 **Documents.** The live state is a Yjs update in `files.state`; its text is indexed for search. Versions are plain JSON of the same model, so history does not depend on Yjs.
+
+**Spreadsheets.** Only what people typed is shared: results are worked out on each device, when someone looks at them, and a change recalculates only what depends on it. The server calculates only to export.
 
 ## 4. The AI layer (Phase 5, designed, not built)
 

@@ -22,7 +22,7 @@ Changes must come from the site itself: the server checks `Origin` and `Sec-Fetc
 | `GET /me/sessions` | | `{ current, sessions }` |
 | `DELETE /me/sessions/:id` | | |
 | `GET /me/activity` | | Recent security events |
-| `GET /me/export` | | ZIP: every document as DOCX and JSON, imported originals, account. 5 an hour. |
+| `GET /me/export` | | ZIP: every document as DOCX and every spreadsheet as XLSX, all as JSON too, imported originals, account. 5 an hour. |
 | `POST /me/delete` | `password, code?` | Deletes the account and its files |
 
 ## Files
@@ -32,7 +32,7 @@ File ids are UUIDs made by the client, so a request can be repeated safely. `→
 | Request | Notes |
 | --- | --- |
 | `GET /files?view=&q=&offset=` | `view`: recent, mine, shared, starred, trash. `q` searches names and text. |
-| `PUT /files/:id` | `{ title }`. Creates it, or answers with the one you already have. |
+| `PUT /files/:id` | `{ title, kind? }`, `kind`: document or spreadsheet. Creates it, or answers with the one you already have. |
 | `GET /files/:id` | → viewer |
 | `PATCH /files/:id` | `{ starred?, trashed? }`. Trash → owner. |
 | `DELETE /files/:id` | → owner, and only from the trash |
@@ -45,7 +45,7 @@ File ids are UUIDs made by the client, so a request can be repeated safely. `→
 | `GET /files/:id/activity` | Who did what |
 | `PUT` and `GET /files/:id/assets/:hash` | Pictures. The name is the SHA-256 of the bytes. 15 MB. |
 | `PUT /files/:id/original?name=`, `GET /files/:id/original` | The file it was imported from. 50 MB. |
-| `GET /files/:id/export?format=docx\|pdf` | → viewer. PDF 60 an hour. |
+| `GET /files/:id/export?format=&sheet=` | → viewer. Documents: docx, pdf. Spreadsheets: xlsx, pdf, or csv for one `sheet` id. PDF 60 an hour. |
 
 ## Live editing
 
@@ -59,4 +59,4 @@ File ids are UUIDs made by the client, so a request can be repeated safely. `→
 
 Closing codes: 4401 signed out, 4403 access changed, 4404 deleted, 4400 broken message.
 
-A Yjs document has the text in the XML fragment `body`, page settings and title in the map `meta`, and comments in the map `comments`. The types are in `packages/docs/src/index.ts`.
+A Yjs document of a text file has the text in the XML fragment `body`, page settings and title in the map `meta`, and comments in the map `comments`. The types are in `packages/docs/src/index.ts`. How a spreadsheet is stored is described at the top of `packages/sheets/src/book.ts`.

@@ -9,6 +9,7 @@ import * as sync from 'y-protocols/sync';
 import * as Y from 'yjs';
 import { yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap';
 import { cleanMeta, plainText, type Meta, type Node } from '@baobab/docs';
+import { typedText } from '@baobab/sheets/text';
 import { api, ApiError, type FileInfo, type Role } from './api.ts';
 import { LocalCopy } from './copy.ts';
 import { docStore, keepInfo, local } from './local.ts';
@@ -68,8 +69,9 @@ export class DocSession {
   /** Keeps the name and first words in this device's file list right, so Home shows them without asking the server. */
   private async updateList() {
     this.listTimer = 0;
-    const title = this.readMeta().title, preview = plainText(yXmlFragmentToProsemirrorJSON(this.doc.getXmlFragment('body')) as Node).slice(0, 200), changed = this.marked;
+    const title = this.readMeta().title, changed = this.marked;
     const tx = (await local()).transaction('files', 'readwrite'), info = await tx.store.get(this.file);
+    const preview = info?.kind === 'spreadsheet' ? typedText(this.doc, 200) : plainText(yXmlFragmentToProsemirrorJSON(this.doc.getXmlFragment('body')) as Node).slice(0, 200);
     if (info) await tx.store.put({ ...info, title, preview, ...(changed ? { updatedAt: new Date().toISOString() } : {}) });
     await tx.done;
   }

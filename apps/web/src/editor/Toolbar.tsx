@@ -4,16 +4,16 @@ import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Chevr
 import { useState, type ReactNode } from 'react';
 import { HEADINGS, PARAGRAPH, safeLink, type Meta } from '@baobab/docs';
 import { pickFile } from '../actions.ts';
+import { FONTS } from '../fonts.ts';
 import { t } from '../i18n.ts';
 import { Button, Field, IconButton, MenuItem, Popover } from '../ui/kit.tsx';
 
-export const FONTS = ['Calibri', 'Cambria', 'Arial', 'Times New Roman', 'Georgia', 'Verdana', 'Courier New'];
-const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
-const COLORS = ['#000000', '#4a5568', '#b3321f', '#c05621', '#8a6d00', '#1d6b3f', '#0f6674', '#1f4d8f', '#5b3fa0', '#97266d'];
-const TINTS = ['#fff3a3', '#d5f5e3', '#d6e9ff', '#fde2d2', '#f8d7e8', '#e9defc', '#e2e8f0'];
+export const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
+export const COLORS = ['#000000', '#4a5568', '#b3321f', '#c05621', '#8a6d00', '#1d6b3f', '#0f6674', '#1f4d8f', '#5b3fa0', '#97266d'];
+export const TINTS = ['#fff3a3', '#d5f5e3', '#d6e9ff', '#fde2d2', '#f8d7e8', '#e9defc', '#e2e8f0'];
 const STYLES = [['p', 'Normal text'], ['1', 'Heading 1'], ['2', 'Heading 2'], ['3', 'Heading 3'], ['4', 'Heading 4'], ['quote', 'Quote'], ['code', 'Code']] as const;
 
-const Swatches = ({ colors, none, onPick }: { colors: string[]; none: string; onPick: (c: string | null) => void }) => (
+export const Swatches = ({ colors, none, onPick }: { colors: string[]; none: string; onPick: (c: string | null) => void }) => (
   <div className="swatches"><button type="button" className="none" onClick={() => onPick(null)}>{none}</button>{colors.map((c) => <button type="button" key={c} aria-label={c} title={c} style={{ background: c }} onClick={() => onPick(c)} />)}<label title={t('Another colour')}><input type="color" aria-label={t('Another colour')} onChange={(e) => onPick(e.target.value)} /></label></div>
 );
 

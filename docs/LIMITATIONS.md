@@ -2,7 +2,7 @@
 
 ## The product
 
-Not built: Sheets, Slides, PDF tools, Drive, Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
+Not built: Slides, PDF tools, Drive, Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
 
 ## Writer
 
@@ -18,9 +18,25 @@ Not built: Sheets, Slides, PDF tools, Drive, Mail, Calendar, Teams, Forms, Grand
 - These are changed or left out on opening, and the person is told each time: tracked changes, text boxes, charts, equations, sections, columns, custom numbering, tab stops, form fields, embedded files, pictures in EMF or WMF, and headers that differ by page. The original file can always be downloaded again.
 - Tested with a file built on Word's template, a LibreOffice file, files made for the tests, and exports opened in LibreOffice. **Not tested in Microsoft Word itself**, which was not available. Try it with your own files before relying on it.
 
+## Sheets
+
+- No pivot tables, comments on cells, pictures, macros, protected cells, grouped rows, or a screen for named ranges. Names in Excel files do work in formulas.
+- FILTER, SORT, UNIQUE and other functions whose result spreads over several cells are not calculated. When a file contains them, their saved results are shown and do not change.
+- 22 of the 225 functions are not compared with LibreOffice, and the test prints their names. TODAY and RAND change by themselves; others are second names of functions that are compared. XLOOKUP is checked against results worked out by hand, because LibreOffice 24.2 lacks it.
+- One selection at a time. Colour rules have no data bars or icons.
+- Charts: column, bar, line, area, pie and scatter, with one scale and up to eight series.
+- A sheet holds up to 100 000 rows and 1000 columns. Browser printing stops at 5000 rows; PDF does not.
+- Typing in the same cell as someone else at the same moment keeps one of the two entries.
+
+## Excel files
+
+- Opens `.xlsx`, `.xlsm` (without its macros), `.csv` and `.tsv`, not `.xls` or `.ods`.
+- These are changed or left out on opening, and the person is told each time: pictures, comments, pivot tables, table styles, chart colours, kinds of chart not listed above, data bars and icons, rules about typing other than lists, links, protection, groups, macros, and cells with several styles of text. The original file can always be downloaded again.
+- The tests use files made by LibreOffice and one laid out as Excel writes it. A file made by XlsxWriter was tried by hand. **Not tested in Microsoft Excel itself**, which was not available. Try it with your own files before relying on it.
+
 ## Offline
 
-- A document must have been opened on the device before it can be opened offline.
+- A file must have been opened on the device before it can be opened offline.
 - Signing in, sharing, version history and PDF need a connection.
 - Browsers may delete stored data when a device is almost full, Safari also after weeks without a visit. The app asks the browser to keep it. Work already sent to the server is safe.
 - Tested in Chromium only. Firefox and Safari have not been tested.
@@ -30,6 +46,6 @@ Not built: Sheets, Slides, PDF tools, Drive, Mail, Calendar, Teams, Forms, Grand
 - No email of any kind: no confirmation, reset, invitation or notice. Sharing works only with people who already have an account.
 - No folders, and no links for people without an account.
 - English only. The text is ready for translation, but no language is claimed until someone has translated and tested it.
-- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer and Settings. Nobody has yet tested with a screen reader.
+- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets and Settings. Nobody has yet tested with a screen reader.
 - One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.
 - No automatic backups or monitoring. [Deployment](DEPLOYMENT.md) gives a backup command that was tested.

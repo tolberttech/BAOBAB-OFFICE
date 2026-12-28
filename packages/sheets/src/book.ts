@@ -19,18 +19,6 @@ import { err, isDateFormat, isError, readInput, readNumber, show, valueText, typ
 /** Changes made here, as opposed to those arriving from others. Only these are undone by Undo. */
 export const HERE = 'here';
 type YSheet = Y.Map<unknown>;
-/** The words and numbers typed into a workbook, for search and previews. Results of formulas are left out, because working them out takes time. */
-export function typedText(doc: Y.Doc, limit = 200_000): string {
-  let out = '';
-  for (const y of doc.getMap<YSheet>('sheets').values()) {
-    if (!(y instanceof Y.Map)) continue;
-    const cells = y.get('cells'), rows = y.get('rows'), cols = y.get('cols'); if (!(cells instanceof Y.Map) || !(rows instanceof Y.Array) || !(cols instanceof Y.Array)) continue;
-    const r = new Map(rows.toArray().map((x, i) => [x, i])), c = new Map(cols.toArray().map((x, i) => [x, i])), found: [number, string][] = [];
-    for (const [k, v] of cells) if (typeof v === 'string' || typeof v === 'number') { const [a, b] = k.split(':'), i = r.get(a), j = c.get(b); if (i !== undefined && j !== undefined) found.push([i * 1e4 + j, typeof v === 'number' ? valueText(v) : v]); }
-    out += `${found.sort((a, b) => a[0] - b[0]).map((x) => x[1]).join(' ')} `; if (out.length > limit) break;
-  }
-  return out.slice(0, limit).trim();
-}
 /** What a person may be told when something cannot be done. */
 export class SheetError extends Error {}
 
@@ -101,11 +89,15 @@ export interface SheetView extends SheetData {
   merges: Rect[]; filter: { q: Rect; keep: Map<number, Set<string>>; } | null; filteredOut: Set<number>;
   /** The top or left edge of each row and column, with one more for the end. */
   tops: Float64Array; lefts: Float64Array;
+  /** Rows with wrapped or large text, and the columns it is in. Their height follows the text. */
+  tall: Map<number, number[]>;
 }
 export interface Edit { r: number; c: number; /** null empties the cell; undefined leaves it. */ raw?: Raw | null; /** Replaces the look; null removes it. */ style?: Style | null }
 export type { Raw };
 
 export class Book {
+  /** Set by the screen, which can measure letters: how high a row must be for its text. */
+  heightOf: ((s: SheetView, r: number, cols: number[]) => number) | null = null;
   readonly doc: Y.Doc; readonly calc = new Calculator(); readonly undo: Y.UndoManager;
   order: SheetView[] = []; version = 0;
   private sheets: Y.Map<YSheet>; private styles: Y.Map<Style>; private names: Y.Map<string>; private listeners = new Set<() => void>(); private looks = new Map<string, Style>(); private rules = new Map<string, LiveRule[]>(); 
@@ -135,6 +127,7 @@ export class Book {
       const [id, part] = e.path as [string, string], s = this.calc.sheets.get(id) as SheetView | undefined;
       if (!s || part === undefined) { everything = true; break; }
       if (part === 'cells') for (const key of (e as Y.YMapEvent<Raw>).keysChanged) { const raw = this.raw(s.y, key); if (!s.raw.has(key) && raw !== undefined && s.raw.size >= MAX_CELLS * 2) continue; this.calc.set(s, key, raw); changed.push({ sheet: s, key }); }
+      else if (part === 'look') this.findTall(s);
       else if (part === 'rows' || part === 'cols') { shape = true; this.shape(s); }
       else if (part === 'set' || part === 'rowInfo' || part === 'colInfo' || part === 'merges') { if (part === 'set' && (e as Y.YMapEvent<unknown>).keysChanged.has('name')) subtotals = true; if (part !== 'merges') subtotals = true; this.settings(s); }
     }
@@ -145,6 +138,7 @@ export class Book {
       this.order.sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
     }
     for (const s of this.order) if (s.filter) this.applyFilter(s);
+    for (const s of new Set(changed.filter((c) => (c.sheet as SheetView).tall?.has(c.sheet.place(c.key)?.r ?? -1)).map((c) => c.sheet as SheetView))) this.measure(s);
     this.tell();
   };
   private raw(y: YSheet, key: string): Raw | undefined {
@@ -159,7 +153,7 @@ export class Book {
     for (const [id, y] of this.sheets) {
       if (!(y instanceof Y.Map) || !(y.get('rows') instanceof Y.Array) || !(y.get('cols') instanceof Y.Array) || PARTS.some((p) => !(y.get(p) instanceof Y.Map))) continue;
       const old = before.get(id); old?.empty();
-      const s = old?.y === y ? old : Object.assign(new SheetData(id, ''), { y, order: 0, hiddenSheet: false, frozen: { rows: 0, cols: 0 }, merges: [], filter: null, filteredOut: new Set<number>(), tops: new Float64Array(1), lefts: new Float64Array(1) }) as SheetView;
+      const s = old?.y === y ? old : Object.assign(new SheetData(id, ''), { y, order: 0, hiddenSheet: false, frozen: { rows: 0, cols: 0 }, merges: [], filter: null, filteredOut: new Set<number>(), tops: new Float64Array(1), lefts: new Float64Array(1), tall: new Map<number, number[]>() }) as SheetView;
       s.hidden = (r) => (s.filteredOut.has(r) ? 'filter' : this.line(s, 'rowInfo', r).hidden ? 'hand' : null);
       this.calc.sheets.set(id, s); this.order.push(s);
       this.shape(s);
@@ -169,6 +163,7 @@ export class Book {
     this.order.sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
     // Two people can give sheets the same name while apart. Formulas are safe, because they use ids; people see a number added.
     const seen = new Set<string>(); for (const s of this.order) { let n = s.name, i = 2; while (seen.has(n.toLowerCase())) n = `${s.name.slice(0, 27)} (${i++})`; seen.add(n.toLowerCase()); s.name = n; }
+    if (this.heightOf) for (const s of this.order) this.findTall(s);
     if (!this.calc.still) for (const s of this.order) if (s.filter) this.applyFilter(s);
   }
   private shape(s: SheetView) {
@@ -186,11 +181,25 @@ export class Book {
     const saved = set.get('filter') as SavedFilter | undefined, q = saved && this.whereIs(s, String(saved.range));
     s.filteredOut = new Set();
     s.filter = q ? { q, keep: new Map(Object.entries(saved.keep ?? {}).flatMap(([col, v]) => { const c = s.colAt.get(col); return c !== undefined && Array.isArray(v) ? [[c, new Set(v.map(String))] as const] : []; })) } : null;
+    this.findTall(s);
+  }
+  private findTall(s: SheetView) {
+    s.tall = new Map();
+    if (this.heightOf) {
+      const need = new Map<string, boolean>();
+      for (const [key, id] of map<string>(s.y, 'look')) {
+        let n = need.get(id); if (n === undefined) { const l = this.look(id); need.set(id, n = !!l && (!!l.wrap || (l.size ?? 11) > 13)); }
+        const p = n ? s.place(key) : null; if (p) { const cols = s.tall.get(p.r); if (cols) cols.push(p.c); else s.tall.set(p.r, [p.c]); }
+      }
+    }
     this.measure(s);
   }
+  /** Works row heights out again, for example when a font has finished loading. */
+  remeasure() { for (const s of this.order) this.findTall(s); this.tell(); }
   private measure(s: SheetView) {
-    const edges = (n: number, usual: number, part: 'rowInfo' | 'colInfo') => { const out = new Float64Array(n + 1); for (let i = 0; i < n; i++) { const l = this.line(s, part, i); out[i + 1] = out[i]! + (l.hidden || (part === 'rowInfo' && s.filteredOut.has(i)) ? 0 : l.size ?? usual); } return out; };
-    s.tops = edges(s.rows.length, ROW_HEIGHT, 'rowInfo'); s.lefts = edges(s.cols.length, COL_WIDTH, 'colInfo');
+    const edges = (n: number, usual: number, part: 'rowInfo' | 'colInfo') => { const out = new Float64Array(n + 1); for (let i = 0; i < n; i++) { const l = this.line(s, part, i); out[i + 1] = out[i]! + (l.hidden || (part === 'rowInfo' && s.filteredOut.has(i)) ? 0 : l.size ?? (part === 'rowInfo' && s.tall.has(i) ? Math.max(usual, this.heightOf!(s, i, s.tall.get(i)!)) : usual)); } return out; };
+    s.lefts = edges(s.cols.length, COL_WIDTH, 'colInfo');
+    s.tops = edges(s.rows.length, ROW_HEIGHT, 'rowInfo');
   }
   private applyFilter(s: SheetView) {
     const out = new Set<number>();
@@ -418,9 +427,41 @@ export class Book {
 
   // Moving content
   /** The formula of a cell as text, or its plain value. */
-  typed(s: SheetView, r: number, c: number): { f: string } | Scalar | null { const raw = s.raw.get(s.key(r, c)); return raw === undefined ? null : isFormula(raw) ? { f: decode(raw.f, this.places, s.id) } : raw; }
+  typed(s: SheetView, r: number, c: number): { f: string } | Scalar | null { return this.plainRaw(s, s.raw.get(s.key(r, c))); }
+  plainRaw(s: SheetView, raw: Raw | null | undefined): { f: string } | Scalar | null { return raw === undefined || raw === null ? null : isFormula(raw) ? { f: decode(raw.f, this.places, s.id) } : raw; }
   /** Prepares content for another place: addresses in formulas move with it. */
   moved(s: SheetView, what: { f: string } | Scalar | null, dr: number, dc: number): Raw | null { if (what === null || typeof what !== 'object') return what; const f = shift(what.f, dr, dc); this.reach(s, f); return { f: encode(f, this.places, s.id) }; }
+  /** Cut and paste: the cells go somewhere else, and formulas everywhere keep pointing at them, as in Excel. */
+  move(s: SheetView, q: Rect, t: SheetView, r: number, c: number) {
+    q = this.trim(s, q);
+    const dr = r - q.r1, dc = c - q.c1, to = rect(r, c, q.r2 + dr, q.c2 + dc);
+    if (s === t && !dr && !dc) return;
+    if (s.merges.some((m) => meets(m, q) && !(inside(q, m.r1, m.c1) && inside(q, m.r2, m.c2))) || t.merges.some((m) => meets(m, to) && !(s === t && inside(q, m.r1, m.c1)))) throw new SheetError('Separate the merged cells before moving them.');
+    this.ensure(t, to.r2, to.c2);
+    if (to.r2 >= t.rows.length || to.c2 >= t.cols.length) throw new SheetError('There is not enough room on the sheet.');
+    const goes = (row: string, col: string) => { const i = s.rowAt.get(row), j = s.colAt.get(col); return i !== undefined && j !== undefined && inside(q, i, j); };
+    // `from` is the sheet the formula was on and `home` the one it will be on; an address without a sheet means the formula's own.
+    const mend = (f: string, from: string, home: string): string => {
+      let x; try { x = tokens(f); } catch { return f; }
+      for (let i = 0; i < x.length; i++) {
+        if (x[i]!.k !== 'ref') continue;
+        const pair = x[i + 1]?.s === ':' && x[i + 2]?.k === 'ref', a = parseRef(x[i]!.s), b = pair ? parseRef(x[i + 2]!.s) : a, on = a.sheet ?? from, moves = on === s.id && a.row !== '' && a.col !== '' && goes(a.row, a.col) && goes(b.row, b.col), now = moves ? t.id : on;
+        const write = (y: typeof a, first: boolean) => `⟦${first && now !== home ? `${now}!` : ''}${y.absRow ? '$' : ''}${moves ? t.rows[s.rowAt.get(y.row)! + dr] : y.row}:${y.absCol ? '$' : ''}${moves ? t.cols[s.colAt.get(y.col)! + dc] : y.col}⟧`;
+        x[i]!.s = write(a, true); if (pair) { x[i + 2]!.s = write(b, false); i += 2; }
+      }
+      return x.map((y) => y.s).join('');
+    };
+    const found: { r: number; c: number; raw: Raw | null; style: Style }[] = [];
+    for (let i = q.r1; i <= q.r2; i++) for (let j = q.c1; j <= q.c2; j++) { const raw = s.raw.get(s.key(i, j)); found.push({ r: i, c: j, raw: isFormula(raw) ? { ...raw, f: mend(raw.f, s.id, t.id) } : raw ?? null, style: this.style(s, i, j) }); }
+    const merges = s.merges.filter((m) => inside(q, m.r1, m.c1));
+    this.change(() => {
+      for (const o of this.order) for (const f of [...o.formulas.values()]) { const p = o.place(f.key); if (o === s && p && inside(q, p.r, p.c)) continue; const raw = o.raw.get(f.key) as StoredFormula, next = mend(raw.f, o.id, o.id); if (next !== raw.f) map<Raw>(o.y, 'cells').set(f.key, { ...raw, f: next }); }
+      for (const m of merges) map<string>(s.y, 'merges').delete(s.key(m.r1, m.c1));
+      this.edit(s, found.map((x) => ({ r: x.r, c: x.c, raw: null, style: null })));
+      this.edit(t, found.map((x) => ({ r: x.r + dr, c: x.c + dc, raw: x.raw, style: x.style })));
+      for (const m of merges) map<string>(t.y, 'merges').set(t.key(m.r1 + dr, m.c1 + dc), t.key(m.r2 + dr, m.c2 + dc));
+    });
+  }
   sort(s: SheetView, q: Rect, by: { c: number; down: boolean }[], header: boolean) {
     const t = { ...q, r1: header ? q.r1 + 1 : q.r1, r2: Math.min(q.r2, s.used.r) };
     if (s.merges.some((m) => meets(m, t))) throw new SheetError('Separate the merged cells before sorting.');

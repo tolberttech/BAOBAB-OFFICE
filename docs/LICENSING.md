@@ -4,7 +4,7 @@ This is an engineer's reading, not legal advice.
 
 ## What ships
 
-173 open-source packages, all under licences that allow use in a product that is sold: MIT (154), ISC (8), BlueOak-1.0.0 (6), BSD-3-Clause (4), Apache-2.0 (1). Their texts are in `THIRD_PARTY_NOTICES.txt`. `npm run notices` rebuilds it, and fails if a package arrives under a licence that has not been approved. CI runs it.
+175 open-source packages, all under licences that allow use in a product that is sold: MIT (154), ISC (8), BlueOak-1.0.0 (6), BSD-3-Clause (4), Apache-2.0 (3). Their texts are in `THIRD_PARTY_NOTICES.txt`. `npm run notices` rebuilds it, and fails if a package arrives under a licence that has not been approved. CI runs it.
 
 Also in the Docker image, as separate programs: LibreOffice (MPL-2.0), Node.js (MIT) and the Liberation, Carlito, Caladea and Noto fonts (OFL or Apache-2.0). They are unchanged and not linked into our code.
 
@@ -24,4 +24,6 @@ Sources, read in December 2026: [ONLYOFFICE Community](https://helpcenter.onlyof
 
 If customers need exact Word layout, either can be added through WOPI as an optional online editor beside Writer. That is a purchase and a commitment, so it is the owner's decision. Ask for a written quote first; no prices are repeated here because they change.
 
-Microsoft, Word, Calibri and Cambria are trademarks of Microsoft. Font names are kept in documents, but the fonts are not included: Carlito and Caladea have the same letter widths and take their place.
+Sheets calculates with our own engine. HyperFormula, the usual choice, needs a paid licence or the GPL. Number formats use `ssf` (Apache-2.0).
+
+Microsoft, Word, Excel, Calibri and Cambria are trademarks of Microsoft. Font names are kept in documents, but the fonts are not included: Carlito and Caladea have the same letter widths and take their place.

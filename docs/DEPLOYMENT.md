@@ -49,7 +49,7 @@ Without Docker: `npm run admin -- reset-password person@example.org`. With the e
 
 ## Without Docker
 
-Node 22.18 or newer, PostgreSQL 16, and LibreOffice Writer for PDF.
+Node 22.18 or newer, PostgreSQL 16, and LibreOffice Writer and Calc for PDF.
 
 ```sh
 npm ci && npm run build

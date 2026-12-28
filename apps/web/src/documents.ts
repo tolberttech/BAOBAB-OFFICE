@@ -2,7 +2,8 @@ import { getSchema } from '@tiptap/core';
 import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
 import { DEFAULT_META, emptyDoc, sha256Hex, type DocumentContent } from '@baobab/docs';
-import type { FileInfo } from './api.ts';
+import type { Workbook } from '@baobab/sheets';
+import type { FileInfo, Kind } from './api.ts';
 import { keepAsset } from './assets.ts';
 import { LocalCopy } from './copy.ts';
 import { documentExtensions } from './editor/extensions.ts';
@@ -11,18 +12,31 @@ import { countPending, sendAll } from './outbox.ts';
 
 /** Makes a document on this device, with or without a connection, and queues it for the server. */
 export async function createDocument(content: Partial<DocumentContent>, more: { assets?: Map<string, Uint8Array>; original?: File; owner: string }): Promise<string> {
-  const id = crypto.randomUUID(), now = new Date().toISOString(), meta = { ...DEFAULT_META, ...content.meta };
+  const id = crypto.randomUUID(), meta = { ...DEFAULT_META, ...content.meta };
   const doc = new Y.Doc(), copy = new LocalCopy(docStore(id), doc);
   prosemirrorJSONToYXmlFragment(getSchema(documentExtensions()), content.doc ?? emptyDoc(), doc.getXmlFragment('body'));
   doc.transact(() => {
     for (const [k, v] of Object.entries(meta)) doc.getMap('meta').set(k, v);
     for (const c of content.comments ?? []) doc.getMap('comments').set(c.id, c);
   });
-  const d = await local();
   await copy.close();
-  const info: FileInfo = { id, kind: 'document', title: meta.title, preview: '', role: 'owner', owner: more.owner, starred: false, shared: false, createdAt: now, updatedAt: now, openedAt: now, trashedAt: null, updatedBy: null, original: more.original?.name ?? null };
+  await register('document', id, meta.title, more);
+  return id;
+}
+/** Makes a spreadsheet the same way. */
+export async function createSpreadsheet(content: Workbook, more: { original?: File; owner: string }): Promise<string> {
+  const { fillDoc } = await import('@baobab/sheets'), id = crypto.randomUUID(), doc = new Y.Doc(), copy = new LocalCopy(docStore(id), doc);
+  fillDoc(doc, content);
+  await copy.close();
+  await register('spreadsheet', id, content.meta.title, more);
+  return id;
+}
+
+async function register(kind: Kind, id: string, title: string, more: { assets?: Map<string, Uint8Array>; original?: File; owner: string }) {
+  const d = await local(), now = new Date().toISOString();
+  const info: FileInfo = { id, kind, title, preview: '', role: 'owner', owner: more.owner, starred: false, shared: false, createdAt: now, updatedAt: now, openedAt: now, trashedAt: null, updatedBy: null, original: more.original?.name ?? null };
   await d.put('files', info);
-  await d.put('creates', { id, title: meta.title });
+  await d.put('creates', { id, title, kind });
   await d.put('unsent', { id });
   for (const bytes of more.assets?.values() ?? []) await keepAsset(id, bytes);
   if (more.original) {
@@ -32,5 +46,4 @@ export async function createDocument(content: Partial<DocumentContent>, more: { 
   }
   await countPending();
   void sendAll();
-  return id;
 }

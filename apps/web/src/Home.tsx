@@ -1,8 +1,9 @@
-import { Clock, CloudOff, Copy, Ellipsis, FilePlus2, FileText, FolderOpen, LogOut, Menu, RotateCcw, Search, Settings as Gear, Star, Trash2, Upload, Users } from 'lucide-react';
+import { Clock, CloudOff, Copy, Ellipsis, FilePlus2, FileText, FileSpreadsheet, FolderOpen, LogOut, Menu, RotateCcw, Search, Settings as Gear, Star, Trash2, Upload, Users } from 'lucide-react';
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { TEMPLATES } from '@baobab/docs/templates';
-import { importFile, importPicked, newDocument } from './actions.ts';
-import { api, ApiError, messageOf, type FileInfo, type User, type View } from './api.ts';
+import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
+import { importFile, importPicked, newDocument, newSpreadsheet } from './actions.ts';
+import { api, ApiError, messageOf, pathOf, type FileInfo, type User, type View } from './api.ts';
 import { size, t, when } from './i18n.ts';
 import { forget, keepInfo, local } from './local.ts';
 import { outbox } from './outbox.ts';
@@ -10,8 +11,8 @@ import { go } from './router.ts';
 import { Avatar, Button, Dialog, IconButton, Logo, MenuItem, Popover, toast } from './ui/kit.tsx';
 
 const VIEWS: { id: View; label: string; icon: ReactNode; empty: string }[] = [
-  { id: 'recent', label: 'Recent', icon: <Clock />, empty: 'Documents you make or open will appear here.' }, { id: 'mine', label: 'My documents', icon: <FolderOpen />, empty: 'You have not made a document yet.' },
-  { id: 'shared', label: 'Shared with me', icon: <Users />, empty: 'When someone shares a document with you, it appears here.' }, { id: 'starred', label: 'Starred', icon: <Star />, empty: 'Star a document to keep it close at hand.' },
+  { id: 'recent', label: 'Recent', icon: <Clock />, empty: 'Files you make or open will appear here.' }, { id: 'mine', label: 'My files', icon: <FolderOpen />, empty: 'You have not made a file yet.' },
+  { id: 'shared', label: 'Shared with me', icon: <Users />, empty: 'When someone shares a file with you, it appears here.' }, { id: 'starred', label: 'Starred', icon: <Star />, empty: 'Star a file to keep it close at hand.' },
   { id: 'trash', label: 'Trash', icon: <Trash2 />, empty: 'The trash is empty.' },
 ];
 
@@ -60,7 +61,7 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
       onDrop={(e) => { e.preventDefault(); setOver(false); const f = e.dataTransfer.files[0]; if (f) void importFile(user, f); }}>
       <nav className={nav ? 'side open' : 'side'} aria-label={t('Main')}>
         <Logo />
-        <Button look="gold" icon={<FilePlus2 />} onClick={() => newDocument(user)}>{t('New document')}</Button>
+        <div className="make"><Button look="gold" icon={<FilePlus2 />} onClick={() => newDocument(user)}>{t('New document')}</Button><Button look="green" icon={<FileSpreadsheet />} onClick={() => newSpreadsheet(user)}>{t('New spreadsheet')}</Button></div>
         <ul>{VIEWS.map((v) => <li key={v.id}><a href={v.id === 'recent' ? '/' : `/${v.id}`} aria-current={v === view ? 'page' : undefined} onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go(v.id === 'recent' ? '/' : `/${v.id}`); setNav(false); } }}>{v.icon}{t(v.label)}</a></li>)}</ul>
         {storage && <div className="storage"><meter min={0} max={storage.limit} high={storage.limit * 0.9} value={storage.used} aria-label={t('Storage used')} /><small>{t('{used} of {limit} used', { used: size(storage.used), limit: size(storage.limit) })}</small></div>}
       </nav>
@@ -72,12 +73,14 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
           <Popover menu align="right" label={t('Account')} button={<Avatar decorative name={user.name} />}>{() => <><div className="who"><b>{user.name}</b><small>{user.email}</small></div><MenuItem icon={<Gear />} onClick={() => go('/settings')}>{t('Settings')}</MenuItem><MenuItem icon={<LogOut />} onClick={onSignOut}>{t('Sign out')}</MenuItem></>}</Popover>
         </header>
         <main>
-          {(offline || pending > 0) && <p className="notice"><CloudOff />{offline ? t('You are offline. Documents you have opened on this device still work.') : pending === 1 ? t('1 file is waiting to reach the server.') : t('{n} files are waiting to reach the server.', { n: pending })}</p>}
+          {(offline || pending > 0) && <p className="notice"><CloudOff />{offline ? t('You are offline. Files you have opened on this device still work.') : pending === 1 ? t('1 file is waiting to reach the server.') : t('{n} files are waiting to reach the server.', { n: pending })}</p>}
           {problem && <p className="notice error">{problem}</p>}
           {view.id === 'recent' && (
             <section className="start" aria-label={t('Start something new')}>
               <button type="button" onClick={() => newDocument(user)}><span className="thumb blank"><FilePlus2 /></span><b>{t('Blank document')}</b></button>
-              <button type="button" onClick={() => importPicked(user)}><span className="thumb open"><Upload /></span><b>{t('Open Word file')}</b></button>
+              <button type="button" onClick={() => importPicked(user)}><span className="thumb open"><Upload /></span><b>{t('Open Word or Excel file')}</b></button>
+              <button type="button" onClick={() => newSpreadsheet(user)}><span className="thumb blank sheet"><FileSpreadsheet /></span><b>{t('Blank spreadsheet')}</b></button>
+              {SHEET_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => <button type="button" key={x.id} onClick={() => newSpreadsheet(user, x.id)} title={t(x.about)}><span className="thumb table" aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <i key={i} />)}</span><b>{t(x.name)}</b></button>)}
               {TEMPLATES.map((x) => <button type="button" key={x.id} onClick={() => newDocument(user, x.id)} title={t(x.about)}><span className={`thumb t-${x.id}`} aria-hidden="true"><i /><i /><i /><i /><i /></span><b>{t(x.name)}</b></button>)}
             </section>
           )}
@@ -86,8 +89,8 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
           <ul className="files" aria-busy={!loaded}>
             {files.map((f) => (
               <li key={f.id}>
-                <a href={`/d/${f.id}`} onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go(`/d/${f.id}`); } }}>
-                  <FileText className="kind" /><span className="name"><b>{f.title}</b><small>{f.preview.replace(/\s+/g, ' ') || t('Empty')}</small></span>
+                <a href={pathOf(f)} onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go(pathOf(f)); } }}>
+                  {f.kind === 'spreadsheet' ? <FileSpreadsheet className="kind sheet" aria-label={t('Spreadsheet')} /> : <FileText className="kind" aria-label={t('Document')} />}<span className="name"><b>{f.title}</b><small>{f.preview.replace(/\s+/g, ' ') || t('Empty')}</small></span>
                   <span className="by">{f.role === 'owner' ? (f.shared ? t('Shared by me') : t('Only me')) : f.owner}</span>
                   <span className="date">{waiting.has(f.id) ? t('Not sent yet') : when(f.trashedAt ?? f.updatedAt)}</span>
                 </a>
@@ -106,7 +109,7 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
           {more && <Button onClick={() => load(files.length)}>{t('Show more')}</Button>}
         </main>
       </div>
-      {over && <div className="drop">{t('Drop a Word document to open it')}</div>}
+      {over && <div className="drop">{t('Drop a Word, Excel or CSV file to open it')}</div>}
       {removing && <Dialog title={t('Delete “{title}” for ever?', { title: removing.title })} onClose={() => setRemoving(null)}><p>{t('Its versions, pictures and comments are deleted too, for everyone it was shared with. This cannot be undone.')}</p>
         <footer><Button onClick={() => setRemoving(null)}>{t('Keep it')}</Button><Button look="danger" onClick={() => { const f = removing; setRemoving(null); void act(async () => { await api('DELETE', `/files/${f.id}`); await forget(f.id); }, t('Deleted.')); }}>{t('Delete for ever')}</Button></footer></Dialog>}
     </div>
