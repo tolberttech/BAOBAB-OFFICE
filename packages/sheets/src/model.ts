@@ -18,7 +18,8 @@ export interface Style {
 
 /** `f` is a formula as people type it, without "=". `c` is the result another program stored, kept when Baobab cannot work the formula out itself. */
 export interface Cell { v?: Scalar; f?: string; c?: Scalar; s?: Style }
-export interface Line { size?: number; hidden?: 1; s?: Style }
+/** `level` is how deep the row or column lies in groups that fold away, 1 to 7. */
+export interface Line { size?: number; hidden?: 1; level?: number; s?: Style }
 
 export type ChartKind = 'column' | 'bar' | 'line' | 'area' | 'pie' | 'scatter';
 export const CHART_KINDS: ChartKind[] = ['column', 'bar', 'line', 'area', 'pie', 'scatter'];

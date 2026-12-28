@@ -1,7 +1,7 @@
 /** Writes Excel files, with the results of formulas, so that programs which do not calculate can show them too. */
 import { strToU8, zipSync } from 'fflate';
 import { imageType } from '@baobab/docs';
-import { type Book, type SheetView } from '../book.ts';
+import { type Book, type Group, type SheetView } from '../book.ts';
 import { CHART_COLORS, chartData } from '../chart.ts';
 import { tablesAs, tableText, tokens } from '../formula.ts';
 import { address, inside, cleanStyle, COL_WIDTH, colName, parseAddress, parseRange, quoteSheet, rangeName, ROW_HEIGHT, styleText, TABLE_LOOKS, type Filter, type Picture, type Table, type TableLook, type Chart, type Rect, type Rule, type Scalar, type Sheet, type Style, type ListRule } from '../model.ts';
@@ -126,14 +126,17 @@ function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => n
     } else if (cell.v !== undefined) { const plain = value(cell.v); x = plain ? `<c r="${a}"${st}${plain[0]}><v>${plain[1]}</v></c>` : `<c r="${a}"${st} t="s"><v>${str(cell.v as string)}</v></c>`; } else x = `<c r="${a}"${st}/>`;
     const row = rows.get(r); if (row) row.push(x); else rows.set(r, [x]);
   }
-  const numbers = new Set([...rows.keys(), ...Object.keys(s.rowInfo).map(Number), ...view.filteredOut]);
-  const data = [...numbers].sort((a, b) => a - b).map((r) => { const l = s.rowInfo[r], look = l?.s ? looks.id(l.s) : 0, hidden = l?.hidden || view.filteredOut.has(r); return `<row r="${r + 1}"${look ? ` s="${look}" customFormat="1"` : ''}${l?.size !== undefined ? ` ht="${(l.size * 0.75).toFixed(2)}" customHeight="1"` : ''}${hidden ? ' hidden="1"' : ''}>${rows.get(r)?.join('') ?? ''}</row>`; }).join('');
-  const cols = Object.entries(s.colInfo).map(([i, l]) => `<col min="${Number(i) + 1}" max="${Number(i) + 1}" width="${((l.size ?? COL_WIDTH) / 7).toFixed(6)}" customWidth="1"${l.s || whole(Number(i)) ? ` style="${looks.id(l.s, whole(Number(i)))}"` : ''}${l.hidden ? ' hidden="1"' : ''}/>`).join('');
+  // Excel notes a folded group on the row after it.
+  const shut = (list: Group[], i: number) => (list.some((g) => g.shut && g.to + 1 === i) ? ' collapsed="1"' : ''), deep = (list: Group[]) => list.reduce((n, g) => Math.max(n, g.level), 0);
+  for (const g of view.groups.cols) if (g.shut && g.to + 1 < s.cols) s.colInfo[g.to + 1] ??= {};
+  const numbers = new Set([...rows.keys(), ...view.groups.rows.filter((g) => g.shut && g.to + 1 < s.rows).map((g) => g.to + 1), ...Object.keys(s.rowInfo).map(Number), ...view.filteredOut]);
+  const data = [...numbers].sort((a, b) => a - b).map((r) => { const l = s.rowInfo[r], look = l?.s ? looks.id(l.s) : 0, hidden = l?.hidden || view.filteredOut.has(r); return `<row r="${r + 1}"${look ? ` s="${look}" customFormat="1"` : ''}${l?.size !== undefined ? ` ht="${(l.size * 0.75).toFixed(2)}" customHeight="1"` : ''}${l?.level ? ` outlineLevel="${l.level}"` : ''}${hidden ? ' hidden="1"' : ''}${shut(view.groups.rows, r)}>${rows.get(r)?.join('') ?? ''}</row>`; }).join('');
+  const cols = Object.entries(s.colInfo).map(([i, l]) => `<col min="${Number(i) + 1}" max="${Number(i) + 1}" width="${((l.size ?? COL_WIDTH) / 7).toFixed(6)}" customWidth="1"${l.s || whole(Number(i)) ? ` style="${looks.id(l.s, whole(Number(i)))}"` : ''}${l.level ? ` outlineLevel="${l.level}"` : ''}${l.hidden ? ' hidden="1"' : ''}${shut(view.groups.cols, Number(i))}/>`).join('');
   const { rows: fr, cols: fc } = s.frozen, corner = address(fr, fc), pane = fr && fc ? 'bottomRight' : fr ? 'bottomLeft' : 'topRight';
   const q = s.filter && !ofTable(s) && parseRange(s.filter.range), filter = q ? filterXml(s.filter!) : '';
   const total = view.lefts[Math.min(right + 1, view.cols.length)] ?? 0;
   return `${HEAD}<worksheet xmlns="${NS}" xmlns:r="${REL}"><sheetPr>${s.color ? `<tabColor rgb="FF${s.color.slice(1).toUpperCase()}"/>` : ''}<pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView${active ? ' tabSelected="1"' : ''} workbookViewId="0">${fr || fc ? `<pane${fc ? ` xSplit="${fc}"` : ''}${fr ? ` ySplit="${fr}"` : ''} topLeftCell="${corner}" activePane="${pane}" state="frozen"/><selection pane="${pane}"/>` : ''}</sheetView></sheetViews>`
-    + `<sheetFormatPr defaultColWidth="${(COL_WIDTH / 7).toFixed(6)}" defaultRowHeight="${ROW_HEIGHT * 0.75}"/>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${data}</sheetData>${view.protect ? '<sheetProtection sheet="1" objects="1" scenarios="1"/>' : ''}${filter}${s.merges.length ? `<mergeCells count="${s.merges.length}">${s.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}${s.rules.map((r, i) => ruleXml(r, i + 1, looks)).join('')}`
+    + `<sheetFormatPr defaultColWidth="${(COL_WIDTH / 7).toFixed(6)}" defaultRowHeight="${ROW_HEIGHT * 0.75}"${deep(view.groups.rows) ? ` outlineLevelRow="${deep(view.groups.rows)}"` : ''}${deep(view.groups.cols) ? ` outlineLevelCol="${deep(view.groups.cols)}"` : ''}/>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${data}</sheetData>${view.protect ? '<sheetProtection sheet="1" objects="1" scenarios="1"/>' : ''}${filter}${s.merges.length ? `<mergeCells count="${s.merges.length}">${s.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}${s.rules.map((r, i) => ruleXml(r, i + 1, looks)).join('')}`
     + `${s.lists.length ? `<dataValidations count="${s.lists.length}">${s.lists.map(entryXml).join('')}</dataValidations>` : ''}`
     + `<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${total > 760 ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/>${drawing}${sparksXml(sparks)}</worksheet>`;
 }

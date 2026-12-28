@@ -1,7 +1,7 @@
 /** The panel that writes the formula of a pivot table. Every choice changes the table on the sheet at once. */
 import { ArrowUp, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { headers, HOWS, isDateFormat, PERIODS, pivotItems, pivotText, quoteSheet, rangeName, readPivot, show, suggest, valueText, type How, type Pivot, type Rect, type Scalar, type SheetView } from '@baobab/sheets';
+import { colName, headers, HOWS, isDateFormat, isError, makeTable, PERIODS, pivotItems, pivotText, quoteSheet, rangeName, readPivot, show, suggest, valueText, type Edit, type How, type Pivot, type Rect, type Scalar, type SheetView } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { Button, Field, IconButton, toast } from '../ui/kit.tsx';
 import type { Desk } from './desk.ts';
@@ -65,4 +65,17 @@ function Sieve({ title, items, nf, keep, onKeep, onRemove }: { title: string; it
   const all = items(), same = (a: Scalar, b: Scalar) => (typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : a === b), on = (x: Scalar) => keep.some((k) => same(k, x));
   return <details className="sieve"><summary><span>{title}</span><small>{t('{i} of {n}', { i: all.filter(on).length, n: all.length })}</small><IconButton label={t('Remove {name}', { name: title })} onClick={(e) => { e.preventDefault(); onRemove(); }}><X /></IconButton></summary>
     <div role="group" aria-label={title}>{all.slice(0, 200).map((x) => <label key={valueText(x)} className="check"><input type="checkbox" checked={on(x)} onChange={() => onKeep(on(x) ? keep.filter((k) => !same(k, x)) : [...keep, x])} />{nf && typeof x === 'number' ? show(x, nf).text : valueText(x)}</label>)}</div></details>;
+}
+
+/** Copies the rows behind a number of a pivot table to a sheet of their own. */
+export function showBehind(desk: Desk) {
+  const { book } = desk, s = desk.s!, { r, c } = desk.sel, x = book.behind(s, r, c); if (!x || !desk.editable) return;
+  const { data, rows } = x, some = rows.slice(0, 20_000), from = data.on && book.sheet(data.on.sheet), place = `${colName(c)}${r + 1}`, edits: Edit[] = [];
+  [0, ...some].forEach((row, i) => { for (let k = 0; k < data.cols; k++) { const v = data.at(row, k), nf = i && from ? book.style(from, data.on!.q.r1 + row, data.on!.q.c1 + k).nf : undefined; if (v !== null) edits.push({ r: i, c: k, raw: isError(v) ? v.code : v, ...(nf ? { style: { nf } } : {}) }); } });
+  let id = ''; if (!desk.run(() => { id = book.addSheet(); })) return;
+  const to = book.sheet(id)!, base = t('Rows behind {place}', { place }); let n = 1, name = base; while (book.places.sheetByName(name)) name = `${base} ${++n}`;
+  desk.run(() => book.change(() => { book.rename(to, name); book.ensure(to, some.length, data.cols - 1); book.flush(); book.edit(to, edits); }));
+  desk.run(() => { makeTable(book, to, { r1: 0, c1: 0, r2: some.length, c2: data.cols - 1 }); });
+  book.widen(to, Array.from({ length: data.cols }, (_, k) => ({ c: k, size: Math.min(320, fitCol(book, to, k)) }))); desk.show(id); desk.select(0, 0);
+  toast(rows.length > some.length ? t('These are the first {n} rows behind the number. They are a copy.', { n: some.length }) : some.length === 1 ? t('This is the row behind the number. It is a copy.') : t('These are the {n} rows behind the number. They are a copy.', { n: some.length }));
 }

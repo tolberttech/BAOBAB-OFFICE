@@ -5,7 +5,7 @@
 import {
   tidyText, validName, type Tidy,  address, cleanScalar, cleanStyle, colName, FormulaSyntax, inside, parseRange, placesIn, quoteSheet, rangeName, readCsv, rect, SheetError, writeTsv,
   type Book, type Edit, type Rect, type Scalar, type SheetView, type Style,
-  addRow, dataOf,
+  addRow, dataOf, type Group,
 } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 
@@ -297,6 +297,11 @@ export class Desk {
     if (this.run(() => this.book.sort(s, q, [{ c: sel.c, down }], header))) this.say(header ? t('Sorted. The first row stayed on top as a heading.') : t('Sorted.'));
   }
   toggleFilter() { const s = this.s!, { q, sel } = this; this.run(() => { if (s.filter) this.book.setFilter(s, null); else { const own = this.book.tableAt(s, sel.r, sel.c), a = own ? { ...own.q, r2: dataOf(own).r2 } : q.r1 === q.r2 ? this.book.region(s, sel.r, sel.c) : this.book.trim(s, q); if (a.r1 === a.r2) throw new SheetError('Choose a table with a heading row first.'); this.book.setFilter(s, a); } }); }
+  /** Alt+Shift+arrows and the menus: the chosen rows or columns become a group, or leave one. */
+  group(by: 1 | -1, axis: 'rows' | 'cols' = this.wholeCols ? 'cols' : 'rows') { const s = this.s!, { q } = this; this.run(() => (axis === 'rows' ? this.book.group(s, 'rows', q.r1, q.r2, by) : this.book.group(s, 'cols', q.c1, q.c2, by))); }
+  private get ownFolds() { return !this.editable || !!this.s?.protect; }
+  fold(axis: 'rows' | 'cols', g: Group) { this.book.fold(this.s!, axis, [g], !g.shut, this.ownFolds); }
+  foldTo(axis: 'rows' | 'cols', level: number) { this.book.foldTo(this.s!, axis, level, this.ownFolds); }
   freeze() { const s = this.s!, { r, c } = this.sel, on = s.frozen.rows > 0 || s.frozen.cols > 0; if (!on && !r && !c) { this.say(t('Choose the first cell that should move. Everything above and left of it will stay.')); return; } if (!on && (r > 50 || c > 20)) { this.say(t('At most 50 rows and 20 columns can stay in view.')); return; } this.run(() => this.book.freeze(s, on ? 0 : r, on ? 0 : c)); }
   /** Follows a link: to a place in this spreadsheet, or to a page in a new tab. */
   openLink(link: string) { if (link.startsWith('#')) this.goTo(link.slice(1), false); else open(link, '_blank', 'noopener,noreferrer'); }

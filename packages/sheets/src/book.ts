@@ -34,7 +34,10 @@ const map = <T>(s: YSheet, k: string) => s.get(k) as Y.Map<T>;
 // ---- Between a plain workbook and the shared document ---------------------------------------------------------------------
 
 const PARTS = ['cells', 'look', 'rowInfo', 'colInfo', 'merges', 'charts', 'rules', 'lists', 'set'] as const;
-interface SavedLine { size?: number; hidden?: 1; look?: string }
+interface SavedLine { size?: number; hidden?: 1; level?: number; look?: string }
+/** Rows or columns that fold away together. */
+export interface Group { level: number; from: number; to: number; shut: boolean }
+export const DEEPEST = 7;
 interface SavedNote { sheet: string; cell: string; by: string; name: string; at: number; text: string; done?: 1 }
 type SavedPicture = Omit<Picture, 'id'> & { sheet: string };
 export interface SavedTable { sheet: string; range: string; name: string; look: TableLook; bands?: 1; totals?: 1 }
@@ -69,7 +72,7 @@ export function fillDoc(doc: Y.Doc, w: Workbook) {
         if (typeof cell.f === 'string') { try { cells.set(key(p.r, p.c), { f: encode(cell.f, places, id, p), ...(c !== undefined ? { c } : {}) }); } catch { cells.set(key(p.r, p.c), c ?? `=${cell.f}`); } } else if (v !== undefined && v !== '') cells.set(key(p.r, p.c), v);
         if (l) lk.set(key(p.r, p.c), l);
       }
-      const line = (list: string[], info: Record<number, Line>) => { const m = new Y.Map<SavedLine>(); for (const [i, x] of Object.entries(info)) { const at = list[Number(i)], l = lookOf(x.s); if (at) m.set(at, { ...(x.size !== undefined ? { size: x.size } : {}), ...(x.hidden ? { hidden: 1 as const } : {}), ...(l ? { look: l } : {}) }); } return m; };
+      const line = (list: string[], info: Record<number, Line>) => { const m = new Y.Map<SavedLine>(); for (const [i, x] of Object.entries(info)) { const at = list[Number(i)], l = lookOf(x.s); if (at) m.set(at, { ...(x.size !== undefined ? { size: x.size } : {}), ...(x.hidden ? { hidden: 1 as const } : {}), ...(x.level ? { level: x.level } : {}), ...(l ? { look: l } : {}) }); } return m; };
       const listOf = <T extends { range: string }>(items: T[], id: (x: T) => string) => { const m = new Y.Map<T>(); for (const x of items) { const q = saved(x.range); if (q) m.set(id(x), { ...x, range: q }); } return m; };
       const formula = (text: string | undefined) => { if (!text?.startsWith('=')) return text; try { return `=${encode(text.slice(1), places, id)}`; } catch { return undefined; } };
       const merges = new Y.Map<string>(); for (const m of s.merges) { const q = saved(m); if (q) { const [a, b] = q.split('|') as [string, string]; if (a !== b) merges.set(a, b); } }
@@ -103,6 +106,7 @@ export const cleanTitle = (v: unknown) => (typeof v === 'string' && v.trim().sli
 /** One sheet of the live workbook, with what the grid needs to draw it. */
 export interface SheetView extends SheetData {
   y: YSheet; order: number; hiddenSheet: boolean; color?: string; frozen: { rows: number; cols: number };
+  groups: { rows: Group[]; cols: Group[] };
   /** The cells that may be filled in when the sheet is locked, or null when it is not. */
   protect: Rect[] | null;
   merges: Rect[]; filter: { q: Rect; keep: Map<number, Set<string>>; } | null; filteredOut: Set<number>;
@@ -195,7 +199,7 @@ export class Book {
     for (const [id, y] of this.sheets) {
       if (!(y instanceof Y.Map) || !(y.get('rows') instanceof Y.Array) || !(y.get('cols') instanceof Y.Array) || PARTS.some((p) => !(y.get(p) instanceof Y.Map))) continue;
       const old = before.get(id); old?.empty();
-      const s = old?.y === y ? old : Object.assign(new SheetData(id, ''), { y, order: 0, hiddenSheet: false, frozen: { rows: 0, cols: 0 }, protect: null, merges: [], filter: null, filteredOut: new Set<number>(), tops: new Float64Array(1), lefts: new Float64Array(1), bandOf: () => false, tall: new Map<number, number[]>() }) as SheetView;
+      const s = old?.y === y ? old : Object.assign(new SheetData(id, ''), { y, order: 0, hiddenSheet: false, frozen: { rows: 0, cols: 0 }, groups: { rows: [], cols: [] }, protect: null, merges: [], filter: null, filteredOut: new Set<number>(), tops: new Float64Array(1), lefts: new Float64Array(1), bandOf: () => false, tall: new Map<number, number[]>() }) as SheetView;
       s.hidden = (r) => (s.filteredOut.has(r) ? 'filter' : this.line(s, 'rowInfo', r).hidden ? 'hand' : null);
       this.calc.sheets.set(id, s); this.order.push(s);
       this.shape(s);
@@ -243,6 +247,12 @@ export class Book {
   remeasure() { for (const s of this.order) this.findTall(s); this.tell(); }
   private measure(s: SheetView) {
     const edges = (n: number, usual: number, part: 'rowInfo' | 'colInfo') => { const out = new Float64Array(n + 1); for (let i = 0; i < n; i++) { const l = this.line(s, part, i); out[i + 1] = out[i]! + (l.hidden || (part === 'rowInfo' && s.filteredOut.has(i)) ? 0 : l.size ?? (part === 'rowInfo' && s.tall.has(i) ? Math.max(usual, this.heightOf!(s, i, s.tall.get(i)!)) : usual)); } return out; };
+    const groups = (n: number, part: 'rowInfo' | 'colInfo') => {
+      const out: Group[] = [], open: Group[] = []; if (![...map<SavedLine>(s.y, part).values()].some((l) => l?.level)) return out;
+      for (let i = 0; i <= n; i++) { const l = i < n ? this.line(s, part, i) : {}, deep = l.level ?? 0; while (open.length > deep) out.push(open.pop()!); while (open.length < deep) open.push({ level: open.length + 1, from: i, to: i, shut: true }); for (const g of open) { g.to = i; if (!l.hidden) g.shut = false; } }
+      return out.sort((a, b) => a.from - b.from || a.level - b.level);
+    };
+    s.groups = { rows: groups(s.rows.length, 'rowInfo'), cols: groups(s.cols.length, 'colInfo') };
     s.lefts = edges(s.cols.length, COL_WIDTH, 'colInfo');
     s.tops = edges(s.rows.length, ROW_HEIGHT, 'rowInfo');
     const nth = new Int32Array(s.rows.length + 1); for (let i = 0; i < s.rows.length; i++) nth[i + 1] = nth[i]! + (s.tops[i + 1]! > s.tops[i]! ? 1 : 0); s.bandOf = (r, top) => (nth[r]! - nth[top + 1]!) % 2 === 1;
@@ -267,7 +277,7 @@ export class Book {
   line(s: SheetView, part: 'rowInfo' | 'colInfo', i: number): SavedLine {
     const v = map<SavedLine>(s.y, part).get((part === 'rowInfo' ? s.rows : s.cols)[i]!);
     if (!v || typeof v !== 'object') return {};
-    return { ...(typeof v.size === 'number' && v.size >= 0 ? { size: Math.min(v.size, 2000) } : {}), ...(v.hidden ? { hidden: 1 } : {}), ...(typeof v.look === 'string' ? { look: v.look } : {}) };
+    return { ...(typeof v.size === 'number' && v.size >= 0 ? { size: Math.min(v.size, 2000) } : {}), ...((this.folds.size ? this.folds.get(`${s.id}/${part}/${(part === 'rowInfo' ? s.rows : s.cols)[i]}`) : undefined) ?? v.hidden ? { hidden: 1 } : {}), ...(typeof v.level === 'number' && v.level >= 1 ? { level: Math.min(DEEPEST, Math.floor(v.level)) } : {}), ...(typeof v.look === 'string' ? { look: v.look } : {}) };
   }
   private look(id: string | undefined): Style | undefined { if (!id) return undefined; let s = this.looks.get(id); if (!s) this.looks.set(id, s = cleanStyle(this.styles.get(id))); return s; }
   /** The look set by people: the cell's own, or else its row's, or its column's. */
@@ -286,6 +296,10 @@ export class Book {
     if (at.f.dirty) this.calc.result(at.f); const p = at.f.spill; if (!p || p.why) return set ?? {};
     const { style, like } = p.look(at.r, at.c), from = like && this.sheet(like.sheet), nf = from && !(from === s && like.r === r && like.c === c) ? this.style(from, like.r, like.c).nf : undefined;
     return { ...(nf ? { nf } : {}), ...style, ...set };
+  }
+  /** The rows of the list that a number in a pivot table was worked out from. The first is the heading. */
+  behind(s: SheetView, r: number, c: number): { data: Grid; rows: number[] } | null {
+    if (!s.arrays.size) return null; const at = this.calc.filled(s, r, c), rows = at?.f.spill?.why === '' ? at.f.spill.behind?.(at.r, at.c) : null; return rows?.rows.length ? rows : null;
   }
   value(s: SheetView, r: number, c: number): Value { return this.calc.value(s, r, c); }
   show(s: SheetView, r: number, c: number, style = this.style(s, r, c)): Shown { return show(this.value(s, r, c), style.nf); }
@@ -522,6 +536,23 @@ export class Book {
   }
   resize(s: SheetView, axis: 'rows' | 'cols', from: number, to: number, size: number | null) { this.lines(s, axis, from, to, (l) => { const { size: _old, hidden: _was, ...rest } = l; return size === null ? rest : { ...rest, size: Math.round(Math.max(axis === 'rows' ? 8 : 16, Math.min(1200, size))) }; }); }
   hide(s: SheetView, axis: 'rows' | 'cols', from: number, to: number, hidden: boolean) { this.lines(s, axis, from, to, (l) => { const { hidden: _was, ...rest } = l; return hidden ? { ...rest, hidden: 1 } : rest; }); }
+  /** Puts rows or columns one level deeper in a group, or takes them one level out. What comes out shows again. */
+  group(s: SheetView, axis: 'rows' | 'cols', from: number, to: number, by: 1 | -1) {
+    const part = axis === 'rows' ? 'rowInfo' : 'colInfo'; let most = 0; for (let i = from; i <= to; i++) most = Math.max(most, this.line(s, part, i).level ?? 0);
+    if (by === 1 && most >= DEEPEST) throw new SheetError('Groups can be at most 7 deep.');
+    if (by === -1 && !most) throw new SheetError('There is no group here.');
+    this.lines(s, axis, from, to, (l) => { const { level = 0, hidden, ...rest } = l, next = Math.max(0, level + by); return { ...rest, ...(hidden && !(by === -1 && level) ? { hidden } : {}), ...(next ? { level: next } : {}) }; });
+  }
+  /** Folds of someone who may not change the sheet. They are not saved. */
+  private folds = new Map<string, boolean>();
+  /** Folds groups away or opens them. `own` keeps it to this screen, for readers and for locked sheets. */
+  fold(s: SheetView, axis: 'rows' | 'cols', list: Group[], shut: boolean, own = false) {
+    const part = axis === 'rows' ? 'rowInfo' : 'colInfo', all = axis === 'rows' ? s.rows : s.cols;
+    if (own) { for (const g of list) for (let i = g.from; i <= g.to; i++) this.folds.set(`${s.id}/${part}/${all[i]}`, shut); this.measure(s); this.calc.subtotalsChanged(); this.tell(); return; }
+    this.change(() => { for (const g of list) { for (let i = g.from; i <= g.to; i++) this.folds.delete(`${s.id}/${part}/${all[i]}`); this.hide(s, axis, g.from, g.to, shut); } });
+  }
+  /** Opens the groups down to a level and folds the deeper ones. */
+  foldTo(s: SheetView, axis: 'rows' | 'cols', level: number, own = false) { const list = s.groups[axis]; this.change(() => { this.fold(s, axis, list.filter((g) => g.level === 1), false, own); this.fold(s, axis, list.filter((g) => g.level === level + 1), true, own); }); }
   private lines(s: SheetView, axis: 'rows' | 'cols', from: number, to: number, f: (l: SavedLine) => SavedLine) {
     this.allow(s);
     const part = axis === 'rows' ? 'rowInfo' : 'colInfo', info = map<SavedLine>(s.y, part), list = axis === 'rows' ? s.rows : s.cols;
@@ -805,7 +836,7 @@ export class Book {
     const edits = Object.entries(from.cells).map(([a, cell]) => { const p = parseAddress(a)!; let raw: Raw | null = cell.v ?? null; if (cell.f !== undefined) try { raw = { f: own(encode(cell.f, this.places, id)), ...(cell.c !== undefined ? { c: cell.c } : {}) }; } catch { raw = cell.c ?? null; } return { ...p, raw, ...(cell.s ? { style: cell.s } : {}) }; });
     this.edit(t, edits);
     this.change(() => {
-      for (const [axis, info] of [['rowInfo', from.rowInfo], ['colInfo', from.colInfo]] as const) for (const [i, l] of Object.entries(info)) { const look = this.lookFor(l.s), at = (axis === 'rowInfo' ? t.rows : t.cols)[Number(i)]; if (at) map<SavedLine>(t.y, axis).set(at, { ...(l.size !== undefined ? { size: l.size } : {}), ...(l.hidden ? { hidden: 1 as const } : {}), ...(look ? { look } : {}) }); }
+      for (const [axis, info] of [['rowInfo', from.rowInfo], ['colInfo', from.colInfo]] as const) for (const [i, l] of Object.entries(info)) { const look = this.lookFor(l.s), at = (axis === 'rowInfo' ? t.rows : t.cols)[Number(i)]; if (at) map<SavedLine>(t.y, axis).set(at, { ...(l.size !== undefined ? { size: l.size } : {}), ...(l.hidden ? { hidden: 1 as const } : {}), ...(l.level ? { level: l.level } : {}), ...(look ? { look } : {}) }); }
       for (const m of from.merges) { const q = parseRange(m)!; map(t.y, 'merges').set(t.key(q.r1, q.c1), t.key(q.r2, q.c2)); }
       map(t.y, 'set').set('frozen', from.frozen);
       const names = new Set(this.tables.map((y) => y.name.toLowerCase())); for (const { x, id } of tables) { const q = parseRange(x.range), base = x.name.replace(/\d+$/, '') || 'Table'; let n = 2; while (names.has(`${base}${n}`.toLowerCase())) n++; names.add(`${base}${n}`.toLowerCase()); if (q) this.tableMap.set(id, { sheet: t.id, range: this.save(t, q), name: `${base}${n}`, look: x.look, ...(x.bands ? { bands: 1 as const } : {}), ...(x.totals ? { totals: 1 as const } : {}) }); }

@@ -17,6 +17,7 @@ export const isFormula = (r: Raw | undefined): r is StoredFormula => typeof r ==
 export interface Formula { sheet: SheetData; key: string; ast: Ast | null; problem: string; kept?: Scalar; value: Value; dirty: boolean; volatile: boolean; subtotal: boolean; cyclic: boolean; uses: Set<Formula>[]; /** It can fill several cells. */ many: boolean; spill: Spill | null; /** Empty cells it read that it could fill itself: the first row in each column. */ looked: Map<number, number> | null }
 /** What a formula fills beside its own cell. `why` says what is in the way, or is undefined until that has been checked. */
 export interface Spill { values: Value[][]; box: Rect; why?: '' | 'full' | 'edge' | 'other' | 'self'; /** A look that comes with the result, and the cell whose number format it takes. */
+  behind?: Grid['behind'];
   look(r: number, c: number): { style?: Style | undefined; like?: { sheet: string; r: number; c: number } | undefined } }
 interface Range { a: Ref; b: Ref; box: Rect | null | undefined; used: Set<Formula> }
 
@@ -200,7 +201,7 @@ export class Calculator {
     if (v.rows * v.cols > 200_000) return err('#NUM!');
     if (!f.many) this.spreads(f);
     const values = Array.from({ length: v.rows }, (_, r) => Array.from({ length: v.cols }, (_x, c) => { const x = attempt(() => v.at(r, c)) as Value; return typeof x === 'number' && !Number.isFinite(x) ? err('#NUM!') : x ?? (v.look ? null : 0); }));
-    f.spill = { values, box: { r1: p.r, c1: p.c, r2: p.r + v.rows - 1, c2: p.c + v.cols - 1 }, look: (r, c) => ({ style: v.look?.(r, c), like: v.look ? v.from?.(r, c) : originOf(v, r, c) }) };
+    f.spill = { values, box: { r1: p.r, c1: p.c, r2: p.r + v.rows - 1, c2: p.c + v.cols - 1 }, behind: v.behind && ((r, c) => v.behind!(r, c)), look: (r, c) => ({ style: v.look?.(r, c), like: v.look ? v.from?.(r, c) : originOf(v, r, c) }) };
     return values[0]![0]!;
   }
   unknown(ast: Ast): string | null { for (const x of visit(ast)) { if (x.t === 'call' && !FUNCTIONS[x.name] && !this.names.has(x.name)) return x.name; } return null; }

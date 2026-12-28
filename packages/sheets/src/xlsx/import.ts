@@ -35,7 +35,6 @@ const WARNINGS = {
   protection: 'The password of a locked sheet or file was left out. Locked sheets stay locked, but anyone who may change the file can unlock them.',
   macros: 'Macros were left out.',
   links: 'Some links could not be kept. The cells they were on keep their text.',
-  outline: 'Groups of rows and columns were left open.',
   large: 'Colours and lines beyond row 100 000 or column 1000 were left out. There was nothing written there.',
 } as const;
 type Code = keyof typeof WARNINGS;
@@ -194,7 +193,7 @@ class Reader {
       const r = row.attrs.r ? Number(row.attrs.r) - 1 : rows;
       const line: Line = {}, h = Number(row.attrs.ht);
       if (h && (on(row.attrs.customHeight) || h > 30) && !usual(h)) line.size = Math.round(h / 0.75); if (on(row.attrs.hidden) || row.attrs.ht === '0') line.hidden = 1; if (on(row.attrs.customFormat) && Object.keys(this.looks[Number(row.attrs.s)] ?? {}).length) line.s = this.looks[Number(row.attrs.s)]!;
-      if (Number(row.attrs.outlineLevel)) this.warn('outline');
+      if (Number(row.attrs.outlineLevel)) line.level = Math.min(7, Number(row.attrs.outlineLevel));
       let next = 0;
       for (const c of all(row, 'c')) {
         const p = c.attrs.r ? parseAddress(c.attrs.r) : { r, c: next }; if (!p) continue;
@@ -212,7 +211,7 @@ class Reader {
     }
     for (const c of all(child(root, 'cols'), 'col')) {
       const from = Number(c.attrs.min) - 1, to = Math.min(Number(c.attrs.max) - 1, MAX_COLS - 1, Math.max(cols + 5, from, DEFAULT_COLS - 1)), look = this.looks[Number(c.attrs.style ?? 0)], line: Line = { ...(Number(c.attrs.width) && width(Number(c.attrs.width)) !== COL_WIDTH ? { size: width(Number(c.attrs.width)) } : {}), ...(on(c.attrs.hidden) ? { hidden: 1 } : {}), ...(look && Object.keys(look).length ? { s: look } : {}) };
-      if (Number(c.attrs.outlineLevel)) this.warn('outline');
+      if (Number(c.attrs.outlineLevel)) line.level = Math.min(7, Number(c.attrs.outlineLevel));
       if (Object.keys(line).length) for (let i = from; i <= to; i++) sheet.colInfo[i] = { ...line };
       if (to < 200) cols = Math.max(cols, to + 1);
     }

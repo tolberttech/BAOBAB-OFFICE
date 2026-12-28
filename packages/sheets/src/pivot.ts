@@ -90,7 +90,7 @@ export function pivot(g: Grid, rowsBy: string[], colsBy: string[], values: { how
   };
   const down = tree(rowsBy), across = tree(colsBy), sort = (n: Node) => { const size = new Map(n.children.map((c) => { const v = measures[0]!.run(c.at); return [c, typeof v === 'number' ? v : -Infinity]; })); n.children.sort((a, b) => order * (size.get(a)! - size.get(b)!)); n.children.forEach(sort); };
   if (order) sort(down);
-  interface Out { v: Value; style?: Style | undefined; nf?: string | undefined; like?: { sheet: string; r: number; c: number } | undefined }
+  interface Out { v: Value; style?: Style | undefined; nf?: string | undefined; like?: { sheet: string; r: number; c: number } | undefined; rows?: () => number[] }
   const label = (x: Item | null, style?: Style, right = false): Out => (x ? { v: x.v === null || x.v === '' ? '(empty)' : x.v, style: { ...style, h: right ? 'right' : 'left' }, ...(x.nf ? { nf: x.nf } : x.from ? { like: originOf(g, x.from.r, x.from.c) } : {}) } : { v: null, style });
   const leaves: { path: Item[]; at: Set<number> | null }[] = [], walk = (n: Node, path: Item[]) => { if (!n.children.length) { if (path.length) leaves.push({ path, at: new Set(n.at) }); } else for (const c of n.children) walk(c, [...path, c.item!]); };
   walk(across, []);
@@ -105,7 +105,7 @@ export function pivot(g: Grid, rowsBy: string[], colsBy: string[], values: { how
       const same = i > 0 || (n > 0 && leaves[n - 1]!.at !== null && l.path.slice(0, k + 1).every((x, j) => x.key === leaves[n - 1]!.path[j]!.key));
       return same ? { v: null, style: HEAD } : label(l.path[k]!, HEAD, measures.length === 1);
     }))]);
-  const numbers = (at: number[], style?: Style): Out[] => leaves.flatMap((l) => { const own = l.at ? at.filter((r) => l.at!.has(r)) : at; return measures.map((m): Out => ({ v: m.run(own), style, nf: m.nf, like: m.like })); });
+  const numbers = (at: number[], style?: Style): Out[] => leaves.flatMap((l) => { const pick = () => (l.at ? at.filter((r) => l.at!.has(r)) : at), own = pick(); return measures.map((m): Out => ({ v: m.run(own), style, nf: m.nf, like: m.like, rows: pick })); });
   const write = (n: Node, k: number, before: Out[]) => {
     n.children.forEach((c, i) => {
       const lead = [...(i ? before.map((): Out => ({ v: null })) : before), label(c.item, c.children.length ? { b: 1 } : undefined)];
@@ -116,7 +116,7 @@ export function pivot(g: Grid, rowsBy: string[], colsBy: string[], values: { how
   write(down, 0, []);
   if ((totals && rowsBy.length) || !rowsBy.length) out.push([...Array.from({ length: side }, (_, i): Out => ({ v: i ? null : 'Total', style: rowsBy.length ? TOTAL : { b: 1 } })), ...numbers(rows, rowsBy.length ? TOTAL : undefined)]);
   const cols = side + leaves.length * measures.length;
-  return { rows: out.length, cols, at: (r, c) => out[r]![c]?.v ?? null, look: (r, c) => { const x = out[r]![c]; return x && { ...x.style, ...(x.nf ? { nf: x.nf } : {}) }; }, from: (r, c) => { const x = out[r]![c]; return x && !x.nf ? x.like : undefined; } };
+  return { rows: out.length, cols, at: (r, c) => out[r]![c]?.v ?? null, look: (r, c) => { const x = out[r]![c]; return x && { ...x.style, ...(x.nf ? { nf: x.nf } : {}) }; }, from: (r, c) => { const x = out[r]![c]; return x && !x.nf ? x.like : undefined; }, behind: (r, c) => { const f = out[r]?.[c]?.rows; return f ? { data: g, rows: f() } : null; } };
 }
 FUNCTIONS.PIVOT = { min: 4, max: 255, hint: 'data, rows, columns, values, options, field, keep, …', run: (a) => {
   const [g, r, c, v, o, ...more] = a.map((x) => x()); if (isError(g!)) throw g; if (!isGrid(g)) throw err('#VALUE!');

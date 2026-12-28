@@ -4,7 +4,7 @@ import { colName, parseRange, quoteSheet, type Rect, type Style } from './model.
 import { err, fromSerial, isError, nowSerial, readNumber, serial, valueText, type FormulaError, type Value } from './values.ts';
 
 /** Several values: a range on a sheet (`on` says where) or the result of a calculation. */
-export interface Grid { rows: number; cols: number; at(r: number, c: number): Value; on?: { sheet: string; q: Rect }; /** The cell a value was read from. */ from?(r: number, c: number): { sheet: string; r: number; c: number } | undefined; /** A look that comes with the result. */ look?(r: number, c: number): Style | undefined }
+export interface Grid { rows: number; cols: number; at(r: number, c: number): Value; on?: { sheet: string; q: Rect }; /** The cell a value was read from. */ from?(r: number, c: number): { sheet: string; r: number; c: number } | undefined; /** A look that comes with the result. */ look?(r: number, c: number): Style | undefined; /** The rows of the data that a value was worked out from. */ behind?(r: number, c: number): { data: Grid; rows: number[] } | null }
 export type Arg = Value | Grid;
 export const isGrid = (a: unknown): a is Grid => typeof a === 'object' && a !== null && !isError(a);
 export const grid = (rows: Value[][]): Grid => ({ rows: rows.length, cols: rows[0]?.length ?? 0, at: (r, c) => rows[r]?.[c] ?? null });

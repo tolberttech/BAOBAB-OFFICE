@@ -2,14 +2,16 @@
  * Draws the part of a sheet that is in view, and turns pointing into choices. Only visible cells exist on the page, so a sheet with
  * a hundred thousand rows scrolls like a small one. Rows and columns that stay in view are separate panes over the same drawing.
  */
-import { ExternalLink, ListFilter } from 'lucide-react';
+import { ExternalLink, ListFilter, Minus, Plus } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as Pointer, type ReactNode } from 'react';
-import { address, colName, inside, isError, linkAt, meets, rangeName, type Book, type Drawn, type Note, type Rect, type SheetView, type Spark, type Style } from '@baobab/sheets';
+import { address, colName, inside, isError, linkAt, meets, rangeName, type Book, type Drawn, type Group, type Note, type Rect, type SheetView, type Spark, type Style } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import type { Desk, Spot } from './desk.ts';
+import { showBehind } from './Pivot.tsx';
 import { family, fitCol, fontOf, LINE, PAD, widthOf } from './measure.ts';
 
-export const HEAD = 24;
+/** The room a level of groups takes beside the headings. */
+const HEAD = 24, FOLD = 18;
 const MORE = 4;
 /** The row or column at a distance from the start. */
 export function indexAt(edges: Float64Array, x: number): number { let lo = 0, hi = edges.length - 2; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (edges[m]! <= x) lo = m; else hi = m - 1; } return Math.max(0, lo); }
@@ -28,8 +30,9 @@ type Drag = { kind: 'cells' | 'point' | 'rows' | 'cols' | 'pointRows' | 'pointCo
 
 export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter, onList, onKey, onCopy, onPaste, focus: given }: Props) {
   const [hovered, setOver] = useState<Spot | null>(null), scroller = useRef<HTMLDivElement>(null), own = useRef<HTMLDivElement>(null), focus = given ?? own, drag = useRef<Drag | null>(null), [scroll, setScroll] = useState({ x: 0, y: 0 }), [size, setSize] = useState({ w: 800, h: 500 }), [focused, setFocused] = useState(false), [sizing, setSizing] = useState<{ axis: 'rows' | 'cols'; i: number; from: number; size: number } | null>(null), [filling, setFilling] = useState<Rect | null>(null), [touch, setTouch] = useState(false);
-  const side = Math.max(40, 14 + String(s.rows.length).length * 8), { q, sel, typing } = desk, { rows: fr, cols: fc } = s.frozen, fy = s.tops[fr]!, fx = s.lefts[fc]!, total = { w: s.lefts[s.cols.length]!, h: s.tops[s.rows.length]! };
-  const view = { w: Math.max(0, size.w / zoom - side), h: Math.max(0, size.h / zoom - HEAD) };
+  const depth = (list: Group[]) => list.reduce((n, g) => Math.max(n, g.level), 0), deep = { rows: depth(s.groups.rows), cols: depth(s.groups.cols) }, gutter = deep.rows && (deep.rows + 1) * FOLD, high = HEAD + (deep.cols && (deep.cols + 1) * FOLD);
+  const side = gutter + Math.max(40, 14 + String(s.rows.length).length * 8), { q, sel, typing } = desk, { rows: fr, cols: fc } = s.frozen, fy = s.tops[fr]!, fx = s.lefts[fc]!, total = { w: s.lefts[s.cols.length]!, h: s.tops[s.rows.length]! };
+  const view = { w: Math.max(0, size.w / zoom - side), h: Math.max(0, size.h / zoom - high) };
 
   useLayoutEffect(() => {
     const el = scroller.current!, look = () => setSize({ w: el.clientWidth, h: el.clientHeight }), o = new ResizeObserver(look);
@@ -54,7 +57,7 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
   });
 
   const cellAt = (cx: number, cy: number, keep = false): { spot: Spot; head: 'rows' | 'cols' | 'all' | null } => {
-    const b = scroller.current!.getBoundingClientRect(), el = scroller.current!; let x = (cx - b.left) / zoom - side, y = (cy - b.top) / zoom - HEAD;
+    const b = scroller.current!.getBoundingClientRect(), el = scroller.current!; let x = (cx - b.left) / zoom - side, y = (cy - b.top) / zoom - high;
     const head = keep ? null : x < 0 && y < 0 ? 'all' : y < 0 ? 'cols' : x < 0 ? 'rows' : null;
     x = Math.max(0, Math.min(x, view.w)); y = Math.max(0, Math.min(y, view.h));
     return { head, spot: { r: indexAt(s.tops, Math.min(y < fy ? y : y + el.scrollTop / zoom, total.h - 1)), c: indexAt(s.lefts, Math.min(x < fx ? x : x + el.scrollLeft / zoom, total.w - 1)) } };
@@ -77,7 +80,7 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
     // While the pointer is held outside the sheet, the sheet moves along.
     let last = { x: e.clientX, y: e.clientY }, timer = 0;
     const el = scroller.current!, tick = () => {
-      const b = el.getBoundingClientRect(), by = (p: number, lo: number, hi: number) => (p < lo ? Math.max(-40, (p - lo) / 3) : p > hi ? Math.min(40, (p - hi) / 3) : 0), dx = d.kind === 'rows' || d.kind === 'pointRows' ? 0 : by(last.x, b.left + (side + fx) * zoom, b.left + el.clientWidth), dy = d.kind === 'cols' || d.kind === 'pointCols' ? 0 : by(last.y, b.top + (HEAD + fy) * zoom, b.top + el.clientHeight);
+      const b = el.getBoundingClientRect(), by = (p: number, lo: number, hi: number) => (p < lo ? Math.max(-40, (p - lo) / 3) : p > hi ? Math.min(40, (p - hi) / 3) : 0), dx = d.kind === 'rows' || d.kind === 'pointRows' ? 0 : by(last.x, b.left + (side + fx) * zoom, b.left + el.clientWidth), dy = d.kind === 'cols' || d.kind === 'pointCols' ? 0 : by(last.y, b.top + (high + fy) * zoom, b.top + el.clientHeight);
       if ((dx || dy) && (Math.abs(last.x - d.x) > 3 || Math.abs(last.y - d.y) > 3)) { el.scrollBy(dx, dy); following.current(d, last.x, last.y); }
       timer = requestAnimationFrame(tick);
     };
@@ -167,15 +170,30 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
     return out;
   };
 
+  /** The groups along an edge: a line beside what folds away, and a button after it. */
+  const folds = (axis: 'rows' | 'cols', lo: number, hi: number) => {
+    const edges = axis === 'cols' ? s.lefts : s.tops, last = axis === 'cols' ? s.cols.length : s.rows.length, out: ReactNode[] = [];
+    for (const g of s.groups[axis]) {
+      // Inside a folded group there is nothing to see.
+      if (s.groups[axis].some((o) => o.shut && o.level < g.level && o.from <= g.from && o.to >= g.to)) continue;
+      const a = edges[g.from]!, b = edges[g.to + 1]!, next = g.to + 1 < last ? edges[g.to + 2]! - b : 24, at = b + Math.max(0, (next - 16) / 2), off = (g.level - 1) * FOLD; if (at + 16 < lo || a > hi) continue;
+      const name = `${axis === 'cols' ? colName(g.from) : g.from + 1}–${axis === 'cols' ? colName(g.to) : g.to + 1}`, label = axis === 'cols' ? (g.shut ? t('Open columns {name}', { name }) : t('Fold columns {name}', { name })) : g.shut ? t('Open rows {name}', { name }) : t('Fold rows {name}', { name });
+      if (!g.shut) out.push(<i key={`l${g.level}-${g.from}`} style={axis === 'cols' ? { left: a + 4, width: at - a - 4, top: off + 8 } : { top: a + 4, height: at - a - 4, left: off + 8 }} className={axis} />);
+      // Drawn once, by the part of the edge it stands in.
+      if (at + 8 >= lo && at + 8 < hi) out.push(<button key={`b${g.level}-${g.from}`} type="button" title={label} aria-label={label} aria-expanded={!g.shut} style={axis === 'cols' ? { left: at, top: off + 1 } : { top: at, left: off + 1 }} onClick={() => desk.fold(axis, g)}>{g.shut ? <Plus /> : <Minus />}</button>);
+    }
+    return out;
+  };
+
   return (
-    <div ref={scroller} className={focused || typing ? 'grid focused' : 'grid'} onScroll={moved} onPointerMove={(e) => { if (e.pointerType !== 'mouse' || e.buttons || !book.hasNotes) return; const { spot, head } = cellAt(e.clientX, e.clientY), next = head ? null : noteAt(spot); if (next?.r !== hovered?.r || next?.c !== hovered?.c) setOver(next); }} onPointerLeave={() => setOver(null)} onPointerDown={down} onClick={tap} onDoubleClick={(e) => { if (!touch && !(e.target as Element).closest('[data-own]') && !cellAt(e.clientX, e.clientY).head && !typing) desk.begin(); }}
+    <div ref={scroller} className={focused || typing ? 'grid focused' : 'grid'} onScroll={moved} onPointerMove={(e) => { if (e.pointerType !== 'mouse' || e.buttons || !book.hasNotes) return; const { spot, head } = cellAt(e.clientX, e.clientY), next = head ? null : noteAt(spot); if (next?.r !== hovered?.r || next?.c !== hovered?.c) setOver(next); }} onPointerLeave={() => setOver(null)} onPointerDown={down} onClick={tap} onDoubleClick={(e) => { if (!touch && !(e.target as Element).closest('[data-own]') && !cellAt(e.clientX, e.clientY).head && !typing) { if (desk.editable && book.behind(s, sel.r, sel.c)) showBehind(desk); else desk.begin(); } }}
       onContextMenu={(e) => { if ((e.target as Element).closest('textarea')) return; e.preventDefault(); if (touch) { const { spot, head } = cellAt(e.clientX, e.clientY); if (!head && !inside(q, spot.r, spot.c)) desk.select(spot.r, spot.c); } onMenu?.(e.clientX, e.clientY); }}>
       <div ref={focus} className="grid-focus" role="grid" tabIndex={0} aria-label={label} aria-rowcount={s.rows.length} aria-colcount={s.cols.length} aria-multiselectable="true" aria-readonly={!desk.editable} aria-owns={panes.map((p) => `pane-${p.id}`).join(' ')} aria-activedescendant={drawn ? `cell-${active.r}-${active.c}` : undefined}
         onKeyDown={onKey} onCopy={(e) => onCopy?.(e, false)} onCut={(e) => onCopy?.(e, true)} onPaste={onPaste} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
-      <div style={{ width: (side + total.w) * zoom + 60, height: (HEAD + total.h) * zoom + 60 }}>
+      <div style={{ width: (side + total.w) * zoom + 60, height: (high + total.h) * zoom + 60 }}>
         <div className="glass" style={{ width: size.w / zoom, height: size.h / zoom, zoom }}>
           {panes.map((p) => (
-            <div key={p.id} className="pane" style={{ left: side + p.x, top: HEAD + p.y, width: p.w, height: p.h }}>
+            <div key={p.id} className="pane" style={{ left: side + p.x, top: high + p.y, width: p.w, height: p.h }}>
               <div className="move" style={{ transform: `translate(${-p.x - p.dx}px, ${-p.y - p.dy}px)` }}>
                 <Cells book={book} s={s} version={book.version} id={p.id} low={p.dx || p.x ? fc : 0} r1={p.r1} r2={p.r2} c1={p.c1} c2={p.c2} />
                 {marks.filter((m) => meets(m.q, p)).map((m, i) => <div key={m.name ? `${m.name} ${rangeName(m.q)}` : i} className={m.dashed ? 'mark dashed' : 'mark'} style={{ ...box(s, m.q), '--c': m.color } as CSSProperties}>{m.name && <span>{m.name}</span>}</div>)}
@@ -195,13 +213,16 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
               </div>
             </div>
           ))}
-          <div className="corner-head" aria-hidden="true" style={{ width: side, height: HEAD }} />
-          {main && <div className="heads across" aria-hidden="true" style={{ left: side + fx, height: HEAD, width: view.w - fx }}><div style={{ transform: `translateX(${-fx - scroll.x}px)` }}>{heads('cols', Math.max(fc, indexAt(s.lefts, scroll.x + fx)), indexAt(s.lefts, scroll.x + view.w))}</div></div>}
-          {fc > 0 && <div className="heads across" aria-hidden="true" style={{ left: side, height: HEAD, width: fx }}><div>{heads('cols', 0, fc - 1)}</div></div>}
-          {main && <div className="heads down" aria-hidden="true" style={{ top: HEAD + fy, width: side, height: view.h - fy }}><div style={{ transform: `translateY(${-fy - scroll.y}px)` }}>{heads('rows', Math.max(fr, indexAt(s.tops, scroll.y + fy)), indexAt(s.tops, scroll.y + view.h))}</div></div>}
-          {fr > 0 && <div className="heads down" aria-hidden="true" style={{ top: HEAD, width: side, height: fy }}><div>{heads('rows', 0, fr - 1)}</div></div>}
-          {fr > 0 && <div className="frost" style={{ left: 0, top: HEAD + fy - 1, width: '100%', height: 1 }} />}{fc > 0 && <div className="frost" style={{ top: 0, left: side + fx - 1, height: '100%', width: 1 }} />}
-          {sizing && <div className="frost sizing" style={sizing.axis === 'cols' ? { top: 0, height: '100%', width: 2, left: side + s.lefts[sizing.i]! + sizing.size - (sizing.i < fc ? 0 : scroll.x) } : { left: 0, width: '100%', height: 2, top: HEAD + s.tops[sizing.i]! + sizing.size - (sizing.i < fr ? 0 : scroll.y) }}><span>{Math.round(sizing.size)}</span></div>}
+          <div className="corner-head" aria-hidden="true" style={{ width: side, height: high }} />
+          {(deep.rows > 0 || deep.cols > 0) && <div data-own className="fold-levels" style={{ width: side, height: high }}>{(['rows', 'cols'] as const).map((axis) => deep[axis] > 0 && <span key={axis} className={axis}>{Array.from({ length: deep[axis] + 1 }, (_, i) => <button key={i} type="button" title={axis === 'rows' ? t('Show rows to level {n}', { n: i + 1 }) : t('Show columns to level {n}', { n: i + 1 })} aria-label={axis === 'rows' ? t('Show rows to level {n}', { n: i + 1 }) : t('Show columns to level {n}', { n: i + 1 })} style={axis === 'rows' ? { left: i * FOLD + 1, bottom: 4 } : { top: i * FOLD + 1, right: 3 }} onClick={() => desk.foldTo(axis, i)}>{i + 1}</button>)}</span>)}</div>}
+          {main && <div className="heads across" aria-hidden="true" style={{ left: side + fx, height: high, width: view.w - fx }}><div style={{ transform: `translateX(${-fx - scroll.x}px)`, marginTop: high - HEAD }}>{heads('cols', Math.max(fc, indexAt(s.lefts, scroll.x + fx)), indexAt(s.lefts, scroll.x + view.w))}</div></div>}
+          {fc > 0 && <div className="heads across" aria-hidden="true" style={{ left: side, height: high, width: fx }}><div style={{ marginTop: high - HEAD }}>{heads('cols', 0, fc - 1)}</div></div>}
+          {main && <div className="heads down" aria-hidden="true" style={{ top: high + fy, width: side, height: view.h - fy }}><div style={{ transform: `translateY(${-fy - scroll.y}px)`, marginLeft: gutter, width: side - gutter }}>{heads('rows', Math.max(fr, indexAt(s.tops, scroll.y + fy)), indexAt(s.tops, scroll.y + view.h))}</div></div>}
+          {fr > 0 && <div className="heads down" aria-hidden="true" style={{ top: high, width: side, height: fy }}><div style={{ marginLeft: gutter, width: side - gutter }}>{heads('rows', 0, fr - 1)}</div></div>}
+          {deep.cols > 0 && <>{main && <div data-own className="folds across" style={{ left: side + fx, height: high - HEAD, width: view.w - fx }}><div style={{ transform: `translateX(${-fx - scroll.x}px)` }}>{folds('cols', scroll.x + fx, scroll.x + view.w)}</div></div>}{fc > 0 && <div data-own className="folds across" style={{ left: side, height: high - HEAD, width: fx }}><div>{folds('cols', 0, fx)}</div></div>}</>}
+          {deep.rows > 0 && <>{main && <div data-own className="folds down" style={{ top: high + fy, width: gutter, height: view.h - fy }}><div style={{ transform: `translateY(${-fy - scroll.y}px)` }}>{folds('rows', scroll.y + fy, scroll.y + view.h)}</div></div>}{fr > 0 && <div data-own className="folds down" style={{ top: high, width: gutter, height: fy }}><div>{folds('rows', 0, fy)}</div></div>}</>}
+          {fr > 0 && <div className="frost" style={{ left: 0, top: high + fy - 1, width: '100%', height: 1 }} />}{fc > 0 && <div className="frost" style={{ top: 0, left: side + fx - 1, height: '100%', width: 1 }} />}
+          {sizing && <div className="frost sizing" style={sizing.axis === 'cols' ? { top: 0, height: '100%', width: 2, left: side + s.lefts[sizing.i]! + sizing.size - (sizing.i < fc ? 0 : scroll.x) } : { left: 0, width: '100%', height: 2, top: high + s.tops[sizing.i]! + sizing.size - (sizing.i < fr ? 0 : scroll.y) }}><span>{Math.round(sizing.size)}</span></div>}
         </div>
       </div>
     </div>

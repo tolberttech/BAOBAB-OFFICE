@@ -256,3 +256,15 @@ test('a locked sheet can only be filled in where that is meant', async ({ page }
   await saved(page); await page.reload(); await go(page, 'A2'); await page.keyboard.press('Delete'); await expect(cell(page, 'A2')).toHaveText('Town');
   await page.getByRole('button', { name: 'This sheet' }).click(); await page.getByRole('menuitem', { name: 'Unlock, or change what is locked' }).click(); await page.getByRole('button', { name: 'Unlock' }).click(); await go(page, 'A2'); await page.keyboard.press('Delete'); await expect(cell(page, 'A2')).toHaveText('');
 });
+
+test('groups fold away, also for a reader, and a pivot number shows the rows behind it', async ({ browser }) => {
+  const ama = await person(browser, 'Ama Mensah'), kofi = await person(browser, 'Kofi Boateng'), { page } = ama, k = kofi.page; await start(page);
+  await enter(page, 'A1', 'Shop', 'Accra', 'Lagos', 'Accra', 'End'); await enter(page, 'B1', 'Sales', '4', '5', '9'); await go(page, 'A2:A4'); await page.keyboard.press('Alt+Shift+ArrowRight');
+  await page.getByRole('button', { name: 'Fold rows 2–4' }).click(); await expect(cell(page, 'A3')).toHaveCount(0); await expect(cell(page, 'A5')).toHaveText('End'); await saved(page);
+  await page.getByRole('button', { name: 'Share' }).click(); await page.getByLabel('Email of a Baobab user').fill(kofi.email); await page.getByRole('dialog').getByRole('button', { name: 'Share', exact: true }).click(); await page.getByLabel('What Kofi Boateng can do').selectOption('viewer'); await page.getByRole('button', { name: 'Done' }).click();
+  await k.goto(page.url()); await k.getByRole('button', { name: 'Open rows 2–4' }).click(); await expect(cell(k, 'A3')).toHaveText('Lagos'); await expect(cell(page, 'A3')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show rows to level 2' }).click(); await expect(cell(page, 'A3')).toHaveText('Lagos'); await go(page, 'A2:A4'); await page.keyboard.press('Alt+Shift+ArrowLeft'); await expect(page.getByRole('button', { name: 'Fold rows 2–4' })).toHaveCount(0);
+  await go(page, 'A5'); await page.keyboard.press('Delete'); await go(page, 'A1:B4'); await page.getByRole('toolbar').getByRole('button', { name: 'Pivot table' }).click(); await expect(cell(page, 'A2')).toHaveText('Accra'); await expect(cell(page, 'B2')).toHaveText('13');
+  await cell(page, 'B2').dblclick(); await expect(page.getByRole('tab', { name: 'Rows behind B2' })).toHaveAttribute('aria-selected', 'true'); await expect(cell(page, 'A1')).toHaveText('Shop'); await expect(cell(page, 'B2')).toHaveText('4'); await expect(cell(page, 'B3')).toHaveText('9'); await expect(cell(page, 'A4')).toHaveText('');
+  await ama.context.close(); await kofi.context.close();
+});

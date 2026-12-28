@@ -1,4 +1,4 @@
-import { Lock, LockOpen, Image as ImageIcon, Sheet as SheetIcon, ExternalLink, Link, MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
+import { FoldHorizontal, FoldVertical, Lock, LockOpen, Rows3, Image as ImageIcon, Sheet as SheetIcon, ExternalLink, Link, MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Book, colName, fillDoc, inside, linkAt, parseRange, placesIn, rangeName, show, type SheetView, type Workbook } from '@baobab/sheets';
@@ -16,7 +16,7 @@ import { ChartPanel, FilterMenu, FindBar, FunctionsPanel, Preview, RulesPanel, S
 import { TextBox } from './TextBox.tsx';
 import { NamesPanel } from './Names.tsx';
 import { NotesPanel } from './Notes.tsx';
-import { makePivot, pivotHere, PivotPanel } from './Pivot.tsx';
+import { makePivot, pivotHere, PivotPanel, showBehind } from './Pivot.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { choosePicture, pictureBytes, PicturePanel, PictureView, putPicture } from './Pictures.tsx';
 import { TableDialog, TablePanel } from './Tables.tsx';
@@ -143,6 +143,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     }
     if (k === ' ' && e.shiftKey) return take(() => desk.selectRows(q.r1, q.r2));
     if (!editable) return;
+    if (e.altKey && e.shiftKey && !ctrl && (k === 'ArrowRight' || k === 'ArrowLeft') && editable) return take(() => desk.group(k === 'ArrowRight' ? 1 : -1));
     if (e.altKey && k === '=') return take(() => desk.total());
     if (e.altKey && k === 'ArrowDown' && book.listAt(s, sel.r, sel.c)) return take(() => { const b = document.getElementById(`cell-${sel.r}-${sel.c}`)?.getBoundingClientRect(); if (b) setList({ x: b.left, y: b.bottom }); });
     if (k === 'F2' && e.shiftKey) return take(comment);
@@ -258,6 +259,8 @@ function CellMenu({ desk, s, onCopy, onPaste, onSize, onComment }: { desk: Desk;
     {!desk.wholeCols && <><Item icon={<ArrowUp />} onClick={() => desk.insert('rows')}>{many('Insert a row above', 'Insert {n} rows above', rows)}</Item><Item icon={<ArrowDown />} onClick={() => desk.insert('rows', true)}>{many('Insert a row below', 'Insert {n} rows below', rows)}</Item></>}
     {!desk.wholeRows && <><Item icon={<ArrowLeft />} onClick={() => desk.insert('cols')}>{many('Insert a column left', 'Insert {n} columns left', cols)}</Item><Item icon={<ArrowRight />} onClick={() => desk.insert('cols', true)}>{many('Insert a column right', 'Insert {n} columns right', cols)}</Item></>}<hr />
     {!desk.wholeCols && <Item icon={<Trash2 />} onClick={() => desk.remove('rows')}>{many('Delete the row', 'Delete {n} rows', rows)}</Item>}{!desk.wholeRows && <Item icon={<Trash2 />} onClick={() => desk.remove('cols')}>{many('Delete the column', 'Delete {n} columns', cols)}</Item>}
+    {!desk.wholeCols && <Item icon={<FoldVertical />} hint="Alt Shift →" onClick={() => desk.group(1, 'rows')}>{many('Group the row', 'Group {n} rows', rows)}</Item>}{!desk.wholeRows && <Item icon={<FoldHorizontal />} onClick={() => desk.group(1, 'cols')}>{many('Group the column', 'Group {n} columns', cols)}</Item>}{(['rows', 'cols'] as const).map((axis) => s.groups[axis].some((g) => (axis === 'rows' ? !desk.wholeCols && g.from <= q.r2 && g.to >= q.r1 : !desk.wholeRows && g.from <= q.c2 && g.to >= q.c1)) && <Item key={axis} onClick={() => desk.group(-1, axis)}>{axis === 'rows' ? t('Take rows out of the group') : t('Take columns out of the group')}</Item>)}<hr />
+    {desk.book.behind(s, desk.sel.r, desk.sel.c) && <Item icon={<Rows3 />} onClick={() => showBehind(desk)}>{t('Show the rows behind this number')}</Item>}
     {linkAt(desk.book, s, desk.sel.r, desk.sel.c) && <Item icon={<ExternalLink />} onClick={() => desk.openLink(linkAt(desk.book, s, desk.sel.r, desk.sel.c)!)}>{t('Open the link')}</Item>}<Item icon={<Link />} onClick={() => onSize('link')}>{t('Link')}</Item>
     <Item icon={<MessageSquarePlus />} hint="Shift F2" onClick={onComment}>{t('Comment')}</Item>
     <Item hint="Del" onClick={() => desk.clear()}>{t('Clear the contents')}</Item><hr />
