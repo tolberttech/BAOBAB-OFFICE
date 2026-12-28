@@ -5,6 +5,7 @@
 import {
   tidyText, validName, type Tidy,  address, cleanScalar, cleanStyle, colName, FormulaSyntax, inside, parseRange, placesIn, quoteSheet, rangeName, readCsv, rect, SheetError, writeTsv,
   type Book, type Edit, type Rect, type Scalar, type SheetView, type Style,
+  addRow, dataOf,
 } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 
@@ -107,6 +108,7 @@ export class Desk {
   goTo(text: string, make = true): boolean {
     const named = this.book.namesOf().find((n) => n.name.toLowerCase() === text.toLowerCase());
     if (named?.at) { this.show(named.at.sheet.id); this.selectRange(named.at.q); return true; }
+    const table = !named?.at && this.book.tables.find((x) => x.name.toLowerCase() === text.toLowerCase()); if (table) { this.show(table.sheet.id); this.selectRange({ ...table.q, r1: table.q.r1 + 1, r2: dataOf(table).r2 }); return true; }
     // A new name typed here is given to the chosen cells, as in Excel.
     if (make && !named && this.editable && this.s && validName(text)) { const place = `${quoteSheet(this.s.name)}!${rangeName(this.q)}`; if (this.run(() => this.book.setName(text, place, this.s!))) { this.say(t('{place} is now called “{name}”. You can use the name in formulas.', { place: rangeName(this.q), name: text })); return true; } return false; }
     const cut = text.lastIndexOf('!'), name = text.slice(0, Math.max(0, cut)).replace(/^'|'$/g, '').replaceAll("''", "'"), id = cut > 0 ? this.book.places.sheetByName(name) : this.sheetId, s = this.book.sheet(id), raw = text.slice(cut + 1).trim().replaceAll('$', '');
@@ -145,6 +147,9 @@ export class Desk {
     const s = this.s; if (!s) return;
     const { q, sel } = this, m = this.book.mergeAt(s, sel.r, sel.c), one = q.r1 === q.r2 && q.c1 === q.c2 || (m && rangeName(m) === rangeName(q));
     if (one) {
+      // Tab in the last cell of a table begins a new row, unless the last one is still empty.
+      const x = dc > 0 && this.editable ? this.book.tableAt(s, sel.r, sel.c) : undefined, last = x && dataOf(x);
+      if (x && last && sel.r === last.r2 && sel.c === last.c2 && Array.from({ length: last.c2 - last.c1 + 1 }, (_, i) => s.raw.get(s.key(sel.r, last.c1 + i))).some((v) => v !== undefined && typeof v !== 'object')) { if (this.run(() => addRow(this.book, x))) { this.select(sel.r + 1, last.c1); this.tabFrom = null; return; } }
       const home = this.tabFrom, was = sel.c;
       if (dr && home !== null) { this.select(this.next('r', sel.r, dr), home); return; }
       this.move(dr, dc);
@@ -277,6 +282,7 @@ export class Desk {
   /** The table around the chosen cell, or the chosen part of one, and whether its first row is a heading. */
   table(): { q: Rect; header: boolean } {
     const s = this.s!, { sel } = this; let { q } = this;
+    const own = this.book.tableAt(s, sel.r, sel.c); if (own) return { q: { ...own.q, r2: dataOf(own).r2 }, header: true };
     if (s.filter && inside(s.filter.q, sel.r, sel.c)) q = s.filter.q; else if (q.r1 === q.r2) q = this.book.region(s, sel.r, sel.c); else q = this.book.trim(s, q);
     // The first row stays on top when it is text above numbers or dates, or looks different from the row below.
     const header = q.r2 > q.r1 && (s.filter?.q.r1 === q.r1 || Array.from({ length: q.c2 - q.c1 + 1 }, (_, i) => q.c1 + i).some((c) => (typeof this.book.value(s, q.r1, c) === 'string' && typeof this.book.value(s, q.r1 + 1, c) === 'number') || (!!this.book.style(s, q.r1, c).b && !this.book.style(s, q.r1 + 1, c).b)));
@@ -286,7 +292,7 @@ export class Desk {
     const s = this.s!, { sel } = this, { q, header } = this.table();
     if (this.run(() => this.book.sort(s, q, [{ c: sel.c, down }], header))) this.say(header ? t('Sorted. The first row stayed on top as a heading.') : t('Sorted.'));
   }
-  toggleFilter() { const s = this.s!, { q, sel } = this; this.run(() => { if (s.filter) this.book.setFilter(s, null); else { const a = q.r1 === q.r2 ? this.book.region(s, sel.r, sel.c) : this.book.trim(s, q); if (a.r1 === a.r2) throw new SheetError('Choose a table with a heading row first.'); this.book.setFilter(s, a); } }); }
+  toggleFilter() { const s = this.s!, { q, sel } = this; this.run(() => { if (s.filter) this.book.setFilter(s, null); else { const own = this.book.tableAt(s, sel.r, sel.c), a = own ? { ...own.q, r2: dataOf(own).r2 } : q.r1 === q.r2 ? this.book.region(s, sel.r, sel.c) : this.book.trim(s, q); if (a.r1 === a.r2) throw new SheetError('Choose a table with a heading row first.'); this.book.setFilter(s, a); } }); }
   freeze() { const s = this.s!, { r, c } = this.sel, on = s.frozen.rows > 0 || s.frozen.cols > 0; if (!on && !r && !c) { this.say(t('Choose the first cell that should move. Everything above and left of it will stay.')); return; } if (!on && (r > 50 || c > 20)) { this.say(t('At most 50 rows and 20 columns can stay in view.')); return; } this.run(() => this.book.freeze(s, on ? 0 : r, on ? 0 : c)); }
   /** Follows a link: to a place in this spreadsheet, or to a page in a new tab. */
   openLink(link: string) { if (link.startsWith('#')) this.goTo(link.slice(1), false); else open(link, '_blank', 'noopener,noreferrer'); }
@@ -346,7 +352,7 @@ export class Desk {
         if (only !== 'values') e.style = x?.s ?? null;
         edits.push(e);
       }
-      this.book.edit(s, edits);
+      this.book.edit(s, edits, true);
     });
     this.selectRange(to);
   }
@@ -360,7 +366,7 @@ export class Desk {
         let raw, nf: string | undefined; try { ({ raw, nf } = this.book.read(s, r, c, x)); } catch (e) { if (!(e instanceof FormulaSyntax)) throw e; raw = x; }
         edits.push({ r, c, raw, ...(nf ? { style: { ...this.book.style(s, r, c), nf } } : {}) });
       }
-      this.book.edit(s, edits);
+      this.book.edit(s, edits, true);
     });
     this.selectRange(to);
   }

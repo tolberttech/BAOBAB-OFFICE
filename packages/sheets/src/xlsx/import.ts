@@ -4,8 +4,9 @@ import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baob
 import '../arrays.ts';
 import { FUNCTIONS } from '../functions.ts';
 import { encode, parse, plainPlaces, shift, tokens, visit } from '../formula.ts';
-import { address, cleanStyle, COL_WIDTH, colName, quoteSheet, type EntryKind, type EntryTest, type ListRule, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, type BorderKind, type Cell, type Chart, type ChartKind, type IconSet, type Line, type Rect, type Rule, type RuleKind, type Scalar, type Sheet, type Style, type Workbook } from '../model.ts';
+import { address, columnNames, TABLE_LOOKS, type Table, type TableLook, cleanStyle, COL_WIDTH, colName, quoteSheet, type EntryKind, type EntryTest, type ListRule, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, type BorderKind, type Cell, type Chart, type ChartKind, type IconSet, type Line, type Rect, type Rule, type RuleKind, type Scalar, type Sheet, type Style, type Workbook } from '../model.ts';
 import { ERROR_CODES, isDateFormat, show } from '../values.ts';
+import { validName } from '../names.ts';
 import { safeLink } from '../tools.ts';
 
 export class XlsxError extends Error {}
@@ -15,7 +16,7 @@ const plainer = (f: string) => f.replace(/_xlfn\.ANCHORARRAY\(([^()]*)\)/gi, '$1
 function beside(f: string): string {
   let t; try { t = tokens(f); } catch { return f; }
   let depth = 0; const calls: boolean[] = [];
-  return t.map((x, i) => { if (x.s === '(') { calls.push(t[i - 1]?.k === 'call' || t[i - 1]?.s === '@'); if (calls.at(-1)) depth++; } else if (x.s === ')' && calls.pop()) depth--; return !depth && (x.k === 'cols' || x.k === 'rows' || (x.k === 'a1' && t[i + 1]?.s === ':')) && t[i - 1]?.s !== ':' && t[i - 1]?.s !== '@' ? `@${x.s}` : x.s; }).join('');
+  return t.map((x, i) => { if (x.s === '(') { calls.push(t[i - 1]?.k === 'call' || t[i - 1]?.s === '@'); if (calls.at(-1)) depth++; } else if (x.s === ')' && calls.pop()) depth--; return !depth && (x.k === 'cols' || x.k === 'rows' || (x.k === 'table' && !/@|#(?:this row|totals|headers)/i.test(x.s)) || (x.k === 'a1' && t[i + 1]?.s === ':')) && t[i - 1]?.s !== ':' && t[i - 1]?.s !== '@' ? `@${x.s}` : x.s; }).join('');
 }
 const WARNINGS = {
   functions: 'Some formulas use functions Baobab Sheets does not have yet. The results saved in the file are shown, and they do not change.',
@@ -24,7 +25,7 @@ const WARNINGS = {
   chartStyle: 'Charts keep their data and kind, but not their colours and fonts.',
   pictures: 'Pictures and shapes were left out.',
   pivot: 'Pivot tables became plain cells.',
-  tables: 'Tables became plain cells. Their colours were left out.',
+  tables: 'A table without a heading row became plain cells.',
   rich: 'Cells with several styles of text now have one style.',
   validation: 'Some rules about what may be typed were left out.',
   conditional: 'Some conditional formats were left out.',
@@ -84,6 +85,8 @@ class Reader {
     const list = all(child(book, 'sheets'), 'sheet').map((s) => ({ s, link: links.find((r) => r.id === s.attrs.id) })).filter((x) => x.link?.type === 'worksheet');
     if (!list.length) throw new XlsxError('This file has no sheets with cells.');
     this.names = list.map(({ s }) => s.attrs.name ?? 'Sheet');
+    // Formulas on any sheet can name the tables of another, so all tables are read first.
+    for (const { link } of list) for (const l of this.links(link!.target)) if (l.type === 'table') this.table(l.target);
     const names: Record<string, string> = {}, listed = all(child(book, 'definedNames'), 'definedName');
     for (const n of listed) if (/^(?:_xlfn\.)?LAMBDA\(/i.test(textOf(n)) && n.attrs.name) this.called.add(n.attrs.name.toUpperCase());
     for (const p of links) if (p.type === 'person') for (const x of all(this.part(p.target), 'person')) this.people.set(x.attrs.id ?? '', x.attrs.displayName ?? '');
@@ -157,9 +160,19 @@ class Reader {
     // Formulas copied down a column differ only in their numbers.
     const k = f.replace(/\d+/g, '0'), before = this.known.get(k); if (before && !f.includes('"')) return before;
     let out: 'yes' | 'function' | 'no';
-    try { const ast = parse(encode(f, plainPlaces(this.names), '0')); out = [...visit(ast)].some((x) => x.t === 'call' && !FUNCTIONS[x.name] && !this.called.has(x.name)) ? 'function' : 'yes'; } catch { out = 'no'; }
+    try { const ast = parse(encode(f, plainPlaces(this.names, this.tables), '0')); out = [...visit(ast)].some((x) => x.t === 'call' && !FUNCTIONS[x.name] && !this.called.has(x.name)) ? 'function' : 'yes'; } catch { out = 'no'; }
     this.known.set(k, out);
     return out;
+  }
+
+  private tables: { name: string; cols: string[] }[] = []; private tableOf = new Map<string, Table>();
+  private table(path: string) {
+    const x = this.part(path), q = parseRange(x?.attrs.ref ?? ''), name = x?.attrs.displayName ?? x?.attrs.name ?? ''; if (!x || !q || q.c2 >= MAX_COLS || q.r2 >= MAX_ROWS) return;
+    if (x.attrs.headerRowCount === '0' || !validName(name) || q.r2 === q.r1) { this.warn('tables'); return; }
+    const info = child(x, 'tableStyleInfo'), style = info?.attrs.name ?? '', own = /^Baobab (\w+)$/.exec(style)?.[1], n = Number(/^TableStyle(?:Light|Medium|Dark)(\d+)$/.exec(style)?.[1]);
+    const look: TableLook = own && Object.hasOwn(TABLE_LOOKS, own) ? own as TableLook : n ? (['grey', 'blue', 'gold', 'grey', 'gold', 'blue', 'green'] as const)[(n - 1) % 7]! : 'plain';
+    this.tables.push({ name, cols: columnNames(all(child(x, 'tableColumns'), 'tableColumn').map((c) => unescape(c.attrs.name ?? ''))) });
+    this.tableOf.set(path, { id: `t${this.tables.length}`, name, range: rangeName(q), look, ...(info && on(info.attrs.showRowStripes) ? { bands: 1 as const } : {}), ...(Number(x.attrs.totalsRowCount) ? { totals: 1 as const } : {}) });
   }
 
   // ---- One sheet ---------------------------------------------------------------------------------------------------------------
@@ -206,7 +219,7 @@ class Reader {
     const tab = this.color(child(child(root, 'sheetPr'), 'tabColor')); if (tab) sheet.color = tab;
     if (child(root, 'sheetProtection')) this.warn('protection');
     this.hyperlinks(root, sheet, links); this.sparks(root, sheet);
-    for (const l of links) { if (l.type === 'comments' && !links.some((x) => x.type === 'threadedComment')) this.comments(l.target, sheet); if (l.type === 'threadedComment') this.threads(l.target, sheet); if (l.type === 'table') this.warn('tables'); if (l.type === 'pivotTable') this.warn('pivot'); if (l.type === 'drawing') this.drawing(l.target, sheet, !!wide && width(wide) === COL_WIDTH); }
+    for (const l of links) { if (l.type === 'comments' && !links.some((x) => x.type === 'threadedComment')) this.comments(l.target, sheet); if (l.type === 'threadedComment') this.threads(l.target, sheet); if (l.type === 'table') { const x = this.tableOf.get(l.target); if (x) (sheet.tables ??= []).push(x); } if (l.type === 'pivotTable') this.warn('pivot'); if (l.type === 'drawing') this.drawing(l.target, sheet, !!wide && width(wide) === COL_WIDTH); }
     this.conditions(root, sheet); this.validation(root, sheet); this.filter(child(root, 'autoFilter') ?? child(this.part(links.find((l) => l.type === 'table')?.target ?? ''), 'autoFilter'), sheet);
     for (const c of sheet.charts) { const q = parseRange(c.range); if (q && !c.sheet) { rows = Math.max(rows, q.r2 + 1); cols = Math.max(cols, q.c2 + 1); } }
     sheet.rows = Math.min(MAX_ROWS, Math.max(DEFAULT_ROWS, rows + 50)); sheet.cols = Math.min(MAX_COLS, Math.max(DEFAULT_COLS, cols + 2));

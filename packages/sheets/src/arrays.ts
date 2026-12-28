@@ -116,7 +116,7 @@ export function givesMany(a: Ast, names: Map<string, Ast>, local: Map<string, bo
   const go = (x: Ast | undefined): boolean => x !== undefined && givesMany(x, names, local, depth + 1);
   if (depth > 60) return true;
   switch (a.t) {
-    case 'value': case 'error': case 'ref': return false; case 'range': case 'spill': return true;
+    case 'value': case 'error': case 'ref': return false; case 'range': case 'spill': return true; case 'table': return !((a.part === 'row' || a.part === 'head' || a.part === 'totals') && !!a.from && a.from === a.to);
     case 'array': return a.rows.length > 1 || a.rows[0]!.length > 1;
     case 'name': { const own = local.get(a.name), n = names.get(a.name); return own ?? (n ? go(n) : false); }
     case 'unary': return a.op !== '@' && go(a.a); case 'op': return go(a.a) || go(a.b);

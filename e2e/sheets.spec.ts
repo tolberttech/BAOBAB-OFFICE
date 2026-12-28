@@ -201,6 +201,21 @@ test('sheets, versions, copy and paste, find and replace', async ({ page, contex
   await expect(page.getByRole('tab')).toHaveCount(1); await expect(cell(page, 'A3')).toHaveText('12'); await saved(page);
 });
 
+test('a table: names in formulas, new rows by themselves, totals, and back from Excel', async ({ page }) => {
+  await register(page); await start(page); await page.evaluate(() => { const d = new DataTransfer(); d.setData('text/plain', 'Item\tQty\tPrice\nTea\t2\t300\nRice\t5\t1000'); document.querySelector('.grid-focus')!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }); await expect(cell(page, 'C3')).toHaveText('1000');
+  await go(page, 'B2'); await page.getByRole('button', { name: 'Table', exact: true }).click(); await expect(page.getByLabel('Cells', { exact: true })).toHaveValue('A1:C3'); await page.getByRole('button', { name: 'Make a table' }).click();
+  // The columns are offered while typing, one formula fills the column, and Tab in the last cell begins a row.
+  await enter(page, 'D1', 'Worth'); await go(page, 'D2'); await page.keyboard.type('=[@Q'); await expect(page.getByRole('option', { name: 'Qty' })).toBeVisible(); await page.keyboard.press('Tab'); await page.keyboard.type('*[@Pr'); await page.keyboard.press('Tab'); await page.keyboard.press('Enter'); await expect(cell(page, 'D3')).toHaveText('5000');
+  await go(page, 'D3'); await page.keyboard.press('Tab'); for (const v of ['Oil', '4', '900']) { await page.keyboard.type(v); await page.keyboard.press('Tab'); } await expect(cell(page, 'D4')).toHaveText('3600');
+  await enter(page, 'F1', '=SUM(Table1[Worth])'); await expect(cell(page, 'F1')).toHaveText('9200'); await enter(page, 'A5', 'Milk'); await enter(page, 'B5', '10'); await enter(page, 'C5', '50'); await expect(cell(page, 'F1')).toHaveText('9700');
+  await go(page, 'A2'); await page.getByRole('button', { name: 'Table', exact: true }).click(); const panel = page.locator('.panel-side'); await panel.getByLabel('Name').fill('Stock'); await panel.getByLabel('Name').press('Enter'); await panel.getByLabel('Totals in the last row').check(); await expect(cell(page, 'D6')).toHaveText('9700');
+  await panel.locator('.chip', { hasText: 'Qty' }).getByRole('combobox').selectOption('largest'); await expect(cell(page, 'B6')).toHaveText('10'); await go(page, 'F1'); await expect(bar(page)).toHaveValue('=SUM(Stock[Worth])');
+  // Hidden rows do not count in the totals.
+  await page.getByRole('button', { name: 'Filter Item' }).click(); await page.getByRole('dialog', { name: 'Filter' }).getByLabel('Rice').uncheck(); await page.getByRole('dialog', { name: 'Filter' }).getByRole('button', { name: 'Apply' }).click(); await expect(cell(page, 'D6')).toHaveText('4700'); await expect(cell(page, 'F1')).toHaveText('9700');
+  await saved(page); await page.getByRole('button', { name: 'Download' }).click(); const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'Excel spreadsheet (.xlsx)' }).click()]);
+  const { workbook, warnings } = await importXlsx(new Uint8Array(await readFile((await file.path())!)), 'x'); expect(warnings).toEqual([]); expect(workbook.sheets[0]!.tables).toMatchObject([{ name: 'Stock', range: 'A1:D6', look: 'blue', totals: 1 }]);
+});
+
 test('a phone: tap a cell, tap again to type, and no sideways scrolling of the page', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 380, height: 740 }, hasTouch: true, isMobile: true }), page = await context.newPage(); page.on('pageerror', (e) => { throw e; });
   await register(page); await start(page, 'Shop stock');

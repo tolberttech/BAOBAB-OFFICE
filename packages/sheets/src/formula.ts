@@ -11,13 +11,46 @@ export type Ast =
   | { t: 'value'; v: Scalar | null } | { t: 'error'; code: ErrorCode }
   | { t: 'ref'; ref: Ref } | { t: 'spill'; ref: Ref } | { t: 'range'; a: Ref; b: Ref }
   | { t: 'name'; name: string }
+  | { t: 'table'; id: string; part: TablePart; from: string; to: string }
   | { t: 'array'; rows: Ast[][] }
   | { t: 'call'; name: string; args: Ast[] }
   | { t: 'unary'; op: '-' | '+' | '%' | '@'; a: Ast } | { t: 'op'; op: string; a: Ast; b: Ast };
 
 export class FormulaSyntax extends Error {}
 
-type Token = { k: 'num' | 'text' | 'name' | 'call' | 'op' | 'error' | 'space' | 'ref' | 'a1' | 'cols' | 'rows'; s: string; sheet?: string; at: number };
+// ---- Tables in formulas: Sales, Sales[Amount], Sales[@Amount], Sales[[#Totals],[Amount]:[Tax]] ------------------------------------
+/** `top` is the heading with the data, `bottom` the data with the totals, and `row` the row the formula is in. */
+export type TablePart = 'data' | 'all' | 'head' | 'totals' | 'row' | 'top' | 'bottom';
+const PART_WORDS: Record<TablePart, string[]> = { data: ['#Data'], all: ['#All'], head: ['#Headers'], totals: ['#Totals'], row: ['#This Row'], top: ['#Headers', '#Data'], bottom: ['#Data', '#Totals'] };
+export interface TableNames { id: string; name: string; cols: { id: string; name: string }[] }
+/** Where a group in square brackets ends. An apostrophe takes away the meaning of the sign after it. */
+function closing(s: string, i: number): number { let depth = 0; for (; i < s.length; i++) { if (s[i] === "'") i++; else if (s[i] === '[') depth++; else if (s[i] === ']' && !--depth) return i + 1; } return -1; }
+function readTable(s: string): { name: string; part: TablePart; cols: string[] } {
+  const cut = s.indexOf('['), name = s.slice(0, cut), bad = () => new FormulaSyntax(`“${s}” is not a part of a table.`), plain = (x: string) => x.replace(/'(.)/gs, '$1');
+  let body = s.slice(cut + 1, -1).trim(), part: TablePart | '' = ''; const words: string[] = [], cols: string[] = [];
+  if (body.startsWith('@')) { part = 'row'; body = body.slice(1).trim(); }
+  if (body && !body.startsWith('[')) { if (body.startsWith('#')) words.push(body); else cols.push(plain(body)); } else for (let i = 0; i < body.length;) {
+    if (/[\s,;:]/.test(body[i]!)) { i++; continue; }
+    const end = body[i] === '[' ? closing(body, i) : -1; if (end < 0) throw bad(); const x = body.slice(i + 1, end - 1).trim(); if (x.startsWith('#')) words.push(x); else cols.push(plain(x)); i = end;
+  }
+  if (words.length) { const k = words.map((w) => w.toLowerCase()).sort().join(); part = (Object.entries(PART_WORDS).find(([, w]) => w.map((y) => y.toLowerCase()).sort().join() === k)?.[0] ?? '') as TablePart; if (!part) throw bad(); }
+  if (cols.length > 2) throw bad();
+  return { name, part: part || 'data', cols };
+}
+/** `file` writes it the way Excel's files do, which have no @. */
+export function tableText(name: string, part: TablePart, cols: string[], file = false): string {
+  const safe = (x: string) => x.replace(/[[\]#'@]/g, "'$&"), span = cols.map((x) => `[${safe(x)}]`).join(':');
+  if (part === 'data') return !cols.length ? (file ? `${name}[]` : name) : `${name}[${cols.length > 1 ? span : safe(cols[0]!)}]`;
+  if (part === 'row' && !file) return `${name}[@${cols.length === 1 && /^[\p{L}\p{N}_]+$/u.test(cols[0]!) ? cols[0] : span}]`;
+  const words = PART_WORDS[part]; return cols.length || words.length > 1 ? `${name}[${[...words.map((w) => `[${w}]`), ...(span ? [span] : [])].join(',')}]` : `${name}[${words[0]}]`;
+}
+/** Turns the parts of tables in a typed formula into the form of Excel's files, or back. */
+export const tablesAs = (source: string, file: boolean): string => tokens(source).map((x) => { if (x.k !== 'table') return x.s; const { name, part, cols } = readTable(x.s); return tableText(name, part, cols, file); }).join('');
+const STORED = /^⟦#([^!⟧]*)!(\w+):([^~⟧]*)~([^⟧]*)⟧$/;
+export function storedTable(s: string): { id: string; part: TablePart; from: string; to: string } | null { const m = STORED.exec(s); return m ? { id: m[1]!, part: m[2] as TablePart, from: m[3]!, to: m[4]! } : null; }
+export const storeTable = (x: { id: string; part: TablePart; from: string; to: string }) => `⟦#${x.id}!${x.part}:${x.from}~${x.to}⟧`;
+
+type Token = { k: 'num' | 'text' | 'name' | 'call' | 'op' | 'error' | 'space' | 'ref' | 'a1' | 'cols' | 'rows' | 'table'; s: string; sheet?: string; at: number };
 const A1 = /^\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6}(?![\p{L}\p{N}_.(!])/u, COLS = /^\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}(?![\p{L}\p{N}_.(!$])/u, ROWS = /^\$?[1-9]\d{0,6}:\$?[1-9]\d{0,6}(?![\p{L}\p{N}_.])/u;
 const SHEET = /^(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{N}_.]*))!/u;
 
@@ -31,7 +64,8 @@ export function tokens(source: string): Token[] {
     const add = (k: Token['k'], s: string, sheet?: string) => { out.push({ k, s, at, ...(sheet !== undefined ? { sheet } : {}) }); i += s.length; };
     if ((m = /^\s+/.exec(rest))) add('space', m[0]);
     else if ((m = /^"(?:[^"]|"")*"/.exec(rest))) add('text', m[0]);
-    else if ((m = /^⟦[^⟧]*⟧/.exec(rest))) add('ref', m[0]);
+    else if ((m = /^⟦[^⟧]*⟧/.exec(rest))) add(rest[1] === '#' ? 'table' : 'ref', m[0]);
+    else if ((m = /^(?:[\p{L}_\\][\p{L}\p{N}_.]*)?\[/u.exec(rest))) { const end = closing(rest, m[0].length - 1); if (end < 0) throw new FormulaSyntax('“]” is missing at the end.'); add('table', rest.slice(0, end)); }
     // A1# is everything the formula in A1 fills.
     else if (rest[0] === '#' && (out.at(-1)?.k === 'a1' || out.at(-1)?.k === 'ref')) add('op', '#');
     else if (rest[0] === '#') { const code = ERROR_CODES.find((e) => rest.toUpperCase().startsWith(e)); if (!code) throw new FormulaSyntax('Unknown error value.'); add('error', rest.slice(0, code.length)); }
@@ -60,6 +94,8 @@ export interface Places {
   sheetName(id: string): string | undefined;
   rowId(sheet: string, r: number): string | undefined; colId(sheet: string, c: number): string | undefined;
   rowAt(sheet: string, id: string): number; colAt(sheet: string, id: string): number;
+  /** A table by its name, by its id, or by a cell in it. */
+  table?(by: { name?: string; id?: string; at?: { sheet: string; r: number; c: number } }): TableNames | undefined;
 }
 const refText = (sheet: string | undefined, row: string, col: string, absRow: boolean, absCol: boolean) => `⟦${sheet !== undefined ? `${sheet}!` : ''}${row && absRow ? '$' : ''}${row}:${col && absCol ? '$' : ''}${col}⟧`;
 export function parseRef(s: string): Ref {
@@ -69,12 +105,18 @@ export function parseRef(s: string): Ref {
 }
 
 /** From B7 to permanent ids. `home` is the sheet the formula is on. A place outside the sheet becomes #REF!. */
-export function encode(source: string, places: Places, home: string): string {
+export function encode(source: string, places: Places, home: string, at?: { r: number; c: number }): string {
   let out = '', previous: string | undefined, braces = 0;
   for (const x of tokens(source)) {
     if (x.k === 'op') { if (x.s === '{') braces++; else if (x.s === '}') braces--; }
     // Some countries write ; between arguments. One form is kept, so that files are the same everywhere.
     if (x.s === ';' && !braces) { out += ','; previous = undefined; continue; }
+    if (x.k === 'table' && !x.s.startsWith('⟦')) {
+      const { name, part, cols } = readTable(x.s), of = places.table?.(name ? { name } : at ? { at: { sheet: home, ...at } } : {}); if (!of) throw new FormulaSyntax(name ? `There is no table called ${name}.` : 'This cell is not in a table. Write the name of the table first.');
+      const ids = cols.map((c) => { const f = of.cols.find((y) => y.name.toLowerCase() === c.replace(/\s+/g, ' ').trim().toLowerCase()); if (!f) throw new FormulaSyntax(`The table ${of.name} has no column called ${c}.`); return f.id; });
+      out += storeTable({ id: of.id, part, from: ids[0] ?? '', to: ids[1] ?? ids[0] ?? '' }); previous = undefined; continue;
+    }
+    if (x.k === 'name') { const of = places.table?.({ name: x.s }); if (of) { out += storeTable({ id: of.id, part: 'data', from: '', to: '' }); previous = undefined; continue; } }
     if (x.k !== 'a1' && x.k !== 'cols' && x.k !== 'rows') { out += x.s; if (x.k !== 'space' && x.s !== ':') previous = undefined; continue; }
     const sheet = x.sheet === undefined ? undefined : places.sheetByName(x.sheet), on = sheet ?? previous ?? home;
     if (x.sheet !== undefined && !sheet) { out += '#REF!'; continue; }
@@ -96,6 +138,8 @@ export function decode(stored: string, places: Places, home: string): string {
   let out = '', previous: string | undefined, broken = false;
   const list = tokens(stored);
   for (const [n, x] of list.entries()) {
+    const inTable = x.k === 'table' ? storedTable(x.s) : null;
+    if (inTable) { const of = places.table?.({ id: inTable.id }), ids = !inTable.from ? [] : inTable.from === inTable.to ? [inTable.from] : [inTable.from, inTable.to], cols = ids.map((id) => of?.cols.find((c) => c.id === id)?.name); out += !of || cols.includes(undefined) ? '#REF!' : tableText(of.name, inTable.part, cols as string[]); previous = undefined; broken = false; continue; }
     if (x.k !== 'ref') { if (broken && x.s === ':') continue; out += x.s; if (x.k !== 'space' && x.s !== ':') { previous = undefined; broken = false; } continue; }
     const ref = parseRef(x.s), on = ref.sheet ?? previous ?? home, r = ref.row ? places.rowAt(on, ref.row) : 0, c = ref.col ? places.colAt(on, ref.col) : 0, name = ref.sheet === undefined ? '' : places.sheetName(ref.sheet);
     if (broken) { broken = false; previous = undefined; continue; }
@@ -177,6 +221,7 @@ export function parse(stored: string): Ast {
         if (peek() === '#') { i++; return { t: 'spill', ref: a }; }
         return { t: 'ref', ref: a };
       }
+      case 'table': { const y = storedTable(x.s); if (!y) throw new FormulaSyntax(`“${x.s}” cannot stand here.`); return { t: 'table', ...y }; }
       case 'call': {
         const name = x.s.replace(/^(?:_xlfn\.|_xlws\.)+/i, '').toUpperCase(), args: Ast[] = [];
         take('(');
@@ -219,7 +264,8 @@ export function* visit(a: Ast): Generator<Ast> {
   else if (a.t === 'op') { yield* visit(a.a); yield* visit(a.b); }
 }
 /** Addresses as they are, for reading formulas that are not on a live sheet. */
-export const plainPlaces = (names: string[] = []): Places => ({
+export const plainPlaces = (names: string[] = [], tables: { name: string; cols: string[] }[] = []): Places => ({
+  table: (by) => { const x = tables.find((y) => y.name.toLowerCase() === (by.name ?? by.id ?? '').toLowerCase()); return x && { id: `${tables.indexOf(x)}`, name: x.name, cols: x.cols.map((c, i) => ({ id: `${i}`, name: c })) }; },
   sheetByName: (n) => { const i = names.findIndex((x) => x.toLowerCase() === n.toLowerCase()); return i < 0 ? undefined : String(i); }, sheetName: (id) => names[Number(id)],
   rowId: (_s, r) => (r < MAX_ROWS * 11 ? String(r) : undefined), colId: (_s, c) => (c < MAX_COLS * 17 ? String(c) : undefined), rowAt: (_s, id) => Number(id), colAt: (_s, id) => Number(id),
 });

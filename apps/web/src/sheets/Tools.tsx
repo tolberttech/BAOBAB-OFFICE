@@ -6,7 +6,7 @@ import { Button, Dialog, Field, toast } from '../ui/kit.tsx';
 import { Drawing } from './Grid.tsx';
 import type { Desk } from './desk.ts';
 
-export type Tool = 'entry' | 'link' | 'spark' | 'duplicates' | 'split' | 'seek';
+export type Tool = 'entry' | 'link' | 'spark' | 'duplicates' | 'split' | 'seek' | 'table';
 interface Props { desk: Desk; onClose: () => void }
 /** Runs something that may be refused, and gives the reason in words. */
 const reason = (work: () => void): string => { try { work(); return ''; } catch (e) { if (!(e instanceof SheetError || e instanceof FormulaSyntax)) throw e; return t(e.message); } };

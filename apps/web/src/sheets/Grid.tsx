@@ -253,7 +253,7 @@ export function Drawing({ d }: { d: Drawn }) {
 }
 
 function cell(book: Book, s: SheetView, r: number, c: number, m: Rect | undefined, covered: Set<number>, here: boolean): ReactNode {
-  const own = book.style(s, r, c), st: Style = { ...own, ...book.ruled(s, r, c) }, full = book.has(s, r, c), left = s.lefts[c]!, width = s.lefts[(m?.c2 ?? c) + 1]! - left, height = s.tops[(m?.r2 ?? r) + 1]! - s.tops[r]!;
+  const own = book.style(s, r, c), st: Style = book.seen(s, r, c, own), full = book.has(s, r, c), left = s.lefts[c]!, width = s.lefts[(m?.c2 ?? c) + 1]! - left, height = s.tops[(m?.r2 ?? r) + 1]! - s.tops[r]!;
   let text = '', color = st.color ?? (st.fill ? on(st.fill) : undefined), room = width, h = st.h, shift = 0;
   if (full) {
     const v = book.value(s, r, c), shown = book.show(s, r, c, own), number = typeof v === 'number', font = fontOf(st);
@@ -281,7 +281,7 @@ function cell(book: Book, s: SheetView, r: number, c: number, m: Rect | undefine
     <div key={s.cols[c]} {...(here ? { id: `cell-${r}-${c}` } : {})} role="gridcell" aria-colindex={c + 1} aria-label={`${address(r, c)}${text ? ` ${text.startsWith('#') && !why ? book.text(s, r, c) : text}` : ''}${why ? `. ${why}` : book.isFormula(s, r, c) ? `, ${t('formula')}` : ''}${link ? `, ${t('link')}` : ''}${drawn?.spark ? `, ${t('small chart')}` : ''}${open ? `, ${t('has a comment')}` : ''}`} className="cell" style={css}>
       {drawn && <Drawing d={drawn} />}
       {full && <span className="words" style={words}><span>{text}</span></span>}
-      {(own.bt || own.bl || own.br || own.bb) && <i style={{ ...(own.bt ? { borderTop: lineCss(own.bt) } : {}), ...(own.bl ? { borderLeft: lineCss(own.bl) } : {}), ...(own.br ? { borderRight: lineCss(own.br) } : {}), ...(own.bb ? { borderBottom: lineCss(own.bb) } : {}) }} />}
+      {(st.bt || st.bl || st.br || st.bb) && <i style={{ ...(st.bt ? { borderTop: lineCss(st.bt) } : {}), ...(st.bl ? { borderLeft: lineCss(st.bl) } : {}), ...(st.br ? { borderRight: lineCss(st.br) } : {}), ...(st.bb ? { borderBottom: lineCss(st.bb) } : {}) }} />}
       {why && <b className="why" />}{open && <b className="noted" />}
     </div>
   );
@@ -291,7 +291,7 @@ export function PrintSheet({ book, s }: { book: Book; s: SheetView }) {
   const cols = Array.from({ length: s.used.c + 1 }, (_, c) => c).filter((c) => s.lefts[c + 1]! > s.lefts[c]!), rows = Array.from({ length: Math.min(s.used.r + 1, 5000) }, (_, r) => r).filter((r) => s.tops[r + 1]! > s.tops[r]!);
   return <table className="print-sheet"><colgroup>{cols.map((c) => <col key={c} style={{ width: s.lefts[c + 1]! - s.lefts[c]! }} />)}</colgroup><tbody>{rows.map((r) => <tr key={r} style={{ height: s.tops[r + 1]! - s.tops[r]! }}>{cols.map((c) => {
     const m = book.mergeAt(s, r, c); if (m && (m.r1 !== r || m.c1 !== c)) return null;
-    const st = { ...book.style(s, r, c), ...book.ruled(s, r, c) }, v = book.value(s, r, c), shown = book.show(s, r, c), drawn = book.drawnIn(s, r, c), fill = st.fill && on(st.fill);
+    const st = book.seen(s, r, c), v = book.value(s, r, c), shown = book.show(s, r, c), drawn = book.drawnIn(s, r, c), fill = st.fill && on(st.fill);
     return <td key={c} {...(m ? { colSpan: cols.filter((x) => x >= m.c1 && x <= m.c2).length, rowSpan: rows.filter((x) => x >= m.r1 && x <= m.r2).length } : {})} style={{ font: fontOf(st), color: shown.color ?? st.color ?? fill, background: st.fill, textAlign: st.h ?? (typeof v === 'number' ? 'right' : undefined), verticalAlign: st.v ?? 'bottom', whiteSpace: st.wrap ? 'pre-wrap' : 'pre', ...(st.bt ? { borderTop: lineCss(st.bt) } : {}), ...(st.bb ? { borderBottom: lineCss(st.bb) } : {}), ...(st.bl ? { borderLeft: lineCss(st.bl) } : {}), ...(st.br ? { borderRight: lineCss(st.br) } : {}) }}>{drawn ? <div className="drawn"><Drawing d={drawn} /><span>{shown.text}</span></div> : shown.text}</td>;
   })}</tr>)}</tbody></table>;
 }

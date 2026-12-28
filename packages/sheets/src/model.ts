@@ -43,12 +43,23 @@ export interface ListRule {
 /** Column offset in the range (0 is the first) to the displayed values that stay visible. */
 export interface Filter { range: string; keep: Record<number, string[]> }
 
+export type TableLook = 'blue' | 'green' | 'gold' | 'purple' | 'grey' | 'plain';
+/** The colour of the heading and of every second row. */
+export const TABLE_LOOKS: Record<TableLook, [string, string]> = { blue: ['#1b63d1', '#e8f0fd'], green: ['#1d7a46', '#e7f4ec'], gold: ['#8a5a00', '#fdf4dc'], purple: ['#6b3fa0', '#f2ebfa'], grey: ['#44546a', '#eef1f5'], plain: ['', '#f3f4f6'] };
+/** Cells that belong together, with a heading row on top. Formulas can use its name and the names of its columns, and it takes in what is typed under it. */
+export interface Table { id: string; name: string; range: string; look: TableLook; bands?: 1; /** The last row holds totals. */ totals?: 1 }
+
+/** The names of a table's columns: what its heading says, on one line, with a number where it is empty or there twice. */
+export function columnNames(heads: string[]): string[] {
+  const seen = new Set<string>(), wish = heads.map((x) => x.replace(/\s+/g, ' ').trim().slice(0, 240)), fixed = new Set(wish.filter(Boolean).map((x) => x.toLowerCase()));
+  return wish.map((x, i) => { let n = x || `Column${i + 1}`; const base = x || 'Column'; for (let k = 2; seen.has(n.toLowerCase()) || (n !== x && fixed.has(n.toLowerCase())); k++) n = `${base}${k}`; seen.add(n.toLowerCase()); return n; });
+}
 export interface Sheet {
   id: string; name: string; rows: number; cols: number;
   cells: Record<string, Cell>;
   colInfo: Record<number, Line>; rowInfo: Record<number, Line>;
   merges: string[]; frozen: { rows: number; cols: number };
-  charts: Chart[]; rules: Rule[]; lists: ListRule[]; filter?: Filter; color?: string; hidden?: 1; notes?: Note[];
+  charts: Chart[]; rules: Rule[]; lists: ListRule[]; filter?: Filter; color?: string; hidden?: 1; notes?: Note[]; tables?: Table[];
 }
 export interface Workbook { meta: { title: string }; sheets: Sheet[]; names: Record<string, string> }
 

@@ -46,6 +46,8 @@ const DEEP = 400, SEARCH_BUDGET = 3_000_000;
 
 export class Calculator {
   still = false; sheets = new Map<string, SheetData>(); names = new Map<string, Ast>();
+  /** Tables by id: their first and last cell, and whether the last row holds totals. */
+  tables = new Map<string, { sheet: SheetData; a: Ref; b: Ref; totals: boolean }>(); private tabled = new Set<Formula>();
   private active = new Set<Formula>(); private frames = 0; private indexes = new Map<string, Map<string, number>>(); private volatiles = new Set<Formula>(); private gone: { sheet: SheetData; r: number; c: number }[] = [];
 
   // ---- Keeping track of what depends on what ----------------------------------------------------------------------
@@ -69,6 +71,7 @@ export class Calculator {
     for (const x of visit(ast)) {
       if (x.t === 'ref' || x.t === 'spill') { const s = this.sheets.get(x.ref.sheet ?? f.sheet.id); if (s) { const k = `${x.ref.row}:${x.ref.col}`; let u = s.users.get(k); if (!u) s.users.set(k, u = new Set()); use(u); } }
       else if (x.t === 'range') { const s = this.sheets.get(x.a.sheet ?? f.sheet.id); if (s) use(this.rangeOf(s, x.a, x.b).used); }
+      else if (x.t === 'table') { this.tabled.add(f); const t = this.tables.get(x.id); if (t) use(this.rangeOf(t.sheet, x.from ? { ...t.a, col: x.from } : t.a, x.to ? { ...t.b, col: x.to } : t.b).used); }
       else if (x.t === 'name') { const named = this.names.get(x.name); if (named && depth < 20) this.link(f, named, depth + 1); }
       else if (x.t === 'call') { if (FUNCTIONS[x.name]?.volatile) f.volatile = true; if (x.name === 'SUBTOTAL') f.subtotal = true; }
     }
@@ -79,7 +82,7 @@ export class Calculator {
     if (!g) s.ranges.set(k, g = { a, b, box: undefined, used: new Set() });
     return g;
   }
-  private drop(f: Formula) { for (const s of f.uses) s.delete(f); f.sheet.formulas.delete(f.key); this.volatiles.delete(f); if (f.many) { f.sheet.arrays.delete(f); f.sheet.corners = null; const p = f.sheet.place(f.key); if (p) this.gone.push({ sheet: f.sheet, ...p }); } }
+  private drop(f: Formula) { for (const s of f.uses) s.delete(f); f.sheet.formulas.delete(f.key); this.volatiles.delete(f); this.tabled.delete(f); if (f.many) { f.sheet.arrays.delete(f); f.sheet.corners = null; const p = f.sheet.place(f.key); if (p) this.gone.push({ sheet: f.sheet, ...p }); } }
 
   /** Where a range is now, or null when one of its ends is gone. */
   private box(s: SheetData, g: Range): Rect | null {
@@ -88,7 +91,9 @@ export class Calculator {
     return g.box = r1 === undefined || r2 === undefined || c1 === undefined || c2 === undefined ? null : { r1: Math.min(r1, r2), r2: Math.max(r1, r2), c1: Math.min(c1, c2), c2: Math.max(c1, c2) };
   }
 
-  clear() { this.sheets.clear(); this.names.clear(); this.volatiles.clear(); this.indexes.clear(); }
+  /** A table became larger or smaller, came or went: the formulas that use one look again at where it is. */
+  tablesChanged() { const list = [...this.tabled].map((f) => ({ sheet: f.sheet, key: f.key })); for (const x of list) this.set(x.sheet, x.key, x.sheet.raw.get(x.key)); if (list.length) this.changed(list); }
+  clear() { this.sheets.clear(); this.tables.clear(); this.tabled.clear(); this.names.clear(); this.volatiles.clear(); this.indexes.clear(); }
   /** Everything has to be worked out again, for example after rows moved. */
   allChanged() { this.indexes.clear(); this.gone = []; for (const s of this.sheets.values()) for (const f of s.formulas.values()) f.dirty = true; }
 
@@ -243,6 +248,12 @@ export class Calculator {
         if (t.arrays.size && (!ast.a.row || !ast.a.col)) this.settle(t, b.c2);
         // A whole column is read only as far as there is something in it, unless its size matters.
         return this.grid(t, !ast.a.row && t.used.r >= 0 && t.used.r < b.r2 ? { ...b, r2: Math.max(b.r1, t.used.r) } : !ast.a.col && t.used.c >= 0 && t.used.c < b.c2 ? { ...b, c2: Math.max(b.c1, t.used.c) } : b);
+      }
+      case 'table': {
+        const t = this.tables.get(ast.id), b = t && this.box(t.sheet, this.rangeOf(t.sheet, ast.from ? { ...t.a, col: ast.from } : t.a, ast.to ? { ...t.b, col: ast.to } : t.b)); if (!t || !b) return err('#REF!');
+        const top = b.r1 + 1, end = b.r2 - (t.totals ? 1 : 0), q = { ...b };
+        switch (ast.part) { case 'data': q.r1 = top; q.r2 = end; break; case 'head': q.r2 = q.r1; break; case 'totals': if (!t.totals) return err('#REF!'); q.r1 = q.r2; break; case 'top': q.r2 = end; break; case 'bottom': q.r1 = top; break; case 'row': if (s !== t.sheet || p.r < top || p.r > end) return err('#VALUE!'); q.r1 = q.r2 = p.r; break; }
+        if (q.r1 > q.r2) return err('#REF!'); if (t.sheet.arrays.size) this.settle(t.sheet, q.c2); return this.grid(t.sheet, q);
       }
       case 'spill': {
         const t = ast.ref.sheet === undefined ? s : this.sheets.get(ast.ref.sheet), k = `${ast.ref.row}:${ast.ref.col}`, f = t?.formulas.get(k), at = t?.place(k); if (!t || !f || !at) return err('#REF!');

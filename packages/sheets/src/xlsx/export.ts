@@ -2,9 +2,9 @@
 import { strToU8, zipSync } from 'fflate';
 import { type Book, type SheetView } from '../book.ts';
 import { CHART_COLORS, chartData } from '../chart.ts';
-import { tokens } from '../formula.ts';
-import { address, cleanStyle, COL_WIDTH, colName, parseAddress, parseRange, quoteSheet, rangeName, ROW_HEIGHT, styleText, type Chart, type Rect, type Rule, type Scalar, type Sheet, type Style, type ListRule } from '../model.ts';
-import { ERROR_CODES, isError, readInput } from '../values.ts';
+import { tablesAs, tableText, tokens } from '../formula.ts';
+import { address, cleanStyle, COL_WIDTH, colName, parseAddress, parseRange, quoteSheet, rangeName, ROW_HEIGHT, styleText, TABLE_LOOKS, type Filter, type Table, type TableLook, type Chart, type Rect, type Rule, type Scalar, type Sheet, type Style, type ListRule } from '../model.ts';
+import { ERROR_CODES, isError, readInput, valueText } from '../values.ts';
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', PKG = 'http://schemas.openxmlformats.org/package/2006';
 const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -14,7 +14,7 @@ const cellText = (s: string) => esc(s.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_
 const NEWER = new Set(['CONCAT', 'TEXTJOIN', 'IFS', 'SWITCH', 'MAXIFS', 'MINIFS', 'XLOOKUP', 'IFNA', 'XOR', 'NUMBERVALUE', 'DAYS', 'ISOWEEKNUM', 'UNICHAR', 'UNICODE', 'CEILING.MATH', 'FLOOR.MATH', 'ISFORMULA', 'TEXTBEFORE', 'TEXTAFTER', 'FORECAST.LINEAR', 'COVARIANCE.P', 'COVARIANCE.S', 'NORM.DIST', 'NORM.INV', 'NORM.S.DIST', 'NORM.S.INV', 'RANK.EQ', 'RANK.AVG', 'PERCENTILE.INC', 'PERCENTILE.EXC', 'QUARTILE.INC', 'QUARTILE.EXC', 'MODE.SNGL', 'STDEV.S', 'STDEV.P', 'VAR.S', 'VAR.P', 'FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUENCE', 'LET', 'LAMBDA', 'XMATCH', 'RANDARRAY', 'TEXTSPLIT', 'VSTACK', 'HSTACK', 'TOCOL', 'TOROW', 'WRAPROWS', 'WRAPCOLS', 'TAKE', 'DROP', 'CHOOSECOLS', 'CHOOSEROWS', 'EXPAND', 'MAP', 'REDUCE', 'SCAN', 'BYROW', 'BYCOL', 'MAKEARRAY', 'MUNIT', 'ANCHORARRAY', 'SINGLE']);
 const SHEETS = new Set(['FILTER', 'SORT']);
 export function excelFormula(f: string): string {
-  try { return tokens(f).map((x) => { if (x.k !== 'call') return x.s; const n = x.s.replace(/^(?:_xlfn\.|_xlws\.)+/i, ''), up = n.toUpperCase(); return NEWER.has(up) ? `_xlfn.${SHEETS.has(up) ? '_xlws.' : ''}${up}` : up; }).join(''); } catch { return f; }
+  try { return tokens(f).map((x) => { if (x.k === 'table') return tablesAs(x.s, true); if (x.k !== 'call') return x.s; const n = x.s.replace(/^(?:_xlfn\.|_xlws\.)+/i, ''), up = n.toUpperCase(); return NEWER.has(up) ? `_xlfn.${SHEETS.has(up) ? '_xlws.' : ''}${up}` : up; }).join(''); } catch { return f; }
 }
 
 class Looks {
@@ -31,17 +31,24 @@ class Looks {
     const id = this.xfs.push(`<xf numFmtId="${nf}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0"${nf ? ' applyNumberFormat="1"' : ''}${font ? ' applyFont="1"' : ''}${fill ? ' applyFill="1"' : ''}${border ? ' applyBorder="1"' : ''}${align ? ` applyAlignment="1">${align}</xf>` : '/>'}`) - 1;
     this.ids.set(k, id); return id;
   }
+  /** The looks of tables, which Excel keeps by name. */
+  tables = new Set<TableLook>();
+  private tableStyles() {
+    const dxf = (font: string, fill: string, border = '') => this.place(this.diffs, `<dxf>${font ? `<font>${font}</font>` : ''}${fill ? `<fill><patternFill patternType="solid"><fgColor rgb="FF${fill}"/><bgColor rgb="FF${fill}"/></patternFill></fill>` : ''}${border ? `<border><left/><right/>${border}</border>` : ''}</dxf>`), up = (c: string) => c.slice(1).toUpperCase(), edge = (side: string, c: string) => `<${side} style="thin"><color rgb="FF${c}"/></${side}>`;
+    return [...this.tables].map((k) => { const [head, band] = TABLE_LOOKS[k], line = up(head || '#64748b'), list = [['wholeTable', dxf('', '', `${edge('top', line)}${edge('bottom', line)}`)], ['headerRow', head ? dxf('<b/><color rgb="FFFFFFFF"/>', up(head)) : dxf('<b/>', '', `<top/>${edge('bottom', line)}`)], ['totalRow', dxf('<b/>', '', `${edge('top', line)}<bottom/>`)], ['secondRowStripe', dxf('', up(band))]]; return `<tableStyle name="Baobab ${k}" pivot="0" count="${list.length}">${list.map(([t, id]) => `<tableStyleElement type="${t}" dxfId="${id}"/>`).join('')}</tableStyle>`; });
+  }
   diff(raw: Style): number { const s = cleanStyle(raw); return this.place(this.diffs, `<dxf>${this.font(s, false)}${s.fill ? `<fill><patternFill patternType="solid"><fgColor rgb="FF${s.fill.slice(1).toUpperCase()}"/><bgColor rgb="FF${s.fill.slice(1).toUpperCase()}"/></patternFill></fill>` : ''}</dxf>`); }
   xml() {
-    const list = (n: string, x: string[]) => `<${n} count="${x.length}">${x.join('')}</${n}>`;
-    return `${HEAD}<styleSheet xmlns="${NS}">${this.formats.length ? list('numFmts', this.formats.map((f, i) => `<numFmt numFmtId="${164 + i}" formatCode="${esc(f)}"/>`)) : ''}${list('fonts', this.fonts)}${list('fills', this.fills)}${list('borders', this.borders)}<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>${list('cellXfs', this.xfs)}<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>${list('dxfs', this.diffs)}</styleSheet>`;
+    const styles = this.tableStyles(), list = (n: string, x: string[]) => `<${n} count="${x.length}">${x.join('')}</${n}>`;
+    return `${HEAD}<styleSheet xmlns="${NS}">${this.formats.length ? list('numFmts', this.formats.map((f, i) => `<numFmt numFmtId="${164 + i}" formatCode="${esc(f)}"/>`)) : ''}${list('fonts', this.fonts)}${list('fills', this.fills)}${list('borders', this.borders)}<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>${list('cellXfs', this.xfs)}<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>${list('dxfs', this.diffs)}${styles.length ? list('tableStyles', styles) : ''}</styleSheet>`;
   }
 }
 
 /** A1# and @ have names of their own in the file, and so do the names LET and LAMBDA give. */
-function operators(f: string, names: Set<string>): string {
+function operators(f: string, names: Map<string, 'name' | 'table'>): string {
   const t = tokens(f), out = t.map((x) => x.s), local = t.some((x) => x.k === 'call' && /^(?:LET|LAMBDA)$/i.test(x.s));
   t.forEach((x, i) => {
+    if (x.k === 'name' && names.get(x.s.toUpperCase()) === 'table') out[i] = `${x.s}[]`;
     if (x.k === 'name' && local && !names.has(x.s.toUpperCase()) && !/^(?:true|false)$/i.test(x.s)) out[i] = `_xlpm.${x.s}`;
     if (x.k !== 'op') return;
     if (x.s === '#') { out[i - 1] = `_xlfn.ANCHORARRAY(${out[i - 1]}`; out[i] = ')'; }
@@ -53,11 +60,16 @@ const ARRAY_META = `${HEAD}<metadata xmlns="${NS}" xmlns:xda="http://schemas.mic
 
 /** `values` writes what is seen instead of the formulas, for programs that lack some of the functions. `results: false` leaves out what formulas work out to, so that the program opening the file has to calculate. */
 export function exportXlsx(book: Book, { results = true, values = false }: { results?: boolean; values?: boolean } = {}): Uint8Array {
-  const w = book.toWorkbook(results), known = new Set(Object.keys(w.names).map((n) => n.toUpperCase())), looks = new Looks(), files: Record<string, Uint8Array> = {}, types: string[] = [], put = (path: string, xml: string, type?: string) => { files[path] = strToU8(xml); if (type) types.push(`<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.${type}+xml"/>`); };
-  const strings = new Map<string, number>(); let uses = 0, charts = 0, arrays = false;
+  const w = book.toWorkbook(results), known = new Map<string, 'name' | 'table'>([...Object.keys(w.names).map((n) => [n.toUpperCase(), 'name'] as const), ...book.tables.map((t) => [t.name.toUpperCase(), 'table'] as const)]), looks = new Looks(), files: Record<string, Uint8Array> = {}, types: string[] = [], put = (path: string, xml: string, type?: string) => { files[path] = strToU8(xml); if (type) types.push(`<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.${type}+xml"/>`); };
+  const strings = new Map<string, number>(); let uses = 0, charts = 0, arrays = false, tabled = 0;
   const str = (s: string) => { uses++; let i = strings.get(s); if (i === undefined) strings.set(s, i = strings.size); return i; };
   w.sheets.forEach((s, n) => {
-    const view = book.order[n]!, notes = new Map<string, { r: number; c: number; text: string; who: string }>(), at = `xl/worksheets/_rels/sheet${n + 1}.xml.rels`;
+    const view = book.order[n]!, tables = (s.tables ?? []).map((t) => ({ t, q: parseRange(t.range)!, no: ++tabled }));
+    // Excel refuses a file in which a heading differs from the name of its column.
+    for (const { t, q } of tables) book.places.table!({ id: t.id })?.cols.forEach((c, i) => { const a = address(q.r1, q.c1 + i), { f: _f, c: _c, ...cell } = s.cells[a] ?? {}; s.cells[a] = { ...cell, v: c.name }; });
+    // Rules cannot use the names of tables there.
+    for (const x of [...s.rules, ...s.lists]) { const p = parseRange(x.range)!, plain = (f: string | undefined) => (f?.startsWith('=') ? `=${book.withoutTables(f.slice(1), view, { r: p.r1, c: p.c1 })}` : f); if (x.a !== undefined) x.a = plain(x.a)!; if (x.b !== undefined) x.b = plain(x.b)!; if ('list' in x && x.list) x.list = plain(x.list)!; }
+    const notes = new Map<string, { r: number; c: number; text: string; who: string }>(), at = `xl/worksheets/_rels/sheet${n + 1}.xml.rels`;
     // What a formula fills beside itself is written too, for programs that do not work it out.
     const own = new Map<string, string>(), sparks: SparkLine[] = [];
     for (const [a, cell] of Object.entries(s.cells)) if (cell.f !== undefined && /^SPARKLINE\(/i.test(cell.f)) {
@@ -66,10 +78,11 @@ export function exportXlsx(book: Book, { results = true, values = false }: { res
     }
     for (const [a, cell] of Object.entries(s.cells)) if (cell.f !== undefined) { const p = parseAddress(a)!, q = book.fills(view, p.r, p.c), plain = values || /\bPIVOT\(/i.test(cell.f); if (plain) { delete cell.f; if (cell.c !== undefined) { cell.v = cell.c; delete cell.c; } } if (q) { if (!plain) { own.set(a, rangeName(q)); arrays = true; } if (results || plain) for (let r = q.r1; r <= q.r2; r++) for (let c = q.c1; c <= q.c2; c++) { const k = address(r, c), v = book.value(view, r, c), st = book.style(view, r, c); if (k === a) { if (Object.keys(st).length) cell.s = st; if (plain) { if (v === null) delete cell.v; else cell.v = isError(v) ? v.code : v; } } else s.cells[k] = { ...(v !== null ? { v: isError(v) ? v.code : v } : {}), ...(Object.keys(st).length ? { s: st } : {}) }; } } else if (plain && cell.v === undefined) { const v = book.value(view, p.r, p.c); if (v !== null) cell.v = isError(v) ? v.code : v; } }
     for (const x of s.notes ?? []) { const p = parseAddress(x.cell)!, was = notes.get(x.cell); notes.set(x.cell, { ...p, who: was?.who ?? x.name, text: `${was ? `${was.text}\n` : ''}${x.name ? `${x.name}:\n` : ''}${x.text}` }); }
-    const drawing = `${s.charts.length ? '<drawing r:id="rId1"/>' : ''}${notes.size ? `<legacyDrawing r:id="rId${s.charts.length ? 3 : 2}"/>` : ''}`;
+    const drawing = `${s.charts.length ? '<drawing r:id="rId1"/>' : ''}${notes.size ? `<legacyDrawing r:id="rId${s.charts.length ? 3 : 2}"/>` : ''}${tables.length ? `<tableParts count="${tables.length}">${tables.map((_, i) => `<tablePart r:id="rId${(s.charts.length ? 1 : 0) + (notes.size ? 2 : 0) + i + 1}"/>`).join('')}</tableParts>` : ''}`;
     if (notes.size) { put(`xl/comments${n + 1}.xml`, commentsXml([...notes.values()]), 'spreadsheetml.comments'); files[`xl/drawings/vmlDrawing${n + 1}.vml`] = strToU8(boxes([...notes.values()], n + 1)); }
     put(`xl/worksheets/sheet${n + 1}.xml`, sheetXml(s, view, looks, str, drawing, own, known, n === w.sheets.findIndex((x) => !x.hidden), sparks), 'spreadsheetml.worksheet');
-    const links = [...(s.charts.length ? [['drawing', `../drawings/drawing${n + 1}.xml`]] : []), ...(notes.size ? [['comments', `../comments${n + 1}.xml`], ['vmlDrawing', `../drawings/vmlDrawing${n + 1}.vml`]] : [])];
+    const links = [...(s.charts.length ? [['drawing', `../drawings/drawing${n + 1}.xml`]] : []), ...(notes.size ? [['comments', `../comments${n + 1}.xml`], ['vmlDrawing', `../drawings/vmlDrawing${n + 1}.vml`]] : []), ...tables.map((x) => ['table', `../tables/table${x.no}.xml`])];
+    for (const { t, q, no } of tables) { looks.tables.add(t.look); put(`xl/tables/table${no}.xml`, tableXml(book, s, t, q, no, known), 'spreadsheetml.table'); }
     if (links.length) put(at, rels(links));
     if (!s.charts.length) return;
     const live = book.charts(view).filter((c) => c.q), first = charts;
@@ -77,7 +90,7 @@ export function exportXlsx(book: Book, { results = true, values = false }: { res
     put(`xl/drawings/_rels/drawing${n + 1}.xml.rels`, rels(live.map((_, i) => ['chart', `../charts/chart${first + i + 1}.xml`])));
     for (const c of live) put(`xl/charts/chart${++charts}.xml`, chartXml(book, c.on, c.q!, c), 'drawingml.chart');
   });
-  const names = [...Object.entries(w.names).map(([n, f]) => `<definedName name="${esc(n)}">${esc(excelFormula(operators(f, known)))}</definedName>`), ...w.sheets.flatMap((s, i) => { const q = s.filter && parseRange(s.filter.range); return q ? [`<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${esc(`${quoteSheet(s.name)}!${fixed(q)}`)}</definedName>`] : []; })];
+  const names = [...Object.entries(w.names).map(([n, f]) => `<definedName name="${esc(n)}">${esc(excelFormula(operators(f, known)))}</definedName>`), ...w.sheets.flatMap((s, i) => { const q = s.filter && !ofTable(s) && parseRange(s.filter.range); return q ? [`<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${esc(`${quoteSheet(s.name)}!${fixed(q)}`)}</definedName>`] : []; })];
   put('xl/workbook.xml', `${HEAD}<workbook xmlns="${NS}" xmlns:r="${REL}"><workbookPr defaultThemeVersion="124226"/><bookViews><workbookView xWindow="0" yWindow="0" windowWidth="24000" windowHeight="12000" activeTab="${Math.max(0, w.sheets.findIndex((s) => !s.hidden))}"/></bookViews><sheets>${w.sheets.map((s, i) => `<sheet name="${esc(s.name)}" sheetId="${i + 1}"${s.hidden ? ' state="hidden"' : ''} r:id="rId${i + 1}"/>`).join('')}</sheets>${names.length ? `<definedNames>${names.join('')}</definedNames>` : ''}<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`, 'spreadsheetml.sheet.main');
   put('xl/_rels/workbook.xml.rels', rels([...w.sheets.map((_, i) => ['worksheet', `worksheets/sheet${i + 1}.xml`] as [string, string]), ['styles', 'styles.xml'], ['sharedStrings', 'sharedStrings.xml'], ...(arrays ? [['sheetMetadata', 'metadata.xml'] as [string, string]] : [])]));
   if (arrays) put('xl/metadata.xml', ARRAY_META, 'spreadsheetml.sheetMetadata');
@@ -91,7 +104,7 @@ export function exportXlsx(book: Book, { results = true, values = false }: { res
 const rels = (list: [string, string][] | string[][]) => `${HEAD}<Relationships xmlns="${PKG}/relationships">${list.map(([type, target], i) => `<Relationship Id="rId${i + 1}" Type="${REL}/${type}" Target="${target}"/>`).join('')}</Relationships>`;
 const fixed = (q: Rect) => { const p = (r: number, c: number) => `$${colName(c)}$${r + 1}`; return q.r1 === q.r2 && q.c1 === q.c2 ? p(q.r1, q.c1) : `${p(q.r1, q.c1)}:${p(q.r2, q.c2)}`; };
 
-function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => number, drawing: string, own: Map<string, string>, known: Set<string>, active: boolean, sparks: SparkLine[]): string {
+function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => number, drawing: string, own: Map<string, string>, known: Map<string, 'name' | 'table'>, active: boolean, sparks: SparkLine[]): string {
   const rows = new Map<number, string[]>(); let right = 0;
   const value = (v: Scalar) => (typeof v === 'number' ? ['', String(v)] : typeof v === 'boolean' ? [' t="b"', v ? '1' : '0'] : null);
   // Excel wants the cells of a row from left to right.
@@ -110,7 +123,7 @@ function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => n
   const data = [...numbers].sort((a, b) => a - b).map((r) => { const l = s.rowInfo[r], look = l?.s ? looks.id(l.s) : 0, hidden = l?.hidden || view.filteredOut.has(r); return `<row r="${r + 1}"${look ? ` s="${look}" customFormat="1"` : ''}${l?.size !== undefined ? ` ht="${(l.size * 0.75).toFixed(2)}" customHeight="1"` : ''}${hidden ? ' hidden="1"' : ''}>${rows.get(r)?.join('') ?? ''}</row>`; }).join('');
   const cols = Object.entries(s.colInfo).map(([i, l]) => `<col min="${Number(i) + 1}" max="${Number(i) + 1}" width="${((l.size ?? COL_WIDTH) / 7).toFixed(6)}" customWidth="1"${l.s ? ` style="${looks.id(l.s)}"` : ''}${l.hidden ? ' hidden="1"' : ''}/>`).join('');
   const { rows: fr, cols: fc } = s.frozen, corner = address(fr, fc), pane = fr && fc ? 'bottomRight' : fr ? 'bottomLeft' : 'topRight';
-  const q = s.filter && parseRange(s.filter.range), filter = q ? `<autoFilter ref="${s.filter!.range}">${Object.entries(s.filter!.keep).map(([c, v]) => `<filterColumn colId="${c}"><filters${v.includes('') ? ' blank="1"' : ''}>${v.filter(Boolean).map((x) => `<filter val="${esc(x)}"/>`).join('')}</filters></filterColumn>`).join('')}</autoFilter>` : '';
+  const q = s.filter && !ofTable(s) && parseRange(s.filter.range), filter = q ? filterXml(s.filter!) : '';
   const total = view.lefts[Math.min(right + 1, view.cols.length)] ?? 0;
   return `${HEAD}<worksheet xmlns="${NS}" xmlns:r="${REL}"><sheetPr>${s.color ? `<tabColor rgb="FF${s.color.slice(1).toUpperCase()}"/>` : ''}<pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView${active ? ' tabSelected="1"' : ''} workbookViewId="0">${fr || fc ? `<pane${fc ? ` xSplit="${fc}"` : ''}${fr ? ` ySplit="${fr}"` : ''} topLeftCell="${corner}" activePane="${pane}" state="frozen"/><selection pane="${pane}"/>` : ''}</sheetView></sheetViews>`
     + `<sheetFormatPr defaultColWidth="${(COL_WIDTH / 7).toFixed(6)}" defaultRowHeight="${ROW_HEIGHT * 0.75}"/>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${data}</sheetData>${filter}${s.merges.length ? `<mergeCells count="${s.merges.length}">${s.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}${s.rules.map((r, i) => ruleXml(r, i + 1, looks)).join('')}`
@@ -118,6 +131,19 @@ function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => n
     + `<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${total > 760 ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/>${drawing}${sparksXml(sparks)}</worksheet>`;
 }
 
+const filterXml = (f: Filter) => `<autoFilter ref="${f.range}">${Object.entries(f.keep).map(([c, v]) => `<filterColumn colId="${c}"><filters${v.includes('') ? ' blank="1"' : ''}>${v.filter(Boolean).map((x) => `<filter val="${esc(x)}"/>`).join('')}</filters></filterColumn>`).join('')}</autoFilter>`;
+/** The table whose filter this is. Excel keeps that filter with the table. */
+const ofTable = (s: Sheet) => (s.tables ?? []).find((t) => { const q = parseRange(t.range)!, f = s.filter && parseRange(s.filter.range); return f && f.r1 === q.r1 && f.c1 === q.c1 && f.c2 === q.c2 && f.r2 === q.r2 - (t.totals ? 1 : 0); });
+function tableXml(book: Book, s: Sheet, t: Table, q: Rect, no: number, known: Map<string, 'name' | 'table'>): string {
+  const cols = book.places.table!({ id: t.id })!.cols, end = q.r2 - (t.totals ? 1 : 0), file = (f: string) => esc(excelFormula(operators(f, known)));
+  const col = (name: string, i: number) => {
+    const c = q.c1 + i, last = s.cells[address(q.r2, c)], first = s.cells[address(q.r1 + 1, c)]?.f, whole = first !== undefined && Array.from({ length: end - q.r1 }, (_, k) => s.cells[address(q.r1 + 1 + k, c)]?.f).every((f) => f === first), how = last?.f && /^SUBTOTAL\((101|103|104|105|109),/i.exec(last.f)?.[1];
+    const plain = how && last!.f!.toUpperCase() === `SUBTOTAL(${how},${tableText(t.name, 'data', [name])})`.toUpperCase(), total = !t.totals || !last ? '' : last.f !== undefined ? ` totalsRowFunction="${plain ? { 101: 'average', 103: 'count', 104: 'max', 105: 'min', 109: 'sum' }[how as '109'] : 'custom'}"` : last.v !== undefined ? ` totalsRowLabel="${esc(valueText(last.v))}"` : '';
+    // Only a formula made of names is the same text in every row. Others would be read as if they belonged to the first row.
+    return `<tableColumn id="${i + 1}" name="${esc(name)}"${total}>${whole && !tokens(first).some((x) => x.k === 'a1') ? `<calculatedColumnFormula>${file(first)}</calculatedColumnFormula>` : ''}${total.includes('custom') ? `<totalsRowFormula>${file(last!.f!)}</totalsRowFormula>` : ''}</tableColumn>`;
+  };
+  return `${HEAD}<table xmlns="${NS}" id="${no}" name="${esc(t.name)}" displayName="${esc(t.name)}" ref="${t.range}"${t.totals ? ' totalsRowCount="1"' : ' totalsRowShown="0"'}>${ofTable(s) === t ? filterXml(s.filter!) : ''}<tableColumns count="${cols.length}">${cols.map((c, i) => col(c.name, i)).join('')}</tableColumns><tableStyleInfo name="Baobab ${t.look}" showFirstColumn="0" showLastColumn="0" showRowStripes="${t.bands ? 1 : 0}" showColumnStripes="0"/></table>`;
+}
 const TESTS = { between: 'between', notBetween: 'notBetween', equal: 'equal', notEqual: 'notEqual', greater: 'greaterThan', less: 'lessThan', atLeast: 'greaterThanOrEqual', atMost: 'lessThanOrEqual' };
 function entryXml(l: ListRule): string {
   const limit = (x = '') => { if (x.startsWith('=')) return excelFormula(x.slice(1)); const { v } = readInput(x); return typeof v === 'number' ? String(v) : `"${x.replaceAll('"', '""')}"`; }, two = l.kind && l.kind !== 'formula' && /^(between|notBetween)$/.test(l.test ?? 'between');

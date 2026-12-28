@@ -1,6 +1,6 @@
 /** Where a cell is typed: on the sheet itself or in the bar above it. Both show the same text. */
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
-import { FUNCTIONS } from '@baobab/sheets';
+import { FUNCTIONS, rangeName } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import type { Desk } from './desk.ts';
 
@@ -9,6 +9,11 @@ const COMMON = ['SUM', 'AVERAGE', 'IF', 'COUNT', 'COUNTA', 'MAX', 'MIN', 'ROUND'
 const NAMES = [...COMMON, ...Object.keys(FUNCTIONS).filter((n) => !COMMON.includes(n)).sort()];
 /** The beginning of a function name before the caret, when there is one. */
 const half = (text: string, caret: number): string | null => (text.startsWith('=') ? /(?:^=|[(,;+\-*/^&<>=\s])([A-Za-z][A-Za-z0-9.]*)$/.exec(text.slice(0, caret).replace(/"[^"]*"/g, ''))?.[1] ?? null : null);
+/** The beginning of a column's name after the name of a table and [, and the table. */
+const column = (desk: Desk, text: string, caret: number): { word: string; cols: string[] } | null => {
+  const m = text.startsWith('=') ? /(?:^|[^\p{L}\p{N}_.\]])([\p{L}_][\p{L}\p{N}_.]*)?\[(?:@?\[?|\[[^\]]*\],\[|\[[^\]]*\]:\[)([^[\]@#]*)$/u.exec(text.slice(0, caret)) : null, y = desk.typing; if (!m || !y) return null;
+  const x = desk.book.places.table!(m[1] ? { name: m[1] } : { at: { sheet: y.sheet, r: y.r, c: y.c } }); return x ? { word: m[2]!, cols: x.cols.map((c) => c.name) } : null;
+};
 /** The function the caret is inside, and which of its arguments. */
 function within(text: string, caret: number): { name: string; arg: number } | null {
   if (!text.startsWith('=')) return null;
@@ -27,9 +32,9 @@ export function TextBox({ desk, where, style, shown }: { desk: Desk; where: 'cel
   const { typing } = desk, ref = useRef<HTMLTextAreaElement>(null), [pick, setPick] = useState(0), [closed, setClosed] = useState(''), mine = typing?.where === where;
   useLayoutEffect(() => { const el = ref.current; if (!typing || !mine || !el) return; if (document.activeElement !== el) el.focus({ preventScroll: true }); el.setSelectionRange(typing.caret, typing.caret); }, [desk.caret, mine]);
   // Names people gave come first. One that is a function of its own gets a bracket, like the others.
-  const own = desk.book.namesOf(), plain = (n: string) => own.some((x) => x.name === n && !/^LAMBDA\(/i.test(x.f));
-  const word = mine && typing ? half(typing.text, typing.caret) : null, options = useMemo(() => (word ? [...own.filter((n) => n.name.toUpperCase().startsWith(word.toUpperCase())).map((n) => n.name), ...NAMES.filter((n) => n.startsWith(word.toUpperCase()))].slice(0, 8) : []), [word, desk.book.version]), open = options.length > 0 && closed !== word && !typing?.pick, at = Math.min(pick, options.length - 1), inside = mine && typing && !open ? within(typing.text, typing.caret) : null;
-  const take = (name: string) => { const y = desk.typing!, from = y.caret - word!.length, after = plain(name) ? name : `${name}(`, next = `${y.text.slice(0, from)}${after}${plain(name) ? y.text.slice(y.caret) : y.text.slice(y.caret).replace(/^\(/, '')}`, to = from + after.length; desk.write(next, to); desk.caret++; desk.moveCaret(to); setPick(0); setClosed(plain(name) ? name : ''); requestAnimationFrame(() => ref.current?.setSelectionRange(to, to)); };
+  const own = [...desk.book.namesOf(), ...desk.book.tables.map((x) => ({ name: x.name, f: `${x.sheet.name}!${rangeName(x.q)}` }))], plain = (n: string) => own.some((x) => x.name === n && !/^LAMBDA\(/i.test(x.f));
+  const inTable = mine && typing ? column(desk, typing.text, typing.caret) : null, word = inTable ? inTable.word : mine && typing ? half(typing.text, typing.caret) : null, options = useMemo(() => (inTable ? inTable.cols.filter((n) => n.toLowerCase().startsWith(inTable.word.toLowerCase())).slice(0, 8) : word ? [...own.filter((n) => n.name.toUpperCase().startsWith(word.toUpperCase())).map((n) => n.name), ...NAMES.filter((n) => n.startsWith(word.toUpperCase()))].slice(0, 8) : []), [word, !!inTable, desk.book.version]), open = options.length > 0 && closed !== word && !typing?.pick, at = Math.min(pick, options.length - 1), inside = mine && typing && !open ? within(typing.text, typing.caret) : null;
+  const take = (name: string) => { if (inTable) { const y = desk.typing!, from = y.caret - inTable.word.length, to = from + name.replace(/[[\]#'@]/g, "'$&").length + 1; desk.write(`${y.text.slice(0, from)}${name.replace(/[[\]#'@]/g, "'$&")}]${y.text.slice(y.caret).replace(/^\]/, '')}`, to); desk.caret++; desk.moveCaret(to); setPick(0); return; } const y = desk.typing!, from = y.caret - word!.length, after = plain(name) ? name : `${name}(`, next = `${y.text.slice(0, from)}${after}${plain(name) ? y.text.slice(y.caret) : y.text.slice(y.caret).replace(/^\(/, '')}`, to = from + after.length; desk.write(next, to); desk.caret++; desk.moveCaret(to); setPick(0); setClosed(plain(name) ? name : ''); };
 
   // Near the bottom of the screen the help opens upwards, where it can be seen.
   const [up, setUp] = useState(false);
@@ -60,7 +65,7 @@ export function TextBox({ desk, where, style, shown }: { desk: Desk; where: 'cel
         {...(open ? { role: 'combobox', 'aria-expanded': true, 'aria-controls': `${where}-functions`, 'aria-activedescendant': `${where}-f-${at}` } : {})}
         onFocus={(e) => { if (typing) { if (!mine) desk.write(typing.text, e.currentTarget.selectionStart, where); } else if (desk.editable && desk.s) { const c = e.currentTarget.selectionStart; desk.begin(undefined, where); if (desk.typing) desk.typing = { ...desk.typing, caret: c }; } }}
         onChange={(e) => { const el = e.currentTarget; setPick(0); setClosed(''); desk.write(el.value, el.selectionStart, where); }} onSelect={(e) => { if (typing && mine) desk.moveCaret(e.currentTarget.selectionStart); }} onPointerDown={() => desk.settle()} onKeyDown={key} />
-      {open && <ul id={`${where}-functions`} role="listbox" aria-label={t('Functions')} className="functions">{options.map((n, i) => <li key={n} id={`${where}-f-${i}`} role="option" aria-selected={i === at} onPointerDown={(e) => { e.preventDefault(); take(n); }}><b>{n}</b><small>{FUNCTIONS[n]?.hint ?? own.find((x) => x.name === n)?.f}</small></li>)}</ul>}
+      {open && <ul id={`${where}-functions`} role="listbox" aria-label={inTable ? t('Columns') : t('Functions')} className="functions">{options.map((n, i) => <li key={n} id={`${where}-f-${i}`} role="option" aria-selected={i === at} onPointerDown={(e) => { e.preventDefault(); take(n); }}><b>{n}</b><small>{inTable ? '' : FUNCTIONS[n]?.hint ?? own.find((x) => x.name === n)?.f}</small></li>)}</ul>}
       {!open && (hint || inside) && <div id={id} className={hint ? 'hint-box error' : 'hint-box'} role={hint ? 'alert' : undefined}>{hint ?? <Hint name={inside!.name} arg={inside!.arg} />}</div>}
     </div>
   );
