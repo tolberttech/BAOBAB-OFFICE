@@ -31,7 +31,7 @@ function Opened({ session, rescue, children }: { session: DocSession; rescue: (s
 }
 
 /** The dark bar on top. `downloads` are the entries of the download menu. */
-export function FileBar({ session, state, user, usual, downloads, making }: { session: DocSession; state: SessionState; user: User; usual: string; downloads: ReactNode; making: boolean }) {
+export function FileBar({ session, state, user, usual, downloads, making, extra }: { session: DocSession; state: SessionState; user: User; usual: string; downloads: ReactNode; making: boolean; /** Buttons only this kind of file has. */ extra?: ReactNode }) {
   const { file } = session, { info, role, meta } = state, [starred, setStarred] = useState(info?.starred ?? false), [share, setShare] = useState(false);
   const star = async () => { setStarred(!starred); try { await api<FileInfo>('PATCH', `/files/${file}`, { starred: !starred }); } catch (e) { setStarred(starred); toast(messageOf(e), { error: true }); } };
   return (
@@ -43,6 +43,7 @@ export function FileBar({ session, state, user, usual, downloads, making }: { se
       <span className="space" />
       <People session={session} me={user} />
       <Popover menu align="right" label={t('Download')} disabled={making} button={making ? <LoaderCircle className="spin" /> : <Download />}>{() => downloads}</Popover>
+      {extra}
       <Button look="primary" icon={<UserPlus />} onClick={() => setShare(true)}>{t('Share')}</Button>
       {share && <Share file={file} title={meta.title} user={user} role={role} onClose={() => setShare(false)} />}
     </header>

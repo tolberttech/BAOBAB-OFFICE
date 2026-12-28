@@ -30,7 +30,7 @@ In order of importance for a public launch:
 3. **An editor could sign a comment with another name.** Names on comments and cursors come from the browser. The activity log, versions and "changed by" come from the server and cannot be forged this way.
 4. **Documents are not encrypted on the device** beyond what the device does itself. Someone who can open the browser profile can read them. They are not end-to-end encrypted on the server either.
 5. Someone whose access ends while they are offline keeps the copy on their device until it next connects.
-6. No virus scan. Only Word files, spreadsheets and pictures are accepted; this is required before Drive accepts any file.
+6. No virus scan. Only Word files, spreadsheets, presentations and pictures are accepted; this is required before Drive accepts any file.
 7. No independent security test has been made.
 
 ## Before AI arrives

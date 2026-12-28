@@ -12,6 +12,8 @@ import { Button, Dialog, Toasts } from './ui/kit.tsx';
 
 const Writer = lazy(() => import('./Writer.tsx'));
 const Sheets = lazy(() => import('./sheets/Sheets.tsx'));
+const Slides = lazy(() => import('./slides/Slides.tsx'));
+const Speaker = lazy(() => import('./slides/Show.tsx').then((m) => ({ default: m.Speaker })));
 const remembered = (): User | null => { try { return JSON.parse(localStorage.getItem('baobab-user') ?? 'null'); } catch { return null; } };
 
 export function App() {
@@ -45,11 +47,11 @@ export function App() {
 
   if (!checked) return <div className="splash" aria-busy="true"><img src="/icon.svg" alt="Baobab Office" width="72" /></div>;
   if (!user) return <><AuthScreen onUser={setUser} /><Toasts /></>;
-  const [, kind, doc] = /^\/([ds])\/([0-9a-f-]{36})$/.exec(path) ?? [];
+  const [, kind, doc, speaker] = /^\/([dsp])\/([0-9a-f-]{36})(\/speaker)?$/.exec(path) ?? [];
   return (
     <>
       <Suspense fallback={<div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>}>
-        {doc ? (kind === 's' ? <Sheets key={doc} file={doc} user={user} /> : <Writer key={doc} file={doc} user={user} />) : path === '/settings' ? <Settings user={user} onUser={setUser} onSignOut={signOut} onDeleted={leave} /> : <Home user={user} view={path.slice(1)} onSignOut={signOut} onSearch={() => setPalette(true)} />}
+        {doc ? (kind === 's' ? <Sheets key={doc} file={doc} user={user} /> : kind === 'p' ? (speaker ? <Speaker key={doc} file={doc} /> : <Slides key={doc} file={doc} user={user} />) : <Writer key={doc} file={doc} user={user} />) : path === '/settings' ? <Settings user={user} onUser={setUser} onSignOut={signOut} onDeleted={leave} /> : <Home user={user} view={path.slice(1)} onSignOut={signOut} onSearch={() => setPalette(true)} />}
       </Suspense>
       {palette && <CommandPalette user={user} onClose={() => setPalette(false)} onSignOut={signOut} />}
       {leaving > 0 && (

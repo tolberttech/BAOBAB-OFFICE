@@ -1,0 +1,206 @@
+import { ClipboardPaste, Copy, Download, EyeOff, FileImage, FileText, History, MonitorUp, Paintbrush, PanelsTopLeft, Play, Plus, Presentation as Icon, Printer, Scissors, SlidersHorizontal, SquarePlus, Trash2, Eye, ArrowUp, ArrowDown, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import { cleanPresentation, readDeck, slideName, type Presentation, type Slide } from '@baobab/slides';
+import { pickFile } from '../actions.ts';
+import { ApiError, messageOf, request, type User } from '../api.ts';
+import { assetBytes, claimAsset, keepAsset, loadAsset, preparePicture } from '../assets.ts';
+import { createPresentation } from '../documents.ts';
+import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Splash, Versions } from '../Frame.tsx';
+import { t } from '../i18n.ts';
+import type { DocSession, SessionState } from '../session.ts';
+import { Button, colorOf, Dialog, download, Field, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
+import { Canvas, follow, type Other } from './Canvas.tsx';
+import { SlideDesk } from './desk.ts';
+import { AnimationPanel, DesignPanel, FormatPanel } from './Panels.tsx';
+import { openSpeaker, Show } from './Show.tsx';
+import { ArrangeMenu, goodLink, Layouts, Toolbar } from './Toolbar.tsx';
+import { fits, SlideView, Thumb } from './View.tsx';
+
+const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation', MARK = 'data-baobab-slides';
+async function rescue(session: DocSession, title: string, user: User) {
+  const content = readDeck(session.doc), assets = new Map<string, Uint8Array>();
+  for (const s of content.slides) for (const i of s.items) if (i.kind === 'picture' && i.asset) { const b = await assetBytes(session.file, i.asset); if (b) assets.set(i.asset, b); }
+  return `/p/${await createPresentation({ ...content, meta: { title } }, { assets, owner: user.name })}`;
+}
+export default function Slides({ file, user }: { file: string; user: User }) {
+  return <OpenFile file={file} rescue={(s, title) => rescue(s, title, user)}>{(session, state) => <Loaded session={session} state={state} user={user} />}</OpenFile>;
+}
+function Loaded({ session, state, user }: { session: DocSession; state: SessionState; user: User }) {
+  const [desk, setDesk] = useState<SlideDesk | null>(null);
+  useEffect(() => {
+    const d = new SlideDesk(session.doc, session.file); d.onClaim = (from, asset) => { void loadAsset(from || session.file, asset).then((b) => { if (b) void claimAsset(session.file, asset); }); };
+    setDesk(d); return () => { d.destroy(); setDesk(null); };
+  }, [session]);
+  return desk ? <Workspace desk={desk} session={session} state={state} user={user} /> : <Splash />;
+}
+
+type Panel = 'design' | 'format' | 'animation' | 'versions' | null;
+type Paper = 'slides' | 'notes' | 'six';
+interface Spot { x: number; y: number }
+
+function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: DocSession; state: SessionState; user: User }) {
+  useSyncExternalStore(desk.subscribe, desk.snapshot);
+  const { file } = session, { meta, role, info } = state, editable = role !== 'viewer', show = desk.deck.read(), s = desk.s; desk.editable = editable;
+  const [panel, setPanel] = useState<Panel>(null), [making, setMaking] = useState(false), [zoom, setZoom] = useState<number | null>(null), [menu, setMenu] = useState<Spot | null>(null), [link, setLink] = useState(false), [showing, setShowing] = useState<{ from: string | null } | null>(null), [paper, setPaper] = useState<Paper | null>(null), want = useRef<Paper>('slides'), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), area = useRef<HTMLDivElement>(null), [room, setRoom] = useState({ w: 800, h: 450 }), others = useOthers(session);
+  const back = useCallback(() => focus.current?.focus({ preventScroll: true }), []);
+  useEffect(() => { document.title = `${meta.title} · Baobab Slides`; }, [meta.title]);
+  useEffect(() => { const el = area.current; if (!el) return; const o = new ResizeObserver(() => setRoom({ w: el.clientWidth, h: el.clientHeight })); o.observe(el); return () => o.disconnect(); }, [!!s]);
+  useEffect(() => { session.awareness.setLocalState({ user: { name: user.name, color: colorOf(user.id) }, ...(s ? { at: { slide: s.id, items: desk.sel.slice(0, 50) } } : {}) }); }, [session, user, s?.id, desk.sel.join()]);
+  useEffect(() => { const on = () => flushSync(() => setPaper(want.current)), off = () => { setPaper(null); want.current = 'slides'; }; addEventListener('beforeprint', on); addEventListener('afterprint', off); return () => { removeEventListener('beforeprint', on); removeEventListener('afterprint', off); }; }, []);
+  const pad = room.w < 700 ? 36 : 56, fit = Math.max(0.1, Math.min((room.w - pad) / show.size.w, (room.h - pad) / show.size.h)), scale = zoom ?? fit, was = useRef(false);
+  useEffect(() => { if (was.current && !desk.editing && !desk.cell && document.activeElement === document.body) back(); was.current = !!(desk.editing || desk.cell); });
+
+  // What was just added or pasted answers to the keys at once.
+  const held = desk.sel.join(); useEffect(() => { if (!held) return; const timer = setTimeout(() => { if (document.activeElement === document.body && !desk.editing) back(); }); return () => clearTimeout(timer); }, [held]);
+
+  const print = (p: Paper) => { want.current = p; window.print(); };
+  const present = (from: string | null) => { desk.done(); setShowing({ from }); };
+  const makePptx = async () => {
+    setMaking(true);
+    try { const { exportPptx } = await import('@baobab/slides/pptx'); download(new Blob([await exportPptx(desk.deck.read(), { asset: (h) => assetBytes(file, h), author: user.name, fit: (a, b) => fits.get(`${a}:${b}`) }) as Uint8Array<ArrayBuffer>], { type: PPTX }), `${meta.title}.pptx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
+  };
+  const makePdf = async () => {
+    setMaking(true);
+    try { if (!(await session.whenSaved(state.connected ? 8000 : 0))) throw new ApiError(0, 'offline', t('Making a PDF needs a connection. You can also use Print and choose “Save as PDF”.')); download(await (await request('GET', `/files/${file}/export?format=pdf`)).blob(), `${meta.title}.pdf`); } catch (e) { toast(messageOf(e), { error: true, action: { label: t('Print'), run: () => print('slides') } }); } finally { setMaking(false); }
+  };
+  const putPicture = async (blob: Blob, into?: string) => {
+    try {
+      const { bytes } = await preparePicture(blob), bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>])), asset = await keepAsset(file, bytes), old = into && desk.s?.items.find((i) => i.id === into);
+      if (old) { const f = Math.min(old.w / bitmap.width, old.h / bitmap.height), w = bitmap.width * f, h = bitmap.height * f; desk.set({ [into]: { asset, crop: undefined, w, h, x: old.x + (old.w - w) / 2, y: old.y + (old.h - h) / 2 } }); return; }
+      // An empty place for a picture on this slide is used first.
+      const place = desk.s?.items.find((i) => i.kind === 'picture' && !i.asset); if (place && into === undefined) { await putPicture(blob, place.id); return; }
+      const f = Math.min(1, (show.size.w * 0.6) / bitmap.width, (show.size.h * 0.7) / bitmap.height); desk.add([{ kind: 'picture', asset, ...desk.place(Math.round(bitmap.width * f), Math.round(bitmap.height * f)) } as Omit<Slide['items'][number], 'id'>]);
+    } catch (e) { toast(messageOf(e), { error: true }); }
+  };
+  const pickPicture = async (into?: string) => { const f = await pickFile('image/png,image/jpeg,image/gif,image/webp'); if (f) await putPicture(f, into); };
+
+  const onCopy = (e: React.ClipboardEvent, cut: boolean) => { if (typing(e.target)) return; const slides = !!(e.target as Element).closest('.thumbs'), o = slides ? desk.copySlides(cut && editable) : desk.copyItems(cut && editable); if (!o) return; e.preventDefault(); e.clipboardData.setData('text/plain', o.text); e.clipboardData.setData('text/html', pack(o)); };
+  const takeIn = (html: string, text: string, files: File[]): void => {
+    const pictures = files.filter((f) => f.type.startsWith('image/')), m = new RegExp(`${MARK}="([^"]*)"`).exec(html); if (m) { try { if (desk.paste(JSON.parse(decodeURIComponent(m[1]!)))) return; } catch { /* Not ours after all. */ } }
+    if (pictures.length) { for (const f of pictures) void putPicture(f); return; } desk.pasteText(text);
+  };
+  const onPaste = (e: React.ClipboardEvent) => { if (typing(e.target) || !editable) return; e.preventDefault(); takeIn(e.clipboardData.getData('text/html'), e.clipboardData.getData('text/plain'), [...e.clipboardData.files]); };
+  const menuCopy = async (cut: boolean) => { const o = desk.copyItems(cut); if (o) try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([o.text], { type: 'text/plain' }), 'text/html': new Blob([pack(o)], { type: 'text/html' }) })]); } catch { toast(t('The browser does not allow this button to copy. Press Ctrl+C instead.')); } };
+  const menuPaste = async () => { try { const [i] = await navigator.clipboard.read(); if (!i) return; const get = async (k: string) => (i.types.includes(k) ? await (await i.getType(k)).text() : ''), pic = i.types.find((k) => k.startsWith('image/')); takeIn(await get('text/html'), await get('text/plain'), pic ? [new File([await i.getType(pic)], 'picture', { type: pic })] : []); } catch { toast(t('The browser does not allow this button to read the clipboard. Press Ctrl+V instead.')); } };
+
+  /** Keys that mean the same on the stage and in the list of slides. */
+  const common = (e: KeyboardEvent): boolean => {
+    const k = e.key, ctrl = e.ctrlKey || e.metaKey, take = (f: () => void) => { e.preventDefault(); f(); return true; };
+    if (k === 'F5') return take(() => present(e.shiftKey ? desk.s?.id ?? null : null)); if (!ctrl || e.altKey) return false; const l = k.toLowerCase();
+    if (l === 's') return take(() => toast(state.connected ? t('Baobab saves as you type.') : t('Saved on this device. It is sent when you are online again.'))); if (l === 'p') return take(() => print('slides')); if (!editable) return false;
+    if (l === 'z') return take(() => (e.shiftKey ? desk.redo() : desk.undo())); if (l === 'y') return take(() => desk.redo()); if (l === 'm') return take(() => desk.addSlide(desk.s?.layout === 'title' || !desk.s ? 'content' : desk.s.layout)); return false;
+  };
+  const key = (e: KeyboardEvent) => {
+    const letter = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== ' '; if (desk.editing) { if (letter || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); desk.early += e.key === 'Enter' ? '\n' : e.key; } else if (e.key === 'Escape') desk.done(); return; }
+    // Typing with something chosen writes in it.
+    if (letter && editable && desk.one?.kind === 'shape') { e.preventDefault(); const { id } = desk.one; desk.edit(id); desk.early = e.key; return; }
+    if (common(e)) return; const k = e.key, ctrl = e.ctrlKey || e.metaKey, take = (f: () => void) => { e.preventDefault(); f(); }, arrow = ({ ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] } as Record<string, [number, number]>)[k];
+    if (k === 'Tab') { if (leaving.current) return; if (desk.cycle(e.shiftKey ? -1 : 1)) e.preventDefault(); return; }
+    if (k === 'Escape') { if (desk.cropping) desk.done(); else { if (!desk.sel.length) leaving.current = true; desk.select([]); } return; } leaving.current = false;
+    if (k === 'PageDown') return take(() => desk.step(1)); if (k === 'PageUp') return take(() => desk.step(-1)); if (ctrl && k.toLowerCase() === 'a') return take(() => desk.selectAll());
+    if (!desk.sel.length) { if (arrow && !ctrl) take(() => desk.step(arrow[0] + arrow[1])); return; } if (!editable) return;
+    if (arrow) return take(() => { const d = ctrl ? 1 : 8; desk.set(Object.fromEntries(desk.items.map((i) => [i.id, e.shiftKey && i.kind !== 'table' ? { w: Math.max(4, i.w + arrow[0] * d), h: Math.max(i.kind === 'line' ? 0 : 4, i.h + arrow[1] * d) } : { x: i.x + arrow[0] * d, y: i.y + arrow[1] * d }]))); });
+    if (k === 'Enter' || k === 'F2') return take(() => { const i = desk.one; if (desk.cropping) desk.done(); else if (i?.kind === 'picture' && !i.asset) void pickPicture(i.id); else if (i) desk.edit(i.id); });
+    if (k === 'Delete' || k === 'Backspace') return take(() => desk.remove()); if (k === 'ContextMenu' || (k === 'F10' && e.shiftKey)) return take(() => { const b = document.getElementById(`item-${desk.sel[0]}`)?.getBoundingClientRect(); setMenu({ x: b?.left ?? 200, y: b?.top ?? 200 }); });
+    if (ctrl && !e.altKey) { const l = k.toLowerCase(), m = ({ b: 'b', i: 'i', u: 'u' } as const)[l as 'b']; if (m) return take(() => desk.mark(m)); if (l === 'd') return take(() => desk.duplicate()); if (e.code === 'BracketRight') return take(() => desk.arrange(e.shiftKey ? 'front' : 'forward')); if (e.code === 'BracketLeft') return take(() => desk.arrange(e.shiftKey ? 'back' : 'backward')); if (l === '>' || (e.shiftKey && l === '.')) return take(() => desk.grow(1)); if (l === '<' || (e.shiftKey && l === ',')) return take(() => desk.grow(-1)); if (l === 'l' || l === 'e' || l === 'r') return take(() => desk.para({ align: ({ l: undefined, e: 'center', r: 'right' } as const)[l] })); }
+  };
+  const toggle = (p: Panel) => setPanel(panel === p ? null : p), theirs = others.filter((o) => o.slide === s?.id);
+  return (
+    <div className="writer slides" onCopy={(e) => onCopy(e, false)} onCut={(e) => onCopy(e, true)} onPaste={onPaste} onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { const f = [...e.dataTransfer.files]; if (!f.length) return; e.preventDefault(); if (editable) takeIn('', '', f); }}>
+      <FileBar session={session} state={state} user={user} usual="Untitled presentation" making={making}
+        extra={<span className="present"><Button look="gold" icon={<Play />} onClick={() => present(null)} title={t('Present from the first slide (F5)')}>{t('Present')}</Button><Popover menu align="right" label={t('Ways to present')} button={<Icon />}>{() => <><MenuItem icon={<Play />} hint="F5" onClick={() => present(null)}>{t('From the first slide')}</MenuItem><MenuItem icon={<Play />} hint="Shift F5" onClick={() => present(s?.id ?? null)}>{t('From this slide')}</MenuItem><MenuItem icon={<MonitorUp />} onClick={() => openSpeaker(file)}>{t('Open the speaker window')}</MenuItem></>}</Popover></span>}
+        downloads={<><MenuItem icon={<Icon />} onClick={makePptx}>{t('PowerPoint presentation (.pptx)')}</MenuItem><MenuItem icon={<Download />} onClick={makePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('slides')} hint="Ctrl P">{t('Print the slides')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('notes')}>{t('Print with notes')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('six')}>{t('Print handouts, six on a page')}</MenuItem>
+          {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
+      {editable ? <Toolbar desk={desk} onPicture={() => void pickPicture()} onLink={() => setLink(true)} /> : <ReadingNotice info={info} />}
+      <ImportNotes file={file} />
+      <div className="desk">
+        <Thumbs desk={desk} show={show} others={others} onKey={common} />
+        <div className="stage">
+          <div ref={area} className="stage-area" onPointerDown={(e) => { if (e.target === e.currentTarget) desk.select([]); }}>{s ? <Canvas key={s.id} desk={desk} show={show} slide={s} scale={scale} others={theirs} focus={focus} onKey={key} onPicture={(id) => void pickPicture(id)} onMenu={(x, y) => setMenu({ x, y })} />
+            : <div className="empty"><Icon /><p>{t('There are no slides yet.')}</p>{editable && <Button look="primary" icon={<Plus />} onClick={() => desk.addSlide('title')}>{t('Add a slide')}</Button>}</div>}</div>
+          {s && <Notes key={s.id} value={s.notes} editable={editable} onChange={(n) => desk.deck.setNotes(s.id, n)} />}
+        </div>
+        {panel && <aside className="panel-side"><header><h2>{{ design: t('Design'), format: t('Format'), animation: t('Animation'), versions: t('Versions') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
+          {panel === 'versions' ? <Versions<Presentation> session={session} editable={editable} connected={state.connected} preview={(c) => <VersionView content={c} file={file} />} restore={(c) => desk.deck.replace(cleanPresentation(c))} /> : <fieldset disabled={!editable}>{panel === 'design' ? <DesignPanel desk={desk} /> : panel === 'format' ? <FormatPanel desk={desk} onReplace={(id) => void pickPicture(id)} /> : <AnimationPanel desk={desk} onPlay={() => present(s?.id ?? null)} />}</fieldset>}
+        </aside>}
+        <nav className="rail" aria-label={t('Panels')}>
+          <IconButton label={t('Design')} active={panel === 'design'} onClick={() => toggle('design')}><Paintbrush /></IconButton><IconButton label={t('Format')} active={panel === 'format'} onClick={() => toggle('format')}><SlidersHorizontal /></IconButton><IconButton label={t('Animation')} active={panel === 'animation'} onClick={() => toggle('animation')}><PanelsTopLeft /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>
+        </nav>
+      </div>
+      <footer className="status"><span>{s ? t('Slide {n} of {m}', { n: desk.index + 1, m: show.slides.length }) : t('No slides')}</span><span className="space" /><label>{t('Zoom')} <select aria-label={t('Zoom')} value={zoom ?? 'fit'} onChange={(e) => setZoom(e.target.value === 'fit' ? null : Number(e.target.value))}><option value="fit">{t('Fit')} ({Math.round(fit * 100)}%)</option>{[0.5, 0.75, 1, 1.5, 2].map((z) => <option key={z} value={z}>{z * 100}%</option>)}</select></label></footer>
+      {menu && <Floating at={menu} onClose={() => { setMenu(null); back(); }}>{desk.sel.length ? <><MenuItem icon={<Scissors />} hint="Ctrl X" onClick={() => void menuCopy(true)}>{t('Cut')}</MenuItem><MenuItem icon={<Copy />} hint="Ctrl C" onClick={() => void menuCopy(false)}>{t('Copy')}</MenuItem></> : null}<MenuItem icon={<ClipboardPaste />} hint="Ctrl V" onClick={() => void menuPaste()}>{t('Paste')}</MenuItem>{desk.sel.length ? <><MenuItem icon={<SquarePlus />} hint="Ctrl D" onClick={() => desk.duplicate()}>{t('Duplicate')}</MenuItem><MenuItem icon={<Trash2 />} hint="Del" onClick={() => desk.remove()}>{t('Delete')}</MenuItem><hr /><ArrangeMenu desk={desk} /><hr /><MenuItem icon={<PanelsTopLeft />} onClick={() => setPanel('animation')}>{t('Animation')}</MenuItem><MenuItem icon={<SlidersHorizontal />} onClick={() => setPanel('format')}>{t('Size, place and description')}</MenuItem></> : <><hr /><MenuItem icon={<FileImage />} onClick={() => void pickPicture()}>{t('Picture')}</MenuItem><MenuItem icon={<Paintbrush />} onClick={() => setPanel('design')}>{t('Background and theme')}</MenuItem></>}</Floating>}
+      {link && <LinkDialog desk={desk} onClose={() => setLink(false)} />}
+      {showing && <Show deck={desk.deck} file={file} from={showing.from} onClose={(last) => { setShowing(null); if (desk.slides.some((x) => x.id === last)) desk.go(last); setTimeout(back); }} />}
+      {paper && <Printed show={show} file={file} paper={paper} />}
+    </div>
+  );
+}
+const typing = (e: EventTarget) => !!(e as Element).closest?.('input, textarea, select, [contenteditable=true]');
+const pack = (o: { clip: object; text: string }) => `<div ${MARK}="${encodeURIComponent(JSON.stringify(o.clip))}">${o.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').split('\n').map((l) => `<p>${l}</p>`).join('')}</div>`;
+
+function useOthers(session: DocSession): Other[] {
+  const [list, setList] = useState<Other[]>([]);
+  useEffect(() => {
+    const f = () => setList([...session.awareness.getStates()].flatMap(([id, x]) => { const at = x.at as { slide?: unknown; items?: unknown } | undefined, u = x.user as { name?: unknown; color?: unknown } | undefined; return id === session.doc.clientID || typeof at?.slide !== 'string' ? [] : [{ slide: at.slide, items: Array.isArray(at.items) ? at.items.slice(0, 50).map(String) : [], name: String(u?.name ?? '').slice(0, 40), color: /^#[0-9a-f]{6}$/i.test(String(u?.color)) ? String(u!.color) : '#1f4d8f' }]; }));
+    f(); session.awareness.on('change', f); return () => session.awareness.off('change', f);
+  }, [session]);
+  return list;
+}
+
+function Thumbs({ desk, show, others, onKey }: { desk: SlideDesk; show: Presentation; others: Other[]; onKey: (e: KeyboardEvent) => boolean }) {
+  const list = useRef<HTMLUListElement>(null), [drop, setDrop] = useState<number | null>(null), [menu, setMenu] = useState<Spot | null>(null), now = desk.s?.id, chosen = desk.chosen, W = 168;
+  useEffect(() => { list.current?.querySelector(`[data-slide="${now}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [now]);
+  const key = (e: KeyboardEvent) => {
+    if (onKey(e)) return; const ctrl = e.ctrlKey || e.metaKey, take = (f: () => void) => { e.preventDefault(); f(); }, by = ({ ArrowDown: 1, ArrowRight: 1, PageDown: 1, ArrowUp: -1, ArrowLeft: -1, PageUp: -1 } as Record<string, 1 | -1>)[e.key], all = desk.slides;
+    if (by) return take(() => { if (ctrl || e.altKey) { if (desk.editable) desk.shiftSlides(by); } else if (e.shiftKey) { const n = all[desk.index + by]; if (n) { const has = desk.picked.includes(n.id); desk.picked = has ? desk.picked.slice(0, -1) : [...desk.picked, n.id]; desk.tell(); } } else desk.step(by); });
+    if (e.key === 'Home') return take(() => desk.go(all[0]!.id)); if (e.key === 'End') return take(() => desk.go(all.at(-1)!.id)); if (ctrl && e.key.toLowerCase() === 'a') return take(() => { desk.picked = all.map((s) => s.id); desk.tell(); });
+    if (!desk.editable) return; if (e.key === 'Delete' || e.key === 'Backspace') return take(() => desk.removeSlides()); if (ctrl && e.key.toLowerCase() === 'd') return take(() => desk.duplicateSlides()); if (e.key === 'Enter') return take(() => desk.addSlide(desk.s?.layout === 'title' ? 'content' : desk.s?.layout ?? 'content'));
+  };
+  const press = (e: React.PointerEvent, s: Slide) => {
+    if (e.button !== 0) return; list.current!.focus({ preventScroll: true }); const how = e.ctrlKey || e.metaKey ? 'add' : e.shiftKey ? 'until' : 'only'; if (how !== 'only' || !chosen.includes(s.id)) desk.go(s.id, how); if (e.pointerType === 'touch') { desk.go(s.id); return; } let at: number | null = null;
+    follow(e, 1, (_x, _y, m) => { if (!desk.editable || how !== 'only') return; const flat = getComputedStyle(list.current!).flexDirection === 'row', boxes = [...list.current!.querySelectorAll('[data-slide]')].map((x) => x.getBoundingClientRect()); at = boxes.filter((b) => (flat ? m.clientX > b.left + b.width / 2 : m.clientY > b.top + b.height / 2)).length; setDrop(at); const r = list.current!.getBoundingClientRect(); list.current!.scrollBy(0, m.clientY < r.top + 30 ? -16 : m.clientY > r.bottom - 30 ? 16 : 0); }, (moved) => { setDrop(null); if (moved && at !== null) desk.dropSlides(at); else if (how === 'only') desk.go(s.id); });
+  };
+  const hidden = desk.slides.filter((s) => chosen.includes(s.id)).every((s) => s.hidden), n = chosen.length;
+  return (
+    <div className="thumbs">
+      <ul ref={list} role="listbox" tabIndex={0} aria-multiselectable="true" aria-label={t('Slides')} aria-activedescendant={now && `slide-${now}`} onKeyDown={key} onContextMenu={(e) => { if (!desk.editable) return; e.preventDefault(); const id = (e.target as Element).closest<HTMLElement>('[data-slide]')?.dataset.slide; if (id && !chosen.includes(id)) desk.go(id); setMenu({ x: e.clientX, y: e.clientY }); }}>
+        {show.slides.map((s, i) => { const here = others.filter((o) => o.slide === s.id); return (
+          <li key={s.id} id={`slide-${s.id}`} data-slide={s.id} role="option" aria-selected={chosen.includes(s.id)} data-now={s.id === now} data-hidden={s.hidden} data-drop={drop === i ? 'before' : drop === show.slides.length && i === drop - 1 ? 'after' : undefined} onPointerDown={(e) => press(e, s)}>
+            <span className="sr">{t('Slide {n}', { n: i + 1 })}{slideName(s) && `: ${slideName(s)}`}{s.hidden && `, ${t('skipped')}`}</span><span className="n" aria-hidden="true">{i + 1}{s.hidden && <EyeOff />}</span><div aria-hidden="true"><Thumb slide={s} show={show} file={desk.file} w={W} /></div>{here.length > 0 && <span className="here" aria-hidden="true">{here.slice(0, 3).map((o) => <i key={o.name} title={o.name} style={{ background: o.color }} />)}</span>}
+          </li>); })}
+      </ul>
+      {desk.editable && <Popover label={t('Add a slide')} className="wide-button add-slide" button={<><Plus /><span>{t('Add a slide')}</span></>}>{(close) => <Layouts desk={desk} onPick={(l) => { close(); desk.addSlide(l); }} />}</Popover>}
+      {menu && <Floating at={menu} onClose={() => { setMenu(null); list.current?.focus({ preventScroll: true }); }}>
+        <MenuItem icon={<Plus />} hint="Ctrl M" onClick={() => desk.addSlide('content')}>{t('New slide')}</MenuItem><MenuItem icon={<Copy />} hint="Ctrl D" onClick={() => desk.duplicateSlides()}>{n > 1 ? t('Duplicate {n} slides', { n }) : t('Duplicate')}</MenuItem><MenuItem icon={hidden ? <Eye /> : <EyeOff />} onClick={() => desk.deck.setSlide(chosen, { hidden: hidden ? undefined : 1 })}>{hidden ? t('Show while presenting') : t('Skip while presenting')}</MenuItem>
+        <MenuItem icon={<ArrowUp />} hint="Ctrl ↑" onClick={() => desk.shiftSlides(-1)}>{t('Move up')}</MenuItem><MenuItem icon={<ArrowDown />} hint="Ctrl ↓" onClick={() => desk.shiftSlides(1)}>{t('Move down')}</MenuItem><hr /><MenuItem icon={<Trash2 />} hint="Del" onClick={() => desk.removeSlides()}>{n > 1 ? t('Delete {n} slides', { n }) : t('Delete')}</MenuItem></Floating>}
+    </div>
+  );
+}
+
+function Notes({ value, editable, onChange }: { value: string; editable: boolean; onChange: (s: string) => void }) { return <textarea className="notes-box" aria-label={t('Notes for the speaker')} placeholder={editable ? t('Notes for the speaker. Only you see them while presenting.') : t('No notes on this slide.')} readOnly={!editable} value={value} maxLength={50_000} onChange={(e) => onChange(e.target.value)} />; }
+
+function LinkDialog({ desk, onClose }: { desk: SlideDesk; onClose: () => void }) {
+  const e = desk.editor, [url, setUrl] = useState(() => (e?.getAttributes('link').href as string | undefined) ?? ''), [wrong, setWrong] = useState(''), had = useMemo(() => !!e?.isActive('link'), [e]);
+  const save = () => { const href = goodLink(url.trim()); if (!href) { setWrong(t('Write a web address, such as www.example.org, or an email address with mailto:.')); return; } if (e) { if (e.state.selection.empty && !e.isActive('link')) e.chain().focus().insertContent({ type: 'text', text: url.trim(), marks: [{ type: 'link', attrs: { href } }] }).run(); else e.chain().focus().extendMarkRange('link').setMark('link', { href }).run(); } onClose(); };
+  return <Dialog title={t('Link')} onClose={onClose}><form onSubmit={(x) => { x.preventDefault(); save(); }}><Field label={t('Address')} autoFocus value={url} error={wrong} onChange={(x) => { setUrl(x.target.value); setWrong(''); }} /><footer>{had && <Button onClick={() => { e?.chain().focus().extendMarkRange('link').unsetMark('link').run(); onClose(); }}>{t('Remove link')}</Button>}<Button look="primary" type="submit">{t('Save')}</Button></footer></form></Dialog>;
+}
+
+/** A menu at the mouse. */
+function Floating({ at, onClose, children }: { at: Spot; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null), [place, setPlace] = useState<{ left: number; top: number } | null>(null), close = useRef(onClose); close.current = onClose;
+  useEffect(() => {
+    const el = ref.current!; setPlace({ left: Math.max(8, Math.min(at.x, innerWidth - el.offsetWidth - 8)), top: Math.max(8, Math.min(at.y, innerHeight - el.offsetHeight - 8)) }); requestAnimationFrame(() => el.querySelector<HTMLElement>('button:not(:disabled)')?.focus());
+    const out = (e: PointerEvent) => { if (!el.contains(e.target as Node)) close.current(); }, key = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); close.current(); } if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); const l = [...el.querySelectorAll<HTMLElement>('button:not(:disabled)')], i = l.indexOf(document.activeElement as HTMLElement); l[(i + (e.key === 'ArrowDown' ? 1 : -1) + l.length) % l.length]?.focus(); } };
+    addEventListener('pointerdown', out, true); addEventListener('keydown', key, true); return () => { removeEventListener('pointerdown', out, true); removeEventListener('keydown', key, true); };
+  }, [at]);
+  return <div ref={ref} className="panel menu" role="menu" aria-label={t('More')} style={{ ...(place ?? { left: at.x, top: at.y }), maxHeight: 'calc(100dvh - 16px)', visibility: place ? 'visible' : 'hidden' }} onClick={() => onClose()}>{children}</div>;
+}
+
+function VersionView({ content, file }: { content: Presentation; file: string }) { const c = useMemo(() => cleanPresentation(content), [content]); return <div className="version-slides" tabIndex={0} role="region" aria-label={t('Slides')}>{c.slides.map((s) => <Thumb key={s.id} slide={s} show={c} file={file} w={250} />)}</div>; }
+
+/** The slides on paper: one on a page, with notes below, or six on a page. */
+function Printed({ show, file, paper }: { show: Presentation; file: string; paper: Paper }) {
+  const { w, h } = show.size, page = paper === 'slides' ? `${w}px ${h}px` : 'A4', wide = paper === 'notes' ? 660 : 320;
+  return <div className={`print-area print-${paper}`}><style>{`@page { size: ${page}; margin: ${paper === 'slides' ? 0 : '14mm'}; }`}</style>{show.slides.filter((s) => !s.hidden || paper !== 'slides').map((s, n) => <section key={s.id}><SlideView slide={s} show={show} file={file} scale={paper === 'slides' ? 1 : wide / w} />{paper !== 'slides' && <small>{n + 1}</small>}{paper === 'notes' && <p>{s.notes}</p>}</section>)}</div>;
+}

@@ -1,0 +1,140 @@
+/** Writes a presentation as a PowerPoint file. Everything a slide shows is written on the slide itself, so it looks the same whatever the program does with layouts. */
+import { strToU8, zipSync } from 'fflate';
+import { imageType } from '@baobab/docs';
+import { bookOf, emptySheet, type Cell } from '@baobab/sheets';
+import { chartXml, exportXlsx } from '@baobab/sheets/xlsx';
+import { backOf, cellLook, decoration, HANG, INDENT, LAYOUT_NAMES, LAYOUTS, layoutBack, layoutItems, SLOTS, slideName, usual, type ChartItem, type Color, type Item, type Para, type Presentation, type Role, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
+import { timingXml, transitionXml } from './timing.ts';
+
+const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
+const emu = (n: number) => Math.round(n * 9525);
+export const PRESETS: Record<ShapeName, string> = { rect: 'rect', round: 'roundRect', ellipse: 'ellipse', triangle: 'triangle', rightTriangle: 'rtTriangle', diamond: 'diamond', parallelogram: 'parallelogram', hexagon: 'hexagon', pentagonArrow: 'homePlate', chevron: 'chevron', arrowRight: 'rightArrow', arrowLeft: 'leftArrow', arrowUp: 'upArrow', arrowDown: 'downArrow', arrowBoth: 'leftRightArrow', star: 'star5', plus: 'plus', speech: 'wedgeRectCallout' };
+const HOLDERS: Record<Role, string> = { title: 'type="title"', subtitle: 'type="subTitle" idx="1"', body: 'idx="1"', body2: 'idx="2"', caption: 'type="body" idx="3"', picture: 'type="pic" idx="4"' };
+
+export interface PptxOptions { asset: (hash: string) => Promise<Uint8Array | null>; author?: string; /** How much the words of a place were made smaller to fit, from 0 to 1. */ fit?: (slide: string, item: string) => number | undefined }
+
+export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8Array> {
+  const zip: Record<string, Uint8Array> = {}, types: string[] = [], put = (path: string, xml: string, type?: string) => { zip[path] = strToU8(HEAD + xml); if (type) types.push(`<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.${type}+xml"/>`); };
+  const rels = (path: string, list: [string, string, boolean?][]) => put(path, `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.map(([type, target, out], i) => `<Relationship Id="rId${i + 1}" Type="${REL}/${type}" Target="${esc(target)}"${out ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`);
+  const { theme, size } = p, media = new Map<string, string | null>(); let charts = 0, notes = 0;
+  const picture = async (hash: string) => {
+    if (!media.has(hash)) { const b = await o.asset(hash), type = b && imageType(b), ext = type?.slice(6).replace('jpeg', 'jpg'); media.set(hash, b && ext ? `media/${hash.slice(0, 40)}.${ext}` : null); if (b && ext) zip[`ppt/media/${hash.slice(0, 40)}.${ext}`] = b; }
+    return media.get(hash) ?? null;
+  };
+
+  put('ppt/theme/theme1.xml', themeXml(theme), 'theme'); put('ppt/theme/theme2.xml', themeXml(theme), 'theme');
+  put('ppt/slideMasters/slideMaster1.xml', master(theme, size), 'presentationml.slideMaster');
+  rels('ppt/slideMasters/_rels/slideMaster1.xml.rels', [...LAYOUTS.map((_, i): [string, string] => ['slideLayout', `../slideLayouts/slideLayout${i + 1}.xml`]), ['theme', '../theme/theme1.xml']]);
+  LAYOUTS.forEach((l, i) => { put(`ppt/slideLayouts/slideLayout${i + 1}.xml`, layout(l, theme, size), 'presentationml.slideLayout'); rels(`ppt/slideLayouts/_rels/slideLayout${i + 1}.xml.rels`, [['slideMaster', '../slideMasters/slideMaster1.xml']]); });
+  put('ppt/notesMasters/notesMaster1.xml', notesMaster(), 'presentationml.notesMaster'); rels('ppt/notesMasters/_rels/notesMaster1.xml.rels', [['theme', '../theme/theme2.xml']]);
+
+  for (const [n, s] of p.slides.entries()) {
+    const links: [string, string, boolean?][] = [['slideLayout', `../slideLayouts/slideLayout${LAYOUTS.indexOf(s.layout) + 1}.xml`]], link = (type: string, target: string, out?: boolean) => { links.push([type, target, out]); return `rId${links.length}`; }, parts: string[] = [];
+    for (const [k, i] of s.items.entries()) {
+      const id = k + 2;
+      if (i.kind === 'picture') { const file = i.asset && await picture(i.asset); if (file) parts.push(pictureXml(i, id, link('image', `../${file}`))); else if (!i.asset && i.role) parts.push(empty(i, id)); }
+      else if (i.kind === 'chart') {
+        charts++; const made = chartPart(i); zip[`ppt/embeddings/chart${charts}.xlsx`] = made.workbook; put(`ppt/charts/chart${charts}.xml`, made.xml, 'drawingml.chart');
+        zip[`ppt/charts/_rels/chart${charts}.xml.rels`] = strToU8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/package" Target="../embeddings/chart${charts}.xlsx"/></Relationships>`);
+        parts.push(frame(i, id, `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${link('chart', `../charts/chart${charts}.xml`)}"/></a:graphicData>`));
+      } else if (i.kind === 'table') parts.push(frame(i, id, tableXml(i, s, theme)));
+      else if (i.kind === 'line') parts.push(lineXml(i, id, theme));
+      else parts.push(shapeXml(i, id, s, theme, (href) => link('hyperlink', href, true), o.fit?.(s.id, i.id)));
+    }
+    if (s.notes.trim()) {
+      notes++; put(`ppt/notesSlides/notesSlide${notes}.xml`, notesXml(s.notes), 'presentationml.notesSlide'); rels(`ppt/notesSlides/_rels/notesSlide${notes}.xml.rels`, [['notesMaster', '../notesMasters/notesMaster1.xml'], ['slide', `../slides/slide${n + 1}.xml`]]);
+      link('notesSlide', `../notesSlides/notesSlide${notes}.xml`);
+    }
+    put(`ppt/slides/slide${n + 1}.xml`, `<p:sld ${NS}${s.hidden ? ' show="0"' : ''}${s.plain ? ' showMasterSp="0"' : ''}><p:cSld name="${esc(slideName(s))}">${back(backOf(s, theme), theme)}${tree(parts)}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timingXml(s, (id) => { const k = s.items.findIndex((i) => i.id === id), i = s.items[k]; return !i || (i.kind === 'picture' && !i.asset && !i.role) ? undefined : k + 2; })}</p:sld>`, 'presentationml.slide');
+    rels(`ppt/slides/_rels/slide${n + 1}.xml.rels`, links);
+  }
+
+  const first = 3;
+  put('ppt/presentation.xml', `<p:presentation ${NS} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:notesMasterIdLst><p:notesMasterId r:id="rId2"/></p:notesMasterIdLst>${p.slides.length ? `<p:sldIdLst>${p.slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${first + i}"/>`).join('')}</p:sldIdLst>` : ''}<p:sldSz cx="${emu(size.w)}" cy="${emu(size.h)}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`, 'presentationml.presentation.main');
+  rels('ppt/_rels/presentation.xml.rels', [['slideMaster', 'slideMasters/slideMaster1.xml'], ['notesMaster', 'notesMasters/notesMaster1.xml'], ...p.slides.map((_, i): [string, string] => ['slide', `slides/slide${i + 1}.xml`]), ['theme', 'theme/theme1.xml']]);
+  const now = new Date().toISOString().replace(/\.\d+/, '');
+  zip['docProps/core.xml'] = strToU8(`${HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${esc(p.meta.title)}</dc:title><dc:creator>${esc(o.author ?? '')}</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`);
+  zip['docProps/app.xml'] = strToU8(`${HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Baobab Slides</Application></Properties>`);
+  zip['_rels/.rels'] = strToU8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="ppt/presentation.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="${REL}/extended-properties" Target="docProps/app.xml"/></Relationships>`);
+  zip['[Content_Types].xml'] = strToU8(`${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="webp" ContentType="image/webp"/><Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${types.join('')}</Types>`);
+  // The list of contents comes first in files Office writes, and some programs expect that.
+  return zipSync({ '[Content_Types].xml': zip['[Content_Types].xml'], ...zip }, { level: 6 });
+}
+
+// ---- Colours and frames ------------------------------------------------------------------------------------------------
+
+/** The names PowerPoint gives the colours. In a dark theme its "background" and "text" change places. */
+const names = (t: Theme): Record<Slot, string> => ({ ...(t.bg === 'dk1' ? { dk1: 'bg1', lt1: 'tx1', dk2: 'bg2', lt2: 'tx2' } : { dk1: 'tx1', lt1: 'bg1', dk2: 'tx2', lt2: 'bg2' }), a1: 'accent1', a2: 'accent2', a3: 'accent3', a4: 'accent4', a5: 'accent5', a6: 'accent6' });
+const color = (c: Color, t: Theme, clear = 0) => { const a = clear ? `<a:alpha val="${Math.round((100 - clear) * 1000)}"/>` : ''; return c.startsWith('#') ? `<a:srgbClr val="${c.slice(1).toUpperCase()}">${a}</a:srgbClr>` : `<a:schemeClr val="${names(t)[c as Slot]}">${a}</a:schemeClr>`; };
+const solid = (c: Color | undefined, t: Theme, clear = 0) => (c ? `<a:solidFill>${color(c, t, clear)}</a:solidFill>` : '<a:noFill/>');
+const back = (c: Color, t: Theme) => `<p:bg><p:bgPr>${solid(c, t)}<a:effectLst/></p:bgPr></p:bg>`;
+const tree = (parts: string[]) => `<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${parts.join('')}</p:spTree>`;
+const xfrm = (i: Pick<Item, 'x' | 'y' | 'w' | 'h' | 'rot' | 'flipH' | 'flipV'>, tag = 'a:xfrm') => `<${tag}${i.rot ? ` rot="${Math.round(i.rot * 60_000)}"` : ''}${i.flipH ? ' flipH="1"' : ''}${i.flipV ? ' flipV="1"' : ''}><a:off x="${emu(i.x)}" y="${emu(i.y)}"/><a:ext cx="${emu(i.w)}" cy="${emu(i.h)}"/></${tag}>`;
+/** "Fixed" in the name is how Baobab knows later that a thing belongs to the background. */
+const named = (i: Pick<Item, 'alt' | 'fixed'>, id: number, name: string) => `<p:cNvPr id="${id}" name="${i.fixed ? 'Fixed ' : ''}${name} ${id - 1}"${i.alt ? ` descr="${esc(i.alt)}"` : ''}/>`;
+const stroke = (c: Color | undefined, w: number | undefined, t: Theme, dash?: 1, ends = '') => (c && w !== 0 ? `<a:ln w="${emu(w ?? 1)}">${solid(c, t)}${dash ? '<a:prstDash val="dash"/>' : ''}${ends}</a:ln>` : '<a:ln><a:noFill/></a:ln>');
+const frame = (i: Item, id: number, inner: string) => `<p:graphicFrame><p:nvGraphicFramePr>${named(i, id, i.kind === 'table' ? 'Table' : 'Chart')}<p:cNvGraphicFramePr>${i.kind === 'table' ? '<a:graphicFrameLocks noGrp="1"/>' : ''}</p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>${xfrm(i, 'p:xfrm')}<a:graphic>${inner}</a:graphic></p:graphicFrame>`;
+
+// ---- Words -------------------------------------------------------------------------------------------------------------
+
+function typeface(font: string, t: Theme) { const f = esc(font === t.body ? '+mn-lt' : font === t.head ? '+mj-lt' : font); return f.startsWith('+') ? `<a:latin typeface="${f}"/>` : `<a:latin typeface="${f}"/><a:cs typeface="${f}"/>`; }
+function paragraph(x: Para, item: Parameters<typeof usual>[0], s: Pick<Slide, 'bg'>, t: Theme, link: (href: string) => string): string {
+  const level = x.level ?? 0, u = usual(item, level, s, t), left = level * INDENT + (x.list ? HANG : 0), space = (tag: string, v: number | undefined) => (v === undefined ? '' : `<a:${tag}><a:spcPts val="${Math.round(v * 100)}"/></a:${tag}>`);
+  const pr = `<a:pPr marL="${emu(left)}" indent="${x.list ? -emu(HANG) : 0}" algn="${{ left: 'l', center: 'ctr', right: 'r', justify: 'just' }[x.align ?? 'left']}"${level ? ` lvl="${level}"` : ''}>${x.line ? `<a:lnSpc><a:spcPct val="${Math.round(x.line * 100_000)}"/></a:lnSpc>` : ''}${space('spcBef', x.before ?? u.before)}${space('spcAft', x.after)}${x.list === 'bullet' ? '<a:buFont typeface="Arial"/><a:buChar char="•"/>' : x.list === 'number' ? '<a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/>' : '<a:buNone/>'}</a:pPr>`;
+  const rpr = (tag: string, r: Para['runs'][number] | null) => `<a:${tag} lang="en-GB" sz="${Math.round((r?.size ?? u.size) * 100)}" b="${r?.b || u.b ? 1 : 0}"${r?.i ? ' i="1"' : ''}${r?.u ? ' u="sng"' : ''}${r?.s ? ' strike="sngStrike"' : ''} dirty="0">${solid(r?.color ?? u.color, t)}${typeface(r?.font ?? u.font, t)}${r?.link ? `<a:hlinkClick r:id="${link(r.link)}"/>` : ''}</a:${tag}>`;
+  const runs = x.runs.map((r) => r.text.split('\n').map((v, i) => `${i ? `<a:br>${rpr('rPr', r)}</a:br>` : ''}${v ? `<a:r>${rpr('rPr', r)}<a:t>${esc(v.replace(/\t/g, ' '))}</a:t></a:r>` : ''}`).join('')).join('');
+  return `<a:p>${pr}${runs}${rpr('endParaRPr', null)}</a:p>`;
+}
+const body = (i: ShapeItem, fit: number | undefined) => { const [px, py] = i.pad ?? [10, 5]; return `<a:bodyPr wrap="square" lIns="${emu(px)}" tIns="${emu(py)}" rIns="${emu(px)}" bIns="${emu(py)}" rtlCol="0" anchor="${{ top: 't', middle: 'ctr', bottom: 'b' }[i.v ?? (i.role ? 'top' : 'middle')]}">${i.role ? `<a:normAutofit${fit && fit < 1 ? ` fontScale="${Math.round(fit * 100_000)}"` : ''}/>` : '<a:noAutofit/>'}</a:bodyPr><a:lstStyle/>`; };
+
+function shapeXml(i: ShapeItem, id: number, s: Slide, t: Theme, link: (href: string) => string, fit?: number): string {
+  const seen = new Map<string, string>(), once = (h: string) => { if (!seen.has(h)) seen.set(h, link(h)); return seen.get(h)!; };
+  const geometry = i.path ? `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="10000" h="10000">${pathXml(i.path)}</a:path></a:pathLst></a:custGeom>` : `<a:prstGeom prst="${PRESETS[i.shape]}"><a:avLst/></a:prstGeom>`;
+  const box = !i.fill && !i.line && i.shape === 'rect' && !i.path && !i.role;
+  return `<p:sp><p:nvSpPr>${named(i, id, i.role === 'title' ? 'Title' : box ? 'Text' : i.role ? 'Text' : 'Shape')}<p:cNvSpPr${box ? ' txBox="1"' : ''}>${i.role ? '<a:spLocks noGrp="1"/>' : ''}</p:cNvSpPr><p:nvPr>${i.role ? `<p:ph ${HOLDERS[i.role]}/>` : ''}</p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}${geometry}${solid(i.fill, t, i.clear)}${stroke(i.line, i.lineW, t, i.dash)}</p:spPr><p:txBody>${body(i, fit)}${i.text.map((x) => paragraph(x, i, s, t, once)).join('')}</p:txBody></p:sp>`;
+}
+function pathXml(path: string): string {
+  return (path.match(/[MLCZ][^MLCZ]*/g) ?? []).map((c) => {
+    const n = (c.match(/-?\d+(?:\.\d+)?/g) ?? []).map((v) => Math.round(Number(v))), pts: string[] = []; for (let k = 0; k + 1 < n.length; k += 2) pts.push(`<a:pt x="${n[k]}" y="${n[k + 1]}"/>`);
+    if (c[0] === 'Z') return '<a:close/>'; if (c[0] === 'C') return Array.from({ length: Math.floor(pts.length / 3) }, (_, k) => `<a:cubicBezTo>${pts.slice(k * 3, k * 3 + 3).join('')}</a:cubicBezTo>`).join('');
+    return pts.map((x, k) => (c[0] === 'M' && !k ? `<a:moveTo>${x}</a:moveTo>` : `<a:lnTo>${x}</a:lnTo>`)).join('');
+  }).join('');
+}
+const empty = (i: Item, id: number) => `<p:sp><p:nvSpPr>${named(i, id, 'Picture')}<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${HOLDERS.picture}/></p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}</p:spPr></p:sp>`;
+const pictureXml = (i: Extract<Item, { kind: 'picture' }>, id: number, rel: string) => { const c = i.crop?.map((v) => Math.round(v * 100_000)); return `<p:pic><p:nvPicPr>${named(i, id, 'Picture')}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rel}"/>${c ? `<a:srcRect l="${c[0]}" t="${c[1]}" r="${c[2]}" b="${c[3]}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(i)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`; };
+const lineXml = (i: Extract<Item, { kind: 'line' }>, id: number, t: Theme) => `<p:cxnSp><p:nvCxnSpPr>${named(i, id, 'Line')}<p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrm(i)}<a:prstGeom prst="line"><a:avLst/></a:prstGeom>${stroke(i.line, i.lineW, t, i.dash, `${i.start ? '<a:headEnd type="triangle"/>' : ''}${i.end ? '<a:tailEnd type="triangle"/>' : ''}`)}</p:spPr></p:cxnSp>`;
+
+// ---- Tables and charts -------------------------------------------------------------------------------------------------
+
+function tableXml(i: TableItem, s: Slide, t: Theme): string {
+  const none = ['L', 'R', 'T'].map((e) => `<a:ln${e} w="0"><a:noFill/></a:ln${e}>`).join('');
+  const rows = i.rows.map((row, r) => { const look = cellLook(i, r, s, t); return `<a:tr h="${emu(row.h)}">${row.cells.map((c) => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${c.split('\n').map((v) => paragraph({ runs: v ? [{ text: v, ...(look.b ? { b: 1 as const } : {}) }] : [] }, { size: i.size ?? 16, color: look.color }, s, t, () => '')).join('')}</a:txBody><a:tcPr marL="95250" marR="95250" marT="47625" marB="47625" anchor="ctr">${none}<a:lnB w="9525">${solid('a1', t, 50)}</a:lnB>${solid(look.fill, t)}</a:tcPr></a:tc>`).join('')}</a:tr>`; }).join('');
+  return `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr${i.head ? ' firstRow="1"' : ''} bandRow="1"/><a:tblGrid>${i.cols.map((w) => `<a:gridCol w="${emu(w)}"/>`).join('')}</a:tblGrid>${rows}</a:tbl></a:graphicData>`;
+}
+function chartPart(i: ChartItem): { xml: string; workbook: Uint8Array } {
+  const cells: Record<string, Cell> = {}, name = (c: number) => String.fromCharCode(65 + c); i.grid.forEach((r, n) => r.forEach((v, c) => { const x = v ?? (n === 0 && c > 0 ? `Series ${c}` : null); if (x !== null) cells[`${name(c)}${n + 1}`] = { v: n === 0 || (c === 0 && i.chart !== 'scatter') ? String(x) : x }; }));
+  const book = bookOf({ meta: { title: 'Chart' }, names: {}, sheets: [{ ...emptySheet('Sheet1'), cells }] }), q = { r1: 0, c1: 0, r2: i.grid.length - 1, c2: i.grid[0]!.length - 1 };
+  return { workbook: exportXlsx(book), xml: chartXml(book, book.order[0]!, q, { id: 'c', kind: i.chart, title: i.title, range: '', x: 0, y: 0, w: 0, h: 0, ...(i.stacked ? { stacked: 1 } : {}) }, { back: 'FFFFFF', workbook: 'rId1' }).replace(/^<\?xml[^>]*\?>\s*/, '') };
+}
+
+// ---- Theme, master, layouts, notes ---------------------------------------------------------------------------------------
+
+function themeXml(t: Theme): string {
+  const c = (tag: string, s: Slot) => `<a:${tag}><a:srgbClr val="${t.colors[s].slice(1).toUpperCase()}"/></a:${tag}>`, fonts = (tag: string, f: string) => `<a:${tag}><a:latin typeface="${esc(f)}"/><a:ea typeface=""/><a:cs typeface=""/></a:${tag}>`, ph = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
+  return `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="${esc(t.id === 'own' ? t.name : `Baobab ${t.name}`)}"><a:themeElements><a:clrScheme name="${esc(t.name)}">${c('dk1', 'dk1')}${c('lt1', 'lt1')}${c('dk2', 'dk2')}${c('lt2', 'lt2')}${SLOTS.slice(4).map((s, i) => c(`accent${i + 1}`, s)).join('')}${c('hlink', 'a2')}${c('folHlink', 'a5')}</a:clrScheme><a:fontScheme name="${esc(t.name)}">${fonts('majorFont', t.head)}${fonts('minorFont', t.body)}</a:fontScheme><a:fmtScheme name="Baobab"><a:fillStyleLst>${ph.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${[9525, 19050, 28575].map((w) => `<a:ln w="${w}">${ph}</a:ln>`).join('')}</a:lnStyleLst><a:effectStyleLst>${'<a:effectStyle><a:effectLst/></a:effectStyle>'.repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${ph.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
+}
+const holder = (i: ReturnType<typeof layoutItems>[number], id: number, t: Theme, s: Pick<Slide, 'bg'>) => i.kind === 'picture' ? empty(i as Item, id) : shapeXml({ ...i, id: '', text: [{ ...(i as ShapeItem).text[0]!, runs: [{ text: i.role === 'title' ? 'Title' : 'Text' }] }] } as ShapeItem, id, s as Slide, t, () => '');
+function decor(t: Theme, l: Slide['layout'], size: Presentation['size'], from: number) { return decoration(t, { layout: l }, size).map((d, n) => `<p:sp><p:nvSpPr><p:cNvPr id="${from + n}" name="Baobab decoration"/><p:cNvSpPr/><p:nvPr userDrawn="1"/></p:nvSpPr><p:spPr>${xfrm(d)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${solid(d.fill, t)}<a:ln><a:noFill/></a:ln></p:spPr></p:sp>`); }
+function layout(l: Slide['layout'], t: Theme, size: Presentation['size']): string {
+  const s = { bg: layoutBack(l, t) }, type = { title: 'title', content: 'obj', two: 'twoObj', section: 'secHead', picture: 'picTx', titleOnly: 'titleOnly', quote: 'cust', blank: 'blank' }[l], items = layoutItems(l, size);
+  return `<p:sldLayout ${NS} type="${type}" preserve="1"><p:cSld name="${LAYOUT_NAMES[l]}">${s.bg ? back(s.bg, t) : ''}${tree([...decor(t, l, size, 50), ...items.map((i, n) => holder(i, n + 2, t, s as Slide))])}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
+}
+function master(t: Theme, size: Presentation['size']): string {
+  const m = names(t), [title, content] = layoutItems('content', size), lvl = (n: number, pt: number, extra: string, font: string) => `<a:lvl${n}pPr marL="${emu((n - 1) * INDENT + HANG)}" indent="${-emu(HANG)}" algn="l">${extra}<a:defRPr sz="${pt * 100}"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="${font}"/></a:defRPr></a:lvl${n}pPr>`;
+  return `<p:sldMaster ${NS}><p:cSld>${back(t.bg, t)}${tree([holder(title!, 2, t, {}), holder(content!, 3, t, {})])}</p:cSld><p:clrMap bg1="${m.lt1 === 'bg1' ? 'lt1' : 'dk1'}" tx1="${m.lt1 === 'bg1' ? 'dk1' : 'lt1'}" bg2="${m.lt1 === 'bg1' ? 'lt2' : 'dk2'}" tx2="${m.lt1 === 'bg1' ? 'dk2' : 'lt2'}" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst>${LAYOUTS.map((_, i) => `<p:sldLayoutId id="${2147483649 + i}" r:id="rId${i + 1}"/>`).join('')}</p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr algn="l"><a:buNone/><a:defRPr sz="3600"${t.headBold ? ' b="1"' : ''}><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>${[24, 21, 18, 17, 17].map((pt, i) => lvl(i + 1, pt, '<a:buFont typeface="Arial"/><a:buChar char="•"/>', '+mn-lt')).join('')}</p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>`;
+}
+const noteShape = (id: number, name: string, ph: string, y: number, h: number, inner: string) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr><a:spLocks noGrp="1"${ph.includes('sldImg') ? ' noRot="1" noChangeAspect="1"' : ''}/></p:cNvSpPr><p:nvPr><p:ph ${ph}/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="${y}"/><a:ext cx="5486400" cy="${h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>${inner}</p:sp>`;
+const notesMaster = () => `<p:notesMaster ${NS}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>${tree([noteShape(2, 'Slide', 'type="sldImg" idx="2"', 1143000, 3086100, ''), noteShape(3, 'Notes', 'type="body" sz="quarter" idx="3"', 4400550, 3600450, '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB"/><a:t>Notes</a:t></a:r></a:p></p:txBody>')])}</p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:notesStyle><a:lvl1pPr><a:defRPr sz="1200"/></a:lvl1pPr></p:notesStyle></p:notesMaster>`;
+const notesXml = (text: string) => `<p:notes ${NS}><p:cSld>${tree([noteShape(2, 'Slide', 'type="sldImg"', 1143000, 3086100, ''), noteShape(3, 'Notes', 'type="body" idx="1"', 4400550, 3600450, `<p:txBody><a:bodyPr/><a:lstStyle/>${text.split('\n').map((l) => `<a:p>${l ? `<a:r><a:rPr lang="en-GB"/><a:t>${esc(l)}</a:t></a:r>` : ''}</a:p>`).join('')}</p:txBody>`)])}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;

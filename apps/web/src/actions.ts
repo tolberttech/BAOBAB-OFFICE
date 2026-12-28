@@ -1,12 +1,13 @@
 /** Things that can be started from several places: the home page, the command window and the editor. */
 import type { User } from './api.ts';
 import { messageOf } from './api.ts';
-import { createDocument, createSpreadsheet } from './documents.ts';
+import { createDocument, createPresentation, createSpreadsheet } from './documents.ts';
 import { t } from './i18n.ts';
 import { go } from './router.ts';
 import { toast } from './ui/kit.tsx';
 import { TEMPLATES, templateContent } from '@baobab/docs/templates';
 import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
+import { SLIDE_TEMPLATES } from '@baobab/slides/templates';
 
 export async function newDocument(user: User, template?: string) {
   try {
@@ -21,6 +22,9 @@ export async function newSpreadsheet(user: User, template = 'blank') {
     go(`/s/${await createSpreadsheet(chosen.make(sign), { owner: user.name })}`);
   } catch (e) { toast(messageOf(e), { error: true }); }
 }
+export async function newPresentation(user: User, template = 'blank') {
+  try { go(`/p/${await createPresentation(SLIDE_TEMPLATES.find((x) => x.id === template)!.make(), { owner: user.name })}`); } catch (e) { toast(messageOf(e), { error: true }); }
+}
 /** The money sign for the country this device is set to, when that is known. */
 function localCurrency(): string | undefined {
   const region = navigator.languages.map((l) => { try { return new Intl.Locale(l).region; } catch { return undefined; } }).find(Boolean);
@@ -29,11 +33,11 @@ function localCurrency(): string | undefined {
 
 /** What an import could not keep, shown once when the file opens. */
 export const importNotes = new Map<string, { code: string; message: string }[]>();
-export const IMPORTS = '.docx,.xlsx,.xlsm,.csv,.tsv';
+export const IMPORTS = '.docx,.xlsx,.xlsm,.pptx,.pptm,.ppsx,.potx,.csv,.tsv';
 export async function importFile(user: User, file: File) {
   try {
-    const type = /\.(docx|xlsx|xlsm|csv|tsv)$/i.exec(file.name)?.[1]?.toLowerCase();
-    if (!type) throw new Error(t('Baobab opens Word documents (.docx), Excel spreadsheets (.xlsx) and tables of text (.csv).'));
+    const type = /\.(docx|xlsx|xlsm|pptx|pptm|ppsx|potx|csv|tsv)$/i.exec(file.name)?.[1]?.toLowerCase();
+    if (!type) throw new Error(t('Baobab opens Word documents (.docx), Excel spreadsheets (.xlsx), PowerPoint presentations (.pptx) and tables of text (.csv).'));
     if (file.size > 50 * 1024 * 1024) throw new Error(t('This file is larger than 50 MB.'));
     toast(t('Opening {name}…', { name: file.name }));
     const bytes = new Uint8Array(await file.arrayBuffer()), done = (id: string, path: string, warnings: { code: string; message: string }[]) => { if (warnings.length) importNotes.set(id, warnings); go(path); };
@@ -44,6 +48,10 @@ export async function importFile(user: User, file: File) {
     if (type.startsWith('xls')) {
       const { importXlsx } = await import('@baobab/sheets/xlsx'), { workbook, warnings } = await importXlsx(bytes, file.name), id = await createSpreadsheet(workbook, { original: file, owner: user.name });
       return done(id, `/s/${id}`, warnings);
+    }
+    if (type.startsWith('p')) {
+      const { importPptx } = await import('@baobab/slides/pptx'), { presentation, assets, warnings } = await importPptx(bytes, file.name), id = await createPresentation(presentation, { assets, original: file, owner: user.name });
+      return done(id, `/p/${id}`, warnings);
     }
     // Older programs save CSV in the Windows alphabet; text that is not valid UTF-8 is read that way.
     let text: string; try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { text = new TextDecoder('windows-1252').decode(bytes); }

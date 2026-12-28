@@ -1,0 +1,222 @@
+/**
+ * The Baobab presentation: a plain description used for versions, templates and file conversion. The live, shared form is in deck.ts.
+ * Places and sizes are in units of 1/96 inch, so a wide slide is 1280 by 720. Text sizes are in points.
+ */
+import { cleanFont, isAssetId, safeLink } from '@baobab/docs';
+
+export type Slot = 'dk1' | 'lt1' | 'dk2' | 'lt2' | 'a1' | 'a2' | 'a3' | 'a4' | 'a5' | 'a6';
+/** A colour is "#rrggbb", or the name of a colour of the theme, which then changes with the theme. */
+export type Color = Slot | `#${string}`;
+export const SLOTS: Slot[] = ['dk1', 'lt1', 'dk2', 'lt2', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6'];
+export type Decor = 'none' | 'bar' | 'band' | 'stripes';
+export interface Theme { id: string; name: string; colors: Record<Slot, string>; head: string; body: string; /** The usual background. */ bg: Slot; decor: Decor; headBold?: 1 }
+
+export interface Run { text: string; b?: 1; i?: 1; u?: 1; s?: 1; color?: Color; size?: number; font?: string; link?: string }
+export type Align = 'left' | 'center' | 'right' | 'justify';
+export interface Para { runs: Run[]; align?: Align; level?: number; list?: 'bullet' | 'number'; line?: number; before?: number; after?: number }
+
+export const SHAPES = ['rect', 'round', 'ellipse', 'triangle', 'rightTriangle', 'diamond', 'parallelogram', 'hexagon', 'pentagonArrow', 'chevron', 'arrowRight', 'arrowLeft', 'arrowUp', 'arrowDown', 'arrowBoth', 'star', 'plus', 'speech'] as const;
+export type ShapeName = (typeof SHAPES)[number];
+/** What a part of a layout is for. Changing the layout moves the parts with the same role. */
+export const ROLES = ['title', 'subtitle', 'body', 'body2', 'caption', 'picture'] as const;
+export type Role = (typeof ROLES)[number];
+export const CHART_KINDS = ['column', 'bar', 'line', 'area', 'pie', 'scatter'] as const;
+export type ChartKind = (typeof CHART_KINDS)[number];
+/** The first row names the series, the first column the points. */
+export type ChartGrid = (string | number | null)[][];
+
+export const ENTERS = ['appear', 'fade', 'fly', 'zoom', 'wipe'] as const;
+export type Enter = (typeof ENTERS)[number];
+interface Box { id: string; x: number; y: number; w: number; h: number; /** Degrees, clockwise. */ rot?: number; flipH?: 1; flipV?: 1; role?: Role; /** What it shows, for people who cannot see it. */ alt?: string; /** Part of the background: it stays where it is until someone sets it free. */ fixed?: 1; /** How it comes in while presenting. Without this it is there from the start. */ enter?: Enter; /** At which click, from 1. Things with the same number come together. */ turn?: number; /** One paragraph at each click. */ each?: 1 }
+export interface Words { text: Para[]; v?: 'top' | 'middle' | 'bottom'; /** The usual look of the words, where a run says nothing else. */ size?: number; color?: Color; font?: string; /** 0 takes away the boldness a theme gives. */ bold?: 0 | 1 }
+export interface ShapeItem extends Box, Words { kind: 'shape'; shape: ShapeName; /** An outline drawn by hand, on a grid of 10000 by 10000. */ path?: string; fill?: Color; /** How much shows through, 0 to 100. */ clear?: number; line?: Color; lineW?: number; dash?: 1; /** The space inside the edges. */ pad?: [number, number] }
+export interface LineItem extends Box { kind: 'line'; line: Color; lineW: number; dash?: 1; start?: 1; end?: 1 }
+/** `crop` is the part cut off at the left, top, right and bottom, from 0 to 1. Without an asset it is a place that waits for a picture. */
+export interface PictureItem extends Box { kind: 'picture'; asset: string; crop?: [number, number, number, number] }
+export interface TableItem extends Box { kind: 'table'; cols: number[]; rows: { h: number; cells: string[] }[]; head?: 1; size?: number }
+export interface ChartItem extends Box { kind: 'chart'; chart: ChartKind; title: string; stacked?: 1; grid: ChartGrid }
+export type Item = ShapeItem | LineItem | PictureItem | TableItem | ChartItem;
+
+export const LAYOUTS = ['title', 'content', 'two', 'section', 'picture', 'titleOnly', 'quote', 'blank'] as const;
+export type Layout = (typeof LAYOUTS)[number];
+export const LAYOUT_NAMES: Record<Layout, string> = { title: 'Title slide', content: 'Title and text', two: 'Two columns', section: 'New section', picture: 'Text and picture', titleOnly: 'Title only', quote: 'Big words', blank: 'Blank' };
+export const TRANSITIONS = ['none', 'fade', 'push', 'wipe', 'cover', 'zoom'] as const;
+export type Transition = (typeof TRANSITIONS)[number];
+/** `plain` leaves out the decoration of the theme. */
+export interface Slide { id: string; layout: Layout; bg?: Color; plain?: 1; hidden?: 1; transition?: Transition; notes: string; items: Item[] }
+export interface Presentation { meta: { title: string }; size: { w: number; h: number }; theme: Theme; slides: Slide[] }
+
+export const WIDE = { w: 1280, h: 720 }, OLD = { w: 960, h: 720 };
+export const MAX_SLIDES = 1000, MAX_ITEMS = 500, MAX_ROWS = 100, MAX_COLS = 26, MAX_CHART = 200;
+
+const theme = (id: string, name: string, colors: string, head: string, body: string, decor: Decor, bg: Slot = 'lt1', headBold?: 1): Theme => ({ id, name, colors: Object.fromEntries(colors.split(' ').map((c, i) => [SLOTS[i]!, `#${c}`])) as Record<Slot, string>, head, body, decor, bg, ...(headBold ? { headBold } : {}) });
+export const THEMES: Theme[] = [
+  theme('baobab', 'Baobab', '15213a ffffff 0b1a33 eef3f8 1d7a46 1b63d1 f0b429 c05621 5b3fa0 0f6674', 'Calibri', 'Calibri', 'bar', 'lt1', 1),
+  theme('savanna', 'Savanna', '33261a fffaf0 5a2e12 f6ead4 a8471c 6b7a1e d9962b 8a3324 2f6b5e 7a5a3a', 'Georgia', 'Calibri', 'band'),
+  theme('kente', 'Kente', '1a1a1a ffffff 1f1a17 fbf3dc 9b1c1c 1d6b3f e2a400 1f4d8f 7a2e6b b45309', 'Calibri', 'Calibri', 'stripes', 'lt1', 1),
+  theme('coast', 'Coast', '12303b ffffff 0f4c5c e8f4f6 0f7c8c e2703a 2a9d8f f4b860 3d5a80 8a4f7d', 'Cambria', 'Calibri', 'band'),
+  theme('night', 'Night', '0c1424 f4f7fb 14233f 24365c 5cc98b 7db4ff ffc94d ff9b72 c3a6ff 62d0dc', 'Calibri', 'Calibri', 'none', 'dk1', 1),
+  theme('plain', 'Plain', '000000 ffffff 262626 f2f2f2 1b63d1 c05621 5b6472 d99a00 1d7a46 97266d', 'Arial', 'Arial', 'none'),
+];
+
+// ---- Colours ---------------------------------------------------------------------------------------------------------
+
+export const hexOf = (c: Color, t: Theme): string => (c.startsWith('#') ? c : t.colors[c as Slot] ?? '#000000');
+export function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+export const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p) as [number, number]; return (x + 0.05) / (y + 0.05); };
+/** Dark or light words, whichever can be read better on this colour. */
+export const inkOn = (hex: string, t: Theme): Slot => (contrast(t.colors.dk1, hex) >= contrast(t.colors.lt1, hex) ? 'dk1' : 'lt1');
+export const backOf = (s: Pick<Slide, 'bg'>, t: Theme): Color => s.bg ?? t.bg;
+
+// ---- The look of words: used by the editor, the show and the file export ----------------------------------------------
+
+export const BASE_SIZE = 18, /** How far a level goes in, and how far the words of a list stand from their mark. */ INDENT = 36, HANG = 27, LINE = 1.2;
+const BY_LEVEL = [1, 0.86, 0.75, 0.7, 0.7];
+const ROLE_SIZE: Record<Role, number> = { title: 36, subtitle: 24, body: 24, body2: 24, caption: 16, picture: 18 };
+export interface Look { font: string; size: number; color: Color; b: boolean; /** Space above a paragraph, in points. */ before: number }
+/** The look of words that say nothing about it themselves. */
+export function usual(item: Pick<ShapeItem, 'role' | 'size' | 'color' | 'font' | 'bold' | 'fill' | 'clear'>, level: number, slide: Pick<Slide, 'bg'>, t: Theme): Look {
+  const head = item.role === 'title', back = hexOf(item.fill && !((item.clear ?? 0) > 50) ? item.fill : backOf(slide, t), t);
+  return { font: item.font ?? (head ? t.head : t.body), size: Math.round((item.size ?? (item.role ? ROLE_SIZE[item.role] : BASE_SIZE)) * (BY_LEVEL[level] ?? 0.7)), color: item.color ?? (head && contrast(t.colors.dk2, back) >= 4.5 ? 'dk2' : inkOn(back, t)), b: item.bold === undefined ? head && !!t.headBold : !!item.bold, before: item.role === 'body' || item.role === 'body2' ? (level ? 4 : 9) : 0 };
+}
+
+// ---- Layouts ---------------------------------------------------------------------------------------------------------
+
+type Place = { role: Role; box: [number, number, number, number]; v?: Words['v']; align?: Align; size?: number; list?: 'bullet' };
+const TITLE: Place = { role: 'title', box: [70, 44, 1140, 92], v: 'middle' };
+const PLACES: Record<Layout, Place[]> = {
+  title: [{ role: 'title', box: [110, 190, 1060, 170], v: 'bottom', size: 48 }, { role: 'subtitle', box: [110, 380, 1060, 100], v: 'top' }],
+  content: [TITLE, { role: 'body', box: [70, 160, 1140, 470], list: 'bullet' }],
+  two: [TITLE, { role: 'body', box: [70, 160, 550, 470], size: 22, list: 'bullet' }, { role: 'body2', box: [660, 160, 550, 470], size: 22, list: 'bullet' }],
+  section: [{ role: 'title', box: [110, 220, 1060, 140], v: 'bottom', size: 40 }, { role: 'subtitle', box: [110, 380, 1060, 90], v: 'top' }],
+  picture: [TITLE, { role: 'body', box: [70, 160, 540, 470], size: 22, list: 'bullet' }, { role: 'picture', box: [660, 160, 550, 470] }],
+  titleOnly: [TITLE], quote: [{ role: 'title', box: [150, 170, 980, 280], v: 'middle', align: 'center', size: 44 }, { role: 'subtitle', box: [150, 470, 980, 70], v: 'top', align: 'center', size: 22 }],
+  blank: [],
+};
+/** Title slides and sections stand out by their dark background. */
+export const layoutBack = (l: Layout, t: Theme): Color | undefined => ((l === 'title' || l === 'section') && t.bg !== 'dk1' ? 'dk2' : undefined);
+export function layoutItems(l: Layout, size: { w: number; h: number }): Omit<ShapeItem | PictureItem, 'id'>[] {
+  const fx = size.w / WIDE.w, fy = size.h / WIDE.h;
+  return PLACES[l].map(({ role, box: [x, y, w, h], v, align, size: pt, list }) => {
+    const at = { role, x: Math.round(x * fx), y: Math.round(y * fy), w: Math.round(w * fx), h: Math.round(h * fy) };
+    return role === 'picture' ? { kind: 'picture', ...at, asset: '' } : { kind: 'shape', shape: 'rect', ...at, text: [{ runs: [], ...(align ? { align } : {}), ...(list ? { list } : {}) }], v: v ?? 'top', ...(pt ? { size: pt } : {}) };
+  });
+}
+/** Shapes the theme draws behind every slide. */
+export function decoration(t: Theme, s: Pick<Slide, 'layout' | 'plain'>, { w, h }: { w: number; h: number }): { x: number; y: number; w: number; h: number; fill: Slot }[] {
+  if (s.plain) return [];
+  const big = s.layout === 'title' || s.layout === 'section';
+  if (t.decor === 'bar') return big ? [{ x: 0, y: 0, w: 18, h, fill: 'a3' }] : [{ x: 0, y: 0, w: 10, h, fill: 'a1' }];
+  if (t.decor === 'band') return [{ x: 0, y: h - (big ? 26 : 14), w, h: big ? 26 : 14, fill: 'a1' }];
+  if (t.decor === 'stripes') return Array.from({ length: 16 }, (_, i) => ({ x: Math.round((i * w) / 16), y: h - (big ? 34 : 16), w: Math.ceil(w / 16), h: big ? 34 : 16, fill: (['a3', 'a1', 'dk1', 'a2'] as Slot[])[i % 4]! }));
+  return [];
+}
+
+// ---- Making things ---------------------------------------------------------------------------------------------------
+
+export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => 'abcdefghijklmnopqrstuvwxyz012345'[b % 32]).join('');
+export const words = (text: string, more: Omit<Para, 'runs'> = {}): Para[] => text.split('\n').map((x) => ({ runs: x ? [{ text: x }] : [], ...more }));
+export const newSlide = (layout: Layout, size: { w: number; h: number }, t: Theme): Slide => { const bg = layoutBack(layout, t); return { id: newId(), layout, notes: '', items: layoutItems(layout, size).map((i) => ({ ...i, id: newId() }) as Item), ...(bg ? { bg } : {}) }; };
+export const emptyPresentation = (title = 'Untitled presentation'): Presentation => ({ meta: { title }, size: { ...WIDE }, theme: THEMES[0]!, slides: [newSlide('title', WIDE, THEMES[0]!)] });
+export const isEmptyText = (p: Para[]) => p.every((x) => x.runs.every((r) => !r.text));
+export const plain = (p: Para[]) => p.map((x) => x.runs.map((r) => r.text).join('')).join('\n');
+/** The name of a slide: its title, or its first words. */
+export function slideName(s: Slide): string {
+  const texts = s.items.filter((i): i is ShapeItem => i.kind === 'shape' && !isEmptyText(i.text));
+  return plain((texts.find((i) => i.role === 'title') ?? texts[0])?.text ?? []).replace(/\s+/g, ' ').trim().slice(0, 100);
+}
+/** What happens at each click while presenting. `para` is one paragraph of the words of a thing. */
+export function stepsOf(s: Pick<Slide, 'items'>): { id: string; para?: number }[][] {
+  const turns = new Map<number, Item[]>(); for (const i of s.items) if (i.enter) turns.set(i.turn ?? 1, [...(turns.get(i.turn ?? 1) ?? []), i]);
+  return [...turns].sort((a, b) => a[0] - b[0]).flatMap(([, items]) => {
+    const steps: { id: string; para?: number }[][] = [[]], at = (n: number) => steps[n] ??= [];
+    for (const i of items) { const said = i.each && i.kind === 'shape' ? i.text.map((p, n) => (p.runs.length ? n : -1)).filter((n) => n >= 0) : []; if (said.length > 1) said.forEach((para, n) => at(n).push({ id: i.id, para })); else at(0).push({ id: i.id }); }
+    return steps;
+  });
+}
+/** How the cells of a table look: the heading in the first colour of the theme, every second row lightly filled. */
+export function cellLook(i: Pick<TableItem, 'head'>, r: number, s: Pick<Slide, 'bg'>, t: Theme): { fill?: Color; color: Color; b: boolean } {
+  if (i.head && r === 0) return { fill: 'a1', color: inkOn(t.colors.a1, t), b: true };
+  const shade: Color | undefined = (r - (i.head ? 1 : 0)) % 2 ? (t.bg === 'dk1' ? 'dk2' : 'lt2') : undefined, under = hexOf(shade ?? backOf(s, t), t);
+  return { ...(shade ? { fill: shade } : {}), color: inkOn(under, t), b: false };
+}
+export function itemWords(i: Item): string { return i.kind === 'shape' ? plain(i.text) : i.kind === 'table' ? i.rows.map((r) => r.cells.join(' ')).join('\n') : i.kind === 'chart' ? [i.title, ...(i.grid[0] ?? []), ...i.grid.map((r) => r[0])].filter((x) => typeof x === 'string').join(' ') : ''; }
+
+// ---- Values from other people's browsers and files are checked before use ---------------------------------------------
+
+type Raw = Record<string, unknown>;
+const obj = (v: unknown): Raw => (v && typeof v === 'object' && !Array.isArray(v) ? v as Raw : {});
+const num = (v: unknown, min: number, max: number, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback);
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+const one = <T extends string>(v: unknown, list: readonly T[]): T | undefined => list.find((x) => x === v);
+export const cleanColor = (v: unknown): Color | undefined => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() as Color : one(v, SLOTS));
+/** Leaves out keys without a value, so equal things look equal. */
+const tidy = <T extends object>(o: T): T => { for (const k of Object.keys(o) as (keyof T)[]) if (o[k] === undefined) delete o[k]; return o; };
+const flag = (v: unknown) => (v ? 1 as const : undefined);
+
+export function cleanRun(raw: unknown): Run {
+  const r = obj(raw);
+  return tidy({ text: str(r.text, 100_000), b: flag(r.b), i: flag(r.i), u: flag(r.u), s: flag(r.s), color: cleanColor(r.color), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, font: cleanFont(r.font) ?? undefined, link: safeLink(r.link) ?? undefined }) as Run;
+}
+/** Neighbours that look the same become one run, and a line break belongs to the words before it. The same words are then always written the same way. */
+function joined(runs: Run[]): Run[] {
+  const out: Run[] = []; let lead = '';
+  for (const r of runs) {
+    let { text } = r; if (!text) continue; const last = out.at(-1);
+    if (last) { const n = /^\n*/.exec(text)![0].length; if (n) { last.text += text.slice(0, n); text = text.slice(n); } } else if (/^\n+$/.test(text)) { lead += text; continue; }
+    if (!text) continue;
+    if (last && (['b', 'i', 'u', 's', 'color', 'size', 'font', 'link'] as const).every((k) => last[k] === r[k])) last.text += text; else { out.push({ ...r, text: lead + text }); lead = ''; }
+  }
+  return lead ? [{ text: lead }] : out;
+}
+export function cleanPara(raw: unknown): Para {
+  const p = obj(raw), n = (v: unknown, a: number, b: number) => (typeof v === 'number' && Number.isFinite(v) ? num(v, a, b, 0) : undefined);
+  return tidy({ runs: Array.isArray(p.runs) ? joined(p.runs.slice(0, 2000).map(cleanRun)) : [], align: one(p.align, ['left', 'center', 'right', 'justify'] as const), level: Math.round(num(p.level, 0, 4, 0)) || undefined, list: one(p.list, ['bullet', 'number'] as const), line: n(p.line, 0.5, 5), before: n(p.before, 0, 200), after: n(p.after, 0, 200) }) as Para;
+}
+export const cleanText = (raw: unknown): Para[] => { const p = Array.isArray(raw) ? raw.slice(0, 2000).map(cleanPara) : []; return p.length ? p : [{ runs: [] }]; };
+/** Only moves, lines and curves with plain numbers: this text goes into a picture on the page. */
+export const cleanPath = (v: unknown) => (typeof v === 'string' && v.length < 200_000 && /^(?:[MLCZ](?: ?-?\d+(?:\.\d+)?)*)+$/.test(v) ? v : undefined);
+export const cleanGrid = (v: unknown): ChartGrid => {
+  const rows = (Array.isArray(v) ? v : []).slice(0, MAX_CHART).filter(Array.isArray), w = Math.min(MAX_COLS, Math.max(2, ...rows.map((r) => r.length)));
+  while (rows.length < 2) rows.push([]);
+  return rows.map((r) => Array.from({ length: w }, (_, i) => (typeof r[i] === 'number' && Number.isFinite(r[i]) ? r[i] : typeof r[i] === 'string' && r[i] ? r[i].slice(0, 200) : null)));
+};
+/** `text`, `cols` and `rows` are read by the caller when they live in a shared document. */
+export function cleanItem(raw: unknown): Item | null {
+  const r = obj(raw), id = typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), far = 20_000;
+  const box = tidy({ id, x: num(r.x, -far, far, 0), y: num(r.y, -far, far, 0), w: num(r.w, 0, far, 100), h: num(r.h, 0, far, 100), rot: ((num(r.rot, -36_000, 36_000, 0) % 360) + 360) % 360 || undefined, flipH: flag(r.flipH), flipV: flag(r.flipV), role: one(r.role, ROLES), alt: str(r.alt, 1000) || undefined, fixed: flag(r.fixed), enter: one(r.enter, ENTERS), turn: r.enter && typeof r.turn === 'number' ? Math.round(num(r.turn, 1, 500, 1)) : undefined, each: r.enter ? flag(r.each) : undefined }) as Box, lineW = typeof r.lineW === 'number' ? num(r.lineW, 0, 100, 1) : undefined;
+  switch (r.kind) {
+    case 'shape': {
+      const pad = Array.isArray(r.pad) ? [num(r.pad[0], 0, 500, 10), num(r.pad[1], 0, 500, 5)] as [number, number] : undefined;
+      return tidy({ kind: 'shape', ...box, shape: one(r.shape, SHAPES) ?? 'rect', path: cleanPath(r.path), fill: cleanColor(r.fill), clear: num(r.clear, 0, 100, 0) || undefined, line: cleanColor(r.line), lineW, dash: flag(r.dash), pad, text: cleanText(r.text), v: one(r.v, ['top', 'middle', 'bottom'] as const), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, color: cleanColor(r.color), font: cleanFont(r.font) ?? undefined, bold: r.bold === 0 || r.bold === 1 ? r.bold : undefined }) as ShapeItem;
+    }
+    case 'line': return tidy({ kind: 'line', ...box, line: cleanColor(r.line) ?? 'dk1', lineW: lineW || 2, dash: flag(r.dash), start: flag(r.start), end: flag(r.end) }) as LineItem;
+    case 'picture': {
+      const c = Array.isArray(r.crop) ? r.crop.map((v) => num(v, 0, 0.99, 0)) : [], ok = c.length === 4 && c[0]! + c[2]! < 1 && c[1]! + c[3]! < 1 && c.some((v) => v > 0);
+      return tidy({ kind: 'picture', ...box, asset: isAssetId(r.asset) ? r.asset : '', crop: ok ? c as [number, number, number, number] : undefined }) as PictureItem;
+    }
+    case 'table': {
+      const cols = (Array.isArray(r.cols) ? r.cols : []).slice(0, MAX_COLS).map((v) => num(v, 10, far, 100)), rows = (Array.isArray(r.rows) ? r.rows : []).slice(0, MAX_ROWS).map((v) => { const o = obj(v), cells = Array.isArray(o.cells) ? o.cells : []; return { h: num(o.h, 5, far, 40), cells: cols.map((_, i) => str(cells[i], 10_000)) }; });
+      return cols.length && rows.length ? tidy({ kind: 'table', ...box, cols, rows, head: flag(r.head), size: typeof r.size === 'number' ? num(r.size, 4, 100, 16) : undefined }) as TableItem : null;
+    }
+    case 'chart': return tidy({ kind: 'chart', ...box, chart: one(r.chart, CHART_KINDS) ?? 'column', title: str(r.title, 300), stacked: flag(r.stacked), grid: cleanGrid(r.grid) }) as ChartItem;
+    default: return null;
+  }
+}
+export function cleanTheme(raw: unknown): Theme {
+  const r = obj(raw), known = THEMES.find((t) => t.id === r.id), base = known ?? THEMES[0]!, c = obj(r.colors);
+  if (known) return known;
+  return { id: 'own', name: str(r.name, 80) || 'Own colours', colors: Object.fromEntries(SLOTS.map((s) => { const v = cleanColor(c[s]); return [s, v?.startsWith('#') ? v : base.colors[s]]; })) as Record<Slot, string>, head: cleanFont(r.head) ?? base.head, body: cleanFont(r.body) ?? base.body, bg: one(r.bg, SLOTS) ?? 'lt1', decor: 'none', ...(r.headBold ? { headBold: 1 as const } : {}) };
+}
+export function cleanSlide(raw: unknown): Slide {
+  const r = obj(raw);
+  return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: one(r.layout, LAYOUTS) ?? 'blank', bg: cleanColor(r.bg), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), notes: str(r.notes, 50_000), items: (Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null) }) as Slide;
+}
+export const cleanSize = (raw: unknown) => { const r = obj(raw); return { w: Math.round(num(r.w, 200, 6000, WIDE.w)), h: Math.round(num(r.h, 200, 6000, WIDE.h)) }; };
+export function cleanPresentation(raw: unknown): Presentation {
+  const r = obj(raw), theme = cleanTheme(r.theme), size = cleanSize(r.size), slides = (Array.isArray(r.slides) ? r.slides : []).slice(0, MAX_SLIDES).map(cleanSlide);
+  return { meta: { title: str(obj(r.meta).title, 200).trim() || 'Untitled presentation' }, size, theme, slides };
+}

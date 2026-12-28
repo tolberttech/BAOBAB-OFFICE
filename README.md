@@ -2,7 +2,7 @@
 
 **Create. Collaborate. Accomplish.** An African-born productivity platform that keeps working when the internet does not.
 
-Version 0.1 contains **Home**, **Baobab Writer** and **Baobab Sheets**. The other apps in the plan are not built yet, and the product does not pretend otherwise: see the [roadmap](docs/ROADMAP.md) and [what is missing](docs/LIMITATIONS.md).
+Version 0.1 contains **Home**, **Baobab Writer**, **Baobab Sheets** and **Baobab Slides**. The other apps in the plan are not built yet, and the product does not pretend otherwise: see the [roadmap](docs/ROADMAP.md) and [what is missing](docs/LIMITATIONS.md).
 
 What works today:
 
@@ -11,6 +11,8 @@ What works today:
 - Word files: open `.docx`, change them, download `.docx` or PDF. Anything that cannot be kept is listed when the file is opened, and the original file stays available.
 - Sheets: 225 functions, money and date formats, charts, sorting, filters, colour rules, lists of choices, frozen rows and columns, find and replace, four templates.
 - Excel files: open `.xlsx`, `.xlsm` and `.csv`, change them, download `.xlsx`, `.csv` or PDF, with the same list of what could not be kept.
+- Slides: six themes, eight layouts, shapes, pictures, tables, charts, animations and changes between slides, speaker notes, four templates. Presenting works on a full screen with a pen, a pointer and a second window for the speaker.
+- PowerPoint files: open `.pptx`, change them, download `.pptx` or PDF, print slides, notes or handouts.
 - Offline: open the app, work, and create files without a connection. Changes merge when it returns, including when two people changed the same file.
 - Sharing with named people as viewer or editor, and working together live.
 - Version history: automatic and named versions, preview and restore.
@@ -43,8 +45,9 @@ npm run check      # types, tests, build, browser tests
 | --- | --- |
 | `packages/docs` | The document format, DOCX import and export, templates. Runs in the browser and on the server. |
 | `packages/sheets` | The spreadsheet format, functions, calculation, XLSX and CSV import and export, templates. Runs in the browser and on the server. |
+| `packages/slides` | The presentation format, themes, PPTX import and export, templates. Runs in the browser and on the server. |
 | `apps/server` | API, live editing, storage, PDF. `migrations/` holds the database. |
-| `apps/web` | The app people see: Home, Writer, Sheets, settings, offline storage. |
+| `apps/web` | The app people see: Home, Writer, Sheets, Slides, settings, offline storage. |
 | `e2e` | Browser tests that use the app as a person would. |
 
 Documents: [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [API](docs/API.md) · [Security](docs/SECURITY.md) · [Deployment](docs/DEPLOYMENT.md) · [Licensing](docs/LICENSING.md) · [Limitations](docs/LIMITATIONS.md)

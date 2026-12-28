@@ -3,6 +3,7 @@ import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
 import { DEFAULT_META, emptyDoc, sha256Hex, type DocumentContent } from '@baobab/docs';
 import type { Workbook } from '@baobab/sheets';
+import type { Presentation } from '@baobab/slides';
 import type { FileInfo, Kind } from './api.ts';
 import { keepAsset } from './assets.ts';
 import { LocalCopy } from './copy.ts';
@@ -29,6 +30,13 @@ export async function createSpreadsheet(content: Workbook, more: { original?: Fi
   fillDoc(doc, content);
   await copy.close();
   await register('spreadsheet', id, content.meta.title, more);
+  return id;
+}
+export async function createPresentation(content: Presentation, more: { assets?: Map<string, Uint8Array>; original?: File; owner: string }): Promise<string> {
+  const { fillDeck } = await import('@baobab/slides'), id = crypto.randomUUID(), doc = new Y.Doc(), copy = new LocalCopy(docStore(id), doc);
+  fillDeck(doc, content);
+  await copy.close();
+  await register('presentation', id, content.meta.title, more);
   return id;
 }
 

@@ -128,7 +128,7 @@ test('two people share a document, write together and discuss it', async ({ brow
 test('open a Word file, change it, and download Word and PDF', async ({ page }) => {
   await register(page);
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open Word or Excel file' }).click();
+  await page.getByRole('button', { name: 'Open an Office file' }).click();
   await (await chooser).setFiles('packages/docs/test/fixtures/word-template.docx');
   await expect(text(page).locator('h1')).toHaveText('Farm report 2026');
   await expect(text(page).locator('td').first()).toContainText('R1C1');

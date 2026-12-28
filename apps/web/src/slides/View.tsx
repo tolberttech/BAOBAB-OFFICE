@@ -1,0 +1,100 @@
+/** Draws a slide. The editor, the small pictures, the show, the speaker's window and printing all use this, so a slide looks the same everywhere. */
+import { ImagePlus } from 'lucide-react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
+import { backOf, cellLook, chartOf, decoration, HANG, INDENT, isEmptyText, LINE, shapePath, SLOTS, usual, type ChartItem, type Color, type Item, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, type TableItem, type Theme } from '@baobab/slides';
+import { assetUrl } from '../assets.ts';
+import { FALLBACK } from '../fonts.ts';
+import { t } from '../i18n.ts';
+import { DataChart } from '../sheets/Chart.tsx';
+
+export const css = (c: Color | undefined) => (!c ? 'none' : c.startsWith('#') ? c : `var(--${c})`);
+export const family = (f: string) => `"${f}", ${FALLBACK[f] ?? 'sans-serif'}`;
+export const themeVars = (theme: Theme) => Object.fromEntries(SLOTS.map((s) => [`--${s}`, theme.colors[s]])) as CSSProperties;
+export const HINTS: Record<Role, string> = { title: 'Title', subtitle: 'Subtitle', body: 'Text', body2: 'Text', caption: 'Caption', picture: 'Picture' };
+/** How much the words of a place were made smaller to fit in it. The file for PowerPoint says the same. */
+export const fits = new Map<string, number>();
+
+// ---- Words -------------------------------------------------------------------------------------------------------------
+
+export function wordsStyle(i: ShapeItem, slide: Pick<Slide, 'bg'>, theme: Theme): CSSProperties {
+  const at = [0, 1, 2, 3, 4].map((l) => usual(i, l, slide, theme)), one = at[0]!;
+  return { ...Object.fromEntries(at.flatMap((u, l) => [[`--s${l}`, `${u.size}pt`], [`--b${l}`, `${u.before}pt`]])), color: css(one.color), fontFamily: family(one.font), fontWeight: one.b ? 700 : 400 } as CSSProperties;
+}
+export const paraStyle = (p: Omit<Para, 'runs'>): CSSProperties => { const l = p.level ?? 0, list = !!p.list; return { textAlign: p.align, lineHeight: p.line ? p.line * LINE : undefined, fontSize: l ? `calc(var(--s${l}) * var(--fit, 1))` : undefined, marginTop: p.before !== undefined ? `${p.before}pt` : `var(--b${l})`, marginBottom: p.after ? `${p.after}pt` : undefined, paddingInlineStart: l * INDENT + (list ? HANG : 0) || undefined, '--in': `${l * INDENT}px` } as CSSProperties; };
+export const lookStyle = (r: Pick<Run, 'color' | 'size' | 'font'>): CSSProperties => ({ color: r.color && css(r.color), fontSize: r.size ? `calc(${r.size}pt * var(--fit, 1))` : undefined, fontFamily: r.font && family(r.font) });
+const RunView = ({ r, live }: { r: Run; live?: boolean }) => {
+  const style: CSSProperties = { ...lookStyle(r), fontWeight: r.b ? 700 : undefined, fontStyle: r.i ? 'italic' : undefined, textDecoration: [r.u && 'underline', r.s && 'line-through'].filter(Boolean).join(' ') || undefined };
+  return r.link ? (live ? <a style={style} href={r.link} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>{r.text}</a> : <span className="link" style={style}>{r.text}</span>) : <span style={style}>{r.text}</span>;
+};
+export function Words({ i, slide, theme, live, state }: { i: ShapeItem; slide: Slide; theme: Theme; live?: boolean; state?: (n: number) => string | undefined }) {
+  const ref = useRef<HTMLDivElement>(null); useFit(ref, i, slide, theme);
+  return <div ref={ref} className="deck-words" style={wordsStyle(i, slide, theme)}>{i.text.map((p, n) => <p key={n} data-list={p.list} data-level={p.level ?? 0} data-state={state?.(n)} style={paraStyle(p)}>{p.runs.length ? p.runs.map((r, k) => <RunView key={k} r={r} live={live} />) : <br />}</p>)}</div>;
+}
+/** Makes the words of a place smaller when there are too many of them, as PowerPoint does. */
+export function useFit(ref: React.RefObject<HTMLElement | null>, i: ShapeItem, slide: Pick<Slide, 'id' | 'bg'>, theme: Theme) {
+  const [fonts, setFonts] = useState(0);
+  useEffect(() => { const f = () => setFonts((n) => n + 1); document.fonts.addEventListener('loadingdone', f); return () => document.fonts.removeEventListener('loadingdone', f); }, []);
+  useLayoutEffect(() => {
+    const el = ref.current; if (!el) return; const key = `${slide.id}:${i.id}`, room = i.h - 2 * (i.pad?.[1] ?? 5), set = (f: number) => { if (f === 1) el.style.removeProperty('--fit'); else el.style.setProperty('--fit', String(f)); };
+    set(1); if (!i.role || el.offsetHeight <= room + 1) { fits.delete(key); return; }
+    let lo = 0.25, hi = 1; for (let n = 0; n < 6; n++) { const f = (lo + hi) / 2; set(f); if (el.offsetHeight <= room + 1) lo = f; else hi = f; }
+    lo = Math.round(lo * 100) / 100; set(lo); fits.set(key, lo);
+  }, [ref, i, slide.id, slide.bg, theme, fonts]);
+}
+
+// ---- Things -------------------------------------------------------------------------------------------------------------
+
+function useUrl(file: string, asset: string): string | null { const [url, setUrl] = useState<string | null>(null); useEffect(() => { let on = true; setUrl(null); if (asset) void assetUrl(file, asset).then((u) => { if (on) setUrl(u); }); return () => { on = false; }; }, [file, asset]); return url; }
+export function PictureView({ i, file, hints, whole }: { i: PictureItem; file: string; hints?: boolean; /** Shows the parts that are cut off too, lightly. */ whole?: boolean }) {
+  const url = useUrl(file, i.asset), [l, tp, r, b] = i.crop ?? [0, 0, 0, 0], style: CSSProperties = { width: `${100 / (1 - l - r)}%`, height: `${100 / (1 - tp - b)}%`, left: `${(-100 * l) / (1 - l - r)}%`, top: `${(-100 * tp) / (1 - tp - b)}%` };
+  if (!i.asset) return hints ? <div className="place"><ImagePlus /><span>{t('Click to add a picture')}</span></div> : null;
+  return <>{whole && url && <img className="rest" src={url} alt="" style={style} draggable={false} />}<div className="cut">{url ? <img src={url} alt={i.alt ?? ''} style={style} draggable={false} /> : <div className="place" />}</div></>;
+}
+function TableView({ i, slide, theme }: { i: TableItem; slide: Slide; theme: Theme }) {
+  const size = `${i.size ?? 16}pt`;
+  return <table style={{ fontSize: size, fontFamily: family(theme.body) }}><colgroup>{i.cols.map((w, n) => <col key={n} style={{ width: w }} />)}</colgroup><tbody>{i.rows.map((r, n) => { const look = cellLook(i, n, slide, theme), Cell = i.head && n === 0 ? 'th' : 'td'; return <tr key={n} style={{ height: r.h, background: css(look.fill), color: css(look.color), fontWeight: look.b ? 700 : 400 }}>{r.cells.map((c, k) => <Cell key={k} data-cell={`${n}:${k}`}>{c}</Cell>)}</tr>; })}</tbody></table>;
+}
+/** Charts are drawn half as large again, because a slide is read from further away than a sheet. */
+const ZOOM = 1.5;
+const ChartItemView = ({ i }: { i: ChartItem }) => <div className="on-slide-chart" style={{ width: i.w / ZOOM, height: i.h / ZOOM, transform: `scale(${ZOOM})` }}><DataChart data={chartOf(i)} chart={{ kind: i.chart, title: i.title, stacked: i.stacked }} w={i.w / ZOOM} h={i.h / ZOOM} none={t('This chart has no numbers yet.')} /></div>;
+function LineView({ i }: { i: Extract<Item, { kind: 'line' }> }) {
+  // The tip of an arrow stands exactly at the end of its line, so the line itself stops a little earlier.
+  const L = Math.hypot(i.w, i.h) || 1, tip = Math.min(L / 2, i.lineW * 3 + 3), ux = i.w / L, uy = i.h / L, tri = (x: number, y: number, s: number) => { const bx = x - s * ux * tip, by = y - s * uy * tip, n = tip * 0.5; return `M${x} ${y}L${bx - uy * n} ${by + ux * n}L${bx + uy * n} ${by - ux * n}Z`; }, back = tip * 0.8;
+  return <svg className="shape" width={Math.max(1, i.w)} height={Math.max(1, i.h)} aria-hidden="true"><line className="reach" x1="0" y1="0" x2={i.w} y2={i.h} /><line x1={i.start ? ux * back : 0} y1={i.start ? uy * back : 0} x2={i.w - (i.end ? ux * back : 0)} y2={i.h - (i.end ? uy * back : 0)} stroke={css(i.line)} strokeWidth={i.lineW} strokeDasharray={i.dash && `${i.lineW * 4} ${i.lineW * 3}`} />{i.start && <path d={tri(0, 0, -1)} fill={css(i.line)} />}{i.end && <path d={tri(i.w, i.h, 1)} fill={css(i.line)} />}</svg>;
+}
+function ShapeView({ i, slide, theme, live, hide, hints, state }: { i: ShapeItem; slide: Slide; theme: Theme; live?: boolean; hide?: boolean; hints?: boolean; state?: (n: number) => string | undefined }) {
+  const [px, py] = i.pad ?? [10, 5], hint = hints && !hide && i.role && isEmptyText(i.text);
+  return <>
+    {(i.fill || (i.line && i.lineW !== 0)) && <svg className="shape" width={i.w} height={i.h} aria-hidden="true" style={{ transform: i.flipH || i.flipV ? `scale(${i.flipH ? -1 : 1}, ${i.flipV ? -1 : 1})` : undefined }}><path d={shapePath(i)} fill={css(i.fill)} fillOpacity={i.clear ? 1 - i.clear / 100 : undefined} stroke={css(i.line)} strokeWidth={i.line ? i.lineW ?? 1 : undefined} strokeDasharray={i.dash && `${(i.lineW ?? 1) * 4} ${(i.lineW ?? 1) * 3}`} strokeLinejoin="round" /></svg>}
+    <div className="text" data-v={i.v ?? (i.role ? 'top' : 'middle')} data-hint={hint ? t(HINTS[i.role!]) : undefined} style={{ padding: `${py}px ${px}px`, visibility: hide ? 'hidden' : undefined }}>{hint ? <div className="deck-words ghost" style={{ ...wordsStyle(i, slide, theme), textAlign: i.text[0]?.align }}><p data-level={0}>{t(HINTS[i.role!])}</p></div> : <Words i={i} slide={slide} theme={theme} live={live} state={state} />}</div>
+  </>;
+}
+export const boxStyle = (i: Item): CSSProperties => ({ left: i.x, top: i.y, width: i.w, height: i.h, transform: i.rot ? `rotate(${i.rot}deg)` : undefined });
+interface Extra { hide?: string | null; hints?: boolean; live?: boolean; cropping?: string | null }
+/** Which things are not there yet in a show, and which just came. `n` is the number of a paragraph. */
+export type StateOf = (id: string, n?: number) => string | undefined;
+const ItemView = memo(function ItemView({ i, slide, theme, file, hide, hints, live, cropping, state, props }: Extra & { i: Item; slide: Slide; theme: Theme; file: string; state?: StateOf; props?: HTMLAttributes<HTMLDivElement> }) {
+  const flip = i.kind === 'line' && (i.flipH || i.flipV) ? ` scale(${i.flipH ? -1 : 1}, ${i.flipV ? -1 : 1})` : i.kind === 'picture' && (i.flipH || i.flipV) ? ` scale(${i.flipH ? -1 : 1}, ${i.flipV ? -1 : 1})` : '', style = boxStyle(i);
+  return <div className="item" data-item={i.id} data-kind={i.kind} data-fixed={i.fixed} data-state={state?.(i.id)} data-enter={i.enter} {...props} style={{ ...style, transform: `${style.transform ?? ''}${flip}` || undefined }}>
+    {i.kind === 'shape' ? <ShapeView i={i} slide={slide} theme={theme} live={live} hide={hide === i.id} hints={hints} state={i.each && state ? (n) => state(i.id, n) : undefined} /> : i.kind === 'picture' ? <PictureView i={i} file={file} hints={hints} whole={cropping === i.id} /> : i.kind === 'line' ? <LineView i={i} /> : i.kind === 'table' ? <TableView i={i} slide={slide} theme={theme} /> : <ChartItemView i={i} />}
+  </div>;
+});
+
+/** The slide itself, `scale` times its real size. `over` are places that differ for the moment, while something is dragged. */
+export function SlideView({ slide, show, file, scale, over, itemProps, children, state, ...extra }: Extra & { slide: Slide; show: Pick<Presentation, 'size' | 'theme'>; file: string; scale: number; over?: Record<string, Partial<Item>> | null; itemProps?: (i: Item) => HTMLAttributes<HTMLDivElement>; children?: ReactNode; state?: StateOf }) {
+  const { size, theme } = show;
+  return (
+    <div className="slide-frame" style={{ width: size.w * scale, height: size.h * scale }}>
+      <div className="slide" style={{ ...themeVars(theme), width: size.w, height: size.h, transform: `scale(${scale})`, background: css(backOf(slide, theme)) }}>
+        {decoration(theme, slide, size).map((d, n) => <i key={n} style={{ left: d.x, top: d.y, width: d.w, height: d.h, background: css(d.fill) }} />)}
+        {slide.items.map((i) => <ItemView key={i.id} i={over?.[i.id] ? { ...i, ...over[i.id] } as Item : i} slide={slide} theme={theme} file={file} {...extra} state={state} props={itemProps?.(i)} />)}
+        {children}
+      </div>
+    </div>
+  );
+}
+/** A small picture of a slide. Nothing in it can be reached; whatever holds it says what it is. */
+export const Thumb = memo(function Thumb({ slide, show, file, w }: { slide: Slide; show: Pick<Presentation, 'size' | 'theme'>; file: string; w: number }) { return <div className="thumb-slide" aria-hidden="true" inert><SlideView slide={slide} show={show} file={file} scale={w / show.size.w} /></div>; });
+export const KIND_WORDS: Record<Item['kind'], string> = { shape: 'Shape', line: 'Line', picture: 'Picture', table: 'Table', chart: 'Chart' };
+/** What a thing is called when it is read aloud. */
+export function nameOf(i: Item): string { const said = i.kind === 'shape' ? i.text.map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim().slice(0, 80) : i.kind === 'chart' ? i.title : '', kind = i.kind === 'shape' && i.role ? HINTS[i.role] : i.kind === 'shape' && !i.fill && !i.line ? 'Text box' : KIND_WORDS[i.kind]; return [t(kind), said || i.alt].filter(Boolean).join(': '); }

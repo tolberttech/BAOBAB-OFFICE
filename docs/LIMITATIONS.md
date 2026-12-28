@@ -2,7 +2,7 @@
 
 ## The product
 
-Not built: Slides, PDF tools, Drive, Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
+Not built: PDF tools, Drive, Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
 
 ## Writer
 
@@ -34,6 +34,20 @@ Not built: Slides, PDF tools, Drive, Mail, Calendar, Teams, Forms, Grandpa AI, d
 - These are changed or left out on opening, and the person is told each time: pictures, comments, pivot tables, table styles, chart colours, kinds of chart not listed above, data bars and icons, rules about typing other than lists, links, protection, groups, macros, and cells with several styles of text. The original file can always be downloaded again.
 - The tests use files made by LibreOffice and one laid out as Excel writes it. A file made by XlsxWriter was tried by hand. **Not tested in Microsoft Excel itself**, which was not available. Try it with your own files before relying on it.
 
+## Slides
+
+- No sound, video, SmartArt, WordArt, 3D, shadows, gradients, comments, own master slides or connected lines that follow a shape. No recording of a show.
+- Things can come in one after the other in five ways. There is no moving along a path, no emphasis, no going out and no timing without a click.
+- Table cells have one style and cannot be joined.
+- The speaker's window works on the same device as the show. Opening it can end the full screen; a button brings it back.
+- Text that is too long for its box becomes smaller, as in PowerPoint, but not by exactly the same amount.
+
+## PowerPoint files
+
+- Opens `.pptx`, `.pptm` (without its macros), `.ppsx` and `.potx`, not `.ppt` or `.odp`.
+- These are changed or left out on opening, and the person is told each time: animations of other kinds, sound and video, effects, gradients, SmartArt (it becomes shapes), chart and table styles, joined cells, comments, embedded files, equations and macros. The original file can always be downloaded again.
+- Tested with a file on PowerPoint's own template made by python-pptx, and by going through LibreOffice and back. **Not tested in Microsoft PowerPoint itself**, which was not available. Try it with your own files before relying on it.
+
 ## Offline
 
 - A file must have been opened on the device before it can be opened offline.
@@ -46,6 +60,6 @@ Not built: Slides, PDF tools, Drive, Mail, Calendar, Teams, Forms, Grandpa AI, d
 - No email of any kind: no confirmation, reset, invitation or notice. Sharing works only with people who already have an account.
 - No folders, and no links for people without an account.
 - English only. The text is ready for translation, but no language is claimed until someone has translated and tested it.
-- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets and Settings. Nobody has yet tested with a screen reader.
+- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
 - One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.
 - No automatic backups or monitoring. [Deployment](DEPLOYMENT.md) gives a backup command that was tested.

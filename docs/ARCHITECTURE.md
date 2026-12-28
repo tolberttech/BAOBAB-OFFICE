@@ -28,8 +28,10 @@ Facts about the Grandpa AI API that shape Phase 5:
 | DOCX | Our own importer; the `docx` library for export. | Both run in the browser, so Word files open and download offline. The importer names everything it cannot keep. |
 | Spreadsheet engine | Our own, in `packages/sheets`. | HyperFormula needs a paid licence or the GPL. Results are compared with LibreOffice's in the tests. |
 | Spreadsheet grid | Page elements, only those on screen. **Not canvas**, as first planned. | Screen readers, browser zoom and text entry work without a second copy of the sheet. A test opens 10 000 rows and jumps to the last. |
+| Slide surface | Page elements at a fixed size of 1280 × 720, scaled to the screen. **Not canvas.** | The same drawing serves editing, small pictures of slides, presenting and print. Screen readers can read it. |
+| PPTX | Our own importer and exporter. Every slide carries its whole look, with a real theme, layouts and notes. | Works offline. Text can still be edited and charts keep their numbers in PowerPoint. |
 | Rows and columns in a shared sheet | Each has a permanent id, and stored formulas refer to those ids. | Two people can insert rows offline at the same time and every formula still points at the right cells. |
-| PDF | LibreOffice on the server, given only DOCX and XLSX that we produced. | Good page layout without passing strangers' files to a large native program. Browser printing is the fallback offline. |
+| PDF | LibreOffice on the server, given only DOCX, XLSX and PPTX that we produced. | Good page layout without passing strangers' files to a large native program. Browser printing is the fallback offline. |
 | Server | Node 22 running TypeScript directly, Fastify, one process. | One language across the product. No build step on the server. |
 | Database | PostgreSQL. PGlite, the same engine embedded, for trials and tests. | One set of SQL. The tests run on both. |
 | S3 storage | **Not yet.** Pictures and originals are in PostgreSQL. | One thing to back up. Drive (Phase 6) brings large files and moves bytes to S3-compatible storage behind the functions in `files.ts`. |
@@ -41,7 +43,7 @@ Facts about the Grandpa AI API that shape Phase 5:
 ```mermaid
 flowchart LR
   subgraph Device
-    UI[Home, Writer and Sheets] --> Y[Yjs file]
+    UI[Home, Writer, Sheets and Slides] --> Y[Yjs file]
     Y --> IDB[(IndexedDB)]
     UI --> OUT[Outbox]
     OUT --> IDB
@@ -68,6 +70,8 @@ flowchart LR
 **Documents.** The live state is a Yjs update in `files.state`; its text is indexed for search. Versions are plain JSON of the same model, so history does not depend on Yjs.
 
 **Spreadsheets.** Only what people typed is shared: results are worked out on each device, when someone looks at them, and a change recalculates only what depends on it. The server calculates only to export.
+
+**Presentations.** Each slide and each thing on it is a map of its own in Yjs, and words are an XML fragment, so two people can write in one text box. Order is a sortable key, so moving slides at the same time never loses one. The show and the speaker's window talk through the browser (`BroadcastChannel`), without the server.
 
 ## 4. The AI layer (Phase 5, designed, not built)
 

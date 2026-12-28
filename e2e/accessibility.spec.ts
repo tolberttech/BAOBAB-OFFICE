@@ -54,6 +54,11 @@ for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 
     await page.getByRole('complementary').getByRole('button', { name: 'Close' }).click();
     // Escape and Tab lead out of the cells, so nobody is caught there without a mouse.
     await page.getByRole('grid').focus(); await page.keyboard.press('Escape'); await page.keyboard.press('Tab'); expect(await page.evaluate(() => document.activeElement?.getAttribute('role'))).not.toBe('grid');
+    await page.getByRole('button', { name: 'Home' }).click(); await page.getByRole('button', { name: 'Business pitch' }).click(); const stage = page.getByRole('listbox', { name: /^Things on the slide/ }); await expect(stage.getByRole('option').first()).toBeVisible(); await expect(page.locator('.saved')).toHaveText('Saved');
+    await scan(page, `${name}-slides`);
+    await stage.getByRole('option').first().click(); for (const panel of ['Design', 'Format', 'Animation']) { await page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name: panel }).click(); expect(await page.locator('.panel-side').evaluate((e) => e.scrollWidth <= e.clientWidth), panel).toBe(true); await scan(page, `${name}-slides-${panel.toLowerCase()}`); }
+    await page.getByRole('complementary').getByRole('button', { name: 'Close' }).click(); await stage.focus(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Tab'); expect(await page.evaluate(() => document.activeElement?.className)).not.toContain('canvas-focus');
+    await page.getByRole('button', { name: 'Present', exact: true }).click(); await expect(page.getByRole('dialog', { name: 'Presentation' })).toBeVisible(); await scan(page, `${name}-show`); await page.keyboard.press('Escape'); await page.goto(`${page.url()}/speaker`); await expect(page.getByRole('heading', { name: 'Notes' })).toBeVisible(); await scan(page, `${name}-speaker`);
     await page.goto('/settings');
     await expect(page.getByRole('heading', { name: 'Settings' }).or(page.getByRole('heading').first())).toBeVisible();
     await scan(page, `${name}-settings`);

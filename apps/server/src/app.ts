@@ -7,6 +7,8 @@ import { strToU8, zipSync } from 'fflate';
 import type * as Y from 'yjs';
 import { z } from 'zod';
 import { exportDocx } from '@baobab/docs/docx';
+import { readDeck } from '@baobab/slides';
+import { exportPptx } from '@baobab/slides/pptx';
 import { Accounts, record, type Session } from './accounts.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
@@ -23,8 +25,8 @@ const password = z.string().min(10, 'Use at least 10 characters for your passwor
 const anyPassword = z.string().min(1).max(200), code = z.string().max(40).optional();
 const id = z.uuid();
 
-const FORMATS: Record<FileInfo['kind'], string[]> = { document: ['docx', 'pdf'], spreadsheet: ['xlsx', 'csv', 'pdf'] };
-const TYPES = { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', csv: 'text/csv; charset=utf-8', pdf: 'application/pdf' };
+const FORMATS: Record<FileInfo['kind'], string[]> = { document: ['docx', 'pdf'], spreadsheet: ['xlsx', 'csv', 'pdf'], presentation: ['pptx', 'pdf'] };
+const TYPES = { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', csv: 'text/csv; charset=utf-8', pdf: 'application/pdf' };
 const WEB = join(import.meta.dirname, '../../web/dist');
 const SECURITY = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -106,17 +108,23 @@ export async function createApp(config: Config, db: Db) {
   app.get('/api/me/activity', async (r) => accounts.activity((await me(r)).user.id));
 
   const docx = async (file: string, doc: Y.Doc, author: string) => exportDocx(readDocument(doc), { asset: async (h) => (await files.asset(file, h))?.data ?? null, author });
-  /** Everything the person owns: each document as DOCX, each spreadsheet as XLSX and as open JSON, its pictures and the file it came from. */
+  /** Any file in the form Microsoft Office reads. */
+  const office = async (f: { id: string; kind: FileInfo['kind'] }, doc: Y.Doc, author: string): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array }> => {
+    if (f.kind === 'spreadsheet') return { type: 'xlsx', data: await sheets.write(doc, 'xlsx') };
+    if (f.kind === 'presentation') return { type: 'pptx', data: await exportPptx(readDeck(doc), { asset: async (h) => (await files.asset(f.id, h))?.data ?? null, author }) };
+    return { type: 'docx', data: await docx(f.id, doc, author) };
+  };
+  /** Everything the person owns: each file in its Office format and as open JSON, its pictures and the file it came from. */
   app.get('/api/me/export', async (r, reply) => {
     const { user } = await me(r);
     limiter.hit(`export:${user.id}`, 5, 3600);
     const zip: Record<string, Uint8Array> = {}, taken = new Set<string>();
     for (const f of await db.query('SELECT id, kind, title, trashed_at FROM files WHERE owner_id = $1 ORDER BY created_at', [user.id])) {
-      const doc = await live.current(f.id), sheet = f.kind === 'spreadsheet';
-      let name = `${f.trashed_at ? 'Trash/' : sheet ? 'Spreadsheets/' : 'Documents/'}${safeName(f.title)}`;
+      const doc = await live.current(f.id), made = await office(f as { id: string; kind: FileInfo['kind'] }, doc, user.name);
+      let name = `${f.trashed_at ? 'Trash/' : { docx: 'Documents/', xlsx: 'Spreadsheets/', pptx: 'Presentations/' }[made.type]}${safeName(f.title)}`;
       if (taken.has(name.toLowerCase())) name += ` (${f.id.slice(0, 8)})`;
       taken.add(name.toLowerCase());
-      if (sheet) zip[`${name}.xlsx`] = await sheets.write(doc, 'xlsx'); else zip[`${name}.docx`] = await docx(f.id, doc, user.name);
+      zip[`${name}.${made.type}`] = made.data;
       zip[`${name}.json`] = strToU8(JSON.stringify(readContent(f.kind, doc), null, 1));
       const original = await files.original(f.id);
       if (original) zip[`${name} (as imported)${/\.[a-z]{3,4}$/i.exec(original.name)?.[0] ?? ''}`] = original.data;
@@ -142,7 +150,7 @@ export async function createApp(config: Config, db: Db) {
     const { user } = await me(r), q = z.object({ view: z.enum(['recent', 'mine', 'shared', 'starred', 'trash']).default('recent'), q: z.string().max(200).default(''), offset: z.coerce.number().int().min(0).default(0) }).parse(r.query);
     return files.list(user.id, q.view as View, q.q, q.offset);
   });
-  app.put('/api/files/:id', async (r) => { const { user } = await me(r); const b = z.object({ title: text(200), kind: z.enum(['document', 'spreadsheet']).default('document') }).parse(r.body); return files.create(user.id, fileId(r), b.title, b.kind); });
+  app.put('/api/files/:id', async (r) => { const { user } = await me(r); const b = z.object({ title: text(200), kind: z.enum(['document', 'spreadsheet', 'presentation']).default('document') }).parse(r.body); return files.create(user.id, fileId(r), b.title, b.kind); });
   app.get('/api/files/:id', async (r) => { const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'); await files.opened(user.id, f.id); return f; });
   app.patch('/api/files/:id', async (r) => {
     const { user } = await me(r), file = fileId(r), b = z.object({ starred: z.boolean().optional(), trashed: z.boolean().optional() }).parse(r.body);
@@ -194,11 +202,11 @@ export async function createApp(config: Config, db: Db) {
     return download(reply, o.name, 'application/octet-stream', o.data);
   });
   app.get('/api/files/:id/export', async (r, reply) => {
-    const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'), { format, sheet } = z.object({ format: z.enum(['docx', 'xlsx', 'csv', 'pdf']), sheet: z.string().max(64).optional() }).parse(r.query);
+    const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'), { format, sheet } = z.object({ format: z.enum(['docx', 'xlsx', 'pptx', 'csv', 'pdf']), sheet: z.string().max(64).optional() }).parse(r.query);
     if (!FORMATS[f.kind].includes(format)) throw new UserError(400, 'wrong_format', 'This kind of file cannot be saved in that format.');
     limiter.hit(`${format === 'pdf' ? 'pdf' : 'export-file'}:${user.id}`, format === 'pdf' ? 60 : 300, 3600);
-    const doc = await live.current(f.id), office = f.kind === 'spreadsheet' ? await sheets.write(doc, format === 'csv' ? 'csv' : 'xlsx', sheet) : await docx(f.id, doc, user.name);
-    const data = format === 'pdf' ? await pdf.make(office, f.kind === 'spreadsheet' ? 'xlsx' : 'docx') : office;
+    const doc = await live.current(f.id), made = format === 'csv' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'csv', sheet) } : await office(f, doc, user.name);
+    const data = format === 'pdf' ? await pdf.make(made.data, made.type) : made.data;
     await record(db, 'exported', { user: user.id, file: f.id, ip: r.ip, detail: { format } });
     return download(reply, `${f.title}.${format}`, TYPES[format], data);
   });

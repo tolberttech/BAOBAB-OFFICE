@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/docs/package.json packages/docs/
 COPY packages/sheets/package.json packages/sheets/
+COPY packages/slides/package.json packages/slides/
 COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 RUN npm ci --no-audit --no-fund
@@ -11,8 +12,8 @@ RUN npm run build && npm prune --omit=dev --workspace @baobab/server --no-audit 
 
 # Ubuntu 24.04 for its LibreOffice 24.2, the version the PDF tests run with.
 FROM ubuntu:24.04
-# LibreOffice turns documents and spreadsheets into PDF. Carlito and Caladea take the space of Calibri and Cambria, so lines break where Word breaks them.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 libreoffice-writer libreoffice-calc fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-noto-core && rm -rf /var/lib/apt/lists/* && useradd --create-home --user-group baobab
+# LibreOffice turns documents, spreadsheets and presentations into PDF. Carlito and Caladea take the space of Calibri and Cambria, so lines break where Word breaks them.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 libreoffice-writer libreoffice-calc libreoffice-impress fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-noto-core && rm -rf /var/lib/apt/lists/* && useradd --create-home --user-group baobab
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
 ENV NODE_ENV=production DATA_DIR=/data
@@ -20,6 +21,7 @@ COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/packages/docs packages/docs
 COPY --from=build /app/packages/sheets packages/sheets
+COPY --from=build /app/packages/slides packages/slides
 COPY --from=build /app/apps/server apps/server
 COPY --from=build /app/apps/web/dist apps/web/dist
 RUN mkdir /data && chown baobab:baobab /data

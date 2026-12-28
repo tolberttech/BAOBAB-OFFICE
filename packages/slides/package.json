@@ -1,0 +1,19 @@
+{
+  "name": "@baobab/slides",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.ts",
+    "./pptx": "./src/pptx/index.ts",
+    "./templates": "./src/templates.ts",
+    "./text": "./src/text.ts"
+  },
+  "dependencies": {
+    "@baobab/docs": "^0.1.0",
+    "@baobab/sheets": "^0.1.0",
+    "fflate": "^0.8.4",
+    "yjs": "^13.6.33"
+  }
+}

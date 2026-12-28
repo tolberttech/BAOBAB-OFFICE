@@ -1,0 +1,325 @@
+/** Reads PowerPoint files. What Baobab cannot keep is left out and named, never dropped in silence. */
+import { strFromU8, unzipSync } from 'fflate';
+import { imageType, safeLink, sha256Hex } from '@baobab/docs';
+import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
+import { isDateFormat, show } from '@baobab/sheets';
+import { cleanItem, cleanPresentation, hexOf, LAYOUTS, LINE, newId, SLOTS, THEMES, TRANSITIONS, usual, type Align, type ChartGrid, type ChartKind, type Color, type Item, type Layout, type Para, type Presentation, type Role, type Run, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
+import { PRESETS } from './export.ts';
+import { readTiming } from './timing.ts';
+
+export class PptxError extends Error {}
+const WARNINGS = {
+  animations: 'Some animations were simplified or left out. Things still come in one after the other.',
+  transitions: 'Some changes between slides became a simple fade.',
+  media: 'Sound and video were left out. A picture shows where a video was.',
+  metafile: 'Some pictures are in a format browsers cannot show, such as EMF, and were left out.',
+  shapes: 'Some shapes are of a kind Baobab Slides does not have. They became rectangles.',
+  adjusted: 'Some shapes have slightly different corners or points.',
+  connectors: 'Bent and curved connecting lines became straight.',
+  gradient: 'Colours that change gradually became one colour.',
+  effects: 'Shadows, glow, 3D and similar effects were left out.',
+  smartart: 'SmartArt became ordinary shapes and text.',
+  charts: 'Some charts are of a kind Baobab Slides cannot draw. They were left out.',
+  chartStyle: 'Charts keep their numbers and kind, but not their colours and fonts.',
+  tableLook: 'Tables keep their words, but have the colours of the theme.',
+  merged: 'Joined table cells were separated.',
+  comments: 'Comments were left out.',
+  objects: 'Embedded files and equations were left out, or became pictures.',
+  background: 'Some backgrounds with a pattern became one colour.',
+  macros: 'Macros were left out.',
+} as const;
+type Code = keyof typeof WARNINGS;
+export interface SlideWarning { code: string; message: string }
+
+const LIMIT_BYTES = 600 * 1024 * 1024, LIMIT_ENTRIES = 20_000;
+export async function importPptx(bytes: Uint8Array, fileName = 'presentation.pptx'): Promise<{ presentation: Presentation; assets: Map<string, Uint8Array>; warnings: SlideWarning[] }> {
+  let files: Record<string, Uint8Array>;
+  try {
+    let total = 0, entries = 0;
+    files = unzipSync(bytes, { filter: (f) => { if (/\.(mp4|m4v|mov|avi|wmv|mp3|wav|m4a|wma|bin|fntdata)$/i.test(f.name)) return false; total += f.originalSize; if (++entries > LIMIT_ENTRIES || total > LIMIT_BYTES) throw new PptxError('This file is too large to open safely.'); return true; } });
+  } catch (error) {
+    if (error instanceof PptxError) throw error;
+    if (bytes[0] === 0xd0 && bytes[1] === 0xcf) throw new PptxError('This is an older .ppt file, or it is protected with a password. Open it in the program that made it, save it as .pptx without a password, and try again.');
+    throw new PptxError('This is not a PowerPoint presentation, or it is damaged.');
+  }
+  try { return await new Reader(files).read(fileName.replace(/\.[^.]+$/, '').slice(0, 200) || 'Untitled presentation'); } catch (error) {
+    if (error instanceof PptxError) throw error;
+    throw new PptxError('This presentation could not be read. It may be damaged.', { cause: error });
+  }
+}
+
+const on = (v: string | undefined, missing = false) => (v === undefined ? missing : v === '1' || v === 'true' || v === 'on');
+const resolve = (base: string, target: string) => { if (target.startsWith('/')) return target.slice(1); const parts = base.split('/').slice(0, -1); for (const p of target.split('/')) if (p === '..') parts.pop(); else if (p !== '.') parts.push(p); return parts.join('/'); };
+const px = (v: string | undefined) => (Number(v) || 0) / 9525, near = (n: number) => Math.round(n * 100) / 100;
+
+interface Link { id: string; type: string; target: string; out: boolean }
+interface Box { x: number; y: number; w: number; h: number; rot: number; flipH: boolean; flipV: boolean }
+type Move = (b: Box) => Box;
+/** A page of the file: a slide, a layout or a master, with what its names and links mean. */
+interface Page { path: string; root: El; links: Link[]; map: Record<string, string>; scheme: Record<string, string>; fonts: { head: string; body: string }; own: boolean }
+interface Paint { hex: string; slot?: Slot; clear: number }
+interface TextLook { size?: number; b?: boolean; i?: boolean; u?: boolean; s?: boolean; caps?: boolean; color?: Paint; font?: string; align?: Align; list?: 'bullet' | 'number' | 'none'; line?: number; linePt?: number; before?: number; beforePct?: number; after?: number }
+
+const NAMES: Record<string, ShapeName> = { ...Object.fromEntries(Object.entries(PRESETS).map(([k, v]) => [v, k as ShapeName])), flowChartProcess: 'rect', flowChartTerminator: 'round', flowChartAlternateProcess: 'round', flowChartConnector: 'ellipse', flowChartDecision: 'diamond', flowChartInputOutput: 'parallelogram', flowChartPreparation: 'hexagon', mathPlus: 'plus', snipRoundRect: 'round' };
+const CLOSE: Record<string, ShapeName> = { round1Rect: 'round', round2SameRect: 'round', round2DiagRect: 'round', snip1Rect: 'rect', snip2SameRect: 'rect', snip2DiagRect: 'rect', plaque: 'round', wedgeRoundRectCallout: 'speech', wedgeEllipseCallout: 'speech', star4: 'star', star6: 'star', star8: 'star', octagon: 'hexagon', heptagon: 'hexagon', pentagon: 'hexagon', trapezoid: 'parallelogram', stripedRightArrow: 'arrowRight', notchedRightArrow: 'arrowRight', frame: 'rect', bevel: 'rect', foldedCorner: 'rect' };
+const FEW: Record<string, string> = { black: '000000', white: 'ffffff', red: 'ff0000', green: '008000', blue: '0000ff', yellow: 'ffff00', gray: '808080', orange: 'ffa500', purple: '800080', cyan: '00ffff', magenta: 'ff00ff', brown: 'a52a2a' };
+
+class Reader {
+  private files: Record<string, Uint8Array>; private warnings = new Set<Code>(); private parts = new Map<string, El | undefined>(); private pages = new Map<string, Page>(); private assets = new Map<string, Uint8Array>(); private hashes = new Map<string, string | null>();
+  private theme: Theme = THEMES[0]!; private mainTheme = ''; private size = { w: 1280, h: 720 }; private usualText: El | undefined;
+  constructor(files: Record<string, Uint8Array>) { this.files = files; }
+  private ours = false;
+  private warn(c: Code) { this.warnings.add(c); }
+  private part(path: string): El | undefined { if (!this.parts.has(path)) { const f = this.files[path]; this.parts.set(path, f && parseXml(strFromU8(f))); } return this.parts.get(path); }
+  private links(path: string): Link[] { const cut = path.lastIndexOf('/') + 1; return all(this.part(`${path.slice(0, cut)}_rels/${path.slice(cut)}.rels`), 'Relationship').map((r) => ({ id: r.attrs.Id ?? '', type: (r.attrs.Type ?? '').split('/').pop()!, out: r.attrs.TargetMode === 'External', target: r.attrs.TargetMode === 'External' ? r.attrs.Target ?? '' : resolve(path, r.attrs.Target ?? '') })); }
+
+  async read(title: string) {
+    const main = this.links('').find((r) => r.type === 'officeDocument')?.target ?? 'ppt/presentation.xml', root = this.part(main);
+    if (!root || root.name !== 'presentation') throw new PptxError('This is not a PowerPoint presentation. It may be a document or a spreadsheet.');
+    const links = this.links(main), size = child(root, 'sldSz'), source = strFromU8(this.files[main]!);
+    if (size) this.size = { w: Math.round(px(size.attrs.cx)), h: Math.round(px(size.attrs.cy)) };
+    // Our own file, not saved by another program since.
+    const by = this.files['docProps/app.xml'] && find(this.part('docProps/app.xml'), 'Application'); this.ours = !!by && textOf(by) === 'Baobab Slides';
+    this.usualText = child(root, 'defaultTextStyle');
+    if (Object.keys(this.files).some((f) => /vbaProject/i.test(f))) this.warn('macros');
+    // Both the number and the link of a slide are called "id", so the links are read from the text itself.
+    const ids = [...(/<(?:\w+:)?sldIdLst\b[\s\S]*?<\/(?:\w+:)?sldIdLst>/.exec(source)?.[0] ?? '').matchAll(/<(?:\w+:)?sldId\b[^>]*?\s\w+:id="([^"]+)"/g)].map((m) => m[1]);
+    const paths = ids.map((id) => links.find((l) => l.id === id)).filter((l): l is Link => l?.type === 'slide' && !!this.files[l.target]).map((l) => l.target);
+    const master = links.find((l) => l.type === 'slideMaster')?.target; if (master) this.setTheme(master);
+    const slides: Slide[] = [];
+    for (const path of paths.slice(0, 1000)) slides.push(await this.slide(path));
+    const presentation = cleanPresentation({ meta: { title }, size: this.size, theme: this.theme, slides });
+    return { presentation, assets: this.assets, warnings: [...this.warnings].map((code) => ({ code, message: WARNINGS[code] })) };
+  }
+
+  // ---- Pages, themes and colours -------------------------------------------------------------------------------------------
+
+  private page(path: string, under?: Page): Page {
+    const known = this.pages.get(path); if (known) return known;
+    const root = this.part(path); if (!root) throw new PptxError('A part of this presentation is missing.');
+    const links = this.links(path), theme = links.find((l) => l.type === 'theme')?.target, elements = child(theme ? this.part(theme) : undefined, 'themeElements'), scheme: Record<string, string> = { ...under?.scheme };
+    for (const c of child(elements, 'clrScheme')?.children ?? []) { const v = c.children.find((x) => x.name !== '#text'); if (v) scheme[c.name] = (v.attrs.lastClr ?? v.attrs.val ?? '000000').toLowerCase(); }
+    const face = (n: string) => { const e = child(child(child(elements, 'fontScheme'), n), 'latin')?.attrs.typeface; return e || undefined; };
+    const map = child(root, 'clrMap')?.attrs ?? child(child(root, 'clrMapOvr'), 'overrideClrMapping')?.attrs ?? under?.map ?? { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2' };
+    const p: Page = { path, root, links, scheme, map, fonts: { head: face('majorFont') ?? under?.fonts.head ?? 'Calibri', body: face('minorFont') ?? under?.fonts.body ?? 'Calibri' }, own: theme ? theme === this.mainTheme : under?.own ?? false };
+    this.pages.set(path, p); return p;
+  }
+  private setTheme(master: string) {
+    this.mainTheme = this.links(master).find((l) => l.type === 'theme')?.target ?? '';
+    const p = this.page(master), name = this.part(this.mainTheme)?.attrs.name ?? '', keys = ['dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'];
+    const colors = Object.fromEntries(SLOTS.map((s, i) => [s, `#${/^[0-9a-f]{6}$/.test(p.scheme[keys[i]!] ?? '') ? p.scheme[keys[i]!] : '000000'}`])) as Record<Slot, string>, back = this.back(p)?.slot;
+    const known = THEMES.find((t) => name === `Baobab ${t.name}` && SLOTS.every((s) => t.colors[s] === colors[s]));
+    this.theme = known ?? { id: 'own', name: name.slice(0, 80) || 'Own colours', colors, head: p.fonts.head, body: p.fonts.body, bg: back ?? 'lt1', decor: 'none' };
+  }
+  private paint(e: El | undefined, p: Page, ph?: Paint): Paint | undefined {
+    const c = e?.children.find((x) => /Clr$/.test(x.name)); if (!c) return undefined;
+    let hex: string | undefined, slot: Slot | undefined;
+    if (c.name === 'schemeClr') {
+      if (c.attrs.val === 'phClr') { if (!ph) return undefined; hex = ph.hex.slice(1); slot = ph.slot; } else { const v = p.map[c.attrs.val ?? ''] ?? c.attrs.val ?? ''; hex = p.scheme[v]; if (p.own) slot = SLOTS.find((s) => s === v.replace('accent', 'a')); }
+    } else if (c.name === 'srgbClr') hex = c.attrs.val?.toLowerCase(); else if (c.name === 'sysClr') hex = (c.attrs.lastClr ?? (/window$/i.test(c.attrs.val ?? '') ? 'ffffff' : '000000')).toLowerCase(); else if (c.name === 'prstClr') hex = FEW[c.attrs.val ?? ''] ?? '808080';
+    else if (c.name === 'scrgbClr') hex = ['r', 'g', 'b'].map((k) => Math.round(Math.max(0, Math.min(1, Number(c.attrs[k]) / 100_000)) ** (1 / 2.2) * 255).toString(16).padStart(2, '0')).join(''); else if (c.name === 'hslClr') hex = fromHsl(Number(c.attrs.hue) / 21_600_000, Number(c.attrs.sat) / 100_000, Number(c.attrs.lum) / 100_000);
+    if (!hex || !/^[0-9a-f]{6}$/.test(hex)) return undefined;
+    let clear = 0;
+    for (const m of c.children) { const v = Number(m.attrs.val) / 100_000; if (m.name === 'alpha') { clear = Math.round((1 - v) * 100); continue; } const next = adjust(hex, m.name, v); if (next !== hex) { hex = next; slot = undefined; } }
+    return { hex: `#${hex}`, clear, ...(slot ? { slot } : {}) };
+  }
+  /** The colour of a filling. `null` means that it has none; `undefined` that nothing is said. */
+  private fill(e: El | undefined, p: Page, group?: Paint | null, ph?: Paint): Paint | null | undefined {
+    for (const f of e?.children ?? []) switch (f.name) {
+      case 'noFill': return null; case 'solidFill': return this.paint(f, p, ph); case 'grpFill': return group;
+      case 'gradFill': { this.warn('gradient'); const stops = all(child(f, 'gsLst'), 'gs').map((g) => this.paint(g, p, ph)).filter((x): x is Paint => !!x); return stops[Math.floor((stops.length - 1) / 2)]; }
+      case 'pattFill': { this.warn('background'); return this.paint(child(f, 'fgClr'), p, ph); }
+    }
+    return undefined;
+  }
+  private use = (c: Paint): Color => c.slot ?? c.hex as Color;
+  private back(p: Page): Paint | undefined { const bg = child(child(p.root, 'cSld'), 'bg'), ref = child(bg, 'bgRef'); if (ref) { if (Number(ref.attrs.idx) > 1001) this.warn('background'); return this.paint(ref, p); } return this.fill(child(bg, 'bgPr'), p) ?? undefined; }
+
+  // ---- Slides ----------------------------------------------------------------------------------------------------------------
+
+  private async slide(path: string): Promise<Slide> {
+    const links = this.links(path), to = (l: Link[], type: string) => l.find((x) => x.type === type)?.target, layoutPath = to(links, 'slideLayout'), masterPath = layoutPath && to(this.links(layoutPath), 'slideMaster');
+    const master = masterPath && this.files[masterPath] ? this.page(masterPath) : undefined, layout = layoutPath && this.files[layoutPath] ? this.page(layoutPath, master) : undefined, p = this.page(path, layout ?? master), root = p.root, kind = layout?.root.attrs.type ?? '';
+    const roles = { taken: new Set<Role>() }, numbers = new Map<string, string[]>(), items: Item[] = [], plain = !on(root.attrs.showMasterSp, true), builtIn = this.theme.id !== 'own' && p.own;
+    const from = [p, layout, master].find((x) => child(child(x?.root, 'cSld'), 'bg')), back = from && this.back(from), picture = from && child(child(child(from.root, 'cSld'), 'bg'), 'bgPr');
+    const photo = child(picture, 'blipFill') && await this.picture(picture!, from!); if (photo) items.push({ id: newId(), kind: 'picture', x: 0, y: 0, w: this.size.w, h: this.size.h, asset: photo.asset, ...(photo.crop ? { crop: photo.crop } : {}), fixed: 1 });
+    // What the layout and the master draw behind the slide becomes part of it.
+    if (!plain) for (const under of [on(layout?.root.attrs.showMasterSp, true) ? master : undefined, layout]) if (under) for (const i of await this.tree(child(child(under.root, 'cSld'), 'spTree'), under, { behind: true, builtIn })) items.push({ ...i, fixed: 1 });
+    items.push(...await this.tree(child(child(root, 'cSld'), 'spTree'), p, { layout, master, roles, numbers }));
+    const name = child(layout?.root, 'cSld')?.attrs.name, type = ({ title: 'title', obj: 'content', twoObj: 'two', twoTxTwoObj: 'two', secHead: 'section', picTx: 'picture', titleOnly: 'titleOnly', blank: 'blank' } as Record<string, Layout>)[kind] ?? (name === 'Big words' ? 'quote' : roles.taken.has('body2') ? 'two' : roles.taken.has('body') ? 'content' : roles.taken.has('title') ? 'titleOnly' : 'blank');
+    const timing = child(root, 'timing');
+    const change = child(root, 'transition') ?? find(all(root, 'AlternateContent').find((x) => find(x, 'transition')), 'transition'), how = change?.children.find((c) => !['#text', 'sndAc', 'extLst'].includes(c.name))?.name; const known = TRANSITIONS.find((x) => x === how && x !== 'none'); if (how && !known) this.warn('transitions');
+    if (links.some((l) => /comments?$/i.test(l.type))) this.warn('comments');
+    const notesPath = to(links, 'notesSlide'), notes = notesPath && this.part(notesPath), noted = notes ? findAll(notes, 'sp').find((s) => find(s, 'ph')?.attrs.type === 'body') : undefined, hex = back?.hex;
+    const done = items.map((i) => cleanItem(i)).filter((i): i is Item => i !== null); if (timing && readTiming(timing, (n) => { const ids = numbers.get(n) ?? []; return done.filter((i) => ids.includes(i.id)); })) this.warn('animations');
+    return { id: newId(), layout: LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && hex !== hexOf(this.theme.bg, this.theme) ? { bg: this.use(back) } : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
+  }
+
+  private async tree(e: El | undefined, p: Page, o: { behind?: boolean; builtIn?: boolean; layout?: Page; master?: Page; roles?: { taken: Set<Role> }; /** Which things came from which numbered shape. */ numbers?: Map<string, string[]>; move?: Move; group?: Paint | null }): Promise<Item[]> {
+    const out: Item[] = [], note = (spid: string | undefined, from: number) => { if (spid && o.numbers) o.numbers.set(spid, out.slice(from).map((x) => x.id ||= newId())); }; let last: [string | undefined, number] = [undefined, 0]; const move = o.move ?? ((b) => b), list = (e?.children ?? []).flatMap((c) => { if (c.name !== 'AlternateContent') return [c]; const f = child(c, 'Fallback'), use = f?.children.some((x) => x.name !== '#text') ? f : child(c, 'Choice'); if (find(c, 'oMath')) this.warn('objects'); return use?.children ?? []; });
+    for (const c of list) {
+      const about = child(c.children.find((x) => /^nv/.test(x.name)), 'cNvPr')?.attrs ?? {}; note(...last); last = [about.id, out.length]; if (on(about.hidden)) continue;
+      const more = { ...(about.descr ? { alt: about.descr } : {}), ...(/^Fixed /.test(about.name ?? '') ? { fixed: 1 as const } : {}) }, ph = o.behind ? undefined : find(c.children.find((x) => /^nv/.test(x.name)), 'ph');
+      if (o.behind && (find(c.children.find((x) => /^nv/.test(x.name)), 'ph') || (o.builtIn && about.name === 'Baobab decoration'))) continue;
+      if (find(child(c, 'spPr'), 'effectLst')?.children.some((x) => x.name !== '#text') || child(child(c, 'spPr'), 'sp3d')) this.warn('effects');
+      if (c.name === 'grpSp') {
+        const g = child(c, 'grpSpPr'), f = child(g, 'xfrm'), box = f && this.box(f), off = child(f, 'chOff'), ext = child(f, 'chExt'), cx = px(off?.attrs.x), cy = px(off?.attrs.y), sx = box && px(ext?.attrs.cx) ? box.w / px(ext?.attrs.cx) : 1, sy = box && px(ext?.attrs.cy) ? box.h / px(ext?.attrs.cy) : 1;
+        const inner: Move = !box ? move : (b) => {
+          let x = (b.x + b.w / 2 - cx) * sx, y = (b.y + b.h / 2 - cy) * sy, { rot, flipH, flipV } = b; const w = b.w * sx, h = b.h * sy;
+          if (box.flipH) { x = box.w - x; flipH = !flipH; rot = -rot; } if (box.flipV) { y = box.h - y; flipV = !flipV; rot = -rot; }
+          const a = (box.rot * Math.PI) / 180, dx = x - box.w / 2, dy = y - box.h / 2; x = box.x + box.w / 2 + dx * Math.cos(a) - dy * Math.sin(a); y = box.y + box.h / 2 + dx * Math.sin(a) + dy * Math.cos(a);
+          return move({ x: x - w / 2, y: y - h / 2, w, h, rot: rot + box.rot, flipH, flipV });
+        };
+        const paint = this.fill(g, p, o.group); out.push(...await this.tree(c, p, { ...o, move: inner, group: paint === undefined ? o.group : paint })); continue;
+      }
+      if (c.name === 'graphicFrame') { out.push(...await this.frame(c, p, move, more, o)); continue; }
+      if (c.name === 'contentPart') { this.warn('objects'); continue; }
+      if (c.name !== 'sp' && c.name !== 'pic' && c.name !== 'cxnSp') continue;
+
+      const type = ph?.attrs.type ?? 'obj', idx = ph?.attrs.idx, group = /^(ctrTitle|title)$/.test(type) ? 'title' : ['body', 'obj', 'subTitle', 'pic', 'chart', 'tbl', 'dgm', 'media', 'clipArt'].includes(type) ? 'body' : type;
+      const holders = (page: Page | undefined) => findAll(child(child(page?.root, 'cSld'), 'spTree'), 'sp').concat(findAll(child(child(page?.root, 'cSld'), 'spTree'), 'pic')).map((s) => ({ s, h: find(s.children.find((x) => /^nv/.test(x.name)), 'ph')?.attrs })).filter((x) => x.h);
+      const above = ph ? [holders(o.layout).find(({ h }) => (idx !== undefined ? h!.idx === idx : /^(ctrTitle|title)$/.test(type) ? /^(ctrTitle|title)$/.test(h!.type ?? '') : (h!.type ?? 'obj') === type)) ?? holders(o.layout).find(({ h }) => (h!.type ?? 'obj') === type), holders(o.master).find(({ h }) => (group === 'title' ? h!.type === 'title' : group === 'body' ? h!.type === 'body' : h!.type === type))].map((x) => x?.s).filter((x): x is El => !!x) : [];
+      const pr = child(c, 'spPr'), place = [c, ...above].map((s) => child(child(s, 'spPr'), 'xfrm')).find((x) => child(x, 'ext')); if (!place && !ph) continue;
+      const box = move(place ? this.box(place) : { x: 0, y: 0, w: this.size.w, h: 100, rot: 0, flipH: false, flipV: false }), at = { id: newId(), x: near(box.x), y: near(box.y), w: near(box.w), h: near(box.h), ...(box.rot ? { rot: near(box.rot) } : {}), ...(box.flipH ? { flipH: 1 as const } : {}), ...(box.flipV ? { flipV: 1 as const } : {}), ...more };
+      if (c.name === 'pic') {
+        if (find(child(c, 'nvPicPr'), 'videoFile') || find(child(c, 'nvPicPr'), 'audioFile') || find(child(c, 'nvPicPr'), 'media')) this.warn('media');
+        const g = child(pr, 'prstGeom')?.attrs.prst; if (g && g !== 'rect') this.warn('adjusted');
+        const made = await this.picture(c, p); if (made) out.push({ kind: 'picture', ...at, asset: made.asset, ...(made.crop ? { crop: made.crop } : {}) }); continue;
+      }
+      const style = child(c, 'style'), ref = (n: string) => { const r = child(style, n); return r && Number(r.attrs.idx ?? 0) !== 0 ? this.paint(r, p) : undefined; }, first = <T>(f: (s: El) => T | undefined) => { for (const s of [c, ...above]) { const v = f(s); if (v !== undefined) return v; } return undefined; };
+      const ln = first((s) => child(child(s, 'spPr'), 'ln')), inkRef = ref('lnRef'), inked = this.fill(ln, p, undefined, inkRef), ink = inked === undefined ? (inkRef ?? null) : inked, lineW = near(ln?.attrs.w ? px(ln.attrs.w) : inkRef ? Number(child(style, 'lnRef')?.attrs.idx) * 0.67 : 1), dash = val(ln, 'prstDash') && val(ln, 'prstDash') !== 'solid' ? 1 as const : undefined;
+      const preset = first((s) => child(child(s, 'spPr'), 'prstGeom'))?.attrs.prst ?? 'rect';
+      if (c.name === 'cxnSp' || preset === 'line' || /^straightConnector/.test(preset)) {
+        if (/^(bent|curved)/.test(preset)) this.warn('connectors'); if (!ink) continue;
+        const tip = (n: string) => { const t = child(ln, n)?.attrs.type; return t && t !== 'none' ? 1 as const : undefined; };
+        out.push(cleanItem({ kind: 'line', ...at, line: this.use(ink), lineW: Math.max(0.5, lineW), dash, start: tip('headEnd'), end: tip('tailEnd') })!); continue;
+      }
+      const custom = child(pr, 'custGeom'), path = custom && this.outline(custom, box), shape = NAMES[preset] ?? CLOSE[preset] ?? 'rect'; if (!custom && !NAMES[preset]) this.warn(CLOSE[preset] ? 'adjusted' : 'shapes'); if (child(child(pr, 'prstGeom'), 'avLst')?.children.some((x) => x.name === 'gd')) this.warn('adjusted');
+      const filled = first((s) => this.fill(child(s, 'spPr'), p, o.group)), fill = filled === undefined ? ref('fillRef') ?? null : filled;
+      const photo = child(pr, 'blipFill') && await this.picture(pr!, p); if (photo) { out.push({ kind: 'picture', ...at, id: newId(), asset: photo.asset, ...(photo.crop ? { crop: photo.crop } : {}) }); if (!c.children.some((x) => x.name === 'txBody' && findAll(x, 't').length)) continue; }
+      let role: Role | undefined;
+      if (ph && o.roles) { const want: Role[] = group === 'title' ? ['title'] : type === 'subTitle' ? ['subtitle'] : type === 'pic' ? ['picture'] : group === 'body' ? (type === 'body' && idx === '3' && p.own && this.theme.id !== 'own' ? ['caption'] : ['body', 'body2']) : []; role = want.find((r) => !o.roles!.taken.has(r)); if (role) o.roles.taken.add(role); }
+      const said = findAll(child(c, 'txBody') ?? { name: '', attrs: {}, children: [], text: '' }, 't').some((x) => textOf(x).trim());
+      if (role === 'picture' && !said) { out.push({ kind: 'picture', ...at, role, asset: '' }); continue; }
+      if (ph && !role && !said) continue;
+      const item: ShapeItem = { kind: 'shape', ...at, shape, text: [{ runs: [] }], ...(path ? { path } : {}), ...(role ? { role } : {}), ...(fill ? { fill: this.use(fill), ...(fill.clear ? { clear: fill.clear } : {}) } : {}), ...(ink && lineW ? { line: this.use(ink), lineW, ...(dash ? { dash } : {}) } : {}) };
+      this.words(item, c, above, group, p, o, this.paint(child(style, 'fontRef'), p));
+      out.push(item);
+    }
+    note(...last); return out;
+  }
+  private box(x: El): Box { const o = child(x, 'off')?.attrs, e = child(x, 'ext')?.attrs; return { x: px(o?.x), y: px(o?.y), w: px(e?.cx), h: px(e?.cy), rot: (Number(x.attrs.rot) || 0) / 60_000, flipH: on(x.attrs.flipH), flipV: on(x.attrs.flipV) }; }
+  private outline(e: El, box: Box): string | undefined {
+    let out = ''; const paths = all(child(e, 'pathLst'), 'path');
+    for (const p of paths) {
+      const w = Number(p.attrs.w) || box.w * 9525 || 1, h = Number(p.attrs.h) || box.h * 9525 || 1, pt = (x: number, y: number) => `${Math.round((x / w) * 10_000)} ${Math.round((y / h) * 10_000)}`; let x = 0, y = 0, sx = 0, sy = 0;
+      for (const c of p.children) {
+        const pts = all(c, 'pt').map((q) => [Number(q.attrs.x), Number(q.attrs.y)] as [number, number]); if (pts.some(([a, b]) => !Number.isFinite(a) || !Number.isFinite(b))) { this.warn('shapes'); return undefined; }
+        const last = pts.at(-1);
+        if (c.name === 'moveTo' && last) { out += `M${pt(...last)}`; [sx, sy] = last; } else if (c.name === 'lnTo' && last) out += `L${pt(...last)}`; else if (c.name === 'cubicBezTo' && pts.length === 3) out += `C${pts.map((q) => pt(...q)).join(' ')}`;
+        else if (c.name === 'quadBezTo' && pts.length === 2) { const [a, b] = pts as [[number, number], [number, number]]; out += `C${pt(x + (a[0] - x) * 2 / 3, y + (a[1] - y) * 2 / 3)} ${pt(b[0] + (a[0] - b[0]) * 2 / 3, b[1] + (a[1] - b[1]) * 2 / 3)} ${pt(...b)}`; }
+        else if (c.name === 'arcTo') {
+          const rx = Number(c.attrs.wR), ry = Number(c.attrs.hR), turn = (v: string | undefined) => (Number(v) / 60_000) * Math.PI / 180, from = turn(c.attrs.stAng), sweep = turn(c.attrs.swAng); if (![rx, ry, from, sweep].every(Number.isFinite)) { this.warn('shapes'); return undefined; }
+          const mx = x - rx * Math.cos(from), my = y - ry * Math.sin(from), n = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2))), d = sweep / n, k = (4 / 3) * Math.tan(d / 4);
+          for (let i = 0; i < n; i++) { const a = from + d * i, b = a + d, q = (t: number, m: number): [number, number] => [mx + rx * (Math.cos(t) - m * Math.sin(t)), my + ry * (Math.sin(t) + m * Math.cos(t))]; out += `C${pt(...q(a, k))} ${pt(...q(b, -k))} ${pt(...q(b, 0))}`; }
+          x = mx + rx * Math.cos(from + sweep); y = my + ry * Math.sin(from + sweep); continue;
+        } else if (c.name === 'close') { out += 'Z'; x = sx; y = sy; continue; }
+        if (last) [x, y] = last;
+      }
+    }
+    return out || undefined;
+  }
+
+  // ---- Pictures ----------------------------------------------------------------------------------------------------------------
+
+  private async picture(e: El, p: Page): Promise<{ asset: string; crop?: [number, number, number, number] } | null> {
+    const fill = child(e, 'blipFill'), id = child(fill, 'blip')?.attrs.embed, link = p.links.find((l) => l.id === id); if (!link || link.out) { this.warn('metafile'); return null; }
+    if (!this.hashes.has(link.target)) { const b = this.files[link.target]; if (!b || !imageType(b)) { this.warn('metafile'); this.hashes.set(link.target, null); } else { const h = await sha256Hex(b); this.assets.set(h, b); this.hashes.set(link.target, h); } }
+    const asset = this.hashes.get(link.target), c = child(fill, 'srcRect')?.attrs, crop = c && ['l', 't', 'r', 'b'].map((k) => Math.max(0, Number(c[k] ?? 0) / 100_000)) as [number, number, number, number]; if (!asset) return null;
+    return { asset, ...(crop?.some((v) => v > 0) ? { crop } : {}) };
+  }
+
+  // ---- Words -------------------------------------------------------------------------------------------------------------------
+
+  private look(e: El | undefined, p: Page): TextLook {
+    if (!e) return {};
+    const r = e.name === 'rPr' || e.name === 'endParaRPr' || e.name === 'defRPr' ? e : child(e, 'defRPr'), a = r?.attrs ?? {}, out: TextLook = {}, said = (v: string | undefined) => (v === undefined ? undefined : on(v)), face = child(r, 'latin')?.attrs.typeface, c = r && this.fill(r, p);
+    const put = <K extends keyof TextLook>(k: K, v: TextLook[K] | undefined) => { if (v !== undefined) out[k] = v; };
+    put('size', a.sz ? Number(a.sz) / 100 : undefined); put('b', said(a.b)); put('i', said(a.i)); put('u', a.u ? a.u !== 'none' : undefined); put('s', a.strike ? a.strike !== 'noStrike' : undefined); put('caps', a.cap ? a.cap === 'all' : undefined); put('color', c ?? undefined); put('font', face ? (face.startsWith('+mj') ? p.fonts.head : face.startsWith('+mn') ? p.fonts.body : face) : undefined);
+    if (r === e) return out;
+    put('align', ({ l: 'left', ctr: 'center', r: 'right', just: 'justify', dist: 'justify' } as Record<string, Align>)[e.attrs.algn ?? '']); put('list', child(e, 'buNone') ? 'none' : child(e, 'buAutoNum') ? 'number' : child(e, 'buChar') || child(e, 'buBlip') ? 'bullet' : undefined);
+    const space = (n: string) => { const s = child(e, n), pt = child(s, 'spcPts'), pc = child(s, 'spcPct'); return { pt: pt && Number(pt.attrs.val) / 100, pc: pc && (Number(String(pc.attrs.val).replace('%', '000')) || 0) / 100_000 }; }, line = space('lnSpc'), before = space('spcBef'), after = space('spcAft');
+    if (line.pc) { out.line = line.pc; } else if (line.pt) out.linePt = line.pt; if (before.pt !== undefined) { out.before = before.pt; } else if (before.pc !== undefined) out.beforePct = before.pc; put('after', after.pt);
+    return out;
+  }
+  private words(item: ShapeItem, c: El, above: El[], group: string, p: Page, o: { layout?: Page; master?: Page }, ref: Paint | undefined) {
+    const tx = child(c, 'txBody'), bodies = [tx, ...above.map((s) => child(s, 'txBody'))].map((t) => child(t, 'bodyPr')), of = (k: string) => bodies.map((b) => b?.attrs[k]).find((v) => v !== undefined), anchor = of('anchor'), pad = [of('lIns'), of('tIns')].map((v, i) => (v === undefined ? (i ? 5 : 10) : near(px(v))));
+    item.v = anchor === 'ctr' ? 'middle' : anchor === 'b' ? 'bottom' : 'top'; if (Math.abs(pad[0]! - 10) > 0.5 || Math.abs(pad[1]! - 5) > 0.5) item.pad = pad as [number, number]; if (of('vert') && of('vert') !== 'horz') this.warn('adjusted');
+    const styles = child((o.master ?? p).root, 'txStyles'), under = [this.usualText, child(styles, group === 'title' ? 'titleStyle' : group === 'body' ? 'bodyStyle' : 'otherStyle')], shrunk = item.role ? 1 : Number(child(bodies[0], 'normAutofit')?.attrs.fontScale ?? 100_000) / 100_000;
+    const base = (lvl: number): TextLook => { const at = (e: El | undefined) => this.look(child(e, `lvl${lvl + 1}pPr`), p); return Object.assign({ size: 18 }, ...under.map(at), ref ? { color: ref } : {}, ...above.toReversed().map((s) => at(child(child(s, 'txBody'), 'lstStyle'))), at(child(tx, 'lstStyle'))) as TextLook; };
+    const levels = new Map<number, TextLook>(), level = (n: number) => { if (!levels.has(n)) levels.set(n, base(n)); return levels.get(n)!; };
+    const read = all(tx, 'p').map((e) => {
+      const pr = child(e, 'pPr'), lvl = Math.min(8, Number(pr?.attrs.lvl ?? 0) || 0), para: TextLook = { ...level(lvl), ...this.look(pr, p) }, runs: { text: string; look: TextLook; link?: string }[] = [];
+      for (const r of e.children) {
+        if (r.name === 'br') { runs.push({ text: '\n', look: { ...para, ...this.look(child(r, 'rPr'), p) } }); continue; } if (r.name !== 'r' && r.name !== 'fld') { if (/math/i.test(r.name)) this.warn('objects'); continue; }
+        const look = { ...para, ...this.look(child(r, 'rPr'), p) }, link = find(child(r, 'rPr'), 'hlinkClick')?.attrs.id, url = link && p.links.find((l) => l.id === link && l.out)?.target, t = child(r, 't'), text = t ? textOf(t).replace(/[\u000b\n]/g, '\n') : '';
+        if (text) runs.push({ text: look.caps ? text.toUpperCase() : text, look, ...(url && safeLink(url) ? { link: url } : {}) });
+      }
+      return { lvl: Math.min(4, lvl), para: runs.length ? para : { ...para, ...this.look(child(e, 'endParaRPr'), p) }, runs };
+    });
+    // The look of the first words becomes that of the whole text; other words say how they differ.
+    const slide = { bg: undefined as Color | undefined }, back = [p, o.layout, o.master].map((x) => x && this.back(x)).find(Boolean); if (back) slide.bg = this.use(back);
+    const first = read.find((x) => x.runs.length) ?? read[0]; if (!first) return;
+    const main = first.runs[0]?.look ?? first.para, own = (l: TextLook) => near((l.size ?? 18) * shrunk), plainLook = usual(item, first.lvl, slide, this.theme);
+    if (Math.round(own(main)) !== plainLook.size) item.size = near(own(main) / (usual({ size: 100 }, first.lvl, slide, this.theme).size / 100));
+    if (main.color && main.color.hex !== hexOf(plainLook.color, this.theme)) item.color = this.use(main.color); if (main.font && main.font !== plainLook.font) item.font = main.font;
+    if (read.every((x) => x.runs.every((r) => r.look.b)) && main.b && !plainLook.b) item.bold = 1; else if (plainLook.b && read.every((x) => x.runs.every((r) => !r.look.b)) && read.some((x) => x.runs.length)) item.bold = 0;
+    item.text = read.map(({ lvl, para, runs }): Para => {
+      const u = usual(item, lvl, slide, this.theme), before = para.before ?? (para.beforePct !== undefined ? near(para.beforePct * own(para) * LINE) : 0), line = para.line ?? (para.linePt ? para.linePt / (own(para) * LINE) : 1);
+      return { runs: runs.map(({ text, look, link }): Run => ({ text, ...(look.b && !u.b ? { b: 1 } : {}), ...(look.i ? { i: 1 } : {}), ...(look.u && !link ? { u: 1 } : {}), ...(look.s ? { s: 1 } : {}), ...(Math.round(own(look)) !== Math.round(u.size) ? { size: own(look) } : {}), ...(look.color && look.color.hex !== hexOf(u.color, this.theme) && !link ? { color: this.use(look.color) } : {}), ...(look.font && look.font !== u.font ? { font: look.font } : {}), ...(link ? { link } : {}) })),
+        ...(para.align && para.align !== 'left' ? { align: para.align } : {}), ...(lvl ? { level: lvl } : {}), ...(para.list && para.list !== 'none' && (runs.length || item.role) ? { list: para.list } : {}), ...(Math.abs(line - 1) > 0.02 ? { line: near(line) } : {}), ...(Math.abs(before - u.before) > 0.5 ? { before } : {}), ...(para.after ? { after: para.after } : {}) };
+    });
+  }
+
+  // ---- Tables, charts, SmartArt ---------------------------------------------------------------------------------------------------
+
+  private async frame(c: El, p: Page, move: Move, more: { alt?: string; fixed?: 1 }, o: Parameters<Reader['tree']>[2]): Promise<Item[]> {
+    const f = child(c, 'xfrm'), b = move(f ? this.box(f) : { x: 0, y: 0, w: 400, h: 300, rot: 0, flipH: false, flipV: false }), at = { id: newId(), x: near(b.x), y: near(b.y), w: near(b.w), h: near(b.h), ...more }, data = child(child(c, 'graphic'), 'graphicData'), tbl = child(data, 'tbl');
+    if (tbl) {
+      const cols = all(child(tbl, 'tblGrid'), 'gridCol').map((g) => px(g.attrs.w)), trs = all(tbl, 'tr'), size = findAll(tbl, 'rPr').map((r) => Number(r.attrs.sz)).find(Boolean); if (findAll(tbl, 'tcPr').some((x) => child(x, 'solidFill')) && !this.ours) this.warn('tableLook');
+      const rows = trs.map((r) => ({ h: px(r.attrs.h), cells: all(r, 'tc').map((x) => { if (Number(x.attrs.gridSpan) > 1 || Number(x.attrs.rowSpan) > 1) this.warn('merged'); return all(child(x, 'txBody'), 'p').map((q) => q.children.map((v) => (v.name === 'br' ? '\n' : v.name === 'r' || v.name === 'fld' ? textOf(child(v, 't') ?? v) : '')).join('')).join('\n'); }) }));
+      const w = cols.reduce((a, v) => a + v, 0), h = rows.reduce((a, r) => a + r.h, 0), made = cleanItem({ kind: 'table', ...at, w: w || at.w, h: h || at.h, cols, rows, head: on(child(tbl, 'tblPr')?.attrs.firstRow) ? 1 : undefined, size: size && size !== 1600 ? size / 100 : size ? undefined : 18 }); return made ? [made] : [];
+    }
+    const id = child(data, 'chart')?.attrs.id, link = id && p.links.find((l) => l.id === id);
+    if (link) { const made = this.chart(link.target); if (!made) { this.warn('charts'); return []; } if (!this.ours) this.warn('chartStyle'); return [{ kind: 'chart', ...at, ...made }]; }
+    if (/diagram/.test(data?.attrs.uri ?? '')) {
+      this.warn('smartart'); const drawing = p.links.find((l) => l.type === 'diagramDrawing' && (p.links.filter((x) => x.type === 'diagramDrawing').length === 1 || this.near(p, data!, l))), root = drawing && this.part(drawing.target); if (!root) return [];
+      return this.tree(child(root, 'spTree'), { ...p, links: this.links(drawing.target) }, { ...o, roles: undefined, move: (q) => move({ ...q, x: q.x + (f ? this.box(f).x : 0), y: q.y + (f ? this.box(f).y : 0) }) });
+    }
+    this.warn('objects'); const pic = find(data, 'pic'), made = pic && await this.picture(pic, p); return made ? [{ kind: 'picture', ...at, asset: made.asset }] : [];
+  }
+  /** The drawing of a SmartArt is numbered like its data. */
+  private near(p: Page, data: El, l: Link): boolean { const dm = find(data, 'relIds')?.attrs.dm, d = p.links.find((x) => x.id === dm)?.target; return !!d && /(\d+)\.xml$/.exec(d)?.[1] === /(\d+)\.xml$/.exec(l.target)?.[1]; }
+  private chart(path: string): { chart: ChartKind; title: string; stacked?: 1; grid: ChartGrid } | null {
+    const root = this.part(path), plot = find(root, 'plotArea'), kinds = (plot?.children ?? []).filter((c) => /Chart$/.test(c.name)), one = kinds[0]; if (!one || kinds.length > 1) return null;
+    const bar = val(one, 'barDir') === 'bar' ? 'bar' as const : 'column' as const, kind = ({ barChart: bar, bar3DChart: bar, lineChart: 'line', line3DChart: 'line', areaChart: 'area', area3DChart: 'area', pieChart: 'pie', pie3DChart: 'pie', doughnutChart: 'pie', scatterChart: 'scatter' } as Record<string, ChartKind>)[one.name], series = all(one, 'ser'); if (!kind || !series.length) return null;
+    const points = (e: El | undefined): (string | number | null)[] => { const c = find(e, 'numCache') ?? find(e, 'strCache') ?? find(e, 'numLit') ?? find(e, 'strLit') ?? find(find(e, 'multiLvlStrCache'), 'lvl'), out: (string | number | null)[] = []; if (!c) return out; const nf = child(c, 'formatCode'), dates = nf && isDateFormat(textOf(nf)); for (const x of all(c, 'pt')) { const i = Number(x.attrs.idx); if (!(i >= 0 && i < 199)) continue; const v = textOf(child(x, 'v') ?? x), n = Number(v); out[i] = /^num/.test(c.name) && Number.isFinite(n) ? (dates ? show(n, textOf(nf!)).text : n) : v; } return Array.from(out, (v) => v ?? null); };
+    const names = series.map((s, i) => { const t = child(s, 'tx'), v = t && (points(t)[0] ?? (find(t, 'v') ? textOf(find(t, 'v')!) : null)); return v === null || v === undefined || v === '' ? `Series ${i + 1}` : String(v); }), labels = points(child(series[0], kind === 'scatter' ? 'xVal' : 'cat')), values = series.map((s) => points(child(s, kind === 'scatter' ? 'yVal' : 'val'))), n = Math.max(labels.length, ...values.map((v) => v.length)); if (!values.some((v) => v.some((x) => typeof x === 'number'))) return null;
+    const title = child(find(root, 'chart'), 'title'), g = val(one, 'grouping'), words = title ? findAll(title, 't').map(textOf).join('') : series.length === 1 && !on(val(find(root, 'chart'), 'autoTitleDeleted')) ? names[0]! : '';
+    return { chart: kind, title: words, ...(g && /stacked/i.test(g) ? { stacked: 1 as const } : {}), grid: [['', ...names], ...Array.from({ length: n }, (_, i) => [labels[i] ?? String(i + 1), ...values.map((v) => v[i] ?? null)])] };
+  }
+}
+
+// ---- Changing colours the way the format describes -----------------------------------------------------------------------------------
+
+const rgbOf = (hex: string) => [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number], text2 = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0');
+function fromHsl(h: number, s: number, l: number): string { const f = (n: number) => { const k = (n + h * 12) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return [f(0), f(8), f(4)].map(text2).join(''); }
+function adjust(hex: string, how: string, v: number): string {
+  const [r, g, b] = rgbOf(hex), max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2, s = d ? d / (1 - Math.abs(2 * l - 1)) : 0, h = !d ? 0 : (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) / 6, at = (x: number) => Math.max(0, Math.min(1, x));
+  const linear = (x: number) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4), back = (x: number) => (x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055);
+  switch (how) {
+    case 'lumMod': return fromHsl(h, s, at(l * v)); case 'lumOff': return fromHsl(h, s, at(l + v)); case 'satMod': return fromHsl(h, at(s * v), l); case 'satOff': return fromHsl(h, at(s + v), l); case 'hueOff': return fromHsl((h + (v * 100_000) / 21_600_000 + 1) % 1, s, l);
+    case 'shade': return [r, g, b].map((x) => text2(back(linear(x) * v))).join(''); case 'tint': return [r, g, b].map((x) => text2(back(linear(x) * v + (1 - v)))).join(''); case 'inv': return [r, g, b].map((x) => text2(1 - x)).join(''); case 'gray': return text2(0.3 * r + 0.59 * g + 0.11 * b).repeat(3);
+    default: return hex;
+  }
+}

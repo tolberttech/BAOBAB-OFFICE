@@ -49,7 +49,7 @@ test('a budget from Excel: same results, edited without a connection, and back t
   const w: Workbook = { ...emptyWorkbook('Budget'), sheets: [{ ...emptySheet('Budget'), cells: { A1: { v: 'Income', s: { b: 1, fill: '#0b1f4b', color: '#ffffff' } }, B1: { v: 250000 }, A2: { v: 'Rent' }, B2: { v: 80000 }, A3: { v: 'Food' }, B3: { v: 45500.75 }, A4: { v: 'Left' }, B4: { f: 'B1-SUM(B2:B3)', s: { nf: '#,##0.00' } }, B5: { f: 'IF(B4>0,"good","careful")' } } }, { ...emptySheet('Notes', 's2'), cells: { A1: { f: "Budget!B4*2" } } }] };
   await register(page);
   const file = { name: 'Budget 2026.xlsx', mimeType: XLSX, buffer: Buffer.from(exportXlsx(bookOf(w), { results: true })) };
-  const [choose] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open Word or Excel file' }).click()]); await choose.setFiles(file);
+  const [choose] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open an Office file' }).click()]); await choose.setFiles(file);
   await expect(cell(page, 'B4')).toHaveText('124,499.25'); await expect(cell(page, 'B5')).toHaveText('good'); await saved(page);
   await context.setOffline(true); await expect(page.locator('.saved')).toContainText('Offline');
   await enter(page, 'B2', '220000'); await expect(cell(page, 'B4')).toHaveText('-15,500.75'); await expect(cell(page, 'B5')).toHaveText('careful');
@@ -67,7 +67,7 @@ test('a budget from Excel: same results, edited without a connection, and back t
 test('make a spreadsheet and open a CSV file without a connection', async ({ page, context }) => {
   await register(page); await page.waitForFunction(() => navigator.serviceWorker.controller !== null || navigator.serviceWorker.ready.then(() => true)); await page.reload(); await expect(page.getByRole('heading', { name: 'Recent' })).toBeVisible();
   await context.setOffline(true); await page.reload();
-  const [choose] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open Word or Excel file' }).click()]); await choose.setFiles({ name: 'pupils.csv', mimeType: 'text/csv', buffer: Buffer.from('Name,Phone,Marks\nAbéna,0244123456,61\nKwame,0201112223,74\n') });
+  const [choose] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open an Office file' }).click()]); await choose.setFiles({ name: 'pupils.csv', mimeType: 'text/csv', buffer: Buffer.from('Name,Phone,Marks\nAbéna,0244123456,61\nKwame,0201112223,74\n') });
   await expect(cell(page, 'B2')).toHaveText('0244123456'); await enter(page, 'C4', '=AVERAGE(C2:C3)'); await expect(cell(page, 'C4')).toHaveText('67.5');
   await page.getByRole('button', { name: 'Home' }).click(); await expect(page.getByRole('link', { name: /pupils/ })).toContainText('Not sent yet');
   await context.setOffline(false); await expect(page.getByRole('link', { name: /pupils/ })).not.toContainText('Not sent yet', { timeout: 20_000 });
@@ -138,7 +138,7 @@ test('a phone: tap a cell, tap again to type, and no sideways scrolling of the p
 
 test('a large sheet opens and answers quickly', async ({ page }) => {
   const n = 10_000, lines = ['Day,Shop,Amount', ...Array.from({ length: n }, (_, i) => `${i + 1},Shop ${i % 7},${(i * 37) % 1000}`)]; await register(page);
-  const [choose] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open Word or Excel file' }).click()]); await choose.setFiles({ name: 'sales.csv', mimeType: 'text/csv', buffer: Buffer.from(lines.join('\n')) });
+  const [choose] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open an Office file' }).click()]); await choose.setFiles({ name: 'sales.csv', mimeType: 'text/csv', buffer: Buffer.from(lines.join('\n')) });
   await expect(cell(page, 'A2')).toHaveText('1', { timeout: 20_000 }); await enter(page, 'E1', '=SUMIF(B2:B10001,"Shop 3",C2:C10001)');
   let sum = 0; for (let i = 0; i < n; i++) if (i % 7 === 3) sum += (i * 37) % 1000; await expect(cell(page, 'E1')).toHaveText(String(sum));
   await go(page, 'A10001'); await expect(cell(page, 'A10001')).toHaveText(String(n)); expect(await page.locator('.cell').count()).toBeLessThan(1200);

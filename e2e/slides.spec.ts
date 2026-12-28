@@ -1,0 +1,97 @@
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Browser, type Page } from '@playwright/test';
+import { plain, type ShapeItem } from '../packages/slides/src/index.ts';
+import { importPptx } from '../packages/slides/src/pptx/index.ts';
+
+const PASSWORD = 'a long password 1', PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+async function register(page: Page, name = 'Ama Mensah') {
+  const email = `${name.split(' ')[0]!.toLowerCase()}-${crypto.randomUUID().slice(0, 8)}@example.org`;
+  await page.goto('/'); await page.getByRole('button', { name: 'Create an account' }).click(); await page.getByLabel('Your name').fill(name); await page.getByLabel('Email').fill(email); await page.getByLabel('Password').fill(PASSWORD); await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.getByRole('heading', { name: 'Recent' })).toBeVisible(); return email;
+}
+async function person(browser: Browser, name: string) { const context = await browser.newContext(), page = await context.newPage(); page.on('pageerror', (e) => { throw e; }); return { context, page, email: await register(page, name) }; }
+const saved = (page: Page) => expect(page.locator('.saved')).toHaveText('Saved'), stage = (page: Page) => page.getByRole('listbox', { name: /^Things on the slide/ }), thumbs = (page: Page) => page.getByRole('listbox', { name: 'Slides' }), thing = (page: Page, name: string | RegExp) => stage(page).getByRole('option', { name });
+const panel = async (page: Page, name: string) => { await page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name }).click(); return page.getByRole('complementary'); };
+async function start(page: Page, name = 'Blank presentation') { await page.getByRole('button', { name }).click(); await expect(stage(page).getByRole('option').first()).toBeVisible(); }
+/** Clicks into an empty place and writes at once, as a person does. */
+const write = async (page: Page, n: number, ...lines: string[]) => { await stage(page).getByRole('option').nth(n).click(); for (const [i, l] of lines.entries()) { if (i) await page.keyboard.press('Enter'); await page.keyboard.type(l); } await expect(page.getByRole('textbox', { name: 'Words' })).toContainText(lines.at(-1)!); await page.keyboard.press('Escape'); };
+/** The editor puts the caret back once, just after it opens. A person is never that quick. */
+const caret = (page: Page, key: string, at: number) => expect(async () => { await page.keyboard.press(key); await page.waitForTimeout(60); expect(await page.evaluate(() => getSelection()!.anchorOffset)).toBe(at); }).toPass();
+const pptx = async (page: Page) => { await page.getByRole('button', { name: 'Download' }).click(); const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /PowerPoint/ }).click()]); return new Uint8Array(await readFile(await d.path())); };
+
+test.beforeEach(({ page }) => { page.on('pageerror', (e) => { throw e; }); });
+
+test('write slides, draw, change the theme and reopen: nothing is lost', async ({ page }) => {
+  await register(page); await start(page);
+  await write(page, 0, 'Rice for everyone'); await write(page, 1, 'A plan for 2027');
+  await page.keyboard.press('Control+m'); await expect(thumbs(page).getByRole('option')).toHaveCount(2);
+  await write(page, 0, 'Why now'); await write(page, 1, 'Prices rose', 'Harvest was good', 'We are ready');
+  await expect(thing(page, /Prices rose/)).toBeVisible(); await expect(thumbs(page).getByRole('option').nth(1)).toHaveAccessibleName('Slide 2: Why now');
+  // A shape, moved with the keys and written in by just typing.
+  await page.getByRole('button', { name: 'Shape', exact: true }).click(); await page.getByRole('dialog', { name: 'Shape' }).getByRole('button', { name: 'Star' }).click();
+  const star = stage(page).getByRole('option', { selected: true }), before = (await star.boundingBox())!; await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); expect((await star.boundingBox())!.x).toBeGreaterThan(before.x + 5);
+  await page.keyboard.type('New'); await expect(page.getByRole('textbox', { name: 'Words' })).toHaveText('New'); await page.keyboard.press('Escape'); await page.keyboard.press('Control+b');
+  await page.keyboard.press('Control+d'); await expect(thing(page, /New/)).toHaveCount(2); await page.keyboard.press('Control+z'); await expect(thing(page, /New/)).toHaveCount(1);
+  // Moved with the mouse.
+  const at = (await thing(page, /New/).boundingBox())!; await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await page.mouse.down(); await page.mouse.move(at.x + at.width / 2 - 120, at.y + at.height / 2 + 60, { steps: 6 }); await page.mouse.up(); expect((await thing(page, /New/).boundingBox())!.x).toBeLessThan(at.x - 90);
+  const side = await panel(page, 'Design'); await side.getByRole('button', { name: 'Kente' }).click(); await side.getByLabel('How this slide comes in').selectOption('push');
+  await page.getByLabel('Notes for the speaker').fill('Smile first.'); await page.getByLabel('Name of the file').fill('Rice plan'); await page.keyboard.press('Enter'); await saved(page);
+  await page.reload(); await expect(thumbs(page).getByRole('option')).toHaveCount(2); await expect(thing(page, /Rice for everyone/)).toBeVisible();
+  await thumbs(page).getByRole('option').nth(1).click(); await expect(thing(page, /New/)).toBeVisible(); await expect(page.getByLabel('Notes for the speaker')).toHaveValue('Smile first.');
+  // Move the slide up with the keys, and delete it.
+  await page.keyboard.press('Control+ArrowUp'); await expect(thumbs(page).getByRole('option').first()).toHaveAccessibleName('Slide 1: Why now'); await page.keyboard.press('Delete'); await expect(thumbs(page).getByRole('option')).toHaveCount(1); await page.keyboard.press('Control+z'); await expect(thumbs(page).getByRole('option')).toHaveCount(2); await saved(page);
+  await page.getByRole('button', { name: 'Home' }).click(); await expect(page.getByRole('link', { name: /Rice plan/ })).toBeVisible();
+});
+
+test('a presentation from PowerPoint is opened, changed offline, presented, and goes back to PowerPoint', async ({ page, context }) => {
+  await register(page); const buffer = await readFile(new URL('../packages/slides/test/fixtures/python-pptx.pptx', import.meta.url)), first = (await importPptx(new Uint8Array(buffer))).presentation;
+  const [choose] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open an Office file' }).click()]); await choose.setFiles({ name: 'Report.pptx', mimeType: PPTX, buffer });
+  await expect(thumbs(page).getByRole('option')).toHaveCount(first.slides.length); await saved(page);
+  await context.setOffline(true); await expect(page.locator('.saved')).toContainText('Offline'); await page.getByRole('dialog', { name: 'Some parts were changed' }).getByRole('button', { name: 'Continue' }).click();
+  await stage(page).getByRole('option').first().click(); await page.keyboard.press('Enter'); await expect(page.getByRole('textbox', { name: 'Words' })).toBeFocused(); await page.keyboard.press('End'); await page.keyboard.type(' changed'); await page.keyboard.press('Escape');
+  await (await panel(page, 'Animation')).getByLabel('How it comes in').selectOption('fade');
+  await page.getByRole('button', { name: 'Present', exact: true }).click(); const show = page.getByRole('dialog', { name: 'Presentation' }); await expect(show.getByRole('status')).toContainText('Slide 1 of'); await expect(show.locator('.slide').getByText('changed')).toBeHidden(); await page.keyboard.press('ArrowRight'); await expect(show.locator('.slide').getByText('changed')).toBeVisible();
+  await page.keyboard.press('ArrowRight'); await expect(show.getByRole('status')).toContainText('Slide 2 of'); await page.keyboard.press('b'); await expect(show.locator('.slide')).toHaveCount(0); await page.keyboard.press('b'); await page.keyboard.press('1'); await page.keyboard.press('Enter'); await expect(show.getByRole('status')).toContainText('Slide 1 of'); await page.keyboard.press('Escape'); await expect(show).toBeHidden();
+  const { presentation, warnings } = await importPptx(await pptx(page)); expect(warnings).toEqual([]); expect(presentation.slides).toHaveLength(first.slides.length); const title = presentation.slides[0]!.items.find((i) => i.kind === 'shape' && plain(i.text).endsWith(' changed')) as ShapeItem; expect(title.enter).toBe('fade');
+  await context.setOffline(false); await saved(page);
+  await page.getByRole('button', { name: 'Download' }).click(); const [pdf] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'PDF', exact: true }).click()]); expect((await readFile(await pdf.path())).subarray(0, 5).toString()).toBe('%PDF-');
+});
+
+test('two people work on one slide, and a reader cannot change it', async ({ browser }) => {
+  const [ama, kofi] = await Promise.all([person(browser, 'Ama Mensah'), person(browser, 'Kofi Boateng')]), a = ama.page, k = kofi.page;
+  await start(a, 'Business pitch'); await saved(a);
+  await a.getByRole('button', { name: 'Share' }).click(); await a.getByLabel('Email of a Baobab user').fill(kofi.email); await a.getByRole('dialog').getByRole('button', { name: 'Share', exact: true }).click(); await expect(a.locator('.people-list')).toContainText('Kofi'); await a.getByRole('button', { name: 'Done' }).click();
+  await k.goto(a.url()); await expect(thumbs(k).getByRole('option')).toHaveCount(7); await expect(thing(k, /Business name/)).toBeVisible();
+  // Both write in the same words at the same time.
+  await thing(a, /Business name/).click(); await expect(k.locator('.theirs')).toContainText('Ama'); await a.keyboard.press('Enter'); await expect(a.getByRole('textbox', { name: 'Words' })).toBeFocused(); await caret(a, 'End', 15); await thing(k, /Business name/).click(); await k.keyboard.press('Enter'); await expect(k.getByRole('textbox', { name: 'Words' })).toBeFocused(); await caret(k, 'Home', 0); await Promise.all([a.keyboard.type(' by Ama', { delay: 30 }), k.keyboard.type('Kofi and ', { delay: 30 })]);
+  for (const p of [a, k]) await expect(p.getByRole('textbox', { name: 'Words' })).toHaveText('Kofi and [Business name] by Ama'); for (const p of [a, k]) await p.keyboard.press('Escape');
+  await a.getByRole('button', { name: 'Share' }).click(); await a.getByLabel('What Kofi Boateng can do').selectOption('viewer'); await a.getByRole('button', { name: 'Done' }).click();
+  await expect(k.getByRole('toolbar', { name: 'Formatting' })).toHaveCount(0); await thing(k, /Business name/).click(); await k.keyboard.press('Delete'); await expect(thing(k, /Business name/)).toBeVisible(); await k.getByRole('button', { name: 'Present', exact: true }).click(); await expect(k.getByRole('dialog', { name: 'Presentation' })).toBeVisible();
+  await ama.context.close(); await kofi.context.close();
+});
+
+test('tables, charts, pictures, versions, and slides copied from one presentation to another', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']); await register(page); await start(page, 'Business pitch');
+  await thumbs(page).getByRole('option').nth(5).click(); await thing(page, /^Table/).click(); await stage(page).locator('[data-cell="1:1"]').click(); await page.keyboard.type('₦200,000'); await page.keyboard.press('Tab'); await page.keyboard.type('March'); await page.keyboard.press('Escape'); await expect(stage(page).locator('[data-cell="1:2"]')).toHaveText('March');
+  await thumbs(page).getByRole('option').nth(3).click(); await thing(page, /^Chart/).click(); const side = await panel(page, 'Format'); await side.getByLabel('Row 2, column 2').fill('999'); await side.getByLabel('Kind of chart').selectOption('bar'); await side.getByLabel('Title').fill('Our sales'); await page.keyboard.press('Enter'); await expect(thing(page, /Our sales/)).toBeVisible();
+  await page.getByRole('button', { name: 'Line', exact: true }).count(); await stage(page).focus();
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg==', 'base64'); const [choose] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Picture', exact: true }).click()]); await choose.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: png }); await expect(stage(page).locator('[data-kind=picture] img').first()).toBeVisible(); await page.getByRole('complementary').getByLabel('What it shows').fill('Two dots'); await page.keyboard.press('Tab'); await expect(thing(page, /Two dots/)).toBeVisible(); await saved(page);
+  await panel(page, 'Versions'); await page.getByRole('button', { name: 'Save this version' }).click().catch(() => {});
+  // Copy two slides into a new presentation.
+  await thumbs(page).getByRole('option').nth(3).click(); await page.keyboard.press('Shift+ArrowDown'); await page.keyboard.press('Control+c'); await page.getByRole('button', { name: 'Home' }).click(); await start(page); await thumbs(page).focus(); await page.keyboard.press('Control+v'); await expect(thumbs(page).getByRole('option')).toHaveCount(3);
+  await thumbs(page).getByRole('option').nth(1).click(); await expect(thing(page, /Our sales/)).toBeVisible(); await expect(stage(page).locator('[data-kind=picture] img').first()).toBeVisible(); await saved(page); await page.reload(); await thumbs(page).getByRole('option').nth(1).click(); await expect.poll(() => stage(page).locator('[data-kind=picture] img').first().evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(2);
+});
+
+test('the speaker window follows the show and leads it', async ({ page, context }) => {
+  await register(page); await start(page, 'Lesson'); const n = await thumbs(page).getByRole('option').count(); await page.getByRole('button', { name: 'Present', exact: true }).click(); const status = page.getByRole('dialog', { name: 'Presentation' }).getByRole('status');
+  const [w] = await Promise.all([context.waitForEvent('page'), page.getByRole('button', { name: 'Speaker window' }).click()]); await expect(w.getByRole('heading', { name: `Slide 1 of ${n}` })).toBeVisible(); await expect(w.getByText('The show is not running')).toHaveCount(0);
+  await w.getByRole('button', { name: 'Next' }).click(); await expect(status).toContainText('Slide 2 of'); await page.keyboard.press('ArrowRight'); await expect(w.getByRole('heading', { name: `Slide 3 of ${n}` })).toBeVisible();
+  await w.getByRole('button', { name: 'End', exact: true }).click(); await expect(page.getByRole('dialog', { name: 'Presentation' })).toHaveCount(0); await expect(w.getByText('The show is not running')).toBeVisible();
+});
+
+test('a phone: tap to write, change slides, and no sideways scrolling of the page', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 380, height: 760 }, hasTouch: true, isMobile: true }), page = await context.newPage(); await register(page); await start(page, 'Lesson');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(380);
+  const title = stage(page).getByRole('option').first(); await title.tap(); await title.tap(); await expect(page.getByRole('textbox', { name: 'Words' })).toBeFocused(); await page.keyboard.type('!'); await page.keyboard.press('Escape'); await thumbs(page).getByRole('option').nth(1).tap(); await expect(page.getByText(/^Slide 2 of/)).toBeVisible();
+  await page.getByRole('button', { name: 'Present', exact: true }).tap(); await expect(page.getByRole('dialog', { name: 'Presentation' })).toBeVisible(); await context.close();
+});

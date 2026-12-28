@@ -45,7 +45,7 @@ File ids are UUIDs made by the client, so a request can be repeated safely. `→
 | `GET /files/:id/activity` | Who did what |
 | `PUT` and `GET /files/:id/assets/:hash` | Pictures. The name is the SHA-256 of the bytes. 15 MB. |
 | `PUT /files/:id/original?name=`, `GET /files/:id/original` | The file it was imported from. 50 MB. |
-| `GET /files/:id/export?format=&sheet=` | → viewer. Documents: docx, pdf. Spreadsheets: xlsx, pdf, or csv for one `sheet` id. PDF 60 an hour. |
+| `GET /files/:id/export?format=&sheet=` | → viewer. Documents: docx, pdf. Spreadsheets: xlsx, pdf, or csv for one `sheet` id. Presentations: pptx, pdf. PDF 60 an hour. |
 
 ## Live editing
 
@@ -59,4 +59,4 @@ File ids are UUIDs made by the client, so a request can be repeated safely. `→
 
 Closing codes: 4401 signed out, 4403 access changed, 4404 deleted, 4400 broken message.
 
-A Yjs document of a text file has the text in the XML fragment `body`, page settings and title in the map `meta`, and comments in the map `comments`. The types are in `packages/docs/src/index.ts`. How a spreadsheet is stored is described at the top of `packages/sheets/src/book.ts`.
+A Yjs document of a text file has the text in the XML fragment `body`, page settings and title in the map `meta`, and comments in the map `comments`. The types are in `packages/docs/src/index.ts`. How a spreadsheet is stored is described at the top of `packages/sheets/src/book.ts`, and a presentation at the top of `packages/slides/src/deck.ts`.

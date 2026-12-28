@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { cleanMeta, imageType, isAssetId, plainText, sha256Hex, Y_BODY, Y_COMMENTS, Y_META, type Comment, type DocumentContent } from '@baobab/docs';
 import { Book, typedText, type Workbook } from '@baobab/sheets';
+import { readDeck, type Presentation } from '@baobab/slides';
+import { deckText } from '@baobab/slides/text';
 import { yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
 import { record } from './accounts.ts';
@@ -9,7 +11,7 @@ import type { Db, Queryable, Row } from './db.ts';
 import { forbidden, notFound, UserError } from './errors.ts';
 
 export type Role = 'owner' | 'editor' | 'viewer';
-export type Kind = 'document' | 'spreadsheet';
+export type Kind = 'document' | 'spreadsheet' | 'presentation';
 export interface FileInfo { id: string; kind: Kind; title: string; preview: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null }
 export type View = 'recent' | 'mine' | 'shared' | 'starred' | 'trash';
 
@@ -27,7 +29,7 @@ const info = (r: Row, me: string): FileInfo => ({
 });
 
 /** The whole content in plain form, as versions keep it. */
-export const readContent = (kind: Kind, doc: Y.Doc): DocumentContent | Workbook => (kind === 'spreadsheet' ? new Book(doc, { still: true }).toWorkbook() : readDocument(doc));
+export const readContent = (kind: Kind, doc: Y.Doc): DocumentContent | Workbook | Presentation => (kind === 'spreadsheet' ? new Book(doc, { still: true }).toWorkbook() : kind === 'presentation' ? readDeck(doc) : readDocument(doc));
 export function readDocument(doc: Y.Doc): DocumentContent {
   const json = yXmlFragmentToProsemirrorJSON(doc.getXmlFragment(Y_BODY)) as DocumentContent['doc'];
   if (!json.content?.length) json.content = [{ type: 'paragraph' }];
@@ -160,7 +162,7 @@ export class Files {
       if (r.state) Y.applyUpdate(doc, r.state, 'store');
       const state = Buffer.from(Y.encodeStateAsUpdate(doc));
       if (state.length > MAX_STATE) throw new UserError(413, 'too_large', 'This file has grown too large to save.');
-      const body = r.kind === 'spreadsheet' ? typedText(doc) : plainText(readDocument(doc).doc).slice(0, 200_000), title = doc.getMap(Y_META).get('title');
+      const body = r.kind === 'spreadsheet' ? typedText(doc) : r.kind === 'presentation' ? deckText(doc) : plainText(readDocument(doc).doc).slice(0, 200_000), title = doc.getMap(Y_META).get('title');
       await q.query('UPDATE files SET state = $2, title = coalesce($3, title), body = $4, updated_at = now(), updated_by = coalesce($5, updated_by) WHERE id = $1', [file, state, typeof title === 'string' && title.trim() ? clean(title.trim().slice(0, 200)) : null, clean(body), by]);
       const [last] = await q.query(`SELECT 1 FROM versions WHERE file_id = $1 AND created_at > now() - interval '${AUTO_VERSION_MINUTES} minutes' LIMIT 1`, [file]);
       if (!last) await this.addVersion(q, file, r.kind, doc, by, null);
@@ -188,7 +190,7 @@ export class Files {
     await this.access(user, file, 'viewer');
     return (await this.db.query('SELECT v.id, v.name, v.created_at, u.name AS by FROM versions v LEFT JOIN users u ON u.id = v.created_by WHERE v.file_id = $1 ORDER BY v.created_at DESC', [file])).map((r) => ({ id: r.id, name: r.name, at: r.created_at, by: r.by }));
   }
-  async version(user: string, file: string, id: string): Promise<DocumentContent | Workbook> {
+  async version(user: string, file: string, id: string): Promise<DocumentContent | Workbook | Presentation> {
     await this.access(user, file, 'viewer');
     const [r] = await this.db.query('SELECT content FROM versions WHERE file_id = $1 AND id = $2', [file, id]);
     if (!r) throw notFound();

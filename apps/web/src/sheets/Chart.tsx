@@ -24,9 +24,12 @@ function fold(d: ChartData, sum: boolean): { series: ChartData['series']; left: 
 }
 
 export function ChartView({ book, on, q, chart, w, h }: { book: Book; on: SheetView; q: Rect | null; chart: Pick<Saved, 'kind' | 'title' | 'byRow' | 'stacked'>; w: number; h: number }) {
+  return <DataChart data={q ? chartData(book, on, q, chart) : null} chart={chart} w={w} h={h} none={t('There are no numbers in the cells of this chart yet.')} />;
+}
+/** Draws a chart from its numbers, wherever they come from. */
+export function DataChart({ data, chart, w, h, none }: { data: ChartData | null; chart: Pick<Saved, 'kind' | 'title' | 'stacked'>; w: number; h: number; none: string }) {
   const [at, setAt] = useState<{ i: number; k?: number } | null>(null), id = useId();
-  const data = q ? chartData(book, on, q, chart) : null;
-  if (!data || !data.series.length || !data.labels.length) return <figure className="chart-view"><figcaption>{chart.title}</figcaption><p className="chart-none">{t('There are no numbers in the cells of this chart yet.')}</p></figure>;
+  if (!data || !data.series.length || !data.labels.length) return <figure className="chart-view"><figcaption>{chart.title}</figcaption><p className="chart-none">{none}</p></figure>;
   const { kind } = chart, stacked = !!chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area'), money = (v: number | null | undefined) => (v == null ? '–' : show(v, data.nf).text);
   const n = data.labels.length, { series, left } = kind === 'pie' ? { series: data.series.slice(0, 1), left: data.series.length - 1 } : fold(data, stacked), one = series.length === 1, title = chart.title || (one ? series[0]!.name : '');
   const slices = kind === 'pie' ? pieces(data) : [], key = kind === 'pie' ? slices.map((s) => s.name) : one ? [] : series.map((s) => s.name);
