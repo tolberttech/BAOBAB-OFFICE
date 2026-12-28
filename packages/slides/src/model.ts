@@ -2,6 +2,7 @@
  * The Baobab presentation: a plain description used for versions, templates and file conversion. The live, shared form is in deck.ts.
  * Places and sizes are in units of 1/96 inch, so a wide slide is 1280 by 720. Text sizes are in points.
  */
+import { settle, SIDES, type Axes, type Side } from './lines.ts';
 import { cleanFont, isAssetId, safeLink } from '@baobab/docs';
 
 export type Slot = 'dk1' | 'lt1' | 'dk2' | 'lt2' | 'a1' | 'a2' | 'a3' | 'a4' | 'a5' | 'a6';
@@ -35,7 +36,8 @@ export interface Shadow { blur: number; far: number; dir: number; color: Color; 
 export const SHADOWS = { soft: { blur: 14, far: 4, dir: 90, color: '#000000', clear: 65 }, far: { blur: 26, far: 14, dir: 90, color: '#000000', clear: 68 }, hard: { blur: 0, far: 8, dir: 45, color: '#000000', clear: 70 } } as const satisfies Record<string, Shadow>;
 export interface Words { text: Para[]; v?: 'top' | 'middle' | 'bottom'; /** The usual look of the words, where a run says nothing else. */ size?: number; color?: Color; font?: string; /** 0 takes away the boldness a theme gives. */ bold?: 0 | 1 }
 export interface ShapeItem extends Box, Words { kind: 'shape'; shape: ShapeName; /** An outline drawn by hand, on a grid of 10000 by 10000. */ path?: string; fill?: Color; blend?: Blend; shadow?: Shadow; /** How much shows through, 0 to 100. */ clear?: number; line?: Color; lineW?: number; dash?: 1; /** The space inside the edges. */ pad?: [number, number] }
-export interface LineItem extends Box { kind: 'line'; line: Color; lineW: number; dash?: 1; start?: 1; end?: 1 }
+export interface Hold { id: string; side: Side }
+export interface LineItem extends Box { kind: 'line'; line: Color; lineW: number; dash?: 1; start?: 1; end?: 1; /** Corners or a curve instead of a straight line. */ bend?: 'elbow' | 'curve'; axes?: Axes; /** The things it hangs on. */ from?: Hold; to?: Hold }
 /** `crop` is the part cut off at the left, top, right and bottom, from 0 to 1. Without an asset it is a place that waits for a picture. */
 export interface PictureItem extends Box { kind: 'picture'; asset: string; crop?: [number, number, number, number]; shadow?: Shadow }
 /** `joins` are cells that became one: the first and last row and column of each. The words are in the first cell. */
@@ -50,7 +52,9 @@ export const LAYOUT_NAMES: Record<Layout, string> = { title: 'Title slide', cont
 export const TRANSITIONS = ['none', 'fade', 'push', 'wipe', 'cover', 'zoom'] as const;
 export type Transition = (typeof TRANSITIONS)[number];
 /** `plain` leaves out the decoration of the theme. */
-export interface Slide { id: string; layout: Layout; bg?: Color; blend?: Blend; plain?: 1; hidden?: 1; transition?: Transition; notes: string; items: Item[] }
+/** A comment on a slide, on a thing on it, or an answer `to` another comment. */
+export interface Said { id: string; by: string; name: string; at: number; text: string; item?: string; to?: string; done?: 1 }
+export interface Slide { talk?: Said[]; id: string; layout: Layout; bg?: Color; blend?: Blend; plain?: 1; hidden?: 1; transition?: Transition; notes: string; items: Item[] }
 export interface Presentation { meta: { title: string }; size: { w: number; h: number }; theme: Theme; slides: Slide[] }
 
 export const WIDE = { w: 1280, h: 720 }, OLD = { w: 960, h: 720 };
@@ -180,6 +184,8 @@ const cleanJoins = (v: unknown, rows: number, cols: number): Join[] | undefined 
 };
 /** The joined cell a cell is part of. */
 export const joinAt = (i: Pick<TableItem, 'joins'>, r: number, c: number): Join | undefined => i.joins?.find((j) => r >= j[0] && r <= j[2] && c >= j[1] && c <= j[3]);
+const ID = /^[\w-]{1,64}$/;
+const cleanHold = (v: unknown): Hold | undefined => { const o = obj(v), side = SIDES.find((s) => s === o.side); return typeof o.id === 'string' && ID.test(o.id) && side !== undefined ? { id: o.id, side } : undefined; };
 export function cleanRun(raw: unknown): Run {
   const r = obj(raw);
   return tidy({ text: str(r.text, 100_000), b: flag(r.b), i: flag(r.i), u: flag(r.u), s: flag(r.s), color: cleanColor(r.color), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, font: cleanFont(r.font) ?? undefined, link: safeLink(r.link) ?? undefined }) as Run;
@@ -216,7 +222,7 @@ export function cleanItem(raw: unknown): Item | null {
       const pad = Array.isArray(r.pad) ? [num(r.pad[0], 0, 500, 10), num(r.pad[1], 0, 500, 5)] as [number, number] : undefined;
       return tidy({ kind: 'shape', ...box, shape: one(r.shape, SHAPES) ?? 'rect', path: cleanPath(r.path), fill: cleanColor(r.fill), blend: r.fill ? cleanBlend(r.blend) : undefined, shadow: cleanShadow(r.shadow), clear: num(r.clear, 0, 100, 0) || undefined, line: cleanColor(r.line), lineW, dash: flag(r.dash), pad, text: cleanText(r.text), v: one(r.v, ['top', 'middle', 'bottom'] as const), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, color: cleanColor(r.color), font: cleanFont(r.font) ?? undefined, bold: r.bold === 0 || r.bold === 1 ? r.bold : undefined }) as ShapeItem;
     }
-    case 'line': return tidy({ kind: 'line', ...box, line: cleanColor(r.line) ?? 'dk1', lineW: lineW || 2, dash: flag(r.dash), start: flag(r.start), end: flag(r.end) }) as LineItem;
+    case 'line': return tidy({ kind: 'line', ...box, line: cleanColor(r.line) ?? 'dk1', lineW: lineW || 2, dash: flag(r.dash), start: flag(r.start), end: flag(r.end), bend: one(r.bend, ['elbow', 'curve'] as const), axes: r.bend ? one(r.axes, ['hh', 'vv', 'hv', 'vh'] as const) : undefined, from: cleanHold(r.from), to: cleanHold(r.to) }) as LineItem;
     case 'picture': {
       const c = Array.isArray(r.crop) ? r.crop.map((v) => num(v, 0, 0.99, 0)) : [], ok = c.length === 4 && c[0]! + c[2]! < 1 && c[1]! + c[3]! < 1 && c.some((v) => v > 0);
       return tidy({ kind: 'picture', ...box, asset: isAssetId(r.asset) ? r.asset : '', crop: ok ? c as [number, number, number, number] : undefined, shadow: cleanShadow(r.shadow) }) as PictureItem;
@@ -234,9 +240,16 @@ export function cleanTheme(raw: unknown): Theme {
   if (known) return known;
   return { id: 'own', name: str(r.name, 80) || 'Own colours', colors: Object.fromEntries(SLOTS.map((s) => { const v = cleanColor(c[s]); return [s, v?.startsWith('#') ? v : base.colors[s]]; })) as Record<Slot, string>, head: cleanFont(r.head) ?? base.head, body: cleanFont(r.body) ?? base.body, bg: one(r.bg, SLOTS) ?? 'lt1', decor: 'none', ...(r.headBold ? { headBold: 1 as const } : {}) };
 }
+/** Comments in the order in which they were made; answers to one that is gone go too. */
+export function cleanTalk(raw: unknown): Said[] | undefined {
+  const seen = new Set<string>(), all = (Array.isArray(raw) ? raw : []).slice(0, 2000).map((v): Said | null => { const r = obj(v), text = str(r.text, 10_000).trim(); return text ? tidy({ id: typeof r.id === 'string' && ID.test(r.id) ? r.id : newId(), by: str(r.by, 64), name: str(r.name, 80), at: num(r.at, 0, 1e14, 0), text, item: typeof r.item === 'string' && ID.test(r.item) ? r.item : undefined, to: typeof r.to === 'string' ? r.to : undefined, done: flag(r.done) }) : null; }).filter((x): x is Said => !!x && !seen.has(x.id) && !!seen.add(x.id)).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
+  const out = all.filter((x) => !x.to || all.some((y) => y.id === x.to && !y.to)); return out.length ? out : undefined;
+}
+/** Comments with the answers to them. */
+export const threadsOf = (s: Pick<Slide, 'talk'>): Said[][] => (s.talk ?? []).filter((x) => !x.to).map((x) => [x, ...s.talk!.filter((y) => y.to === x.id)]);
 export function cleanSlide(raw: unknown): Slide {
   const r = obj(raw);
-  return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: one(r.layout, LAYOUTS) ?? 'blank', bg: cleanColor(r.bg), blend: cleanBlend(r.blend), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), notes: str(r.notes, 50_000), items: (Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null) }) as Slide;
+  return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: one(r.layout, LAYOUTS) ?? 'blank', bg: cleanColor(r.bg), blend: cleanBlend(r.blend), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), notes: str(r.notes, 50_000), items: settle((Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null)), talk: cleanTalk(r.talk) }) as Slide;
 }
 export const cleanSize = (raw: unknown) => { const r = obj(raw); return { w: Math.round(num(r.w, 200, 6000, WIDE.w)), h: Math.round(num(r.h, 200, 6000, WIDE.h)) }; };
 export function cleanPresentation(raw: unknown): Presentation {

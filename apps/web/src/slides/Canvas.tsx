@@ -1,10 +1,12 @@
 /** The slide being worked on: choosing, moving, sizing, turning, cropping and writing, with a mouse, a finger or the keyboard. */
+import { MessageSquare } from 'lucide-react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { joinAt, type Item, type LineItem, type Presentation, type ShapeItem, type Slide, type TableItem } from '@baobab/slides';
+import { holds, joinAt, sidePoint, SIDES, wired, type Hold, type Item, type LineItem, type Presentation, type ShapeItem, type Side, type Slide, type TableItem } from '@baobab/slides';
 import { t } from '../i18n.ts';
 import type { SlideDesk } from './desk.ts';
 import { around, bounds, crop, ends, HANDLES, lineOf, resize, resizeAll, snapEdge, snapMove, straight, touches, type Guide, type Handle, type Rect } from './place.ts';
+import { openTalks } from './Comments.tsx';
 import { boxStyle, family, nameOf, SlideView, useFit, wordsStyle } from './View.tsx';
 import { wordExtensions } from './words.ts';
 
@@ -19,10 +21,11 @@ export function follow(e: ReactPointerEvent, scale: number, move: (dx: number, d
   addEventListener('pointermove', go); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
 }
 
-export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPicture, onMenu, children }: { desk: SlideDesk; show: Presentation; slide: Slide; scale: number; others: Other[]; focus: React.RefObject<HTMLDivElement | null>; onKey: (e: KeyboardEvent) => void; /** Asks for a picture for an empty place. */ onPicture: (id: string) => void; onMenu: (x: number, y: number) => void; children?: ReactNode }) {
-  const [over, setOver] = useState<Over | null>(null), [guides, setGuides] = useState<Guide[]>([]), [band, setBand] = useState<Rect | null>(null), { size } = show, reach = 7 / scale, frame = useRef<HTMLDivElement>(null);
+export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPicture, onMenu, onTalk, children }: { desk: SlideDesk; show: Presentation; slide: Slide; scale: number; others: Other[]; focus: React.RefObject<HTMLDivElement | null>; onKey: (e: KeyboardEvent) => void; /** Asks for a picture for an empty place. */ onPicture: (id: string) => void; onMenu: (x: number, y: number) => void; /** Shows the comments. */ onTalk?: () => void; children?: ReactNode }) {
+  const [dragged, setOver] = useState<Over | null>(null), over = dragged && wired(slide.items, dragged) as Over, [dock, setDock] = useState<{ on: Item; side: Side | null } | null>(null), [guides, setGuides] = useState<Guide[]>([]), [band, setBand] = useState<Rect | null>(null), { size } = show, reach = 7 / scale, frame = useRef<HTMLDivElement>(null);
   const items = desk.items.map((i) => (over?.[i.id] ? { ...i, ...over[i.id] } as Item : i)), one = items.length === 1 ? items[0]! : null, busy = !!desk.editing || !!desk.cell;
   const rest = (ids: string[]) => slide.items.filter((i) => !ids.includes(i.id) && !(i.fixed && i.w >= size.w)).map(bounds);
+  const talks = openTalks(slide).reduce<[Item, number][]>((l, x) => { const i = slide.items.find((y) => y.id === x[0]!.item), had = l.find(([y]) => y === i); if (had) had[1]++; else if (i) l.push([i, 1]); return l; }, []).map(([i, n]): [Item, number] => [over?.[i.id] ? { ...i, ...over[i.id] } as Item : i, n]);
   const finish = (moved: boolean, next: Over | null) => { setOver(null); setGuides([]); if (moved && next) desk.set(next as Record<string, object>); };
 
   const press = (e: ReactPointerEvent) => {
@@ -72,8 +75,13 @@ export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPictu
     follow(e, scale, (_x, _y, m) => { let a = (Math.atan2(m.clientY - cy, m.clientX - cx) * 180) / Math.PI + 90; const q = Math.round(a / 15) * 15; if (m.shiftKey || Math.abs(a - q) < 3) a = q; a = ((Math.round(a) % 360) + 360) % 360; setOver(next = { [one.id]: { rot: a || undefined } }); }, (moved) => finish(moved, next));
   };
   const end = (e: ReactPointerEvent, line: LineItem, which: 0 | 1) => {
-    if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); const p = ends(line), still = rest([line.id]); let next: Over | null = null;
-    follow(e, scale, (dx, dy, m) => { let at: [number, number] = [p[which][0] + dx, p[which][1] + dy]; const fix = p[1 - which]!; if (m.shiftKey) at = straight(fix, at); else if (!m.altKey) at = [snapEdge('x', at[0], [...still, { x: fix[0], y: 0, w: 0, h: 0 }], size, reach), snapEdge('y', at[1], [...still, { x: 0, y: fix[1], w: 0, h: 0 }], size, reach)]; setOver(next = { [line.id]: which ? lineOf(fix, at) : lineOf(at, fix) }); }, (moved) => finish(moved, next));
+    if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); const p = ends(line), still = rest([line.id]), key = which ? 'to' : 'from', pull = Math.max(14 / scale, 8); let next: Over | null = null;
+    follow(e, scale, (dx, dy, m) => {
+      let at: [number, number] = [p[which][0] + dx, p[which][1] + dy], hold: Hold | undefined; const fix = p[1 - which]!;
+      // Near the middle of a side the line takes hold of the thing. The topmost thing under the mouse shows its places.
+      const on = m.altKey ? undefined : slide.items.findLast((i) => holds(i) && !i.fixed && touches(bounds(i), { x: at[0] - pull, y: at[1] - pull, w: 2 * pull, h: 2 * pull })), close = on && SIDES.map((side) => { const q = sidePoint(on, side); return { side, q, d: Math.hypot(q[0] - at[0], q[1] - at[1]) }; }).sort((a, b) => a.d - b.d)[0]!;
+      setDock(on ? { on, side: close!.d <= pull ? close!.side : null } : null);
+      if (on && close!.d <= pull) { at = close!.q; hold = { id: on.id, side: close!.side }; } else if (m.shiftKey) at = straight(fix, at); else if (!m.altKey) at = [snapEdge('x', at[0], [...still, { x: fix[0], y: 0, w: 0, h: 0 }], size, reach), snapEdge('y', at[1], [...still, { x: 0, y: fix[1], w: 0, h: 0 }], size, reach)]; setOver(next = { [line.id]: { ...(which ? lineOf(fix, at) : lineOf(at, fix)), from: line.from, to: line.to, [key]: hold } as Partial<LineItem> }); }, (moved) => { setDock(null); finish(moved, next); });
   };
   const edited = desk.editing ? slide.items.find((i): i is ShapeItem => i.id === desk.editing && i.kind === 'shape') : undefined, cell = desk.cell && slide.items.find((i): i is TableItem => i.id === desk.cell!.id && i.kind === 'table');
   const px = (r: Rect): CSSProperties => ({ left: r.x * scale, top: r.y * scale, width: r.w * scale, height: r.h * scale });
@@ -94,6 +102,8 @@ export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPictu
               {desk.editable && !busy && (items.length === 1 ? HANDLES : HANDLES.filter((h) => h.length === 2)).map((h) => <span key={h} className={`handle ${h}`} style={{ left: h.includes('w') ? 0 : h.includes('e') ? '100%' : '50%', top: h.includes('n') ? 0 : h.includes('s') ? '100%' : '50%', cursor: cursor(h, rot) }} onPointerDown={(e) => grab(e, h)} />)}
               {desk.editable && !busy && !desk.cropping && one && one.kind !== 'table' && one.kind !== 'chart' && <span className="handle turn" onPointerDown={turn} />}
             </div>}
+          {dock && SIDES.map((side) => { const [x, y] = sidePoint(dock.on, side); return <i key={side} className="dock" data-on={dock.side === side} style={{ left: x * scale, top: y * scale }} />; })}
+          {onTalk && talks.map(([i, n]) => <button type="button" key={`talk${i.id}`} className="talk-mark" style={{ left: (i.x + i.w) * scale, top: i.y * scale }} aria-label={t('{n} comments on {name}', { n, name: nameOf(i) })} onPointerDown={(e) => e.stopPropagation()} onClick={() => { desk.select([i.id]); onTalk(); }}><MessageSquare />{n > 1 && n}</button>)}
           {band && <span className="band" style={px(band)} />}
         </div>
         {children}

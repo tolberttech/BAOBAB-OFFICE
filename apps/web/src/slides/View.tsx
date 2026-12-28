@@ -1,7 +1,7 @@
 /** Draws a slide. The editor, the small pictures, the show, the speaker's window and printing all use this, so a slide looks the same everywhere. */
 import { ImagePlus } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useId, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
-import { backOf, cellLook, chartOf, decoration, HANG, INDENT, isEmptyText, joinAt, LINE, shapePath, SLOTS, usual, type Blend, type ChartItem, type Color, type Item, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, type TableItem, type Theme } from '@baobab/slides';
+import { backOf, cellLook, chartOf, decoration, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, shapePath, SLOTS, usual, type Blend, type ChartItem, type Color, type Item, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, type TableItem, type Theme } from '@baobab/slides';
 import { assetUrl } from '../assets.ts';
 import { FALLBACK } from '../fonts.ts';
 import { t } from '../i18n.ts';
@@ -63,8 +63,8 @@ const ZOOM = 1.5;
 const ChartItemView = ({ i }: { i: ChartItem }) => <div className="on-slide-chart" style={{ width: i.w / ZOOM, height: i.h / ZOOM, transform: `scale(${ZOOM})` }}><DataChart data={chartOf(i)} chart={{ kind: i.chart, title: i.title, stacked: i.stacked }} w={i.w / ZOOM} h={i.h / ZOOM} none={t('This chart has no numbers yet.')} /></div>;
 function LineView({ i }: { i: Extract<Item, { kind: 'line' }> }) {
   // The tip of an arrow stands exactly at the end of its line, so the line itself stops a little earlier.
-  const L = Math.hypot(i.w, i.h) || 1, tip = Math.min(L / 2, i.lineW * 3 + 3), ux = i.w / L, uy = i.h / L, tri = (x: number, y: number, s: number) => { const bx = x - s * ux * tip, by = y - s * uy * tip, n = tip * 0.5; return `M${x} ${y}L${bx - uy * n} ${by + ux * n}L${bx + uy * n} ${by - ux * n}Z`; }, back = tip * 0.8;
-  return <svg className="shape" width={Math.max(1, i.w)} height={Math.max(1, i.h)} aria-hidden="true"><line className="reach" x1="0" y1="0" x2={i.w} y2={i.h} /><line x1={i.start ? ux * back : 0} y1={i.start ? uy * back : 0} x2={i.w - (i.end ? ux * back : 0)} y2={i.h - (i.end ? uy * back : 0)} stroke={css(i.line)} strokeWidth={i.lineW} strokeDasharray={i.dash && `${i.lineW * 4} ${i.lineW * 3}`} />{i.start && <path d={tri(0, 0, -1)} fill={css(i.line)} />}{i.end && <path d={tri(i.w, i.h, 1)} fill={css(i.line)} />}</svg>;
+  const tip = Math.min((Math.hypot(i.w, i.h) || 1) / 2, i.lineW * 3 + 3), { d, reach, start, end } = lineShape(i, tip), tri = ([[x, y], [ux, uy]]: typeof end) => { const bx = x - ux * tip, by = y - uy * tip, n = tip * 0.5; return `M${x} ${y}L${bx - uy * n} ${by + ux * n}L${bx + uy * n} ${by - ux * n}Z`; };
+  return <svg className="shape" width={Math.max(1, i.w)} height={Math.max(1, i.h)} aria-hidden="true"><path className="reach" d={reach} fill="none" /><path d={d} fill="none" stroke={css(i.line)} strokeWidth={i.lineW} strokeDasharray={i.dash && `${i.lineW * 4} ${i.lineW * 3}`} />{i.start && <path d={tri(start)} fill={css(i.line)} />}{i.end && <path d={tri(end)} fill={css(i.line)} />}</svg>;
 }
 /** The line along which the colour changes is as long as it is in CSS and PowerPoint: the corners get the pure colours. */
 function Gradient({ id, i }: { id: string; i: ShapeItem }) { const a = (i.blend!.dir * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), l = (Math.abs(i.w * c) + Math.abs(i.h * s)) / 2, x = i.w / 2, y = i.h / 2; return <defs><linearGradient id={id} gradientUnits="userSpaceOnUse" x1={x - c * l} y1={y - s * l} x2={x + c * l} y2={y + s * l}><stop offset="0" stopColor={css(i.fill)} /><stop offset="1" stopColor={css(i.blend!.to)} /></linearGradient></defs>; }

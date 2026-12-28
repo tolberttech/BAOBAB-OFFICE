@@ -1,4 +1,4 @@
-import { ClipboardPaste, Copy, Download, EyeOff, FileImage, FileText, History, MonitorUp, Paintbrush, PanelsTopLeft, Play, Plus, Presentation as Icon, Printer, Scissors, SlidersHorizontal, SquarePlus, Trash2, Eye, ArrowUp, ArrowDown, X } from 'lucide-react';
+import { ClipboardPaste, Copy, Download, EyeOff, FileImage, FileText, History, MonitorUp, Paintbrush, PanelsTopLeft, Play, Plus, Presentation as Icon, Printer, Scissors, SlidersHorizontal, SquarePlus, Trash2, Eye, ArrowUp, ArrowDown, X, MessageSquare, MessageSquarePlus, Workflow } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { cleanPresentation, readDeck, slideName, type Presentation, type Slide } from '@baobab/slides';
@@ -11,6 +11,7 @@ import { t } from '../i18n.ts';
 import type { DocSession, SessionState } from '../session.ts';
 import { Button, colorOf, Dialog, download, Field, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 import { Canvas, follow, type Other } from './Canvas.tsx';
+import { CommentsPanel, openTalks } from './Comments.tsx';
 import { SlideDesk } from './desk.ts';
 import { AnimationPanel, DesignPanel, FormatPanel } from './Panels.tsx';
 import { openSpeaker, Show } from './Show.tsx';
@@ -35,7 +36,7 @@ function Loaded({ session, state, user }: { session: DocSession; state: SessionS
   return desk ? <Workspace desk={desk} session={session} state={state} user={user} /> : <Splash />;
 }
 
-type Panel = 'design' | 'format' | 'animation' | 'versions' | null;
+type Panel = 'comments' | 'design' | 'format' | 'animation' | 'versions' | null;
 type Paper = 'slides' | 'notes' | 'six';
 interface Spot { x: number; y: number }
 
@@ -43,6 +44,7 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
   useSyncExternalStore(desk.subscribe, desk.snapshot);
   const { file } = session, { meta, role, info } = state, editable = role !== 'viewer', show = desk.deck.read(), s = desk.s; desk.editable = editable;
   const [panel, setPanel] = useState<Panel>(null), [making, setMaking] = useState(false), [zoom, setZoom] = useState<number | null>(null), [menu, setMenu] = useState<Spot | null>(null), [link, setLink] = useState(false), [showing, setShowing] = useState<{ from: string | null } | null>(null), [paper, setPaper] = useState<Paper | null>(null), want = useRef<Paper>('slides'), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), area = useRef<HTMLDivElement>(null), [room, setRoom] = useState({ w: 800, h: 450 }), others = useOthers(session);
+  const [writing, setWriting] = useState(false);
   const back = useCallback(() => focus.current?.focus({ preventScroll: true }), []);
   useEffect(() => { document.title = `${meta.title} · Baobab Slides`; }, [meta.title]);
   useEffect(() => { const el = area.current; if (!el) return; const o = new ResizeObserver(() => setRoom({ w: el.clientWidth, h: el.clientHeight })); o.observe(el); return () => o.disconnect(); }, [!!s]);
@@ -84,10 +86,11 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
   const menuCopy = async (cut: boolean) => { const o = desk.copyItems(cut); if (o) try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([o.text], { type: 'text/plain' }), 'text/html': new Blob([pack(o)], { type: 'text/html' }) })]); } catch { toast(t('The browser does not allow this button to copy. Press Ctrl+C instead.')); } };
   const menuPaste = async () => { try { const [i] = await navigator.clipboard.read(); if (!i) return; const get = async (k: string) => (i.types.includes(k) ? await (await i.getType(k)).text() : ''), pic = i.types.find((k) => k.startsWith('image/')); takeIn(await get('text/html'), await get('text/plain'), pic ? [new File([await i.getType(pic)], 'picture', { type: pic })] : []); } catch { toast(t('The browser does not allow this button to read the clipboard. Press Ctrl+V instead.')); } };
 
+  const comment = () => { setPanel('comments'); setWriting(true); };
   /** Keys that mean the same on the stage and in the list of slides. */
   const common = (e: KeyboardEvent): boolean => {
     const k = e.key, ctrl = e.ctrlKey || e.metaKey, take = (f: () => void) => { e.preventDefault(); f(); return true; };
-    if (k === 'F5') return take(() => present(e.shiftKey ? desk.s?.id ?? null : null)); if (!ctrl || e.altKey) return false; const l = k.toLowerCase();
+    if (k === 'F5') return take(() => present(e.shiftKey ? desk.s?.id ?? null : null)); if (ctrl && e.altKey && e.code === 'KeyM' && editable && desk.s) return take(comment); if (!ctrl || e.altKey) return false; const l = k.toLowerCase();
     if (l === 's') return take(() => toast(state.connected ? t('Baobab saves as you type.') : t('Saved on this device. It is sent when you are online again.'))); if (l === 'p') return take(() => print('slides')); if (!editable) return false;
     if (l === 'z') return take(() => (e.shiftKey ? desk.redo() : desk.undo())); if (l === 'y') return take(() => desk.redo()); if (l === 'm') return take(() => desk.addSlide(desk.s?.layout === 'title' || !desk.s ? 'content' : desk.s.layout)); return false;
   };
@@ -117,19 +120,19 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
       <div className="desk">
         <Thumbs desk={desk} show={show} others={others} onKey={common} />
         <div className="stage">
-          <div ref={area} className="stage-area" onPointerDown={(e) => { if (e.target === e.currentTarget) desk.select([]); }}>{s ? <Canvas key={s.id} desk={desk} show={show} slide={s} scale={scale} others={theirs} focus={focus} onKey={key} onPicture={(id) => void pickPicture(id)} onMenu={(x, y) => setMenu({ x, y })} />
+          <div ref={area} className="stage-area" onPointerDown={(e) => { if (e.target === e.currentTarget) desk.select([]); }}>{s ? <Canvas key={s.id} desk={desk} show={show} slide={s} scale={scale} others={theirs} focus={focus} onKey={key} onPicture={(id) => void pickPicture(id)} onMenu={(x, y) => setMenu({ x, y })} onTalk={() => setPanel('comments')} />
             : <div className="empty"><Icon /><p>{t('There are no slides yet.')}</p>{editable && <Button look="primary" icon={<Plus />} onClick={() => desk.addSlide('title')}>{t('Add a slide')}</Button>}</div>}</div>
           {s && <Notes key={s.id} value={s.notes} editable={editable} onChange={(n) => desk.deck.setNotes(s.id, n)} />}
         </div>
-        {panel && <aside className="panel-side"><header><h2>{{ design: t('Design'), format: t('Format'), animation: t('Animation'), versions: t('Versions') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
-          {panel === 'versions' ? <Versions<Presentation> session={session} editable={editable} connected={state.connected} preview={(c) => <VersionView content={c} file={file} />} restore={(c) => desk.deck.replace(cleanPresentation(c))} /> : <fieldset disabled={!editable}>{panel === 'design' ? <DesignPanel desk={desk} /> : panel === 'format' ? <FormatPanel desk={desk} onReplace={(id) => void pickPicture(id)} /> : <AnimationPanel desk={desk} onPlay={() => present(s?.id ?? null)} />}</fieldset>}
+        {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), design: t('Design'), format: t('Format'), animation: t('Animation'), versions: t('Versions') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
+          {panel === 'versions' ? <Versions<Presentation> session={session} editable={editable} connected={state.connected} preview={(c) => <VersionView content={c} file={file} />} restore={(c) => desk.deck.replace(cleanPresentation(c))} /> : panel === 'comments' ? <CommentsPanel desk={desk} user={user} owner={role === 'owner'} writing={writing} onWriting={setWriting} /> : <fieldset disabled={!editable}>{panel === 'design' ? <DesignPanel desk={desk} /> : panel === 'format' ? <FormatPanel desk={desk} onReplace={(id) => void pickPicture(id)} /> : <AnimationPanel desk={desk} onPlay={() => present(s?.id ?? null)} />}</fieldset>}
         </aside>}
         <nav className="rail" aria-label={t('Panels')}>
-          <IconButton label={t('Design')} active={panel === 'design'} onClick={() => toggle('design')}><Paintbrush /></IconButton><IconButton label={t('Format')} active={panel === 'format'} onClick={() => toggle('format')}><SlidersHorizontal /></IconButton><IconButton label={t('Animation')} active={panel === 'animation'} onClick={() => toggle('animation')}><PanelsTopLeft /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>
+          <IconButton label={t('Design')} active={panel === 'design'} onClick={() => toggle('design')}><Paintbrush /></IconButton><IconButton label={t('Format')} active={panel === 'format'} onClick={() => toggle('format')}><SlidersHorizontal /></IconButton><IconButton label={t('Animation')} active={panel === 'animation'} onClick={() => toggle('animation')}><PanelsTopLeft /></IconButton><IconButton label={t('Comments')} active={panel === 'comments'} onClick={() => toggle('comments')}><MessageSquare /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>
         </nav>
       </div>
       <footer className="status"><span>{s ? t('Slide {n} of {m}', { n: desk.index + 1, m: show.slides.length }) : t('No slides')}</span><span className="space" /><label>{t('Zoom')} <select aria-label={t('Zoom')} value={zoom ?? 'fit'} onChange={(e) => setZoom(e.target.value === 'fit' ? null : Number(e.target.value))}><option value="fit">{t('Fit')} ({Math.round(fit * 100)}%)</option>{[0.5, 0.75, 1, 1.5, 2].map((z) => <option key={z} value={z}>{z * 100}%</option>)}</select></label></footer>
-      {menu && <Floating at={menu} onClose={() => { setMenu(null); back(); }}>{desk.sel.length ? <><MenuItem icon={<Scissors />} hint="Ctrl X" onClick={() => void menuCopy(true)}>{t('Cut')}</MenuItem><MenuItem icon={<Copy />} hint="Ctrl C" onClick={() => void menuCopy(false)}>{t('Copy')}</MenuItem></> : null}<MenuItem icon={<ClipboardPaste />} hint="Ctrl V" onClick={() => void menuPaste()}>{t('Paste')}</MenuItem>{desk.sel.length ? <><MenuItem icon={<SquarePlus />} hint="Ctrl D" onClick={() => desk.duplicate()}>{t('Duplicate')}</MenuItem><MenuItem icon={<Trash2 />} hint="Del" onClick={() => desk.remove()}>{t('Delete')}</MenuItem><hr /><ArrangeMenu desk={desk} /><hr /><MenuItem icon={<PanelsTopLeft />} onClick={() => setPanel('animation')}>{t('Animation')}</MenuItem><MenuItem icon={<SlidersHorizontal />} onClick={() => setPanel('format')}>{t('Size, place and description')}</MenuItem></> : <><hr /><MenuItem icon={<FileImage />} onClick={() => void pickPicture()}>{t('Picture')}</MenuItem><MenuItem icon={<Paintbrush />} onClick={() => setPanel('design')}>{t('Background and theme')}</MenuItem></>}</Floating>}
+      {menu && <Floating at={menu} onClose={() => { setMenu(null); back(); }}>{desk.sel.length ? <><MenuItem icon={<Scissors />} hint="Ctrl X" onClick={() => void menuCopy(true)}>{t('Cut')}</MenuItem><MenuItem icon={<Copy />} hint="Ctrl C" onClick={() => void menuCopy(false)}>{t('Copy')}</MenuItem></> : null}<MenuItem icon={<ClipboardPaste />} hint="Ctrl V" onClick={() => void menuPaste()}>{t('Paste')}</MenuItem>{desk.sel.length ? <><MenuItem icon={<SquarePlus />} hint="Ctrl D" onClick={() => desk.duplicate()}>{t('Duplicate')}</MenuItem><MenuItem icon={<Trash2 />} hint="Del" onClick={() => desk.remove()}>{t('Delete')}</MenuItem><hr /><ArrangeMenu desk={desk} /><hr />{desk.pair && <MenuItem icon={<Workflow />} onClick={() => desk.connect()}>{t('Connect the two chosen things')}</MenuItem>}{desk.one && <MenuItem icon={<MessageSquarePlus />} hint="Ctrl Alt M" onClick={comment}>{t('Comment')}</MenuItem>}<MenuItem icon={<PanelsTopLeft />} onClick={() => setPanel('animation')}>{t('Animation')}</MenuItem><MenuItem icon={<SlidersHorizontal />} onClick={() => setPanel('format')}>{t('Size, place and description')}</MenuItem></> : <><hr /><MenuItem icon={<FileImage />} onClick={() => void pickPicture()}>{t('Picture')}</MenuItem><MenuItem icon={<Paintbrush />} onClick={() => setPanel('design')}>{t('Background and theme')}</MenuItem></>}</Floating>}
       {link && <LinkDialog desk={desk} onClose={() => setLink(false)} />}
       {showing && <Show deck={desk.deck} file={file} from={showing.from} onClose={(last) => { setShowing(null); if (desk.slides.some((x) => x.id === last)) desk.go(last); setTimeout(back); }} />}
       {paper && <Printed show={show} file={file} paper={paper} />}
@@ -167,7 +170,7 @@ function Thumbs({ desk, show, others, onKey }: { desk: SlideDesk; show: Presenta
       <ul ref={list} role="listbox" tabIndex={0} aria-multiselectable="true" aria-label={t('Slides')} aria-activedescendant={now && `slide-${now}`} onKeyDown={key} onContextMenu={(e) => { if (!desk.editable) return; e.preventDefault(); const id = (e.target as Element).closest<HTMLElement>('[data-slide]')?.dataset.slide; if (id && !chosen.includes(id)) desk.go(id); setMenu({ x: e.clientX, y: e.clientY }); }}>
         {show.slides.map((s, i) => { const here = others.filter((o) => o.slide === s.id); return (
           <li key={s.id} id={`slide-${s.id}`} data-slide={s.id} role="option" aria-selected={chosen.includes(s.id)} data-now={s.id === now} data-hidden={s.hidden} data-drop={drop === i ? 'before' : drop === show.slides.length && i === drop - 1 ? 'after' : undefined} onPointerDown={(e) => press(e, s)}>
-            <span className="sr">{t('Slide {n}', { n: i + 1 })}{slideName(s) && `: ${slideName(s)}`}{s.hidden && `, ${t('skipped')}`}</span><span className="n" aria-hidden="true">{i + 1}{s.hidden && <EyeOff />}</span><div aria-hidden="true"><Thumb slide={s} show={show} file={desk.file} w={W} /></div>{here.length > 0 && <span className="here" aria-hidden="true">{here.slice(0, 3).map((o) => <i key={o.name} title={o.name} style={{ background: o.color }} />)}</span>}
+            <span className="sr">{t('Slide {n}', { n: i + 1 })}{slideName(s) && `: ${slideName(s)}`}{s.hidden && `, ${t('skipped')}`}{openTalks(s).length > 0 && `, ${t('{n} comments', { n: openTalks(s).length })}`}</span><span className="n" aria-hidden="true">{i + 1}{s.hidden && <EyeOff />}</span><div aria-hidden="true"><Thumb slide={s} show={show} file={desk.file} w={W} /></div>{openTalks(s).length > 0 && <span className="talks" aria-hidden="true"><MessageSquare />{openTalks(s).length}</span>}{here.length > 0 && <span className="here" aria-hidden="true">{here.slice(0, 3).map((o) => <i key={o.name} title={o.name} style={{ background: o.color }} />)}</span>}
           </li>); })}
       </ul>
       {desk.editable && <Popover label={t('Add a slide')} className="wide-button add-slide" button={<><Plus /><span>{t('Add a slide')}</span></>}>{(close) => <Layouts desk={desk} onPick={(l) => { close(); desk.addSlide(l); }} />}</Popover>}

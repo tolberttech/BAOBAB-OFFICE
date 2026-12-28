@@ -3,7 +3,8 @@
  * so two people can move, add and change them at the same time, also without a connection, and nothing is doubled or lost.
  */
 import * as Y from 'yjs';
-import { cleanItem, cleanPresentation, cleanSize, cleanSlide, cleanTheme, joinAt, layoutBack, layoutItems, isEmptyText, MAX_COLS, MAX_ITEMS, MAX_ROWS, MAX_SLIDES, newId, newSlide, type Item, type Join, type Layout, type Para, type Presentation, type ShapeItem, type Slide, type TableItem, type Theme } from './model.ts';
+import { cleanItem, cleanPresentation, cleanSize, cleanSlide, cleanTalk, cleanTheme, joinAt, layoutBack, layoutItems, isEmptyText, MAX_COLS, MAX_ITEMS, MAX_ROWS, MAX_SLIDES, newId, newSlide, type Item, type Join, type Layout, type Para, type Presentation, type Said, type ShapeItem, type Slide, type TableItem, type Theme } from './model.ts';
+import { loosen, settle } from './lines.ts';
 import { inOrder, readItem, writeText } from './text.ts';
 
 type Map = Y.Map<any>;
@@ -38,12 +39,19 @@ function itemMap(i: Item, k: string): Map {
   }
   return m;
 }
+/** Copies of things with names of their own. Lines between them stay between them. */
+function renamed(list: (Omit<Item, 'id'> & { id?: string })[]): Item[] {
+  const to = new globalThis.Map(list.map((i) => [i.id ?? '', newId()]));
+  return list.map((i) => { const x = { ...i, id: i.id ? to.get(i.id)! : newId() } as Item; if (x.kind === 'line' && i.id) for (const k of ['from', 'to'] as const) { const on = x[k] && to.get(x[k].id); if (on) x[k] = { ...x[k]!, id: on }; else delete x[k]; } return x; });
+}
 function slideMap(s: Slide, k: string): Map {
   const m: Map = new Y.Map(), items: Map = new Y.Map(), ks = keys(s.items.length);
   m.set('k', k); m.set('layout', s.layout);
   for (const p of ['bg', 'blend', 'plain', 'hidden', 'transition'] as const) if (s[p]) m.set(p, s[p]);
   m.set('notes', new Y.Text(s.notes)); m.set('items', items);
   s.items.forEach((i, n) => items.set(i.id, itemMap(i, ks[n]!)));
+  // Each comment stands by itself, so that two people can write one at the same moment.
+  for (const { id, ...x } of s.talk ?? []) m.set(`c:${id}`, x);
   return m;
 }
 
@@ -86,7 +94,7 @@ export class Deck {
       if (!s) {
         const raw: Record<string, unknown> = { id }; for (const [k, v] of m.entries()) if (!(v instanceof Y.AbstractType)) raw[k] = v;
         const notes = m.get('notes'), items = m.get('items');
-        s = { ...cleanSlide({ ...raw, items: [], notes: notes instanceof Y.Text ? notes.toString() : '' }), items: items instanceof Y.Map ? inOrder(items).slice(0, MAX_ITEMS).map(([i, x]) => (x instanceof Y.Map ? readItem(i, x) : null)).filter((x): x is Item => x !== null) : [] };
+        s = { ...cleanSlide({ ...raw, items: [], notes: notes instanceof Y.Text ? notes.toString() : '', talk: Object.entries(raw).flatMap(([k, v]) => (k.startsWith('c:') && v && typeof v === 'object' ? [{ ...v, id: k.slice(2) }] : [])) }), items: settle(items instanceof Y.Map ? inOrder(items).slice(0, MAX_ITEMS).map(([i, x]) => (x instanceof Y.Map ? readItem(i, x) : null)).filter((x): x is Item => x !== null) : []) };
         this.cache.set(id, s);
       }
       slides.push(s);
@@ -110,7 +118,7 @@ export class Deck {
   }
   addSlide(layout: Layout, after: string | null): string { const { size, theme } = this.read(), s = newSlide(layout, size, theme); return this.insertSlides([s], after)[0] ?? ''; }
   insertSlides(list: Slide[], after: string | null): string[] {
-    const fresh = list.slice(0, Math.max(0, MAX_SLIDES - this.slides.size)).map((s) => cleanSlide({ ...s, id: newId(), items: s.items.map((i) => ({ ...i, id: newId() })) }));
+    const fresh = list.slice(0, Math.max(0, MAX_SLIDES - this.slides.size)).map((s) => cleanSlide({ ...s, id: newId(), items: renamed(s.items), talk: undefined }));
     this.run(() => { const [a, b] = this.spot(this.slides, after), ks = keys(fresh.length, a, b); fresh.forEach((s, n) => this.slides.set(s.id, slideMap(s, ks[n]!))); });
     return fresh.map((s) => s.id);
   }
@@ -162,15 +170,28 @@ export class Deck {
   private top(items: Map): string | null { const last = inOrder(items).at(-1)?.[1]; return last instanceof Y.Map ? String(last.get('k')) : null; }
   addItems(slide: string, list: Omit<Item, 'id'>[]): string[] {
     const items = this.items(slide); if (!items) return [];
-    const fresh = list.slice(0, Math.max(0, MAX_ITEMS - items.size)).map((i) => cleanItem({ ...i, id: newId() })).filter((i): i is Item => i !== null);
+    const fresh = renamed(list.slice(0, Math.max(0, MAX_ITEMS - items.size))).map(cleanItem).filter((i): i is Item => i !== null);
     this.run(() => { const ks = keys(fresh.length, this.top(items)); fresh.forEach((i, n) => items.set(i.id, itemMap(i, ks[n]!))); });
     return fresh.map((i) => i.id);
   }
   /** Changes some properties; `undefined` takes one away. */
   setItems(slide: string, parts: Record<string, object>) {
-    this.run(() => { for (const [id, part] of Object.entries(parts)) { const m = this.item(slide, id); if (m) for (const [k, v] of Object.entries(part)) if (v === undefined || v === null || v === false) m.delete(k); else m.set(k, v); } });
+    const all = loosen(this.slide(slide)?.items ?? [], parts);
+    this.run(() => { for (const [id, part] of Object.entries(all)) { const m = this.item(slide, id); if (m) for (const [k, v] of Object.entries(part)) if (v === undefined || v === null || v === false) m.delete(k); else m.set(k, v); } });
   }
-  removeItems(slide: string, ids: string[]) { const items = this.items(slide); if (items) this.run(() => { for (const id of ids) items.delete(id); }); }
+  removeItems(slide: string, ids: string[]) { const items = this.items(slide); if (!items) return;
+    // Lines that hung on something that goes keep the place they have now.
+    const left = (this.slide(slide)?.items ?? []).filter((i) => i.kind === 'line' && !ids.includes(i.id) && [i.from, i.to].some((h) => h && ids.includes(h.id)));
+    this.run(() => { for (const i of left) { const m = items.get(i.id) as Map; for (const k of ['x', 'y', 'w', 'h', 'rot', 'flipH', 'flipV'] as const) if (i[k] === undefined) m.delete(k); else m.set(k, i[k]); if (i.kind === 'line') for (const k of ['from', 'to'] as const) if (i[k] && ids.includes(i[k].id)) m.delete(k); } for (const id of ids) items.delete(id); });
+  }
+
+  // ---- Comments ----------------------------------------------------------------------------------------------------------
+
+  /** Adds a comment to a slide or to a thing on it, or an answer to a comment. */
+  say(slide: string, said: Omit<Said, 'id' | 'at'>): string | null { const m = this.s(slide), [x] = cleanTalk([{ ...said, to: undefined, id: newId(), at: Math.max(Date.now(), (this.slide(slide)?.talk?.at(-1)?.at ?? 0) + 1) }]) ?? []; if (!m || !x) return null; const { id, ...rest } = x; this.run(() => m.set(`c:${id}`, said.to ? { ...rest, to: said.to } : rest)); return id; }
+  finishTalk(slide: string, id: string, done: boolean) { const m = this.s(slide), x = m?.get(`c:${id}`); if (m && x) { const { done: _was, ...rest } = x; this.run(() => m.set(`c:${id}`, done ? { ...rest, done: 1 } : rest)); } }
+  removeTalk(slide: string, ids: string[]) { const m = this.s(slide); if (m) this.run(() => { for (const id of ids) m.delete(`c:${id}`); }); }
+
   setText(slide: string, id: string, change: (p: Para[]) => Para[]) { const f = this.words(slide, id), i = this.slide(slide)?.items.find((x) => x.id === id); if (f && i?.kind === 'shape') this.run(() => writeText(f, change(i.text))); }
   arrange(slide: string, ids: string[], where: 'front' | 'back' | 'forward' | 'backward') {
     const items = this.items(slide), all = this.slide(slide)?.items.map((i) => i.id); if (!items || !all) return;

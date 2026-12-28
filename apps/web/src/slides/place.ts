@@ -1,12 +1,11 @@
 /** The arithmetic of moving, sizing and lining up things on a slide. No drawing and no state, so that it can be tested by itself. */
-import type { Item, PictureItem } from '@baobab/slides';
+import { turned, type Item, type PictureItem, type Rect } from '@baobab/slides';
 
-export interface Rect { x: number; y: number; w: number; h: number }
+export { ends, lineOf, turned, type Rect } from '@baobab/slides';
 export type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 export const HANDLES: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 export interface Guide { axis: 'x' | 'y'; at: number; from: number; to: number }
 const rad = (deg: number) => (deg * Math.PI) / 180, near = (n: number) => Math.round(n * 100) / 100;
-export const turned = (x: number, y: number, deg: number): [number, number] => { const a = rad(deg), c = Math.cos(a), s = Math.sin(a); return [x * c - y * s, x * s + y * c]; };
 
 /** The upright box around a thing, also when it is turned. */
 export function bounds(i: Rect & { rot?: number }): Rect {
@@ -70,14 +69,6 @@ export function crop(p: Pick<PictureItem, 'x' | 'y' | 'w' | 'h' | 'crop' | 'rot'
   return { x: near(p.x + p.w / 2 + ox - w / 2), y: near(p.y + p.h / 2 + oy - h / 2), w: near(w), h: near(h), crop: out.some((v) => v > 0.0005) ? out.map((v) => Math.round(v * 1e4) / 1e4) as Cut : undefined };
 }
 
-/** The two ends of a line, the start first. */
-export function ends(i: Rect & { rot?: number; flipH?: 1; flipV?: 1 }): [[number, number], [number, number]] {
-  const cx = i.x + i.w / 2, cy = i.y + i.h / 2, hx = (i.flipH ? -1 : 1) * i.w / 2, hy = (i.flipV ? -1 : 1) * i.h / 2, [x, y] = turned(hx, hy, i.rot ?? 0);
-  return [[cx - x, cy - y], [cx + x, cy + y]];
-}
-export function lineOf([ax, ay]: [number, number], [bx, by]: [number, number]): Rect & { flipH?: 1; flipV?: 1; rot?: undefined } {
-  return { x: near(Math.min(ax, bx)), y: near(Math.min(ay, by)), w: near(Math.abs(bx - ax)), h: near(Math.abs(by - ay)), flipH: bx < ax ? 1 : undefined, flipV: by < ay ? 1 : undefined, rot: undefined };
-}
 /** Turns the end of a line to the nearest eighth of a circle. */
 export function straight([ax, ay]: [number, number], [bx, by]: [number, number]): [number, number] { const r = Math.hypot(bx - ax, by - ay), a = Math.round(Math.atan2(by - ay, bx - ax) / (Math.PI / 4)) * (Math.PI / 4); return [near(ax + r * Math.cos(a)), near(ay + r * Math.sin(a))]; }
 

@@ -3,7 +3,8 @@ import { strToU8, zipSync } from 'fflate';
 import { imageType } from '@baobab/docs';
 import { bookOf, emptySheet, type Cell } from '@baobab/sheets';
 import { chartXml, exportXlsx } from '@baobab/sheets/xlsx';
-import { backOf, cellLook, decoration, HANG, INDENT, joinAt, LAYOUT_NAMES, LAYOUTS, layoutBack, layoutItems, SLOTS, slideName, usual, type Blend, type ChartItem, type Color, type Item, type Para, type Presentation, type Role, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
+import { backOf, cellLook, decoration, HANG, INDENT, joinAt, LAYOUT_NAMES, LAYOUTS, layoutBack, layoutItems, SLOTS, slideName, usual, type Blend, type ChartItem, type Color, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
+import { axesOf, ends, lineOf } from '../lines.ts';
 import { timingXml, transitionXml } from './timing.ts';
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
@@ -18,7 +19,7 @@ export interface PptxOptions { asset: (hash: string) => Promise<Uint8Array | nul
 export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8Array> {
   const zip: Record<string, Uint8Array> = {}, types: string[] = [], put = (path: string, xml: string, type?: string) => { zip[path] = strToU8(HEAD + xml); if (type) types.push(`<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.${type}+xml"/>`); };
   const rels = (path: string, list: [string, string, boolean?][]) => put(path, `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.map(([type, target, out], i) => `<Relationship Id="rId${i + 1}" Type="${REL}/${type}" Target="${esc(target)}"${out ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`);
-  const { theme, size } = p, media = new Map<string, string | null>(); let charts = 0, notes = 0;
+  const { theme, size } = p, media = new Map<string, string | null>(); const writers = new Map<string, { id: number; last: number }>(); let charts = 0, notes = 0;
   const picture = async (hash: string) => {
     if (!media.has(hash)) { const b = await o.asset(hash), type = b && imageType(b), ext = type?.slice(6).replace('jpeg', 'jpg'); media.set(hash, b && ext ? `media/${hash.slice(0, 40)}.${ext}` : null); if (b && ext) zip[`ppt/media/${hash.slice(0, 40)}.${ext}`] = b; }
     return media.get(hash) ?? null;
@@ -40,20 +41,27 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
         zip[`ppt/charts/_rels/chart${charts}.xml.rels`] = strToU8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/package" Target="../embeddings/chart${charts}.xlsx"/></Relationships>`);
         parts.push(frame(i, id, `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${link('chart', `../charts/chart${charts}.xml`)}"/></a:graphicData>`));
       } else if (i.kind === 'table') parts.push(frame(i, id, tableXml(i, s, theme)));
-      else if (i.kind === 'line') parts.push(lineXml(i, id, theme));
+      else if (i.kind === 'line') parts.push(lineXml(i, id, theme, s));
       else parts.push(shapeXml(i, id, s, theme, (href) => link('hyperlink', href, true), o.fit?.(s.id, i.id)));
     }
     if (s.notes.trim()) {
       notes++; put(`ppt/notesSlides/notesSlide${notes}.xml`, notesXml(s.notes), 'presentationml.notesSlide'); rels(`ppt/notesSlides/_rels/notesSlide${notes}.xml.rels`, [['notesMaster', '../notesMasters/notesMaster1.xml'], ['slide', `../slides/slide${n + 1}.xml`]]);
       link('notesSlide', `../notesSlides/notesSlide${notes}.xml`);
     }
+    if (s.talk) {
+      // PowerPoint numbers the comments of each person.
+      const known = new Map<string, [number, number]>(), corner = (id: string | undefined) => { const i = s.items.find((x) => x.id === id); return i ? `x="${Math.round(i.x * 6)}" y="${Math.round(i.y * 6)}"` : 'x="10" y="10"'; }, first = (x: Said) => s.talk!.find((y) => y.id === x.to) ?? x;
+      for (const x of s.talk) { const name = x.name || 'Baobab', w = writers.get(name) ?? { id: writers.size, last: 0 }; writers.set(name, w); known.set(x.id, [w.id, ++w.last]); }
+      put(`ppt/comments/comment${n + 1}.xml`, `<p:cmLst ${NS}>${s.talk.map((x) => { const [who, k] = known.get(x.id)!, up = x.to && known.get(x.to); return `<p:cm authorId="${who}" dt="${new Date(x.at).toISOString().slice(0, 23)}" idx="${k}"><p:pos ${corner(first(x).item)}/><p:text>${esc(x.text)}</p:text>${up ? `<p:extLst><p:ext uri="{C676402C-5697-4E1C-873F-D02D1690AC5C}"><p15:threadingInfo xmlns:p15="http://schemas.microsoft.com/office/powerpoint/2012/main" timeZoneBias="0"><p15:parentCm authorId="${up[0]}" idx="${up[1]}"/></p15:threadingInfo></p:ext></p:extLst>` : ''}</p:cm>`; }).join('')}</p:cmLst>`, 'presentationml.comments'); link('comments', `../comments/comment${n + 1}.xml`);
+    }
     put(`ppt/slides/slide${n + 1}.xml`, `<p:sld ${NS}${s.hidden ? ' show="0"' : ''}${s.plain ? ' showMasterSp="0"' : ''}><p:cSld name="${esc(slideName(s))}">${back(backOf(s, theme), theme, s.blend)}${tree(parts)}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timingXml(s, (id) => { const k = s.items.findIndex((i) => i.id === id), i = s.items[k]; return !i || (i.kind === 'picture' && !i.asset && !i.role) ? undefined : k + 2; })}</p:sld>`, 'presentationml.slide');
     rels(`ppt/slides/_rels/slide${n + 1}.xml.rels`, links);
   }
 
   const first = 3;
+  if (writers.size) put('ppt/commentAuthors.xml', `<p:cmAuthorLst ${NS}>${[...writers].map(([name, w]) => `<p:cmAuthor id="${w.id}" name="${esc(name)}" initials="${esc(name.split(/\s+/).map((v) => [...v][0] ?? '').join('').slice(0, 3))}" lastIdx="${w.last}" clrIdx="${w.id}"/>`).join('')}</p:cmAuthorLst>`, 'presentationml.commentAuthors');
   put('ppt/presentation.xml', `<p:presentation ${NS} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:notesMasterIdLst><p:notesMasterId r:id="rId2"/></p:notesMasterIdLst>${p.slides.length ? `<p:sldIdLst>${p.slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${first + i}"/>`).join('')}</p:sldIdLst>` : ''}<p:sldSz cx="${emu(size.w)}" cy="${emu(size.h)}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`, 'presentationml.presentation.main');
-  rels('ppt/_rels/presentation.xml.rels', [['slideMaster', 'slideMasters/slideMaster1.xml'], ['notesMaster', 'notesMasters/notesMaster1.xml'], ...p.slides.map((_, i): [string, string] => ['slide', `slides/slide${i + 1}.xml`]), ['theme', 'theme/theme1.xml']]);
+  rels('ppt/_rels/presentation.xml.rels', [['slideMaster', 'slideMasters/slideMaster1.xml'], ['notesMaster', 'notesMasters/notesMaster1.xml'], ...p.slides.map((_, i): [string, string] => ['slide', `slides/slide${i + 1}.xml`]), ['theme', 'theme/theme1.xml'], ...(writers.size ? [['commentAuthors', 'commentAuthors.xml'] as [string, string]] : [])]);
   const now = new Date().toISOString().replace(/\.\d+/, '');
   zip['docProps/core.xml'] = strToU8(`${HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${esc(p.meta.title)}</dc:title><dc:creator>${esc(o.author ?? '')}</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`);
   zip['docProps/app.xml'] = strToU8(`${HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Baobab Slides</Application></Properties>`);
@@ -106,7 +114,15 @@ function pathXml(path: string): string {
 }
 const empty = (i: Item, id: number) => `<p:sp><p:nvSpPr>${named(i, id, 'Picture')}<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${HOLDERS.picture}/></p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}</p:spPr></p:sp>`;
 const pictureXml = (i: Extract<Item, { kind: 'picture' }>, id: number, rel: string, t: Theme) => { const c = i.crop?.map((v) => Math.round(v * 100_000)); return `<p:pic><p:nvPicPr>${named(i, id, 'Picture')}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rel}"/>${c ? `<a:srcRect l="${c[0]}" t="${c[1]}" r="${c[2]}" b="${c[3]}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(i)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${shade(i.shadow, t)}</p:spPr></p:pic>`; };
-const lineXml = (i: Extract<Item, { kind: 'line' }>, id: number, t: Theme) => `<p:cxnSp><p:nvCxnSpPr>${named(i, id, 'Line')}<p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrm(i)}<a:prstGeom prst="line"><a:avLst/></a:prstGeom>${stroke(i.line, i.lineW, t, i.dash, `${i.start ? '<a:headEnd type="triangle"/>' : ''}${i.end ? '<a:tailEnd type="triangle"/>' : ''}`)}</p:spPr></p:cxnSp>`;
+/** The numbers PowerPoint gives to the middles of the sides (top, left, bottom, right) of a shape. */
+const SPOTS: Partial<Record<ShapeName, number[]>> = { ellipse: [0, 2, 4, 6], triangle: [0, 1, 3, 5], rightTriangle: [0, 1, 3, 5], hexagon: [4, 3, 2, 0], star: [0, 1, 2, 4] };
+function lineXml(i: LineItem, id: number, t: Theme, s: Slide): string {
+  const hold = (tag: string, h: LineItem['from']) => { const k = h ? s.items.findIndex((x) => x.id === h.id) : -1, on = s.items[k]; return !h || !on ? '' : `<a:${tag} id="${k + 2}" idx="${(on.kind === 'shape' && !on.path ? SPOTS[on.shape]?.[h.side] : undefined) ?? h.side}"/>`; }, axes = i.bend && axesOf(i), held = `${hold('stCxn', i.from)}${hold('endCxn', i.to)}`;
+  // PowerPoint only knows lines that start sideways. One that starts upright is such a line turned by a quarter.
+  const [[ax, ay], [bx, by]] = ends(i), up = axes && axes[0] === 'v', box = up ? { x: (ax + bx) / 2 - Math.abs(by - ay) / 2, y: (ay + by) / 2 - Math.abs(bx - ax) / 2, w: Math.abs(by - ay), h: Math.abs(bx - ax), rot: 90, flipH: by < ay ? 1 as const : undefined, flipV: bx > ax ? 1 as const : undefined } : axes ? lineOf([ax, ay], [bx, by]) : i;
+  const preset = axes ? `${i.bend === 'curve' ? 'curved' : 'bent'}Connector${axes[0] === axes[1] ? 3 : 2}` : held ? 'straightConnector1' : 'line';
+  return `<p:cxnSp><p:nvCxnSpPr>${named(i, id, 'Line')}${held ? `<p:cNvCxnSpPr>${held}</p:cNvCxnSpPr>` : '<p:cNvCxnSpPr/>'}<p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrm(box)}<a:prstGeom prst="${preset}"><a:avLst/></a:prstGeom>${stroke(i.line, i.lineW, t, i.dash, `${i.start ? '<a:headEnd type="triangle"/>' : ''}${i.end ? '<a:tailEnd type="triangle"/>' : ''}`)}</p:spPr></p:cxnSp>`;
+}
 
 // ---- Tables and charts -------------------------------------------------------------------------------------------------
 

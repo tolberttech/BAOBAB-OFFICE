@@ -46,7 +46,9 @@ Not built: Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations
 
 ## Slides
 
-- No sound, video, SmartArt, WordArt, 3D, comments, own master slides or connected lines that follow a shape. No recording of a show.
+- No sound, video, SmartArt, WordArt, 3D or own master slides. No recording of a show.
+- A line hangs on the middle of a side, not on every place PowerPoint offers. Lines with corners have one or two, and do not look for a way around other things.
+- Comments are for people who may change the presentation. Copies of slides leave their comments behind. PowerPoint files get comments in the older form, which every version opens; there a finished conversation comes back as an open one.
 - Things can come in one after the other in five ways. There is no moving along a path, no emphasis, no going out and no timing without a click.
 - Table cells have one style. A colour can change into one other colour, in one direction. Shadows are for shapes and pictures.
 - The speaker's window works on the same device as the show. Opening it can end the full screen; a button brings it back.
@@ -55,7 +57,7 @@ Not built: Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations
 ## PowerPoint files
 
 - Opens `.pptx`, `.pptm` (without its macros), `.ppsx` and `.potx`, not `.ppt` or `.odp`.
-- These are changed or left out on opening, and the person is told each time: animations of other kinds, sound and video, effects other than shadows, colours that change more than once or in rings, SmartArt (it becomes shapes), chart and table styles, comments, embedded files, equations and macros. The original file can always be downloaded again.
+- These are changed or left out on opening, and the person is told each time: animations of other kinds, sound and video, effects other than shadows, colours that change more than once or in rings, SmartArt (it becomes shapes), chart and table styles, embedded files, equations and macros. The original file can always be downloaded again.
 - Tested with a file on PowerPoint's own template made by python-pptx, and by going through LibreOffice and back. **Not tested in Microsoft PowerPoint itself**, which was not available. Try it with your own files before relying on it.
 
 ## Drive

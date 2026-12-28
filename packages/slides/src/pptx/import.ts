@@ -1,9 +1,10 @@
 /** Reads PowerPoint files. What Baobab cannot keep is left out and named, never dropped in silence. */
+import { ends, holds, lineOf, sidePoint, SIDES } from '../lines.ts';
 import { strFromU8, unzipSync } from 'fflate';
 import { imageType, safeLink, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
 import { isDateFormat, show } from '@baobab/sheets';
-import { cleanItem, cleanPresentation, hexOf, LAYOUTS, LINE, newId, SLOTS, THEMES, TRANSITIONS, usual, type Align, type ChartGrid, type ChartKind, type Color, type Item, type Layout, type Para, type Presentation, type Role, type Run, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
+import { cleanItem, cleanPresentation, hexOf, LAYOUTS, LINE, newId, SLOTS, THEMES, TRANSITIONS, usual, type Align, type ChartGrid, type ChartKind, type Color, type Item, type Layout, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
 import { PRESETS } from './export.ts';
 import { readTiming } from './timing.ts';
 
@@ -15,14 +16,13 @@ const WARNINGS = {
   metafile: 'Some pictures are in a format browsers cannot show, such as EMF, and were left out.',
   shapes: 'Some shapes are of a kind Baobab Slides does not have. They became rectangles.',
   adjusted: 'Some shapes have slightly different corners or points.',
-  connectors: 'Bent and curved connecting lines became straight.',
+  connectors: 'Some connecting lines with many corners became simpler.',
   gradient: 'Some colours that change gradually became simpler: two colours in one direction, or one colour.',
   effects: 'Glow, reflections, 3D and similar effects were left out. Ordinary shadows stay.',
   smartart: 'SmartArt became ordinary shapes and text.',
   charts: 'Some charts are of a kind Baobab Slides cannot draw. They were left out.',
   chartStyle: 'Charts keep their numbers and kind, but not their colours and fonts.',
   tableLook: 'Tables keep their words, but have the colours of the theme.',
-  comments: 'Comments were left out.',
   objects: 'Embedded files and equations were left out, or became pictures.',
   background: 'Some backgrounds with a pattern became one colour.',
   macros: 'Macros were left out.',
@@ -135,6 +135,8 @@ class Reader {
     }
     return undefined;
   }
+  /** Which numbered shapes the ends of a line hang on, and who wrote comments. */
+  private held = new Map<string, [string | undefined, string | undefined]>(); private people?: Map<string, string>;
   private use = (c: Paint): Color => { if (c.blend) this.warn('gradient'); return c.slot ?? c.hex as Color; };
   /** A colour with what it changes into, where Baobab can show that. */
   private both = (c: Paint) => ({ color: c.slot ?? c.hex as Color, ...(c.blend ? { blend: { to: this.use(c.blend.to), dir: c.blend.dir } } : {}) });
@@ -158,10 +160,12 @@ class Reader {
     const name = child(layout?.root, 'cSld')?.attrs.name, type = ({ title: 'title', obj: 'content', twoObj: 'two', twoTxTwoObj: 'two', secHead: 'section', picTx: 'picture', titleOnly: 'titleOnly', blank: 'blank' } as Record<string, Layout>)[kind] ?? (name === 'Big words' ? 'quote' : roles.taken.has('body2') ? 'two' : roles.taken.has('body') ? 'content' : roles.taken.has('title') ? 'titleOnly' : 'blank');
     const timing = child(root, 'timing');
     const change = child(root, 'transition') ?? find(all(root, 'AlternateContent').find((x) => find(x, 'transition')), 'transition'), how = change?.children.find((c) => !['#text', 'sndAc', 'extLst'].includes(c.name))?.name; const known = TRANSITIONS.find((x) => x === how && x !== 'none'); if (how && !known) this.warn('transitions');
-    if (links.some((l) => /comments?$/i.test(l.type))) this.warn('comments');
     const notesPath = to(links, 'notesSlide'), notes = notesPath && this.part(notesPath), noted = notes ? findAll(notes, 'sp').find((s) => find(s, 'ph')?.attrs.type === 'body') : undefined, hex = back?.hex;
     const done = items.map((i) => cleanItem(i)).filter((i): i is Item => i !== null); if (timing && readTiming(timing, (n) => { const ids = numbers.get(n) ?? []; return done.filter((i) => ids.includes(i.id)); })) this.warn('animations');
-    return { id: newId(), layout: LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && (back.blend || hex !== hexOf(this.theme.bg, this.theme)) ? (({ color, blend }) => ({ bg: color, ...(blend ? { blend } : {}) }))(this.both(back)) : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
+    // Lines hang on a thing again when they end at the middle of one of its sides.
+    for (const i of done) { const h = i.kind === 'line' && this.held.get(i.id); if (i.kind === 'line' && h) h.forEach((n, k) => { const at = ends(i)[k]!, on = done.find((x) => holds(x) && x.id === numbers.get(n ?? '')?.[0]), side = on && SIDES.find((s) => Math.hypot(sidePoint(on, s)[0] - at[0], sidePoint(on, s)[1] - at[1]) < 3); if (on && side !== undefined) i[k ? 'to' : 'from'] = { id: on.id, side }; }); }
+    const talk = links.filter((l) => l.type === 'comments').flatMap((l) => this.talk(l.target, done, numbers));
+    return { ...(talk.length ? { talk } : {}), id: newId(), layout: LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && (back.blend || hex !== hexOf(this.theme.bg, this.theme)) ? (({ color, blend }) => ({ bg: color, ...(blend ? { blend } : {}) }))(this.both(back)) : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
   }
 
   private async tree(e: El | undefined, p: Page, o: { behind?: boolean; builtIn?: boolean; layout?: Page; master?: Page; roles?: { taken: Set<Role> }; /** Which things came from which numbered shape. */ numbers?: Map<string, string[]>; move?: Move; group?: Paint | null }): Promise<Item[]> {
@@ -199,9 +203,12 @@ class Reader {
       const ln = first((s) => child(child(s, 'spPr'), 'ln')), inkRef = ref('lnRef'), inked = this.fill(ln, p, undefined, inkRef), ink = inked === undefined ? (inkRef ?? null) : inked, lineW = near(ln?.attrs.w ? px(ln.attrs.w) : inkRef ? Number(child(style, 'lnRef')?.attrs.idx) * 0.67 : 1), dash = val(ln, 'prstDash') && val(ln, 'prstDash') !== 'solid' ? 1 as const : undefined;
       const preset = first((s) => child(child(s, 'spPr'), 'prstGeom'))?.attrs.prst ?? 'rect';
       if (c.name === 'cxnSp' || preset === 'line' || /^straightConnector/.test(preset)) {
-        if (/^(bent|curved)/.test(preset)) this.warn('connectors'); if (!ink) continue;
+        if (!ink) continue; const bend = /^(bent|curved)Connector(\d)/.exec(preset), upright = Math.round(box.rot / 90) % 2 !== 0, gd = findAll(child(pr, 'prstGeom') ?? pr!, 'gd'), [a, b] = ends(at);
+        if (bend && (Number(bend[2]) > 3 || gd.some((g) => Math.abs(Number(g.attrs.fmla?.split(' ').pop()) - 50_000) > 4000))) this.warn('connectors');
+        const more2 = bend && { rot: undefined, flipH: undefined, flipV: undefined, ...lineOf(a, b), bend: bend[1] === 'bent' ? 'elbow' : 'curve', axes: Number(bend[2]) % 2 ? (upright ? 'vv' : 'hh') : upright ? 'vh' : 'hv' }, about2 = child(child(c, 'nvCxnSpPr'), 'cNvCxnSpPr'), held = (n: string) => child(about2, n)?.attrs.id;
+        this.held.set(at.id, [held('stCxn'), held('endCxn')]);
         const tip = (n: string) => { const t = child(ln, n)?.attrs.type; return t && t !== 'none' ? 1 as const : undefined; };
-        out.push(cleanItem({ kind: 'line', ...at, line: this.use(ink), lineW: Math.max(0.5, lineW), dash, start: tip('headEnd'), end: tip('tailEnd') })!); continue;
+        out.push(cleanItem({ kind: 'line', ...at, ...more2, line: this.use(ink), lineW: Math.max(0.5, lineW), dash, start: tip('headEnd'), end: tip('tailEnd') })!); continue;
       }
       const custom = child(pr, 'custGeom'), path = custom && this.outline(custom, box), shape = NAMES[preset] ?? CLOSE[preset] ?? 'rect'; if (!custom && !NAMES[preset]) this.warn(CLOSE[preset] ? 'adjusted' : 'shapes'); if (child(child(pr, 'prstGeom'), 'avLst')?.children.some((x) => x.name === 'gd')) this.warn('adjusted');
       const filled = first((s) => this.fill(child(s, 'spPr'), p, o.group)), fill = filled === undefined ? ref('fillRef') ?? null : filled;
@@ -216,6 +223,19 @@ class Reader {
       out.push(item);
     }
     note(...last); return out;
+  }
+  /** Comments, in the old form and in the one PowerPoint writes since 2021. */
+  private talk(path: string, items: Item[], numbers: Map<string, string[]>): Said[] {
+    const out: Said[] = [], root = this.part(path), byNumber = new Map<string, string>(), when = (v: string | undefined) => { const n = Date.parse(v && !/Z|[+-]\d\d:\d\d$/.test(v) ? `${v}Z` : v ?? ''); return Number.isFinite(n) ? n : 0; };
+    this.people ??= new Map(['ppt/commentAuthors.xml', 'ppt/authors.xml'].flatMap((f) => (this.files[f] ? this.part(f)!.children.filter((x) => x.attrs.id).map((x): [string, string] => [x.attrs.id!, x.attrs.name ?? '']) : [])));
+    const words = (e: El | undefined) => all(child(e, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n'), add = (x: El, text: string, date: string | undefined, more: Partial<Said>) => { const id = newId(); if (text.trim()) out.push({ id, by: '', name: this.people!.get(x.attrs.authorId ?? '') ?? '', at: when(date), text, ...more }); return id; };
+    for (const c of all(root, 'cm')) {
+      if (child(c, 'text')) {
+        const pos = child(c, 'pos')?.attrs, up = find(c, 'parentCm')?.attrs, on = items.find((i) => Math.abs(i.x * 6 - Number(pos?.x)) < 1.5 && Math.abs(i.y * 6 - Number(pos?.y)) < 1.5), to = up && byNumber.get(`${up.authorId}:${up.idx}`);
+        byNumber.set(`${c.attrs.authorId}:${c.attrs.idx}`, add(c, textOf(child(c, 'text')!), c.attrs.dt, to ? { to } : on ? { item: on.id } : {}));
+      } else { const n = c.children.flatMap((x) => (x.name === 'txBody' || x.name === 'replyLst' ? [] : findAll(x, 'spMk')))[0]?.attrs.id, item = n && numbers.get(n)?.[0], to = add(c, words(c), c.attrs.created, { ...(item ? { item } : {}), ...(c.attrs.status === 'resolved' ? { done: 1 } : {}) }); for (const r of all(child(c, 'replyLst'), 'reply')) add(r, words(r), r.attrs.created, { to }); }
+    }
+    return out;
   }
   private box(x: El): Box { const o = child(x, 'off')?.attrs, e = child(x, 'ext')?.attrs; return { x: px(o?.x), y: px(o?.y), w: px(e?.cx), h: px(e?.cy), rot: (Number(x.attrs.rot) || 0) / 60_000, flipH: on(x.attrs.flipH), flipV: on(x.attrs.flipV) }; }
   private outline(e: El, box: Box): string | undefined {

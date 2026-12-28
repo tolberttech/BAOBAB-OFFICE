@@ -2,7 +2,7 @@
 import type { Editor } from '@tiptap/core';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
-import { cleanItem, cleanSlide, Deck, isEmptyText, layoutItems, plain, usual, words, type Color, type Item, type Layout, type Look, type Para, type Run, type ShapeItem, type Slide, type TableItem } from '@baobab/slides';
+import { cleanItem, cleanSlide, Deck, facing, groundOf, holds, inkOn, isEmptyText, layoutItems, plain, usual, words, type Color, type Item, type Layout, type LineItem, type Look, type Para, type Run, type ShapeItem, type Slide, type TableItem } from '@baobab/slides';
 import { align, around, type Line } from './place.ts';
 
 export type RunKey = 'b' | 'i' | 'u' | 's';
@@ -90,6 +90,11 @@ export class SlideDesk {
   }
   duplicate() { const l = this.items; if (l.length) this.add(l.map((i) => ({ ...i, role: undefined, x: i.x + 24, y: i.y + 24 }))); }
   arrange(where: 'front' | 'back' | 'forward' | 'backward') { if (this.s) this.deck.arrange(this.s.id, this.sel, where); }
+  /** Two chosen things, and a line that stays between them. */
+  get pair(): [Item, Item] | null { const l = this.items.filter(holds); return l.length === 2 && this.items.length === 2 ? [l[0]!, l[1]!] : null; }
+  /** A colour that can be seen on this slide. */
+  get ink(): Color { const { theme } = this.deck.read(); return this.s ? inkOn(groundOf(this.s, theme), theme) : 'dk2'; }
+  connect(more: Partial<LineItem> = {}) { const p = this.sel.map((id) => this.items.find((i) => i.id === id)!); if (!this.pair) return; const [a, b] = facing(p[0]!, p[1]!); this.add([{ kind: 'line', x: 0, y: 0, w: 1, h: 1, line: this.ink, lineW: 3, end: 1, ...more, from: { id: p[0]!.id, side: a }, to: { id: p[1]!.id, side: b } } as Omit<LineItem, 'id'>]); }
   align(how: Line) { this.set(align(this.items, how, this.deck.read().size)); }
   flip(k: 'flipH' | 'flipV') { this.set(Object.fromEntries(this.items.map((i) => [i.id, { [k]: i[k] ? undefined : 1 }]))); }
 

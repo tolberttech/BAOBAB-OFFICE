@@ -23,7 +23,7 @@ Phase 5, Grandpa AI, needs a key with an allowance, so it waits. Until then the 
 
 1. **Writer**: done, apart from equations, form fields and sections.
 2. **Sheets**: ~~pivot tables, comments on cells, results that spread, named ranges~~ (done). ~~Rules about typing, removing duplicates, text to columns, links, small charts, goal seek~~ (done). ~~Tables, pictures, locked sheets~~ (done). ~~Groups that fold away, the rows behind a pivot number~~ (done).
-3. **Slides**: ~~joined cells, gradients and shadows~~ (done), comments, connected lines, sound and video.
+3. **Slides**: ~~joined cells, gradients, shadows, comments, connected lines~~ (done), sound and video, own master slides.
 
 ## The 18 acceptance criteria
 
