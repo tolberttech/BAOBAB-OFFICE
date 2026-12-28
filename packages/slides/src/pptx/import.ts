@@ -3,7 +3,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { imageType, safeLink, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
 import { isDateFormat, show } from '@baobab/sheets';
-import { cleanItem, cleanPresentation, hexOf, LAYOUTS, LINE, newId, SLOTS, THEMES, TRANSITIONS, usual, type Align, type ChartGrid, type ChartKind, type Color, type Item, type Layout, type Para, type Presentation, type Role, type Run, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
+import { cleanItem, cleanPresentation, hexOf, LAYOUTS, LINE, newId, SLOTS, THEMES, TRANSITIONS, usual, type Align, type ChartGrid, type ChartKind, type Color, type Item, type Layout, type Para, type Presentation, type Role, type Run, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
 import { PRESETS } from './export.ts';
 import { readTiming } from './timing.ts';
 
@@ -16,13 +16,12 @@ const WARNINGS = {
   shapes: 'Some shapes are of a kind Baobab Slides does not have. They became rectangles.',
   adjusted: 'Some shapes have slightly different corners or points.',
   connectors: 'Bent and curved connecting lines became straight.',
-  gradient: 'Colours that change gradually became one colour.',
-  effects: 'Shadows, glow, 3D and similar effects were left out.',
+  gradient: 'Some colours that change gradually became simpler: two colours in one direction, or one colour.',
+  effects: 'Glow, reflections, 3D and similar effects were left out. Ordinary shadows stay.',
   smartart: 'SmartArt became ordinary shapes and text.',
   charts: 'Some charts are of a kind Baobab Slides cannot draw. They were left out.',
   chartStyle: 'Charts keep their numbers and kind, but not their colours and fonts.',
   tableLook: 'Tables keep their words, but have the colours of the theme.',
-  merged: 'Joined table cells were separated.',
   comments: 'Comments were left out.',
   objects: 'Embedded files and equations were left out, or became pictures.',
   background: 'Some backgrounds with a pattern became one colour.',
@@ -57,7 +56,7 @@ interface Box { x: number; y: number; w: number; h: number; rot: number; flipH: 
 type Move = (b: Box) => Box;
 /** A page of the file: a slide, a layout or a master, with what its names and links mean. */
 interface Page { path: string; root: El; links: Link[]; map: Record<string, string>; scheme: Record<string, string>; fonts: { head: string; body: string }; own: boolean }
-interface Paint { hex: string; slot?: Slot; clear: number }
+interface Paint { hex: string; slot?: Slot; clear: number; blend?: { to: Paint; dir: number } }
 interface TextLook { size?: number; b?: boolean; i?: boolean; u?: boolean; s?: boolean; caps?: boolean; color?: Paint; font?: string; align?: Align; list?: 'bullet' | 'number' | 'none'; line?: number; linePt?: number; before?: number; beforePct?: number; after?: number }
 
 const NAMES: Record<string, ShapeName> = { ...Object.fromEntries(Object.entries(PRESETS).map(([k, v]) => [v, k as ShapeName])), flowChartProcess: 'rect', flowChartTerminator: 'round', flowChartAlternateProcess: 'round', flowChartConnector: 'ellipse', flowChartDecision: 'diamond', flowChartInputOutput: 'parallelogram', flowChartPreparation: 'hexagon', mathPlus: 'plus', snipRoundRect: 'round' };
@@ -127,12 +126,22 @@ class Reader {
   private fill(e: El | undefined, p: Page, group?: Paint | null, ph?: Paint): Paint | null | undefined {
     for (const f of e?.children ?? []) switch (f.name) {
       case 'noFill': return null; case 'solidFill': return this.paint(f, p, ph); case 'grpFill': return group;
-      case 'gradFill': { this.warn('gradient'); const stops = all(child(f, 'gsLst'), 'gs').map((g) => this.paint(g, p, ph)).filter((x): x is Paint => !!x); return stops[Math.floor((stops.length - 1) / 2)]; }
+      case 'gradFill': {
+        const stops = all(child(f, 'gsLst'), 'gs').sort((a, b) => Number(a.attrs.pos) - Number(b.attrs.pos)).map((g) => this.paint(g, p, ph)).filter((x): x is Paint => !!x), a = stops[0], b = stops.at(-1); if (stops.length !== 2 || child(f, 'path')) this.warn('gradient');
+        // Rings around a middle have no direction, so they become one colour.
+        return a && b && a !== b && !child(f, 'path') ? { ...a, blend: { to: b, dir: Math.round((Number(child(f, 'lin')?.attrs.ang) || 0) / 60_000) % 360 } } : stops[Math.floor((stops.length - 1) / 2)];
+      }
       case 'pattFill': { this.warn('background'); return this.paint(child(f, 'fgClr'), p, ph); }
     }
     return undefined;
   }
-  private use = (c: Paint): Color => c.slot ?? c.hex as Color;
+  private use = (c: Paint): Color => { if (c.blend) this.warn('gradient'); return c.slot ?? c.hex as Color; };
+  /** A colour with what it changes into, where Baobab can show that. */
+  private both = (c: Paint) => ({ color: c.slot ?? c.hex as Color, ...(c.blend ? { blend: { to: this.use(c.blend.to), dir: c.blend.dir } } : {}) });
+  private shadow(pr: El | undefined, p: Page): { shadow?: Shadow } {
+    const list = child(pr, 'effectLst')?.children.filter((x) => x.name !== '#text') ?? [], s = list.find((x) => x.name === 'outerShdw'), c = this.paint(s, p); if (child(pr, 'effectDag') || child(pr, 'sp3d') || list.some((x) => x !== s)) this.warn('effects');
+    return s && c ? { shadow: { blur: near(px(s.attrs.blurRad)), far: near(px(s.attrs.dist)), dir: near((Number(s.attrs.dir) || 0) / 60_000), color: this.use(c), clear: c.clear } } : {};
+  }
   private back(p: Page): Paint | undefined { const bg = child(child(p.root, 'cSld'), 'bg'), ref = child(bg, 'bgRef'); if (ref) { if (Number(ref.attrs.idx) > 1001) this.warn('background'); return this.paint(ref, p); } return this.fill(child(bg, 'bgPr'), p) ?? undefined; }
 
   // ---- Slides ----------------------------------------------------------------------------------------------------------------
@@ -152,7 +161,7 @@ class Reader {
     if (links.some((l) => /comments?$/i.test(l.type))) this.warn('comments');
     const notesPath = to(links, 'notesSlide'), notes = notesPath && this.part(notesPath), noted = notes ? findAll(notes, 'sp').find((s) => find(s, 'ph')?.attrs.type === 'body') : undefined, hex = back?.hex;
     const done = items.map((i) => cleanItem(i)).filter((i): i is Item => i !== null); if (timing && readTiming(timing, (n) => { const ids = numbers.get(n) ?? []; return done.filter((i) => ids.includes(i.id)); })) this.warn('animations');
-    return { id: newId(), layout: LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && hex !== hexOf(this.theme.bg, this.theme) ? { bg: this.use(back) } : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
+    return { id: newId(), layout: LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && (back.blend || hex !== hexOf(this.theme.bg, this.theme)) ? (({ color, blend }) => ({ bg: color, ...(blend ? { blend } : {}) }))(this.both(back)) : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
   }
 
   private async tree(e: El | undefined, p: Page, o: { behind?: boolean; builtIn?: boolean; layout?: Page; master?: Page; roles?: { taken: Set<Role> }; /** Which things came from which numbered shape. */ numbers?: Map<string, string[]>; move?: Move; group?: Paint | null }): Promise<Item[]> {
@@ -161,7 +170,7 @@ class Reader {
       const about = child(c.children.find((x) => /^nv/.test(x.name)), 'cNvPr')?.attrs ?? {}; note(...last); last = [about.id, out.length]; if (on(about.hidden)) continue;
       const more = { ...(about.descr ? { alt: about.descr } : {}), ...(/^Fixed /.test(about.name ?? '') ? { fixed: 1 as const } : {}) }, ph = o.behind ? undefined : find(c.children.find((x) => /^nv/.test(x.name)), 'ph');
       if (o.behind && (find(c.children.find((x) => /^nv/.test(x.name)), 'ph') || (o.builtIn && about.name === 'Baobab decoration'))) continue;
-      if (find(child(c, 'spPr'), 'effectLst')?.children.some((x) => x.name !== '#text') || child(child(c, 'spPr'), 'sp3d')) this.warn('effects');
+      const cast = this.shadow(child(c, 'spPr'), p); if (c.name === 'cxnSp' && cast.shadow) this.warn('effects');
       if (c.name === 'grpSp') {
         const g = child(c, 'grpSpPr'), f = child(g, 'xfrm'), box = f && this.box(f), off = child(f, 'chOff'), ext = child(f, 'chExt'), cx = px(off?.attrs.x), cy = px(off?.attrs.y), sx = box && px(ext?.attrs.cx) ? box.w / px(ext?.attrs.cx) : 1, sy = box && px(ext?.attrs.cy) ? box.h / px(ext?.attrs.cy) : 1;
         const inner: Move = !box ? move : (b) => {
@@ -184,7 +193,7 @@ class Reader {
       if (c.name === 'pic') {
         if (find(child(c, 'nvPicPr'), 'videoFile') || find(child(c, 'nvPicPr'), 'audioFile') || find(child(c, 'nvPicPr'), 'media')) this.warn('media');
         const g = child(pr, 'prstGeom')?.attrs.prst; if (g && g !== 'rect') this.warn('adjusted');
-        const made = await this.picture(c, p); if (made) out.push({ kind: 'picture', ...at, asset: made.asset, ...(made.crop ? { crop: made.crop } : {}) }); continue;
+        const made = await this.picture(c, p); if (made) out.push({ kind: 'picture', ...at, asset: made.asset, ...cast, ...(made.crop ? { crop: made.crop } : {}) }); continue;
       }
       const style = child(c, 'style'), ref = (n: string) => { const r = child(style, n); return r && Number(r.attrs.idx ?? 0) !== 0 ? this.paint(r, p) : undefined; }, first = <T>(f: (s: El) => T | undefined) => { for (const s of [c, ...above]) { const v = f(s); if (v !== undefined) return v; } return undefined; };
       const ln = first((s) => child(child(s, 'spPr'), 'ln')), inkRef = ref('lnRef'), inked = this.fill(ln, p, undefined, inkRef), ink = inked === undefined ? (inkRef ?? null) : inked, lineW = near(ln?.attrs.w ? px(ln.attrs.w) : inkRef ? Number(child(style, 'lnRef')?.attrs.idx) * 0.67 : 1), dash = val(ln, 'prstDash') && val(ln, 'prstDash') !== 'solid' ? 1 as const : undefined;
@@ -196,13 +205,13 @@ class Reader {
       }
       const custom = child(pr, 'custGeom'), path = custom && this.outline(custom, box), shape = NAMES[preset] ?? CLOSE[preset] ?? 'rect'; if (!custom && !NAMES[preset]) this.warn(CLOSE[preset] ? 'adjusted' : 'shapes'); if (child(child(pr, 'prstGeom'), 'avLst')?.children.some((x) => x.name === 'gd')) this.warn('adjusted');
       const filled = first((s) => this.fill(child(s, 'spPr'), p, o.group)), fill = filled === undefined ? ref('fillRef') ?? null : filled;
-      const photo = child(pr, 'blipFill') && await this.picture(pr!, p); if (photo) { out.push({ kind: 'picture', ...at, id: newId(), asset: photo.asset, ...(photo.crop ? { crop: photo.crop } : {}) }); if (!c.children.some((x) => x.name === 'txBody' && findAll(x, 't').length)) continue; }
+      const photo = child(pr, 'blipFill') && await this.picture(pr!, p); if (photo) { out.push({ kind: 'picture', ...at, id: newId(), asset: photo.asset, ...cast, ...(photo.crop ? { crop: photo.crop } : {}) }); if (!c.children.some((x) => x.name === 'txBody' && findAll(x, 't').length)) continue; }
       let role: Role | undefined;
       if (ph && o.roles) { const want: Role[] = group === 'title' ? ['title'] : type === 'subTitle' ? ['subtitle'] : type === 'pic' ? ['picture'] : group === 'body' ? (type === 'body' && idx === '3' && p.own && this.theme.id !== 'own' ? ['caption'] : ['body', 'body2']) : []; role = want.find((r) => !o.roles!.taken.has(r)); if (role) o.roles.taken.add(role); }
       const said = findAll(child(c, 'txBody') ?? { name: '', attrs: {}, children: [], text: '' }, 't').some((x) => textOf(x).trim());
       if (role === 'picture' && !said) { out.push({ kind: 'picture', ...at, role, asset: '' }); continue; }
       if (ph && !role && !said) continue;
-      const item: ShapeItem = { kind: 'shape', ...at, shape, text: [{ runs: [] }], ...(path ? { path } : {}), ...(role ? { role } : {}), ...(fill ? { fill: this.use(fill), ...(fill.clear ? { clear: fill.clear } : {}) } : {}), ...(ink && lineW ? { line: this.use(ink), lineW, ...(dash ? { dash } : {}) } : {}) };
+      const item: ShapeItem = { kind: 'shape', ...at, shape, text: [{ runs: [] }], ...(path ? { path } : {}), ...(role ? { role } : {}), ...(fill ? (({ color, blend }) => ({ fill: color, ...(blend ? { blend } : {}), ...(fill.clear ? { clear: fill.clear } : {}) }))(this.both(fill)) : {}), ...cast, ...(ink && lineW ? { line: this.use(ink), lineW, ...(dash ? { dash } : {}) } : {}) };
       this.words(item, c, above, group, p, o, this.paint(child(style, 'fontRef'), p));
       out.push(item);
     }
@@ -268,7 +277,7 @@ class Reader {
       return { lvl: Math.min(4, lvl), para: runs.length ? para : { ...para, ...this.look(child(e, 'endParaRPr'), p) }, runs };
     });
     // The look of the first words becomes that of the whole text; other words say how they differ.
-    const slide = { bg: undefined as Color | undefined }, back = [p, o.layout, o.master].map((x) => x && this.back(x)).find(Boolean); if (back) slide.bg = this.use(back);
+    const slide: Pick<Slide, 'bg' | 'blend'> = {}, back = [p, o.layout, o.master].map((x) => x && this.back(x)).find(Boolean); if (back) { const b = this.both(back); slide.bg = b.color; if (b.blend) slide.blend = b.blend; }
     const first = read.find((x) => x.runs.length) ?? read[0]; if (!first) return;
     const main = first.runs[0]?.look ?? first.para, own = (l: TextLook) => near((l.size ?? 18) * shrunk), plainLook = usual(item, first.lvl, slide, this.theme);
     if (Math.round(own(main)) !== plainLook.size) item.size = near(own(main) / (usual({ size: 100 }, first.lvl, slide, this.theme).size / 100));
@@ -287,8 +296,9 @@ class Reader {
     const f = child(c, 'xfrm'), b = move(f ? this.box(f) : { x: 0, y: 0, w: 400, h: 300, rot: 0, flipH: false, flipV: false }), at = { id: newId(), x: near(b.x), y: near(b.y), w: near(b.w), h: near(b.h), ...more }, data = child(child(c, 'graphic'), 'graphicData'), tbl = child(data, 'tbl');
     if (tbl) {
       const cols = all(child(tbl, 'tblGrid'), 'gridCol').map((g) => px(g.attrs.w)), trs = all(tbl, 'tr'), size = findAll(tbl, 'rPr').map((r) => Number(r.attrs.sz)).find(Boolean); if (findAll(tbl, 'tcPr').some((x) => child(x, 'solidFill')) && !this.ours) this.warn('tableLook');
-      const rows = trs.map((r) => ({ h: px(r.attrs.h), cells: all(r, 'tc').map((x) => { if (Number(x.attrs.gridSpan) > 1 || Number(x.attrs.rowSpan) > 1) this.warn('merged'); return all(child(x, 'txBody'), 'p').map((q) => q.children.map((v) => (v.name === 'br' ? '\n' : v.name === 'r' || v.name === 'fld' ? textOf(child(v, 't') ?? v) : '')).join('')).join('\n'); }) }));
-      const w = cols.reduce((a, v) => a + v, 0), h = rows.reduce((a, r) => a + r.h, 0), made = cleanItem({ kind: 'table', ...at, w: w || at.w, h: h || at.h, cols, rows, head: on(child(tbl, 'tblPr')?.attrs.firstRow) ? 1 : undefined, size: size && size !== 1600 ? size / 100 : size ? undefined : 18 }); return made ? [made] : [];
+      const rows = trs.map((r) => ({ h: px(r.attrs.h), cells: all(r, 'tc').map((x) => { return all(child(x, 'txBody'), 'p').map((q) => q.children.map((v) => (v.name === 'br' ? '\n' : v.name === 'r' || v.name === 'fld' ? textOf(child(v, 't') ?? v) : '')).join('')).join('\n'); }) }));
+      const joins = trs.flatMap((r, y) => all(r, 'tc').flatMap((x, k) => { const a = Number(x.attrs.rowSpan) || 1, b = Number(x.attrs.gridSpan) || 1; return !on(x.attrs.hMerge) && !on(x.attrs.vMerge) && a * b > 1 ? [[y, k, y + a - 1, k + b - 1]] : []; }));
+      const w = cols.reduce((a, v) => a + v, 0), h = rows.reduce((a, r) => a + r.h, 0), made = cleanItem({ kind: 'table', ...at, w: w || at.w, h: h || at.h, cols, rows, joins, head: on(child(tbl, 'tblPr')?.attrs.firstRow) ? 1 : undefined, size: size && size !== 1600 ? size / 100 : size ? undefined : 18 }); return made ? [made] : [];
     }
     const id = child(data, 'chart')?.attrs.id, link = id && p.links.find((l) => l.id === id);
     if (link) { const made = this.chart(link.target); if (!made) { this.warn('charts'); return []; } if (!this.ours) this.warn('chartStyle'); return [{ kind: 'chart', ...at, ...made }]; }

@@ -46,16 +46,16 @@ Not built: Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations
 
 ## Slides
 
-- No sound, video, SmartArt, WordArt, 3D, shadows, gradients, comments, own master slides or connected lines that follow a shape. No recording of a show.
+- No sound, video, SmartArt, WordArt, 3D, comments, own master slides or connected lines that follow a shape. No recording of a show.
 - Things can come in one after the other in five ways. There is no moving along a path, no emphasis, no going out and no timing without a click.
-- Table cells have one style and cannot be joined.
+- Table cells have one style. A colour can change into one other colour, in one direction. Shadows are for shapes and pictures.
 - The speaker's window works on the same device as the show. Opening it can end the full screen; a button brings it back.
 - Text that is too long for its box becomes smaller, as in PowerPoint, but not by exactly the same amount.
 
 ## PowerPoint files
 
 - Opens `.pptx`, `.pptm` (without its macros), `.ppsx` and `.potx`, not `.ppt` or `.odp`.
-- These are changed or left out on opening, and the person is told each time: animations of other kinds, sound and video, effects, gradients, SmartArt (it becomes shapes), chart and table styles, joined cells, comments, embedded files, equations and macros. The original file can always be downloaded again.
+- These are changed or left out on opening, and the person is told each time: animations of other kinds, sound and video, effects other than shadows, colours that change more than once or in rings, SmartArt (it becomes shapes), chart and table styles, comments, embedded files, equations and macros. The original file can always be downloaded again.
 - Tested with a file on PowerPoint's own template made by python-pptx, and by going through LibreOffice and back. **Not tested in Microsoft PowerPoint itself**, which was not available. Try it with your own files before relying on it.
 
 ## Drive

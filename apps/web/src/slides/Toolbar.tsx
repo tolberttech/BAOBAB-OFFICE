@@ -1,7 +1,7 @@
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, BringToFront, ChartColumn, ChevronDown, Crop, FlipHorizontal2, FlipVertical2, FoldVertical, Image, IndentDecrease, IndentIncrease, Italic, Layers, Link, List, ListOrdered, MoveRight, PaintBucket, PenLine, Plus, Redo2, SendToBack, Shapes, Slash, Strikethrough, Table, Trash2, Type, Underline, Undo2, UnfoldVertical, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter } from 'lucide-react';
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { safeLink } from '@baobab/docs';
-import { CHART_KINDS, hexOf, LAYOUT_NAMES, LAYOUTS, newSlide, outline, SHAPES, SLOTS, type ChartItem, type ChartKind, type Color, type Layout, type LineItem, type ShapeItem, type ShapeName, type Theme } from '@baobab/slides';
+import { CHART_KINDS, hexOf, joinAt, LAYOUT_NAMES, LAYOUTS, newSlide, outline, SHAPES, SLOTS, type ChartItem, type ChartKind, type Color, type Layout, type LineItem, type ShapeItem, type ShapeName, type Theme } from '@baobab/slides';
 import { COLORS } from '../editor/Toolbar.tsx';
 import { FONTS } from '../fonts.ts';
 import { t } from '../i18n.ts';
@@ -90,9 +90,12 @@ export function ArrangeMenu({ desk }: { desk: SlideDesk }) {
 }
 function TableMenu({ desk }: { desk: SlideDesk }) {
   const i = desk.one, s = desk.s; if (i?.kind !== 'table' || !s) return null; const r = desk.cell?.r ?? i.rows.length - 1, c = desk.cell?.c ?? i.cols.length - 1, d = desk.deck, go = (f: () => void) => () => { desk.done(); f(); };
+  // What is being typed is stored first, then the words of both cells come together and typing goes on.
+  const join = (way: 'right' | 'down') => () => { desk.done(); setTimeout(() => { if (d.join(s.id, i.id, r, c, way)) { const now = d.slide(s.id)?.items.find((x) => x.id === i.id), j = now?.kind === 'table' && joinAt(now, r, c); desk.editCell(i.id, j ? j[0] : r, j ? j[1] : c); } }); };
   return <Popover menu label={t('Rows and columns')} className="wide-button" button={<><Table /><span>{t('Table')}</span><ChevronDown /></>}>{() => <>
     <MenuItem onClick={go(() => d.addLine(s.id, i.id, 'rows', r - 1))}>{t('Row above')}</MenuItem><MenuItem onClick={go(() => d.addLine(s.id, i.id, 'rows', r))}>{t('Row below')}</MenuItem><MenuItem onClick={go(() => d.addLine(s.id, i.id, 'cols', c - 1))}>{t('Column left')}</MenuItem><MenuItem onClick={go(() => d.addLine(s.id, i.id, 'cols', c))}>{t('Column right')}</MenuItem><hr />
     <MenuItem disabled={i.rows.length < 2} onClick={go(() => d.removeLine(s.id, i.id, 'rows', r))}>{t('Delete row')}</MenuItem><MenuItem disabled={i.cols.length < 2} onClick={go(() => d.removeLine(s.id, i.id, 'cols', c))}>{t('Delete column')}</MenuItem><hr />
+    <MenuItem disabled={!desk.cell || !d.reach(i, r, c, 'right')} onClick={join('right')}>{t('Join with the cell to the right')}</MenuItem><MenuItem disabled={!desk.cell || !d.reach(i, r, c, 'down')} onClick={join('down')}>{t('Join with the cell below')}</MenuItem>{joinAt(i, r, c) && <MenuItem onClick={go(() => d.split(s.id, i.id, r, c))}>{t('Split the joined cell')}</MenuItem>}<hr />
     <MenuItem onClick={() => desk.setAll({ head: i.head ? undefined : 1 })}>{i.head ? t('No heading row') : t('Heading row')}</MenuItem>
   </>}</Popover>;
 }

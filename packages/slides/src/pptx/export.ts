@@ -3,7 +3,7 @@ import { strToU8, zipSync } from 'fflate';
 import { imageType } from '@baobab/docs';
 import { bookOf, emptySheet, type Cell } from '@baobab/sheets';
 import { chartXml, exportXlsx } from '@baobab/sheets/xlsx';
-import { backOf, cellLook, decoration, HANG, INDENT, LAYOUT_NAMES, LAYOUTS, layoutBack, layoutItems, SLOTS, slideName, usual, type ChartItem, type Color, type Item, type Para, type Presentation, type Role, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
+import { backOf, cellLook, decoration, HANG, INDENT, joinAt, LAYOUT_NAMES, LAYOUTS, layoutBack, layoutItems, SLOTS, slideName, usual, type Blend, type ChartItem, type Color, type Item, type Para, type Presentation, type Role, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
 import { timingXml, transitionXml } from './timing.ts';
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
@@ -34,7 +34,7 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
     const links: [string, string, boolean?][] = [['slideLayout', `../slideLayouts/slideLayout${LAYOUTS.indexOf(s.layout) + 1}.xml`]], link = (type: string, target: string, out?: boolean) => { links.push([type, target, out]); return `rId${links.length}`; }, parts: string[] = [];
     for (const [k, i] of s.items.entries()) {
       const id = k + 2;
-      if (i.kind === 'picture') { const file = i.asset && await picture(i.asset); if (file) parts.push(pictureXml(i, id, link('image', `../${file}`))); else if (!i.asset && i.role) parts.push(empty(i, id)); }
+      if (i.kind === 'picture') { const file = i.asset && await picture(i.asset); if (file) parts.push(pictureXml(i, id, link('image', `../${file}`), theme)); else if (!i.asset && i.role) parts.push(empty(i, id)); }
       else if (i.kind === 'chart') {
         charts++; const made = chartPart(i); zip[`ppt/embeddings/chart${charts}.xlsx`] = made.workbook; put(`ppt/charts/chart${charts}.xml`, made.xml, 'drawingml.chart');
         zip[`ppt/charts/_rels/chart${charts}.xml.rels`] = strToU8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/package" Target="../embeddings/chart${charts}.xlsx"/></Relationships>`);
@@ -47,7 +47,7 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
       notes++; put(`ppt/notesSlides/notesSlide${notes}.xml`, notesXml(s.notes), 'presentationml.notesSlide'); rels(`ppt/notesSlides/_rels/notesSlide${notes}.xml.rels`, [['notesMaster', '../notesMasters/notesMaster1.xml'], ['slide', `../slides/slide${n + 1}.xml`]]);
       link('notesSlide', `../notesSlides/notesSlide${notes}.xml`);
     }
-    put(`ppt/slides/slide${n + 1}.xml`, `<p:sld ${NS}${s.hidden ? ' show="0"' : ''}${s.plain ? ' showMasterSp="0"' : ''}><p:cSld name="${esc(slideName(s))}">${back(backOf(s, theme), theme)}${tree(parts)}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timingXml(s, (id) => { const k = s.items.findIndex((i) => i.id === id), i = s.items[k]; return !i || (i.kind === 'picture' && !i.asset && !i.role) ? undefined : k + 2; })}</p:sld>`, 'presentationml.slide');
+    put(`ppt/slides/slide${n + 1}.xml`, `<p:sld ${NS}${s.hidden ? ' show="0"' : ''}${s.plain ? ' showMasterSp="0"' : ''}><p:cSld name="${esc(slideName(s))}">${back(backOf(s, theme), theme, s.blend)}${tree(parts)}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timingXml(s, (id) => { const k = s.items.findIndex((i) => i.id === id), i = s.items[k]; return !i || (i.kind === 'picture' && !i.asset && !i.role) ? undefined : k + 2; })}</p:sld>`, 'presentationml.slide');
     rels(`ppt/slides/_rels/slide${n + 1}.xml.rels`, links);
   }
 
@@ -69,7 +69,9 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
 const names = (t: Theme): Record<Slot, string> => ({ ...(t.bg === 'dk1' ? { dk1: 'bg1', lt1: 'tx1', dk2: 'bg2', lt2: 'tx2' } : { dk1: 'tx1', lt1: 'bg1', dk2: 'tx2', lt2: 'bg2' }), a1: 'accent1', a2: 'accent2', a3: 'accent3', a4: 'accent4', a5: 'accent5', a6: 'accent6' });
 const color = (c: Color, t: Theme, clear = 0) => { const a = clear ? `<a:alpha val="${Math.round((100 - clear) * 1000)}"/>` : ''; return c.startsWith('#') ? `<a:srgbClr val="${c.slice(1).toUpperCase()}">${a}</a:srgbClr>` : `<a:schemeClr val="${names(t)[c as Slot]}">${a}</a:schemeClr>`; };
 const solid = (c: Color | undefined, t: Theme, clear = 0) => (c ? `<a:solidFill>${color(c, t, clear)}</a:solidFill>` : '<a:noFill/>');
-const back = (c: Color, t: Theme) => `<p:bg><p:bgPr>${solid(c, t)}<a:effectLst/></p:bgPr></p:bg>`;
+const filling = (c: Color | undefined, blend: Blend | undefined, t: Theme, clear = 0) => (c && blend ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0">${color(c, t, clear)}</a:gs><a:gs pos="100000">${color(blend.to, t, clear)}</a:gs></a:gsLst><a:lin ang="${blend.dir * 60_000}" scaled="0"/></a:gradFill>` : solid(c, t, clear));
+const shade = (s: Shadow | undefined, t: Theme) => (s ? `<a:effectLst><a:outerShdw blurRad="${emu(s.blur)}" dist="${emu(s.far)}" dir="${Math.round(s.dir * 60_000)}" algn="ctr" rotWithShape="0">${color(s.color, t, s.clear)}</a:outerShdw></a:effectLst>` : '');
+const back = (c: Color, t: Theme, blend?: Blend) => `<p:bg><p:bgPr>${filling(c, blend, t)}<a:effectLst/></p:bgPr></p:bg>`;
 const tree = (parts: string[]) => `<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${parts.join('')}</p:spTree>`;
 const xfrm = (i: Pick<Item, 'x' | 'y' | 'w' | 'h' | 'rot' | 'flipH' | 'flipV'>, tag = 'a:xfrm') => `<${tag}${i.rot ? ` rot="${Math.round(i.rot * 60_000)}"` : ''}${i.flipH ? ' flipH="1"' : ''}${i.flipV ? ' flipV="1"' : ''}><a:off x="${emu(i.x)}" y="${emu(i.y)}"/><a:ext cx="${emu(i.w)}" cy="${emu(i.h)}"/></${tag}>`;
 /** "Fixed" in the name is how Baobab knows later that a thing belongs to the background. */
@@ -80,7 +82,7 @@ const frame = (i: Item, id: number, inner: string) => `<p:graphicFrame><p:nvGrap
 // ---- Words -------------------------------------------------------------------------------------------------------------
 
 function typeface(font: string, t: Theme) { const f = esc(font === t.body ? '+mn-lt' : font === t.head ? '+mj-lt' : font); return f.startsWith('+') ? `<a:latin typeface="${f}"/>` : `<a:latin typeface="${f}"/><a:cs typeface="${f}"/>`; }
-function paragraph(x: Para, item: Parameters<typeof usual>[0], s: Pick<Slide, 'bg'>, t: Theme, link: (href: string) => string): string {
+function paragraph(x: Para, item: Parameters<typeof usual>[0], s: Pick<Slide, 'bg' | 'blend'>, t: Theme, link: (href: string) => string): string {
   const level = x.level ?? 0, u = usual(item, level, s, t), left = level * INDENT + (x.list ? HANG : 0), space = (tag: string, v: number | undefined) => (v === undefined ? '' : `<a:${tag}><a:spcPts val="${Math.round(v * 100)}"/></a:${tag}>`);
   const pr = `<a:pPr marL="${emu(left)}" indent="${x.list ? -emu(HANG) : 0}" algn="${{ left: 'l', center: 'ctr', right: 'r', justify: 'just' }[x.align ?? 'left']}"${level ? ` lvl="${level}"` : ''}>${x.line ? `<a:lnSpc><a:spcPct val="${Math.round(x.line * 100_000)}"/></a:lnSpc>` : ''}${space('spcBef', x.before ?? u.before)}${space('spcAft', x.after)}${x.list === 'bullet' ? '<a:buFont typeface="Arial"/><a:buChar char="•"/>' : x.list === 'number' ? '<a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/>' : '<a:buNone/>'}</a:pPr>`;
   const rpr = (tag: string, r: Para['runs'][number] | null) => `<a:${tag} lang="en-GB" sz="${Math.round((r?.size ?? u.size) * 100)}" b="${r?.b || u.b ? 1 : 0}"${r?.i ? ' i="1"' : ''}${r?.u ? ' u="sng"' : ''}${r?.s ? ' strike="sngStrike"' : ''} dirty="0">${solid(r?.color ?? u.color, t)}${typeface(r?.font ?? u.font, t)}${r?.link ? `<a:hlinkClick r:id="${link(r.link)}"/>` : ''}</a:${tag}>`;
@@ -93,7 +95,7 @@ function shapeXml(i: ShapeItem, id: number, s: Slide, t: Theme, link: (href: str
   const seen = new Map<string, string>(), once = (h: string) => { if (!seen.has(h)) seen.set(h, link(h)); return seen.get(h)!; };
   const geometry = i.path ? `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="10000" h="10000">${pathXml(i.path)}</a:path></a:pathLst></a:custGeom>` : `<a:prstGeom prst="${PRESETS[i.shape]}"><a:avLst/></a:prstGeom>`;
   const box = !i.fill && !i.line && i.shape === 'rect' && !i.path && !i.role;
-  return `<p:sp><p:nvSpPr>${named(i, id, i.role === 'title' ? 'Title' : box ? 'Text' : i.role ? 'Text' : 'Shape')}<p:cNvSpPr${box ? ' txBox="1"' : ''}>${i.role ? '<a:spLocks noGrp="1"/>' : ''}</p:cNvSpPr><p:nvPr>${i.role ? `<p:ph ${HOLDERS[i.role]}/>` : ''}</p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}${geometry}${solid(i.fill, t, i.clear)}${stroke(i.line, i.lineW, t, i.dash)}</p:spPr><p:txBody>${body(i, fit)}${i.text.map((x) => paragraph(x, i, s, t, once)).join('')}</p:txBody></p:sp>`;
+  return `<p:sp><p:nvSpPr>${named(i, id, i.role === 'title' ? 'Title' : box ? 'Text' : i.role ? 'Text' : 'Shape')}<p:cNvSpPr${box ? ' txBox="1"' : ''}>${i.role ? '<a:spLocks noGrp="1"/>' : ''}</p:cNvSpPr><p:nvPr>${i.role ? `<p:ph ${HOLDERS[i.role]}/>` : ''}</p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}${geometry}${filling(i.fill, i.blend, t, i.clear)}${stroke(i.line, i.lineW, t, i.dash)}${shade(i.shadow, t)}</p:spPr><p:txBody>${body(i, fit)}${i.text.map((x) => paragraph(x, i, s, t, once)).join('')}</p:txBody></p:sp>`;
 }
 function pathXml(path: string): string {
   return (path.match(/[MLCZ][^MLCZ]*/g) ?? []).map((c) => {
@@ -103,14 +105,16 @@ function pathXml(path: string): string {
   }).join('');
 }
 const empty = (i: Item, id: number) => `<p:sp><p:nvSpPr>${named(i, id, 'Picture')}<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${HOLDERS.picture}/></p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}</p:spPr></p:sp>`;
-const pictureXml = (i: Extract<Item, { kind: 'picture' }>, id: number, rel: string) => { const c = i.crop?.map((v) => Math.round(v * 100_000)); return `<p:pic><p:nvPicPr>${named(i, id, 'Picture')}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rel}"/>${c ? `<a:srcRect l="${c[0]}" t="${c[1]}" r="${c[2]}" b="${c[3]}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(i)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`; };
+const pictureXml = (i: Extract<Item, { kind: 'picture' }>, id: number, rel: string, t: Theme) => { const c = i.crop?.map((v) => Math.round(v * 100_000)); return `<p:pic><p:nvPicPr>${named(i, id, 'Picture')}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rel}"/>${c ? `<a:srcRect l="${c[0]}" t="${c[1]}" r="${c[2]}" b="${c[3]}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(i)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${shade(i.shadow, t)}</p:spPr></p:pic>`; };
 const lineXml = (i: Extract<Item, { kind: 'line' }>, id: number, t: Theme) => `<p:cxnSp><p:nvCxnSpPr>${named(i, id, 'Line')}<p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrm(i)}<a:prstGeom prst="line"><a:avLst/></a:prstGeom>${stroke(i.line, i.lineW, t, i.dash, `${i.start ? '<a:headEnd type="triangle"/>' : ''}${i.end ? '<a:tailEnd type="triangle"/>' : ''}`)}</p:spPr></p:cxnSp>`;
 
 // ---- Tables and charts -------------------------------------------------------------------------------------------------
 
+/** How a cell says that it is part of a joined one. */
+const spans = (i: TableItem, r: number, c: number) => { const j = joinAt(i, r, c); if (!j) return ''; const down = j[2] - j[0] + 1, right = j[3] - j[1] + 1; return `${r === j[0] && down > 1 ? ` rowSpan="${down}"` : ''}${c === j[1] && right > 1 ? ` gridSpan="${right}"` : ''}${c > j[1] ? ' hMerge="1"' : ''}${r > j[0] ? ' vMerge="1"' : ''}`; };
 function tableXml(i: TableItem, s: Slide, t: Theme): string {
   const none = ['L', 'R', 'T'].map((e) => `<a:ln${e} w="0"><a:noFill/></a:ln${e}>`).join('');
-  const rows = i.rows.map((row, r) => { const look = cellLook(i, r, s, t); return `<a:tr h="${emu(row.h)}">${row.cells.map((c) => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${c.split('\n').map((v) => paragraph({ runs: v ? [{ text: v, ...(look.b ? { b: 1 as const } : {}) }] : [] }, { size: i.size ?? 16, color: look.color }, s, t, () => '')).join('')}</a:txBody><a:tcPr marL="95250" marR="95250" marT="47625" marB="47625" anchor="ctr">${none}<a:lnB w="9525">${solid('a1', t, 50)}</a:lnB>${solid(look.fill, t)}</a:tcPr></a:tc>`).join('')}</a:tr>`; }).join('');
+  const rows = i.rows.map((row, r) => { const look = cellLook(i, r, s, t); return `<a:tr h="${emu(row.h)}">${row.cells.map((c, k) => `<a:tc${spans(i, r, k)}><a:txBody><a:bodyPr/><a:lstStyle/>${c.split('\n').map((v) => paragraph({ runs: v ? [{ text: v, ...(look.b ? { b: 1 as const } : {}) }] : [] }, { size: i.size ?? 16, color: look.color }, s, t, () => '')).join('')}</a:txBody><a:tcPr marL="95250" marR="95250" marT="47625" marB="47625" anchor="ctr">${none}<a:lnB w="9525">${solid('a1', t, 50)}</a:lnB>${solid(look.fill, t)}</a:tcPr></a:tc>`).join('')}</a:tr>`; }).join('');
   return `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr${i.head ? ' firstRow="1"' : ''} bandRow="1"/><a:tblGrid>${i.cols.map((w) => `<a:gridCol w="${emu(w)}"/>`).join('')}</a:tblGrid>${rows}</a:tbl></a:graphicData>`;
 }
 function chartPart(i: ChartItem): { xml: string; workbook: Uint8Array } {

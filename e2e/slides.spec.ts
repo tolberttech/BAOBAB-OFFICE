@@ -95,3 +95,15 @@ test('a phone: tap to write, change slides, and no sideways scrolling of the pag
   const title = stage(page).getByRole('option').first(); await title.tap(); await title.tap(); await expect(page.getByRole('textbox', { name: 'Words' })).toBeFocused(); await page.keyboard.type('!'); await page.keyboard.press('Escape'); await thumbs(page).getByRole('option').nth(1).tap(); await expect(page.getByText(/^Slide 2 of/)).toBeVisible();
   await page.getByRole('button', { name: 'Present', exact: true }).tap(); await expect(page.getByRole('dialog', { name: 'Presentation' })).toBeVisible(); await context.close();
 });
+
+test('blends, shadows and joined cells, made on the screen and kept', async ({ page }) => {
+  await register(page); await start(page); await page.getByRole('button', { name: 'Shape', exact: true }).click(); await page.getByRole('button', { name: 'Circle or oval', exact: true }).click(); const side = await panel(page, 'Format'), shape = stage(page).locator('[data-kind=shape]').last();
+  await side.getByLabel('Change slowly into another colour').check(); await expect(shape.locator('stop')).toHaveCount(2); await side.getByRole('button', { name: 'Down', exact: true }).click(); await expect.poll(() => shape.locator('linearGradient').evaluate((g) => Math.abs(Number(g.getAttribute('x1')) - Number(g.getAttribute('x2'))) < 0.01)).toBe(true);
+  await side.getByLabel('Shadow').selectOption('far'); await expect(shape.locator('svg')).toHaveCSS('filter', /drop-shadow/);
+  const design = await panel(page, 'Design'); await design.getByLabel('Change slowly into another colour').check(); await expect(stage(page).locator('.slide')).toHaveCSS('background-image', /linear-gradient/);
+  await page.keyboard.press('Escape'); await page.getByRole('button', { name: 'Table', exact: true }).click(); await page.getByRole('button', { name: '3 rows, 3 columns' }).click(); const at = (k: string) => stage(page).locator(`[data-cell="${k}"]`), menu = async (name: string) => { await page.getByRole('button', { name: 'Rows and columns' }).click(); await page.getByRole('menuitem', { name }).click(); };
+  await page.keyboard.type('West'); await page.keyboard.press('Tab'); await page.keyboard.type('Africa'); await page.keyboard.press('Shift+Tab'); await menu('Join with the cell to the right'); await expect(at('0:1')).toHaveCount(0); await expect(at('0:0')).toHaveAttribute('colspan', '2'); await expect(at('0:0')).toHaveText('West\nAfrica');
+  // Tab passes over the cell that went.
+  await page.keyboard.press('Tab'); await page.keyboard.type('Third'); await page.keyboard.press('Escape'); await expect(at('0:2')).toHaveText('Third'); await saved(page); await page.reload(); await expect(at('0:0')).toHaveAttribute('colspan', '2'); await expect(shape.or(stage(page).locator('stop')).first()).toBeVisible();
+  await at('0:0').click(); await at('0:0').click(); await menu('Split the joined cell'); await expect(at('0:1')).toBeVisible();
+});

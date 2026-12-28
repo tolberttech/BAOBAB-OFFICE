@@ -1,7 +1,7 @@
 /** The slide being worked on: choosing, moving, sizing, turning, cropping and writing, with a mouse, a finger or the keyboard. */
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import type { Item, LineItem, Presentation, ShapeItem, Slide, TableItem } from '@baobab/slides';
+import { joinAt, type Item, type LineItem, type Presentation, type ShapeItem, type Slide, type TableItem } from '@baobab/slides';
 import { t } from '../i18n.ts';
 import type { SlideDesk } from './desk.ts';
 import { around, bounds, crop, ends, HANDLES, lineOf, resize, resizeAll, snapEdge, snapMove, straight, touches, type Guide, type Handle, type Rect } from './place.ts';
@@ -135,7 +135,8 @@ function CellEdit({ desk, table, scale, show }: { desk: SlideDesk; table: TableI
   }, [table, r, c, scale]);
   useLayoutEffect(() => { const el = ref.current; if (el) { el.style.height = '0'; el.style.height = `${el.scrollHeight}px`; } });
   useEffect(() => { const el = ref.current; if (place && el && document.activeElement !== el) { el.focus({ preventScroll: true }); el.select(); } }, [place]);
-  const go = (n: number) => { const at = r * table.cols.length + c + n, w = table.cols.length; if (at < 0) return; save(); if (at >= w * table.rows.length) desk.deck.addLine(s.id, table.id, 'rows', table.rows.length - 1); desk.editCell(table.id, Math.floor(at / w), at % w); };
+  // Cells that went into a joined one are passed over.
+  const go = (n: number) => { const w = table.cols.length, gone = (k: number) => { const y = Math.floor(k / w), x = k % w, j = y < table.rows.length && joinAt(table, y, x); return !!j && (j[0] !== y || j[1] !== x); }; let at = r * w + c + n; while (at >= 0 && gone(at)) at += n; if (at < 0) return; save(); if (at >= w * table.rows.length) desk.deck.addLine(s.id, table.id, 'rows', table.rows.length - 1); desk.editCell(table.id, Math.floor(at / w), at % w); };
   return <textarea ref={ref} className="cell-edit" aria-label={t('Row {r}, column {c}', { r: r + 1, c: c + 1 })} value={text} style={{ ...place, visibility: place ? undefined : 'hidden', fontSize: `${(table.size ?? 16) * scale}pt`, padding: `${5 * scale}px ${10 * scale}px`, fontFamily: family(show.theme.body) }} onChange={(e) => setText(e.target.value)} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
     onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Tab') { e.preventDefault(); go(e.shiftKey ? -1 : 1); } else if (e.key === 'Escape') { e.preventDefault(); desk.done(); document.querySelector<HTMLElement>('.canvas-focus')?.focus({ preventScroll: true }); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); go(table.cols.length); } }} />;
 }

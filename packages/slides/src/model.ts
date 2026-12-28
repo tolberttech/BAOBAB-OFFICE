@@ -28,12 +28,19 @@ export type ChartGrid = (string | number | null)[][];
 export const ENTERS = ['appear', 'fade', 'fly', 'zoom', 'wipe'] as const;
 export type Enter = (typeof ENTERS)[number];
 interface Box { id: string; x: number; y: number; w: number; h: number; /** Degrees, clockwise. */ rot?: number; flipH?: 1; flipV?: 1; role?: Role; /** What it shows, for people who cannot see it. */ alt?: string; /** Part of the background: it stays where it is until someone sets it free. */ fixed?: 1; /** How it comes in while presenting. Without this it is there from the start. */ enter?: Enter; /** At which click, from 1. Things with the same number come together. */ turn?: number; /** One paragraph at each click. */ each?: 1 }
+/** A colour that slowly becomes another one. `dir` is where to, in degrees: 0 is to the right, 90 is down. */
+export interface Blend { to: Color; dir: number }
+/** `far` is how far the shadow falls, `dir` where to, in degrees as seen on the slide, `clear` how much shows through. */
+export interface Shadow { blur: number; far: number; dir: number; color: Color; clear: number }
+export const SHADOWS = { soft: { blur: 14, far: 4, dir: 90, color: '#000000', clear: 65 }, far: { blur: 26, far: 14, dir: 90, color: '#000000', clear: 68 }, hard: { blur: 0, far: 8, dir: 45, color: '#000000', clear: 70 } } as const satisfies Record<string, Shadow>;
 export interface Words { text: Para[]; v?: 'top' | 'middle' | 'bottom'; /** The usual look of the words, where a run says nothing else. */ size?: number; color?: Color; font?: string; /** 0 takes away the boldness a theme gives. */ bold?: 0 | 1 }
-export interface ShapeItem extends Box, Words { kind: 'shape'; shape: ShapeName; /** An outline drawn by hand, on a grid of 10000 by 10000. */ path?: string; fill?: Color; /** How much shows through, 0 to 100. */ clear?: number; line?: Color; lineW?: number; dash?: 1; /** The space inside the edges. */ pad?: [number, number] }
+export interface ShapeItem extends Box, Words { kind: 'shape'; shape: ShapeName; /** An outline drawn by hand, on a grid of 10000 by 10000. */ path?: string; fill?: Color; blend?: Blend; shadow?: Shadow; /** How much shows through, 0 to 100. */ clear?: number; line?: Color; lineW?: number; dash?: 1; /** The space inside the edges. */ pad?: [number, number] }
 export interface LineItem extends Box { kind: 'line'; line: Color; lineW: number; dash?: 1; start?: 1; end?: 1 }
 /** `crop` is the part cut off at the left, top, right and bottom, from 0 to 1. Without an asset it is a place that waits for a picture. */
-export interface PictureItem extends Box { kind: 'picture'; asset: string; crop?: [number, number, number, number] }
-export interface TableItem extends Box { kind: 'table'; cols: number[]; rows: { h: number; cells: string[] }[]; head?: 1; size?: number }
+export interface PictureItem extends Box { kind: 'picture'; asset: string; crop?: [number, number, number, number]; shadow?: Shadow }
+/** `joins` are cells that became one: the first and last row and column of each. The words are in the first cell. */
+export type Join = [r1: number, c1: number, r2: number, c2: number];
+export interface TableItem extends Box { kind: 'table'; cols: number[]; rows: { h: number; cells: string[] }[]; joins?: Join[]; head?: 1; size?: number }
 export interface ChartItem extends Box { kind: 'chart'; chart: ChartKind; title: string; stacked?: 1; grid: ChartGrid }
 export type Item = ShapeItem | LineItem | PictureItem | TableItem | ChartItem;
 
@@ -43,7 +50,7 @@ export const LAYOUT_NAMES: Record<Layout, string> = { title: 'Title slide', cont
 export const TRANSITIONS = ['none', 'fade', 'push', 'wipe', 'cover', 'zoom'] as const;
 export type Transition = (typeof TRANSITIONS)[number];
 /** `plain` leaves out the decoration of the theme. */
-export interface Slide { id: string; layout: Layout; bg?: Color; plain?: 1; hidden?: 1; transition?: Transition; notes: string; items: Item[] }
+export interface Slide { id: string; layout: Layout; bg?: Color; blend?: Blend; plain?: 1; hidden?: 1; transition?: Transition; notes: string; items: Item[] }
 export interface Presentation { meta: { title: string }; size: { w: number; h: number }; theme: Theme; slides: Slide[] }
 
 export const WIDE = { w: 1280, h: 720 }, OLD = { w: 960, h: 720 };
@@ -70,6 +77,13 @@ export const contrast = (a: string, b: string) => { const [x, y] = [luminance(a)
 /** Dark or light words, whichever can be read better on this colour. */
 export const inkOn = (hex: string, t: Theme): Slot => (contrast(t.colors.dk1, hex) >= contrast(t.colors.lt1, hex) ? 'dk1' : 'lt1');
 export const backOf = (s: Pick<Slide, 'bg'>, t: Theme): Color => s.bg ?? t.bg;
+/** The colour halfway between two, to judge how words read on a blend. */
+const midway = (a: string, b: string) => `#${[1, 3, 5].map((i) => Math.round((parseInt(a.slice(i, i + 2), 16) + parseInt(b.slice(i, i + 2), 16)) / 2).toString(16).padStart(2, '0')).join('')}`;
+const mixed = (c: Color, blend: Blend | undefined, t: Theme) => (blend ? midway(hexOf(c, t), hexOf(blend.to, t)) : hexOf(c, t));
+/** The colour of the slide as one, also when it changes from one side to the other. */
+export const groundOf = (s: Pick<Slide, 'bg' | 'blend'>, t: Theme) => mixed(backOf(s, t), s.blend, t);
+/** What words of a thing stand on: its own colour, or that of the slide. */
+export const underOf = (i: Pick<ShapeItem, 'fill' | 'blend' | 'clear'>, s: Pick<Slide, 'bg' | 'blend'>, t: Theme) => (i.fill && !((i.clear ?? 0) > 50) ? mixed(i.fill, i.blend, t) : groundOf(s, t));
 
 // ---- The look of words: used by the editor, the show and the file export ----------------------------------------------
 
@@ -78,8 +92,8 @@ const BY_LEVEL = [1, 0.86, 0.75, 0.7, 0.7];
 const ROLE_SIZE: Record<Role, number> = { title: 36, subtitle: 24, body: 24, body2: 24, caption: 16, picture: 18 };
 export interface Look { font: string; size: number; color: Color; b: boolean; /** Space above a paragraph, in points. */ before: number }
 /** The look of words that say nothing about it themselves. */
-export function usual(item: Pick<ShapeItem, 'role' | 'size' | 'color' | 'font' | 'bold' | 'fill' | 'clear'>, level: number, slide: Pick<Slide, 'bg'>, t: Theme): Look {
-  const head = item.role === 'title', back = hexOf(item.fill && !((item.clear ?? 0) > 50) ? item.fill : backOf(slide, t), t);
+export function usual(item: Pick<ShapeItem, 'role' | 'size' | 'color' | 'font' | 'bold' | 'fill' | 'blend' | 'clear'>, level: number, slide: Pick<Slide, 'bg' | 'blend'>, t: Theme): Look {
+  const head = item.role === 'title', back = underOf(item, slide, t);
   return { font: item.font ?? (head ? t.head : t.body), size: Math.round((item.size ?? (item.role ? ROLE_SIZE[item.role] : BASE_SIZE)) * (BY_LEVEL[level] ?? 0.7)), color: item.color ?? (head && contrast(t.colors.dk2, back) >= 4.5 ? 'dk2' : inkOn(back, t)), b: item.bold === undefined ? head && !!t.headBold : !!item.bold, before: item.role === 'body' || item.role === 'body2' ? (level ? 4 : 9) : 0 };
 }
 
@@ -138,9 +152,9 @@ export function stepsOf(s: Pick<Slide, 'items'>): { id: string; para?: number }[
   });
 }
 /** How the cells of a table look: the heading in the first colour of the theme, every second row lightly filled. */
-export function cellLook(i: Pick<TableItem, 'head'>, r: number, s: Pick<Slide, 'bg'>, t: Theme): { fill?: Color; color: Color; b: boolean } {
+export function cellLook(i: Pick<TableItem, 'head'>, r: number, s: Pick<Slide, 'bg' | 'blend'>, t: Theme): { fill?: Color; color: Color; b: boolean } {
   if (i.head && r === 0) return { fill: 'a1', color: inkOn(t.colors.a1, t), b: true };
-  const shade: Color | undefined = (r - (i.head ? 1 : 0)) % 2 ? (t.bg === 'dk1' ? 'dk2' : 'lt2') : undefined, under = hexOf(shade ?? backOf(s, t), t);
+  const shade: Color | undefined = (r - (i.head ? 1 : 0)) % 2 ? (t.bg === 'dk1' ? 'dk2' : 'lt2') : undefined, under = shade ? hexOf(shade, t) : groundOf(s, t);
   return { ...(shade ? { fill: shade } : {}), color: inkOn(under, t), b: false };
 }
 export function itemWords(i: Item): string { return i.kind === 'shape' ? plain(i.text) : i.kind === 'table' ? i.rows.map((r) => r.cells.join(' ')).join('\n') : i.kind === 'chart' ? [i.title, ...(i.grid[0] ?? []), ...i.grid.map((r) => r[0])].filter((x) => typeof x === 'string').join(' ') : ''; }
@@ -157,6 +171,15 @@ export const cleanColor = (v: unknown): Color | undefined => (typeof v === 'stri
 const tidy = <T extends object>(o: T): T => { for (const k of Object.keys(o) as (keyof T)[]) if (o[k] === undefined) delete o[k]; return o; };
 const flag = (v: unknown) => (v ? 1 as const : undefined);
 
+const cleanBlend = (v: unknown): Blend | undefined => { const o = obj(v), to = cleanColor(o.to); return to && { to, dir: ((Math.round(num(o.dir, -3600, 3600, 0)) % 360) + 360) % 360 }; };
+const cleanShadow = (v: unknown): Shadow | undefined => (v && typeof v === 'object' ? (({ blur, far, dir, color, clear }: Raw) => ({ blur: num(blur, 0, 200, 10), far: num(far, 0, 200, 4), dir: ((num(dir, -3600, 3600, 90) % 360) + 360) % 360, color: cleanColor(color) ?? '#000000', clear: num(clear, 0, 100, 65) }))(obj(v)) : undefined);
+/** Joined cells that fit the table and do not run into each other. */
+const cleanJoins = (v: unknown, rows: number, cols: number): Join[] | undefined => {
+  const out: Join[] = []; for (const j of (Array.isArray(v) ? v : []).slice(0, 500)) if (Array.isArray(j) && j.length === 4 && j.every((n) => Number.isInteger(n) && n >= 0)) { const [a, b, c, d] = j as Join; if (c < a || d < b || c >= rows || d >= cols || (a === c && b === d) || out.some((o) => a <= o[2] && c >= o[0] && b <= o[3] && d >= o[1])) continue; out.push([a, b, c, d]); }
+  return out.length ? out : undefined;
+};
+/** The joined cell a cell is part of. */
+export const joinAt = (i: Pick<TableItem, 'joins'>, r: number, c: number): Join | undefined => i.joins?.find((j) => r >= j[0] && r <= j[2] && c >= j[1] && c <= j[3]);
 export function cleanRun(raw: unknown): Run {
   const r = obj(raw);
   return tidy({ text: str(r.text, 100_000), b: flag(r.b), i: flag(r.i), u: flag(r.u), s: flag(r.s), color: cleanColor(r.color), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, font: cleanFont(r.font) ?? undefined, link: safeLink(r.link) ?? undefined }) as Run;
@@ -191,16 +214,16 @@ export function cleanItem(raw: unknown): Item | null {
   switch (r.kind) {
     case 'shape': {
       const pad = Array.isArray(r.pad) ? [num(r.pad[0], 0, 500, 10), num(r.pad[1], 0, 500, 5)] as [number, number] : undefined;
-      return tidy({ kind: 'shape', ...box, shape: one(r.shape, SHAPES) ?? 'rect', path: cleanPath(r.path), fill: cleanColor(r.fill), clear: num(r.clear, 0, 100, 0) || undefined, line: cleanColor(r.line), lineW, dash: flag(r.dash), pad, text: cleanText(r.text), v: one(r.v, ['top', 'middle', 'bottom'] as const), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, color: cleanColor(r.color), font: cleanFont(r.font) ?? undefined, bold: r.bold === 0 || r.bold === 1 ? r.bold : undefined }) as ShapeItem;
+      return tidy({ kind: 'shape', ...box, shape: one(r.shape, SHAPES) ?? 'rect', path: cleanPath(r.path), fill: cleanColor(r.fill), blend: r.fill ? cleanBlend(r.blend) : undefined, shadow: cleanShadow(r.shadow), clear: num(r.clear, 0, 100, 0) || undefined, line: cleanColor(r.line), lineW, dash: flag(r.dash), pad, text: cleanText(r.text), v: one(r.v, ['top', 'middle', 'bottom'] as const), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, color: cleanColor(r.color), font: cleanFont(r.font) ?? undefined, bold: r.bold === 0 || r.bold === 1 ? r.bold : undefined }) as ShapeItem;
     }
     case 'line': return tidy({ kind: 'line', ...box, line: cleanColor(r.line) ?? 'dk1', lineW: lineW || 2, dash: flag(r.dash), start: flag(r.start), end: flag(r.end) }) as LineItem;
     case 'picture': {
       const c = Array.isArray(r.crop) ? r.crop.map((v) => num(v, 0, 0.99, 0)) : [], ok = c.length === 4 && c[0]! + c[2]! < 1 && c[1]! + c[3]! < 1 && c.some((v) => v > 0);
-      return tidy({ kind: 'picture', ...box, asset: isAssetId(r.asset) ? r.asset : '', crop: ok ? c as [number, number, number, number] : undefined }) as PictureItem;
+      return tidy({ kind: 'picture', ...box, asset: isAssetId(r.asset) ? r.asset : '', crop: ok ? c as [number, number, number, number] : undefined, shadow: cleanShadow(r.shadow) }) as PictureItem;
     }
     case 'table': {
       const cols = (Array.isArray(r.cols) ? r.cols : []).slice(0, MAX_COLS).map((v) => num(v, 10, far, 100)), rows = (Array.isArray(r.rows) ? r.rows : []).slice(0, MAX_ROWS).map((v) => { const o = obj(v), cells = Array.isArray(o.cells) ? o.cells : []; return { h: num(o.h, 5, far, 40), cells: cols.map((_, i) => str(cells[i], 10_000)) }; });
-      return cols.length && rows.length ? tidy({ kind: 'table', ...box, cols, rows, head: flag(r.head), size: typeof r.size === 'number' ? num(r.size, 4, 100, 16) : undefined }) as TableItem : null;
+      return cols.length && rows.length ? tidy({ kind: 'table', ...box, cols, rows, joins: cleanJoins(r.joins, rows.length, cols.length), head: flag(r.head), size: typeof r.size === 'number' ? num(r.size, 4, 100, 16) : undefined }) as TableItem : null;
     }
     case 'chart': return tidy({ kind: 'chart', ...box, chart: one(r.chart, CHART_KINDS) ?? 'column', title: str(r.title, 300), stacked: flag(r.stacked), grid: cleanGrid(r.grid) }) as ChartItem;
     default: return null;
@@ -213,7 +236,7 @@ export function cleanTheme(raw: unknown): Theme {
 }
 export function cleanSlide(raw: unknown): Slide {
   const r = obj(raw);
-  return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: one(r.layout, LAYOUTS) ?? 'blank', bg: cleanColor(r.bg), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), notes: str(r.notes, 50_000), items: (Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null) }) as Slide;
+  return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: one(r.layout, LAYOUTS) ?? 'blank', bg: cleanColor(r.bg), blend: cleanBlend(r.blend), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), notes: str(r.notes, 50_000), items: (Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null) }) as Slide;
 }
 export const cleanSize = (raw: unknown) => { const r = obj(raw); return { w: Math.round(num(r.w, 200, 6000, WIDE.w)), h: Math.round(num(r.h, 200, 6000, WIDE.h)) }; };
 export function cleanPresentation(raw: unknown): Presentation {

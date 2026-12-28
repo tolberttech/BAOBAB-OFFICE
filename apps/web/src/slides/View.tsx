@@ -1,13 +1,17 @@
 /** Draws a slide. The editor, the small pictures, the show, the speaker's window and printing all use this, so a slide looks the same everywhere. */
 import { ImagePlus } from 'lucide-react';
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
-import { backOf, cellLook, chartOf, decoration, HANG, INDENT, isEmptyText, LINE, shapePath, SLOTS, usual, type ChartItem, type Color, type Item, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, type TableItem, type Theme } from '@baobab/slides';
+import { memo, useEffect, useLayoutEffect, useId, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
+import { backOf, cellLook, chartOf, decoration, HANG, INDENT, isEmptyText, joinAt, LINE, shapePath, SLOTS, usual, type Blend, type ChartItem, type Color, type Item, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, type TableItem, type Theme } from '@baobab/slides';
 import { assetUrl } from '../assets.ts';
 import { FALLBACK } from '../fonts.ts';
 import { t } from '../i18n.ts';
 import { DataChart } from '../sheets/Chart.tsx';
 
 export const css = (c: Color | undefined) => (!c ? 'none' : c.startsWith('#') ? c : `var(--${c})`);
+/** A filling as a background: one colour, or one that becomes another. CSS counts its degrees from the top. */
+export const ground = (c: Color, blend?: Blend) => (blend ? `linear-gradient(${blend.dir + 90}deg, ${css(c)}, ${css(blend.to)})` : css(c));
+/** A shadow falls the same way however a thing is turned or mirrored. */
+const cast = (i: ShapeItem | PictureItem): string | undefined => { const s = i.shadow; if (!s) return undefined; const a = ((s.dir - (i.rot ?? 0)) * Math.PI) / 180, x = Math.cos(a) * s.far * (i.flipH ? -1 : 1), y = Math.sin(a) * s.far * (i.flipV ? -1 : 1); return `drop-shadow(${x.toFixed(2)}px ${y.toFixed(2)}px ${s.blur / 2}px color-mix(in srgb, ${css(s.color)} ${100 - s.clear}%, transparent))`; };
 export const family = (f: string) => `"${f}", ${FALLBACK[f] ?? 'sans-serif'}`;
 export const themeVars = (theme: Theme) => Object.fromEntries(SLOTS.map((s) => [`--${s}`, theme.colors[s]])) as CSSProperties;
 export const HINTS: Record<Role, string> = { title: 'Title', subtitle: 'Subtitle', body: 'Text', body2: 'Text', caption: 'Caption', picture: 'Picture' };
@@ -16,7 +20,7 @@ export const fits = new Map<string, number>();
 
 // ---- Words -------------------------------------------------------------------------------------------------------------
 
-export function wordsStyle(i: ShapeItem, slide: Pick<Slide, 'bg'>, theme: Theme): CSSProperties {
+export function wordsStyle(i: ShapeItem, slide: Pick<Slide, 'bg' | 'blend'>, theme: Theme): CSSProperties {
   const at = [0, 1, 2, 3, 4].map((l) => usual(i, l, slide, theme)), one = at[0]!;
   return { ...Object.fromEntries(at.flatMap((u, l) => [[`--s${l}`, `${u.size}pt`], [`--b${l}`, `${u.before}pt`]])), color: css(one.color), fontFamily: family(one.font), fontWeight: one.b ? 700 : 400 } as CSSProperties;
 }
@@ -31,7 +35,7 @@ export function Words({ i, slide, theme, live, state }: { i: ShapeItem; slide: S
   return <div ref={ref} className="deck-words" style={wordsStyle(i, slide, theme)}>{i.text.map((p, n) => <p key={n} data-list={p.list} data-level={p.level ?? 0} data-state={state?.(n)} style={paraStyle(p)}>{p.runs.length ? p.runs.map((r, k) => <RunView key={k} r={r} live={live} />) : <br />}</p>)}</div>;
 }
 /** Makes the words of a place smaller when there are too many of them, as PowerPoint does. */
-export function useFit(ref: React.RefObject<HTMLElement | null>, i: ShapeItem, slide: Pick<Slide, 'id' | 'bg'>, theme: Theme) {
+export function useFit(ref: React.RefObject<HTMLElement | null>, i: ShapeItem, slide: Pick<Slide, 'id' | 'bg' | 'blend'>, theme: Theme) {
   const [fonts, setFonts] = useState(0);
   useEffect(() => { const f = () => setFonts((n) => n + 1); document.fonts.addEventListener('loadingdone', f); return () => document.fonts.removeEventListener('loadingdone', f); }, []);
   useLayoutEffect(() => {
@@ -39,7 +43,7 @@ export function useFit(ref: React.RefObject<HTMLElement | null>, i: ShapeItem, s
     set(1); if (!i.role || el.offsetHeight <= room + 1) { fits.delete(key); return; }
     let lo = 0.25, hi = 1; for (let n = 0; n < 6; n++) { const f = (lo + hi) / 2; set(f); if (el.offsetHeight <= room + 1) lo = f; else hi = f; }
     lo = Math.round(lo * 100) / 100; set(lo); fits.set(key, lo);
-  }, [ref, i, slide.id, slide.bg, theme, fonts]);
+  }, [ref, i, slide.id, slide.bg, slide.blend, theme, fonts]);
 }
 
 // ---- Things -------------------------------------------------------------------------------------------------------------
@@ -48,11 +52,11 @@ function useUrl(file: string, asset: string): string | null { const [url, setUrl
 export function PictureView({ i, file, hints, whole }: { i: PictureItem; file: string; hints?: boolean; /** Shows the parts that are cut off too, lightly. */ whole?: boolean }) {
   const url = useUrl(file, i.asset), [l, tp, r, b] = i.crop ?? [0, 0, 0, 0], style: CSSProperties = { width: `${100 / (1 - l - r)}%`, height: `${100 / (1 - tp - b)}%`, left: `${(-100 * l) / (1 - l - r)}%`, top: `${(-100 * tp) / (1 - tp - b)}%` };
   if (!i.asset) return hints ? <div className="place"><ImagePlus /><span>{t('Click to add a picture')}</span></div> : null;
-  return <>{whole && url && <img className="rest" src={url} alt="" style={style} draggable={false} />}<div className="cut">{url ? <img src={url} alt={i.alt ?? ''} style={style} draggable={false} /> : <div className="place" />}</div></>;
+  return <>{whole && url && <img className="rest" src={url} alt="" style={style} draggable={false} />}<div className="cut" style={i.shadow ? { filter: cast(i), overflow: i.crop ? undefined : 'visible' } : undefined}>{url ? <img src={url} alt={i.alt ?? ''} style={style} draggable={false} /> : <div className="place" />}</div></>;
 }
 function TableView({ i, slide, theme }: { i: TableItem; slide: Slide; theme: Theme }) {
   const size = `${i.size ?? 16}pt`;
-  return <table style={{ fontSize: size, fontFamily: family(theme.body) }}><colgroup>{i.cols.map((w, n) => <col key={n} style={{ width: w }} />)}</colgroup><tbody>{i.rows.map((r, n) => { const look = cellLook(i, n, slide, theme), Cell = i.head && n === 0 ? 'th' : 'td'; return <tr key={n} style={{ height: r.h, background: css(look.fill), color: css(look.color), fontWeight: look.b ? 700 : 400 }}>{r.cells.map((c, k) => <Cell key={k} data-cell={`${n}:${k}`}>{c}</Cell>)}</tr>; })}</tbody></table>;
+  return <table style={{ fontSize: size, fontFamily: family(theme.body) }}><colgroup>{i.cols.map((w, n) => <col key={n} style={{ width: w }} />)}</colgroup><tbody>{i.rows.map((r, n) => { const look = cellLook(i, n, slide, theme), Cell = i.head && n === 0 ? 'th' : 'td'; return <tr key={n} style={{ height: r.h, background: css(look.fill), color: css(look.color), fontWeight: look.b ? 700 : 400 }}>{r.cells.map((c, k) => { const j = joinAt(i, n, k); return j && (j[0] !== n || j[1] !== k) ? null : <Cell key={k} data-cell={`${n}:${k}`} {...(j ? { colSpan: j[3] - j[1] + 1, rowSpan: j[2] - j[0] + 1 } : {})}>{c}</Cell>; })}</tr>; })}</tbody></table>;
 }
 /** Charts are drawn half as large again, because a slide is read from further away than a sheet. */
 const ZOOM = 1.5;
@@ -62,11 +66,13 @@ function LineView({ i }: { i: Extract<Item, { kind: 'line' }> }) {
   const L = Math.hypot(i.w, i.h) || 1, tip = Math.min(L / 2, i.lineW * 3 + 3), ux = i.w / L, uy = i.h / L, tri = (x: number, y: number, s: number) => { const bx = x - s * ux * tip, by = y - s * uy * tip, n = tip * 0.5; return `M${x} ${y}L${bx - uy * n} ${by + ux * n}L${bx + uy * n} ${by - ux * n}Z`; }, back = tip * 0.8;
   return <svg className="shape" width={Math.max(1, i.w)} height={Math.max(1, i.h)} aria-hidden="true"><line className="reach" x1="0" y1="0" x2={i.w} y2={i.h} /><line x1={i.start ? ux * back : 0} y1={i.start ? uy * back : 0} x2={i.w - (i.end ? ux * back : 0)} y2={i.h - (i.end ? uy * back : 0)} stroke={css(i.line)} strokeWidth={i.lineW} strokeDasharray={i.dash && `${i.lineW * 4} ${i.lineW * 3}`} />{i.start && <path d={tri(0, 0, -1)} fill={css(i.line)} />}{i.end && <path d={tri(i.w, i.h, 1)} fill={css(i.line)} />}</svg>;
 }
+/** The line along which the colour changes is as long as it is in CSS and PowerPoint: the corners get the pure colours. */
+function Gradient({ id, i }: { id: string; i: ShapeItem }) { const a = (i.blend!.dir * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), l = (Math.abs(i.w * c) + Math.abs(i.h * s)) / 2, x = i.w / 2, y = i.h / 2; return <defs><linearGradient id={id} gradientUnits="userSpaceOnUse" x1={x - c * l} y1={y - s * l} x2={x + c * l} y2={y + s * l}><stop offset="0" stopColor={css(i.fill)} /><stop offset="1" stopColor={css(i.blend!.to)} /></linearGradient></defs>; }
 function ShapeView({ i, slide, theme, live, hide, hints, state }: { i: ShapeItem; slide: Slide; theme: Theme; live?: boolean; hide?: boolean; hints?: boolean; state?: (n: number) => string | undefined }) {
-  const [px, py] = i.pad ?? [10, 5], hint = hints && !hide && i.role && isEmptyText(i.text);
+  const [px, py] = i.pad ?? [10, 5], drawn = !!i.fill || (!!i.line && i.lineW !== 0), id = useId(), hint = hints && !hide && i.role && isEmptyText(i.text);
   return <>
-    {(i.fill || (i.line && i.lineW !== 0)) && <svg className="shape" width={i.w} height={i.h} aria-hidden="true" style={{ transform: i.flipH || i.flipV ? `scale(${i.flipH ? -1 : 1}, ${i.flipV ? -1 : 1})` : undefined }}><path d={shapePath(i)} fill={css(i.fill)} fillOpacity={i.clear ? 1 - i.clear / 100 : undefined} stroke={css(i.line)} strokeWidth={i.line ? i.lineW ?? 1 : undefined} strokeDasharray={i.dash && `${(i.lineW ?? 1) * 4} ${(i.lineW ?? 1) * 3}`} strokeLinejoin="round" /></svg>}
-    <div className="text" data-v={i.v ?? (i.role ? 'top' : 'middle')} data-hint={hint ? t(HINTS[i.role!]) : undefined} style={{ padding: `${py}px ${px}px`, visibility: hide ? 'hidden' : undefined }}>{hint ? <div className="deck-words ghost" style={{ ...wordsStyle(i, slide, theme), textAlign: i.text[0]?.align }}><p data-level={0}>{t(HINTS[i.role!])}</p></div> : <Words i={i} slide={slide} theme={theme} live={live} state={state} />}</div>
+    {drawn && <svg className="shape" width={i.w} height={i.h} aria-hidden="true" style={{ filter: cast(i), transform: i.flipH || i.flipV ? `scale(${i.flipH ? -1 : 1}, ${i.flipV ? -1 : 1})` : undefined }}>{i.fill && i.blend && <Gradient id={id} i={i} />}<path d={shapePath(i)} fill={i.fill && i.blend ? `url(#${CSS.escape(id)})` : css(i.fill)} fillOpacity={i.clear ? 1 - i.clear / 100 : undefined} stroke={css(i.line)} strokeWidth={i.line ? i.lineW ?? 1 : undefined} strokeDasharray={i.dash && `${(i.lineW ?? 1) * 4} ${(i.lineW ?? 1) * 3}`} strokeLinejoin="round" /></svg>}
+    <div className="text" data-v={i.v ?? (i.role ? 'top' : 'middle')} data-hint={hint ? t(HINTS[i.role!]) : undefined} style={{ padding: `${py}px ${px}px`, filter: drawn ? undefined : cast(i), visibility: hide ? 'hidden' : undefined }}>{hint ? <div className="deck-words ghost" style={{ ...wordsStyle(i, slide, theme), textAlign: i.text[0]?.align }}><p data-level={0}>{t(HINTS[i.role!])}</p></div> : <Words i={i} slide={slide} theme={theme} live={live} state={state} />}</div>
   </>;
 }
 export const boxStyle = (i: Item): CSSProperties => ({ left: i.x, top: i.y, width: i.w, height: i.h, transform: i.rot ? `rotate(${i.rot}deg)` : undefined });
@@ -85,7 +91,7 @@ export function SlideView({ slide, show, file, scale, over, itemProps, children,
   const { size, theme } = show;
   return (
     <div className="slide-frame" style={{ width: size.w * scale, height: size.h * scale }}>
-      <div className="slide" style={{ ...themeVars(theme), width: size.w, height: size.h, transform: `scale(${scale})`, background: css(backOf(slide, theme)) }}>
+      <div className="slide" style={{ ...themeVars(theme), width: size.w, height: size.h, transform: `scale(${scale})`, background: ground(backOf(slide, theme), slide.blend) }}>
         {decoration(theme, slide, size).map((d, n) => <i key={n} style={{ left: d.x, top: d.y, width: d.w, height: d.h, background: css(d.fill) }} />)}
         {slide.items.map((i) => <ItemView key={i.id} i={over?.[i.id] ? { ...i, ...over[i.id] } as Item : i} slide={slide} theme={theme} file={file} {...extra} state={state} props={itemProps?.(i)} />)}
         {children}

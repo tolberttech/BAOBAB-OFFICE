@@ -52,7 +52,9 @@ export function readItem(id: string, m: Y.Map<any>): Item | null {
   if (text instanceof Y.XmlFragment) raw.text = readText(text);
   if (raw.kind === 'table') {
     const cols = inOrder(sub(m, 'cols')), cells = sub(m, 'cells');
-    raw.cols = cols.map(([, c]) => c?.w); raw.rows = inOrder(sub(m, 'rows')).map(([r, v]) => ({ h: v?.h, cells: cols.map(([c]) => cells.get(`${r}:${c}`)) }));
+    const rows = inOrder(sub(m, 'rows')), row = (id: string | undefined) => rows.findIndex(([r]) => r === id), col = (id: string | undefined) => cols.findIndex(([c]) => c === id);
+    raw.joins = [...m.entries()].filter(([k]) => k.startsWith('j:')).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => { const [, r, c] = k.split(':'), [r2, c2] = String(v).split(':'); return [row(r), col(c), row(r2), col(c2)]; });
+    raw.cols = cols.map(([, c]) => c?.w); raw.rows = rows.map(([r, v]) => ({ h: v?.h, cells: cols.map(([c]) => cells.get(`${r}:${c}`)) }));
   }
   return cleanItem(raw);
 }

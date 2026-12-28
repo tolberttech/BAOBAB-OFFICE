@@ -40,11 +40,12 @@ function localCurrency(): string | undefined {
 export const importNotes = new Map<string, { code: string; message: string }[]>();
 export const IMPORTS = '.docx,.xlsx,.xlsm,.pptx,.pptm,.ppsx,.potx,.csv,.tsv';
 export async function importFile(user: User, file: File, folder = here) {
+  let opened = () => {};
   try {
     const type = /\.(docx|xlsx|xlsm|pptx|pptm|ppsx|potx|csv|tsv)$/i.exec(file.name)?.[1]?.toLowerCase();
     if (!type) throw new Error(t('Baobab opens Word documents (.docx), Excel spreadsheets (.xlsx), PowerPoint presentations (.pptx) and tables of text (.csv).'));
     if (file.size > 50 * 1024 * 1024) throw new Error(t('This file is larger than 50 MB.'));
-    toast(t('Opening {name}…', { name: file.name }));
+    opened = toast(t('Opening {name}…', { name: file.name }), { stay: true });
     const bytes = new Uint8Array(await file.arrayBuffer()), done = (id: string, path: string, warnings: { code: string; message: string }[]) => { if (warnings.length) importNotes.set(id, warnings); go(path); };
     if (type === 'docx') {
       const { importDocx } = await import('@baobab/docs/docx'), { warnings, assets, ...content } = await importDocx(bytes, file.name), id = await createDocument(content, { assets, original: file, owner: user.name, folder });
@@ -62,7 +63,7 @@ export async function importFile(user: User, file: File, folder = here) {
     let text: string; try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { text = new TextDecoder('windows-1252').decode(bytes); }
     const { csvWorkbook } = await import('@baobab/sheets'), id = await createSpreadsheet(csvWorkbook(text, file.name.replace(/\.[^.]+$/, '').slice(0, 200)), { original: file, owner: user.name, folder });
     done(id, `/s/${id}`, []);
-  } catch (e) { toast(messageOf(e), { error: true }); }
+  } catch (e) { toast(messageOf(e), { error: true }); } finally { opened(); }
 }
 export const isOffice = (name: string) => /\.(docx|xlsx|xlsm|pptx|pptm|ppsx|potx|csv|tsv)$/i.test(name);
 export function pickFile(accept: string): Promise<File | null> {

@@ -3,7 +3,7 @@
  * so two people can move, add and change them at the same time, also without a connection, and nothing is doubled or lost.
  */
 import * as Y from 'yjs';
-import { cleanItem, cleanPresentation, cleanSize, cleanSlide, cleanTheme, layoutBack, layoutItems, isEmptyText, MAX_COLS, MAX_ITEMS, MAX_ROWS, MAX_SLIDES, newId, newSlide, type Item, type Layout, type Para, type Presentation, type ShapeItem, type Slide, type TableItem, type Theme } from './model.ts';
+import { cleanItem, cleanPresentation, cleanSize, cleanSlide, cleanTheme, joinAt, layoutBack, layoutItems, isEmptyText, MAX_COLS, MAX_ITEMS, MAX_ROWS, MAX_SLIDES, newId, newSlide, type Item, type Join, type Layout, type Para, type Presentation, type ShapeItem, type Slide, type TableItem, type Theme } from './model.ts';
 import { inOrder, readItem, writeText } from './text.ts';
 
 type Map = Y.Map<any>;
@@ -27,11 +27,13 @@ function keys(n: number, a: string | null = null, b: string | null = null): stri
 function itemMap(i: Item, k: string): Map {
   const m: Map = new Y.Map();
   m.set('k', k);
-  for (const [p, v] of Object.entries(i)) if (v !== undefined && !['id', 'text', 'cols', 'rows'].includes(p)) m.set(p, v);
+  for (const [p, v] of Object.entries(i)) if (v !== undefined && !['id', 'text', 'cols', 'rows', 'joins'].includes(p)) m.set(p, v);
   if (i.kind === 'shape') { const f = new Y.XmlFragment(); writeText(f, i.text); m.set('text', f); }
   if (i.kind === 'table') {
     const cols: Map = new Y.Map(), rows: Map = new Y.Map(), cells: Map = new Y.Map(), cid = i.cols.map(newId), rid = i.rows.map(newId), ck = keys(cid.length), rk = keys(rid.length);
     i.cols.forEach((w, n) => cols.set(cid[n]!, { k: ck[n], w })); i.rows.forEach((r, n) => { rows.set(rid[n]!, { k: rk[n], h: r.h }); r.cells.forEach((c, j) => { if (c) cells.set(`${rid[n]}:${cid[j]}`, c); }); });
+    // Joined cells are kept as separate notes from the first cell to the last, so that two people can join cells at the same time.
+    for (const [a, b, c, d] of i.joins ?? []) m.set(`j:${rid[a]}:${cid[b]}`, `${rid[c]}:${cid[d]}`);
     m.set('cols', cols); m.set('rows', rows); m.set('cells', cells);
   }
   return m;
@@ -39,7 +41,7 @@ function itemMap(i: Item, k: string): Map {
 function slideMap(s: Slide, k: string): Map {
   const m: Map = new Y.Map(), items: Map = new Y.Map(), ks = keys(s.items.length);
   m.set('k', k); m.set('layout', s.layout);
-  for (const p of ['bg', 'plain', 'hidden', 'transition'] as const) if (s[p]) m.set(p, s[p]);
+  for (const p of ['bg', 'blend', 'plain', 'hidden', 'transition'] as const) if (s[p]) m.set(p, s[p]);
   m.set('notes', new Y.Text(s.notes)); m.set('items', items);
   s.items.forEach((i, n) => items.set(i.id, itemMap(i, ks[n]!)));
   return m;
@@ -118,7 +120,7 @@ export class Deck {
     const moving = this.read().slides.filter((s) => ids.includes(s.id)), gone = new Set(ids); if (after !== null && gone.has(after)) return;
     this.run(() => { const [a, b] = this.spot(this.slides, after, gone), ks = keys(moving.length, a, b); moving.forEach((s, n) => this.s(s.id)?.set('k', ks[n])); });
   }
-  setSlide(ids: string[], part: Partial<Pick<Slide, 'bg' | 'plain' | 'hidden' | 'transition'>>) { this.run(() => { for (const id of ids) { const m = this.s(id); if (m) for (const [k, v] of Object.entries(part)) if (v && v !== 'none') m.set(k, v); else m.delete(k); } }); }
+  setSlide(ids: string[], part: Partial<Pick<Slide, 'bg' | 'blend' | 'plain' | 'hidden' | 'transition'>>) { this.run(() => { for (const id of ids) { const m = this.s(id); if (m) for (const [k, v] of Object.entries(part)) if (v && v !== 'none') m.set(k, v); else m.delete(k); } }); }
   setNotes(id: string, text: string) {
     const n = this.s(id)?.get('notes'); if (!(n instanceof Y.Text)) return;
     // Only what differs is written, so that someone else's typing in the same notes stays.
@@ -130,7 +132,7 @@ export class Deck {
     const s = this.slide(id), m = this.s(id), items = this.items(id); if (!s || !m || !items) return;
     const { size, theme } = this.read(), left = [...s.items];
     this.run(() => {
-      m.set('layout', layout); const bg = layoutBack(layout, theme); if (bg) m.set('bg', bg); else if (s.bg === layoutBack(s.layout, theme)) m.delete('bg');
+      m.set('layout', layout); const bg = layoutBack(layout, theme); if (bg) { m.set('bg', bg); m.delete('blend'); } else if (s.bg === layoutBack(s.layout, theme)) m.delete('bg');
       for (const p of layoutItems(layout, size)) {
         const at = left.findIndex((i) => i.role === p.role || (p.role === 'body' && i.role === 'subtitle') || (p.role === 'subtitle' && i.role === 'body')), old = at < 0 ? undefined : left.splice(at, 1)[0];
         if (!old) { items.set(newId(), itemMap({ ...p, id: '' } as Item, between(this.top(items), null))); continue; }
@@ -184,6 +186,24 @@ export class Deck {
     const m = this.item(slide, id), row = m && inOrder(m.get('rows'))[r]?.[0], col = m && inOrder(m.get('cols'))[c]?.[0]; if (!m || !row || !col) return;
     const cells = m.get('cells') as Map, key = `${row}:${col}`; if ((cells.get(key) ?? '') !== text) this.run(() => { if (text) cells.set(key, text); else cells.delete(key); });
   }
+  /** What a cell becomes when it is joined with the next one, or nothing when the table ends there. */
+  reach(i: TableItem, r: number, c: number, way: 'right' | 'down'): Join | null {
+    let [r1, c1, r2, c2] = joinAt(i, r, c) ?? [r, c, r, c]; if (way === 'right') c2++; else r2++;
+    if (r2 >= i.rows.length || c2 >= i.cols.length) return null;
+    // Joined cells that are touched come in whole.
+    for (let more = true; more;) { more = false; for (const j of i.joins ?? []) if (r1 <= j[2] && r2 >= j[0] && c1 <= j[3] && c2 >= j[1] && (j[0] < r1 || j[1] < c1 || j[2] > r2 || j[3] > c2)) { r1 = Math.min(r1, j[0]); c1 = Math.min(c1, j[1]); r2 = Math.max(r2, j[2]); c2 = Math.max(c2, j[3]); more = true; } }
+    return [r1, c1, r2, c2];
+  }
+  join(slide: string, id: string, r: number, c: number, way: 'right' | 'down'): boolean {
+    const m = this.item(slide, id), i = this.slide(slide)?.items.find((x) => x.id === id), q = i?.kind === 'table' ? this.reach(i, r, c, way) : null; if (!m || i?.kind !== 'table' || !q) return false;
+    const rid = inOrder(m.get('rows')).map(([x]) => x), cid = inOrder(m.get('cols')).map(([x]) => x), cells = m.get('cells') as Map, said: string[] = [], first = `${rid[q[0]]}:${cid[q[1]]}`;
+    this.run(() => {
+      for (const j of i.joins ?? []) if (j[0] >= q[0] && j[2] <= q[2] && j[1] >= q[1] && j[3] <= q[3]) m.delete(`j:${rid[j[0]]}:${cid[j[1]]}`);
+      for (let y = q[0]; y <= q[2]; y++) for (let x = q[1]; x <= q[3]; x++) { const k = `${rid[y]}:${cid[x]}`, v = cells.get(k); if (v) { said.push(v); if (k !== first) cells.delete(k); } }
+      if (said.length) cells.set(first, said.join('\n')); m.set(`j:${first}`, `${rid[q[2]]}:${cid[q[3]]}`);
+    }); return true;
+  }
+  split(slide: string, id: string, r: number, c: number) { const m = this.item(slide, id), i = this.slide(slide)?.items.find((x) => x.id === id), j = i?.kind === 'table' && joinAt(i, r, c); if (m && j) this.run(() => m.delete(`j:${inOrder(m.get('rows'))[j[0]]![0]}:${inOrder(m.get('cols'))[j[1]]![0]}`)); }
   /** Adds a row or column after number `at`, or before the first with -1. */
   addLine(slide: string, id: string, axis: 'rows' | 'cols', at: number) {
     const m = this.item(slide, id), i = this.slide(slide)?.items.find((x) => x.id === id); if (!m || i?.kind !== 'table') return;
@@ -199,7 +219,14 @@ export class Deck {
     const m = this.item(slide, id), i = this.slide(slide)?.items.find((x) => x.id === id); if (!m || i?.kind !== 'table') return;
     const lines = m.get(axis) as Map, list = inOrder(lines), gone = list[at]?.[0]; if (!gone || list.length < 2) return;
     this.run(() => {
-      lines.delete(gone); const cells = m.get('cells') as Map; for (const k of [...cells.keys()]) if (k.split(':')[axis === 'rows' ? 0 : 1] === gone) cells.delete(k);
+      // A joined cell gets smaller by the line that goes. Its words move to its new first cell.
+      const cells = m.get('cells') as Map, rid = inOrder(m.get('rows')).map(([r]) => r), cid = inOrder(m.get('cols')).map(([c]) => c);
+      for (const [r1, c1, r2, c2] of i.joins ?? []) {
+        const [a, b] = axis === 'rows' ? [r1, r2] : [c1, c2]; if (at !== a && at !== b) continue; m.delete(`j:${rid[r1]}:${cid[c1]}`); if (a === b) continue;
+        const to = axis === 'rows' ? [at === a ? r1 + 1 : r1, c1, at === b ? r2 - 1 : r2, c2] as const : [r1, at === a ? c1 + 1 : c1, r2, at === b ? c2 - 1 : c2] as const, first = `${rid[to[0]]}:${cid[to[1]]}`, last = `${rid[to[2]]}:${cid[to[3]]}`;
+        if (at === a) { const said = cells.get(`${rid[r1]}:${cid[c1]}`); if (said) cells.set(first, said); } if (first !== last) m.set(`j:${first}`, last);
+      }
+      lines.delete(gone); for (const k of [...cells.keys()]) if (k.split(':')[axis === 'rows' ? 0 : 1] === gone) cells.delete(k);
       if (axis === 'rows') m.set('h', i.h - i.rows[at]!.h); else { const f = i.w / (i.w - i.cols[at]!); for (const [c, v] of list) if (c !== gone) lines.set(c, { ...v, w: v.w * f }); }
     });
   }
