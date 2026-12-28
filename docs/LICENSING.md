@@ -26,4 +26,6 @@ If customers need exact Word layout, either can be added through WOPI as an opti
 
 Sheets calculates with our own engine. HyperFormula, the usual choice, needs a paid licence or the GPL. Number formats use `ssf` (Apache-2.0).
 
+The font STIX Two Math (OFL-1.1), for equations, is part of the app and unchanged.
+
 Microsoft, Word, Excel, Calibri and Cambria are trademarks of Microsoft. Font names are kept in documents, but the fonts are not included: Carlito and Caladea have the same letter widths and take their place.

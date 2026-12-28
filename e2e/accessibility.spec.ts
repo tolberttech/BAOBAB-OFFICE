@@ -49,7 +49,7 @@ for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 
     const insert = async (item: string) => { await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: item }).click(); };
     await insert('Mail merge…'); await page.getByLabel('Name of a field').fill('First name'); await page.getByRole('button', { name: 'Add field' }).click(); await scan(page, `${name}-merge`);
     await insert('Source or bibliography…'); await page.getByRole('button', { name: 'New source' }).click(); await page.getByLabel('Authors').fill('Mensah, Ama'); await page.getByLabel('Title').fill('Markets'); await scan(page, `${name}-source`); await page.getByRole('button', { name: 'Save' }).click(); await page.getByRole('button', { name: 'Cite' }).click(); await scan(page, `${name}-sources`);
-    await insert('Symbol…'); await scan(page, `${name}-symbols`); await page.getByRole('button', { name: 'Done' }).click(); await expect(page.locator('.saved')).toHaveText('Saved');
+    await insert('Equation…'); await page.getByLabel('Equation as text').fill('x^2'); await scan(page, `${name}-equation`); await page.getByRole('dialog').getByRole('button', { name: 'Insert', exact: true }).click(); await insert('Symbol…'); await scan(page, `${name}-symbols`); await page.getByRole('button', { name: 'Done' }).click(); await expect(page.locator('.saved')).toHaveText('Saved');
     await page.getByRole('button', { name: 'Home' }).click();
     await expect(page.getByRole('link', { name: /Project proposal/ })).toBeVisible();
     await expect(page.getByText('waiting to reach the server')).toHaveCount(0);

@@ -1,10 +1,11 @@
 /** Things in the text whose words come from elsewhere: merge fields, citations and the list of sources. */
 import { mergeAttributes, Node, type Editor } from '@tiptap/core';
 import type { Node as PmNode } from '@tiptap/pm/model';
-import { cited, cleanSource, valueOf, type Cited, type CiteStyle, type Node as DocNode, type Person, type Run } from '@baobab/docs';
+import { NodeSelection } from '@tiptap/pm/state';
+import { cited, cleanSource, equationText, mathML, parseMath, valueOf, type Cited, type CiteStyle, type Node as DocNode, type Person, type Run } from '@baobab/docs';
 import { t } from '../i18n.ts';
 
-declare module '@tiptap/core' { interface EditorEvents { fields: object } }
+declare module '@tiptap/core' { interface EditorEvents { fields: object; /** Someone wants to write an equation, or to change the one at `pos`. */ equation: { pos: number | null } } }
 
 export interface Around { style: CiteStyle; person: Person | null }
 /** What the fields of each open document show at the moment. */
@@ -25,6 +26,28 @@ export const Field = Node.create({
   addAttributes: () => ({ name: { default: '', parseHTML: (e) => e.getAttribute('data-field') ?? '', renderHTML: (a) => ({ 'data-field': a.name }) } }),
   parseHTML: () => [{ tag: 'span[data-field]' }], renderHTML: ({ node, HTMLAttributes }) => ['span', mergeAttributes(HTMLAttributes, { class: 'merge-field' }), `«${node.attrs.name}»`], renderText: ({ node }) => `«${node.attrs.name}»`,
   addNodeView() { return ({ node, editor }) => { const dom = document.createElement('span'), name = String(node.attrs.name); dom.className = 'merge-field'; dom.dataset.field = name; dom.title = t('Merge field: {name}', { name }); const text = () => { const p = around.get(editor)?.person; return p ? valueOf(p, name) ?? `«${name}»` : `«${name}»`; }; return drawn(editor, dom, text, () => { dom.textContent = text() || '\u200b'; dom.classList.toggle('filled', !!around.get(editor)?.person); }); }; },
+});
+
+export const Equation = Node.create({
+  name: 'equation', group: 'inline', inline: true, atom: true, selectable: true,
+  addAttributes: () => ({
+    source: { default: '', parseHTML: (e) => (e.getAttribute('data-equation') ?? e.querySelector('annotation[encoding="application/x-tex"]')?.textContent ?? '').slice(0, 5000), renderHTML: (a) => ({ 'data-equation': a.source }) },
+    display: { default: false, parseHTML: (e) => e.hasAttribute('data-display') || e.getAttribute('display') === 'block', renderHTML: (a) => (a.display ? { 'data-display': '' } : {}) },
+  }),
+  // Equations copied from a web page come along when the page carries their text, as Wikipedia does.
+  parseHTML: () => [{ tag: 'span[data-equation]' }, { tag: 'math', getAttrs: (e) => (e.querySelector('annotation[encoding="application/x-tex"]') ? null : false) }],
+  renderHTML: ({ node, HTMLAttributes }) => ['span', mergeAttributes(HTMLAttributes, { class: 'equation' }), equationText(node.attrs.source)], renderText: ({ node }) => equationText(node.attrs.source),
+  addKeyboardShortcuts() { const open = () => { const { selection } = this.editor.state; if (!(selection instanceof NodeSelection) || selection.node.type.name !== 'equation') return false; this.editor.emit('equation', { pos: selection.from }); return true; }; return { 'Alt-=': () => { if (!open()) this.editor.emit('equation', { pos: null }); return true; }, Enter: open, F2: open }; },
+  addNodeView() {
+    return ({ node, editor, getPos }) => {
+      const dom = document.createElement('span'); dom.contentEditable = 'false'; let was = false;
+      const draw = (n: PmNode) => { dom.className = 'equation'; dom.toggleAttribute('data-display', !!n.attrs.display); dom.title = editor.isEditable ? t('Double-click to change this equation') : ''; const source = String(n.attrs.source); dom.dataset.equation = source; if (source.trim()) dom.innerHTML = mathML(parseMath(source).tree, !!n.attrs.display); else dom.textContent = t('Equation'); }; draw(node);
+      const open = () => { const pos = getPos(); if (editor.isEditable && typeof pos === 'number') editor.emit('equation', { pos }); };
+      // A second tap on a phone does the same as a double click.
+      dom.addEventListener('pointerdown', () => { was = dom.classList.contains('ProseMirror-selectednode'); }); dom.addEventListener('click', (e) => { if (was || e.detail === 2) open(); });
+      return { dom, update: (n) => { if (n.type !== node.type) return false; draw(n); return true; }, ignoreMutation: () => true };
+    };
+  },
 });
 
 export const Citation = Node.create({

@@ -1,15 +1,18 @@
 /** Baobab document → DOCX. Runs in the browser (so exporting works offline) and on the server. */
 import {
-  AlignmentType, BorderStyle, CommentRangeEnd, CommentRangeStart, CommentReference, Document, ExternalHyperlink, Footer, FootnoteReferenceRun, Header, HeadingLevel, ImageRun,
+  AlignmentType, BorderStyle, CommentRangeEnd, CommentRangeStart, CommentReference, Document, ExternalHyperlink, Footer, FootnoteReferenceRun, Header, HeadingLevel, ImageRun, ImportedXmlComponent,
   LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, Paragraph, ShadingType, Tab, Table, TableCell, TableLayoutType, TableOfContents, TableRow, TextRun,
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ParagraphChild,
 } from 'docx';
-import { cited, HEADINGS, imageSize, imageType, PAGE_MM, PARAGRAPH, outline, safeLink, type DocumentContent, type Node } from '../index.ts';
+import { cited, HEADINGS, imageSize, imageType, PAGE_MM, PARAGRAPH, outline, parseMath, safeLink, type DocumentContent, type Node } from '../index.ts';
+import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
   /** Finds a picture's bytes by its id. */
   asset: (id: string) => Promise<Uint8Array | null>;
   author?: string;
+  /** The file is only made to become a PDF with LibreOffice. */
+  pdf?: boolean;
 }
 
 class ChangeAttributes extends XmlAttributeComponent<{ id: number; author: string; date: string }> { protected override readonly xmlKeys = { id: 'w:id', author: 'w:author', date: 'w:date' }; }
@@ -92,6 +95,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       } else if (n.type === 'hardBreak') out.push(tracked(n, new TextRun({ break: 1 })));
       else if (n.type === 'field') { const name = printable(String(n.attrs?.name ?? '')); out.push(new MergeField(name, tracked(n, new TextRun({ ...runOptions(n, around), text: `«${name}»` })) as unknown as XmlComponent) as unknown as ParagraphChild); }
       else if (n.type === 'citation') { const text = sources.mark(String(n.attrs?.source?.id ?? ''), String(n.attrs?.page ?? '')); if (text) out.push(tracked(n, new TextRun({ ...runOptions(n, around), text: printable(text) }))); }
+      else if (n.type === 'equation') { const part = ImportedXmlComponent.fromXmlString(ommlPart(parseMath(String(n.attrs?.source ?? '')).tree, n.attrs?.display === true, options.pdf)) as unknown as { root: XmlComponent[] } & XmlComponent; out.push(tracked(n, part.root.at(-1) as XmlComponent)); }
       else if (n.type === 'footnote') {
         const id = Object.keys(footnotes).length + 1;
         footnotes[id] = { children: String(n.attrs?.text ?? '').split('\n').map((t) => new Paragraph({ children: [new TextRun({ text: ` ${printable(t)}`, size: '9pt' })] })) };

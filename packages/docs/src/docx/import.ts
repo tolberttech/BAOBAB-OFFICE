@@ -7,6 +7,8 @@
 import { unzipSync, strFromU8 } from 'fflate';
 import { cleanFont, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
+import { readOmml } from './omml.ts';
+import { mathSource } from '../math.ts';
 
 export interface ImportWarning { code: string; message: string; count: number }
 export interface ImportResult extends DocumentContent { assets: Map<string, Uint8Array>; warnings: ImportWarning[] }
@@ -21,7 +23,7 @@ const WARNINGS = {
   chart: 'Charts and diagrams could not be brought in.',
   picture: 'Some pictures use a format browsers cannot show (such as EMF or WMF) and were left out.',
   floating: 'Pictures that floated beside text now sit in line with it.',
-  equation: 'Equations were changed to plain text.',
+  equation: 'Some signs or frames in equations were left out.',
   sections: 'Several sections were joined into one. Page settings and headers come from the last section.',
   columns: 'Newspaper-style columns were simplified: the whole document has as many as its last part, three at most.',
   endnote: 'Endnotes became footnotes.',
@@ -423,8 +425,8 @@ class Importer {
       case 'commentRangeStart': this.openComments.add(e.attrs.id ?? ''); break;
       case 'commentRangeEnd': this.openComments.delete(e.attrs.id ?? ''); break;
       case 'oMath': case 'oMathPara': {
-        const text = findAll(e, 't').map(textOf).join('');
-        if (text) { this.warn('equation'); ctx.inline.push({ type: 'text', text, marks: [{ type: 'italic' }] }); }
+        const display = e.name === 'oMathPara', marks = this.marks(ctx.style, ctx.heading, null).filter((m) => m.type === 'insertion' || m.type === 'deletion');
+        for (const one of display ? all(e, 'oMath') : [e]) { const source = mathSource(readOmml(one, () => this.warn('equation'))); if (source) ctx.inline.push({ type: 'equation', attrs: { source, display }, ...(marks.length ? { marks } : {}) }); }
         break;
       }
       case 'AlternateContent': this.inlines((child(e, 'Choice') ?? child(e, 'Fallback'))?.children ?? [], ctx); break;

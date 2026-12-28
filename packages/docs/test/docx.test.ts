@@ -153,9 +153,9 @@ test('warns about everything it cannot keep', async () => {
     <w:p><w:r><w:object/></w:r></w:p>
     <w:p><w:pPr><w:sectPr><w:cols w:num="2"/></w:sectPr></w:pPr></w:p>
     <w:sectPr/>`));
-  assert.deepEqual(warnings.map((w) => w.code).sort(), ['chart', 'columns', 'embedded', 'equation', 'sections', 'textbox', 'tracked']);
+  assert.deepEqual(warnings.map((w) => w.code).sort(), ['chart', 'columns', 'embedded', 'sections', 'textbox', 'tracked']);
   const text = plainText(doc);
-  assert.ok(text.includes('kept') && text.includes('x=1') && !text.includes('gone'));
+  assert.ok(text.includes('kept') && text.includes('x = 1') && !text.includes('gone'));
   assert.deepEqual(findText(doc, 'gone')!.marks!.map((m) => m.type), ['deletion'], 'deleted words stay, marked as deleted');
   assert.equal(text.match(/boxed/g)!.length, 1, 'the fallback copy of a text box is not imported as well');
 });
@@ -222,4 +222,12 @@ test('LibreOffice opens an exported file and shows all its text', { skip: !exist
   await promisify(execFile)('soffice', [`-env:UserInstallation=file://${dir}/profile`, '--headless', '--convert-to', 'txt:Text (encoded):UTF8', '--outdir', dir, join(dir, 'a.docx')], { timeout: 60_000 });
   const text = await readFile(join(dir, 'a.txt'), 'utf8');
   for (const word of ['Annual report', 'bold', 'Inner', '4. Four', '5. Five', 'wide', 'tall', 'Ɛʋɛ عربي 你好']) assert.ok(text.includes(word), `${word} is missing from:\n${text}`);
+});
+
+test('equations stay equations in a Word file, in the line and on their own, also as suggestions', async () => {
+  const eq = (source: string, display = false, marks?: object[]) => ({ type: 'equation', attrs: { source, display }, ...(marks ? { marks } : {}) }), change = [{ type: 'insertion', attrs: { author: 'Ama', at: '2024-05-01T10:00:00.000Z', id: 'x' } }];
+  const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Take ' }, eq('E = mc^2'), { type: 'text', text: ' and ' }, eq('a < b', false, change)] }, { type: 'paragraph', content: [eq('x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}', true)] }] };
+  const bytes = await exportDocx({ doc, meta: cleanMeta({ title: 'Maths' }), comments: [] } as never, { asset: async () => null }), xml = strFromU8(unzipSync(bytes)['word/document.xml']!);
+  assert.match(xml, /<m:oMathPara[^>]*><m:oMath><m:r>/); assert.match(xml, /<w:ins [^>]*><m:oMath/); assert.match(xml, /a<\/m:t>.*&lt;<\/m:t>/);
+  const back = await importDocx(bytes, 'x.docx'); assert.deepEqual(back.warnings, []); const found = back.doc.content!.flatMap((p) => p.content ?? []).filter((n) => n.type === 'equation'); assert.deepEqual(found.map((n) => n.attrs), [{ source: 'E = mc^2', display: false }, { source: 'a < b', display: false }, { source: 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}', display: true }]); assert.equal(found[1]!.marks?.[0]?.type, 'insertion');
 });

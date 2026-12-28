@@ -1,5 +1,7 @@
 /** The Baobab document model: shared by the editor, the server and the file converters. */
 
+import { equationText } from './math.ts';
+export * from './math.ts';
 import { CITE_STYLES, type CiteStyle } from './cite.ts';
 
 export interface Mark { type: string; attrs?: Record<string, any> }
@@ -94,6 +96,7 @@ export function plainText(node: Node): string {
     // Words someone suggested taking out no longer count.
     if (n.marks?.some((m) => m.type === 'deletion')) return;
     if (n.text) out += n.text;
+    else if (n.type === 'equation') out += equationText(n.attrs?.source);
     else if (n.type === 'field') out += `«${String(n.attrs?.name ?? '')}»`;
     else if (n.type === 'hardBreak') out += '\n';
     n.content?.forEach(visit);

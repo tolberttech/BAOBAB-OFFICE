@@ -13,7 +13,7 @@ RUN npm run build && npm prune --omit=dev --workspace @baobab/server --no-audit 
 # Ubuntu 24.04 for its LibreOffice 24.2, the version the PDF tests run with.
 FROM ubuntu:24.04
 # LibreOffice turns documents, spreadsheets and presentations into PDF. Carlito and Caladea take the space of Calibri and Cambria, so lines break where Word breaks them.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 libreoffice-writer libreoffice-calc libreoffice-impress fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-noto-core && rm -rf /var/lib/apt/lists/* && useradd --create-home --user-group baobab
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-math fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-noto-core && rm -rf /var/lib/apt/lists/* && useradd --create-home --user-group baobab
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
 ENV NODE_ENV=production DATA_DIR=/data

@@ -124,13 +124,13 @@ export async function createApp(config: Config, db: Db) {
   app.delete('/api/me/sessions/:id', async (r) => { const s = await me(r); await accounts.endSession(s.user.id, id.parse((r.params as { id: string }).id)); return { ok: true }; });
   app.get('/api/me/activity', async (r) => accounts.activity((await me(r)).user.id));
 
-  const docx = async (file: string, doc: Y.Doc, author: string) => exportDocx(readDocument(doc), { asset: async (h) => (await files.asset(file, h))?.data ?? null, author });
+  const docx = async (file: string, doc: Y.Doc, author: string, pdf = false) => exportDocx(readDocument(doc), { asset: async (h) => (await files.asset(file, h))?.data ?? null, author, pdf });
   const picture = (file: string) => async (h: string) => (await files.asset(file, h))?.data ?? null;
-  /** Any file in the form Microsoft Office reads. */
-  const office = async (f: { id: string; kind: Made }, doc: Y.Doc, author: string): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array }> => {
-    if (f.kind === 'spreadsheet') return { type: 'xlsx', data: await sheets.write(doc, 'xlsx', { asset: picture(f.id) }) };
+  /** Any file in the form Microsoft Office reads, or with `pdf` in the form that makes the best PDF. */
+  const office = async (f: { id: string; kind: Made }, doc: Y.Doc, author: string, pdf = false): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array }> => {
+    if (f.kind === 'spreadsheet') return { type: 'xlsx', data: await sheets.write(doc, pdf ? 'pdf' : 'xlsx', { asset: picture(f.id) }) };
     if (f.kind === 'presentation') return { type: 'pptx', data: await exportPptx(readDeck(doc), { asset: async (h) => (await files.asset(f.id, h))?.data ?? null, author }) };
-    return { type: 'docx', data: await docx(f.id, doc, author) };
+    return { type: 'docx', data: await docx(f.id, doc, author, pdf) };
   };
   /** A file as it goes into a zip: Office files in their Office format, others as they were uploaded. With `all` also as open JSON, and the file it was imported from. */
   async function* entries(f: { id: string; kind: FileInfo['kind']; title: string }, author: string, at: string, name: (s: string) => string, all = false): AsyncGenerator<Entry> {
@@ -227,7 +227,7 @@ export async function createApp(config: Config, db: Db) {
     const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'), { format, sheet } = z.object({ format: z.enum(['docx', 'xlsx', 'pptx', 'csv', 'pdf']), sheet: z.string().max(64).optional() }).parse(r.query);
     if (!FORMATS[f.kind].includes(format)) throw new UserError(400, 'wrong_format', 'This kind of file cannot be saved in that format.');
     limiter.hit(`${format === 'pdf' ? 'pdf' : 'export-file'}:${user.id}`, format === 'pdf' ? 60 : 300, 3600);
-    const doc = await live.current(f.id), made = format === 'csv' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'csv', { sheet }) } : format === 'pdf' && f.kind === 'spreadsheet' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'pdf', { asset: picture(f.id) }) } : await office({ id: f.id, kind: f.kind as Made }, doc, user.name);
+    const doc = await live.current(f.id), made = format === 'csv' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'csv', { sheet }) } : await office({ id: f.id, kind: f.kind as Made }, doc, user.name, format === 'pdf');
     const data = format === 'pdf' ? await pdf.make(made.data, made.type) : made.data;
     await record(db, 'exported', { user: user.id, file: f.id, ip: r.ip, detail: { format } });
     return download(reply, `${f.title}.${format}`, TYPES[format], data);
@@ -294,7 +294,7 @@ export async function createApp(config: Config, db: Db) {
   app.get('/api/open/:token/files/:id/content', async (r, reply) => { const f = await linked(r), c = await drive.content(f.id); if (!c) throw new UserError(404, 'not_found', 'This file has not been uploaded completely yet.'); return sendContent(r, reply, c, f.title); });
   app.get('/api/open/:token/files/:id/export', async (r, reply) => {
     const f = await linked(r), { format } = z.object({ format: z.enum(['office', 'pdf']) }).parse(r.query); if (f.kind === 'file') throw new UserError(400, 'wrong_format', 'This kind of file cannot be saved in that format.'); limiter.hit(`${format}:${r.ip}`, format === 'pdf' ? 20 : 100, 3600);
-    const made = await office({ id: f.id, kind: f.kind }, await live.current(f.id), 'Baobab Office'); return format === 'pdf' ? download(reply, `${f.title}.pdf`, TYPES.pdf, await pdf.make(made.data, made.type)) : download(reply, `${f.title}.${made.type}`, TYPES[made.type], made.data);
+    const made = await office({ id: f.id, kind: f.kind }, await live.current(f.id), 'Baobab Office', format === 'pdf'); return format === 'pdf' ? download(reply, `${f.title}.pdf`, TYPES.pdf, await pdf.make(made.data, made.type)) : download(reply, `${f.title}.${made.type}`, TYPES[made.type], made.data);
   });
 
   // ---- Live editing ------------------------------------------------------------------------------------------------

@@ -14,6 +14,7 @@ import { changesOf, TrackChanges } from './editor/changes.ts';
 import { documentExtensions } from './editor/extensions.ts';
 import { showFields } from './editor/fields.ts';
 import { FindBar } from './editor/FindBar.tsx';
+import { Equations } from './editor/Equation.tsx';
 import { Merge, type MergeList } from './editor/Merge.tsx';
 import { Sources } from './editor/Sources.tsx';
 import { Comments, Outline, PageSetup, VersionPreview } from './editor/Panels.tsx';
@@ -128,6 +129,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       <FileBar session={session} state={state} user={user} usual={DEFAULT_META.title} making={making} downloads={<>
         <MenuItem icon={<FileText />} onClick={saveDocx}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
+      {editable && <Equations editor={editor} />}
       {editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => setFind(true)} onPanel={setPanel} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} />
       <div className="desk">
