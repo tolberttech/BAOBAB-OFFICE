@@ -2,19 +2,23 @@ import { Collaboration } from '@tiptap/extension-collaboration';
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret';
 import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
-import { Download, FileText, History, ListTree, MessageSquare, Printer, Settings2, X } from 'lucide-react';
+import { Download, FilePenLine, FileText, History, ListTree, MessageSquare, Printer, Settings2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_META, HEADINGS, PAGE_MM, PARAGRAPH, plainText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
+import { assetsOf, compare, DEFAULT_META, HEADINGS, PAGE_MM, PARAGRAPH, plainText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
+import { pickFile } from './actions.ts';
 import { ApiError, messageOf, request, type User } from './api.ts';
 import { assetBytes, assetUrl, claimAsset, keepAsset, preparePicture } from './assets.ts';
 import { createDocument } from './documents.ts';
+import { Changes, type View } from './editor/Changes.tsx';
+import { changesOf, TrackChanges } from './editor/changes.ts';
 import { documentExtensions } from './editor/extensions.ts';
 import { FindBar } from './editor/FindBar.tsx';
-import { Comments, Outline, PageSetup, Preview } from './editor/Panels.tsx';
+import { Comments, Outline, PageSetup, VersionPreview } from './editor/Panels.tsx';
 import { Toolbar } from './editor/Toolbar.tsx';
 import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Versions } from './Frame.tsx';
 import { FALLBACK } from './fonts.ts';
 import { t } from './i18n.ts';
+import { go } from './router.ts';
 import type { DocSession, SessionState } from './session.ts';
 import { colorOf, download, IconButton, MenuItem, toast } from './ui/kit.tsx';
 
@@ -26,12 +30,12 @@ export default function Writer({ file, user }: { file: string; user: User }) {
   return <OpenFile file={file} rescue={(s, title) => rescue(s, title, user)}>{(session, state) => <Document session={session} state={state} user={user} />}</OpenFile>;
 }
 
-type Panel = 'comments' | 'outline' | 'versions' | 'page' | null;
+type Panel = 'comments' | 'changes' | 'outline' | 'versions' | 'page' | null;
 
 function Document({ session, state, user }: { session: DocSession; state: SessionState; user: User }) {
   const { file } = session, { meta, role, info } = state, editable = role !== 'viewer';
   const [panel, setPanel] = useState<Panel>(null), [find, setFind] = useState(false), [zoom, setZoom] = useState(1), [draft, setDraft] = useState<string | null>(null), [making, setMaking] = useState(false);
-  const live = useRef({ editable }); live.current.editable = editable;
+  const [view, setView] = useState<View>('all'), live = useRef({ editable, tracking: meta.tracking }); live.current = { editable, tracking: meta.tracking };
 
   const addPictures = useCallback(async (files: File[], editor: Editor, at?: number) => {
     for (const f of files) {
@@ -45,13 +49,14 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
   const editor = useEditor({
     extensions: [
       ...documentExtensions({ load: (a) => assetUrl(file, a), add: (f, e, at) => { if (live.current.editable) void addPictures(f, e, at); }, claim: (a) => void claimAsset(file, a) }),
+      TrackChanges.configure({ author: () => (live.current.tracking ? { id: user.id, name: user.name } : null) }),
       Collaboration.configure({ fragment: session.doc.getXmlFragment('body') }),
       CollaborationCaret.configure({ provider: { awareness: session.awareness }, user: { name: user.name, color: colorOf(user.id) } }),
     ],
     editable, shouldRerenderOnTransaction: false,
     editorProps: { attributes: { 'aria-label': t('Document text'), role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true', class: 'text' } },
   }, [session]);
-  useEffect(() => { if (editor.isEditable !== editable) editor.setEditable(editable, false); }, [editor, editable]);
+  useEffect(() => { const can = editable && view !== 'original'; if (editor.isEditable !== can) editor.setEditable(can, false); }, [editor, editable, view]);
   // Without a caret to move, the keyboard can only reach the far side of a wide table if the table itself takes focus.
   useEffect(() => {
     const reach = () => { for (const w of editor.view.dom.querySelectorAll<HTMLElement>('.tableWrapper')) if (editable) w.removeAttribute('tabindex'); else w.tabIndex = 0; };
@@ -77,6 +82,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       if (k === 'f' && !e.shiftKey) { e.preventDefault(); setFind(true); }
       if (k === 'h' && !e.shiftKey && live.current.editable) { e.preventDefault(); setFind(true); }
       if (k === 's') { e.preventDefault(); toast(session.state.connected ? t('Baobab saves as you type.') : t('Saved on this device. It is sent when you are online again.')); }
+      if (k === 'e' && e.shiftKey && live.current.editable) { e.preventDefault(); const on = !live.current.tracking; session.setMeta({ tracking: on }); toast(on ? t('Changes are marked from now on.') : t('Changes are made right away again.')); }
       if (k === 'm' && e.altKey) { e.preventDefault(); addComment(); }
     };
     addEventListener('keydown', key);
@@ -101,6 +107,14 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       download(await (await request('GET', `/files/${file}/export?format=pdf`)).blob(), `${meta.title}.pdf`);
     } catch (e) { toast(messageOf(e), { error: true, action: { label: t('Print'), run: () => print() } }); } finally { setMaking(false); }
   };
+  const compareWith = async () => {
+    const f = await pickFile('.docx'); if (!f) return;
+    try {
+      const { importDocx } = await import('@baobab/docs/docx'), old = await importDocx(new Uint8Array(await f.arrayBuffer()), f.name), assets = new Map(old.assets);
+      for (const a of assetsOf(editor.getJSON() as Node)) { const b = await assetBytes(file, a); if (b) assets.set(a, b); }
+      go(`/d/${await createDocument({ doc: compare(old.doc, editor.getJSON() as Node, { author: user.name, at: new Date().toISOString() }), meta: { ...meta, title: t('{title}, compared with {other}', { title: meta.title, other: f.name.replace(/\.docx$/i, '') }).slice(0, 200) } }, { assets, owner: user.name })}`);
+    } catch (e) { toast(messageOf(e), { error: true }); }
+  };
   const toggle = (p: Panel) => setPanel(panel === p ? null : p);
   const open = comments.filter((c) => !c.parent && !c.resolved).length;
 
@@ -115,21 +129,23 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       <div className="desk">
         <div className="scroll">
           {find && <FindBar editor={editor} editable={editable} onClose={() => { setFind(false); editor.commands.focus(); }} />}
-          <article className="paper" style={{ zoom }}>
+          <article className={`paper show-${view}`} style={{ zoom }}>
             <div className="page-head" aria-hidden={!meta.header}>{meta.header}</div>
             <EditorContent editor={editor} />
             <Notes editor={editor} editable={editable} />
             <div className={`page-foot ${meta.pageNumbers}`}><span>{meta.footer}</span>{meta.pageNumbers !== 'none' && <span title={t('Real page numbers appear in PDF and print')}>1</span>}</div>
           </article>
         </div>
-        {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), outline: t('Outline'), versions: t('Versions'), page: t('Page setup') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
+        {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), changes: t('Changes'), outline: t('Outline'), versions: t('Versions'), page: t('Page setup') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
           {panel === 'comments' && <Comments session={session} editor={editor} user={user} comments={comments} editable={editable} draft={draft} onDraft={setDraft} />}
+          {panel === 'changes' && <Changes editor={editor} editable={editable} tracking={meta.tracking} onTracking={(tracking) => session.setMeta({ tracking })} view={view} onView={setView} onCompare={() => void compareWith()} />}
           {panel === 'outline' && <Outline editor={editor} />}
-          {panel === 'versions' && <Versions<DocumentContent> session={session} editable={editable} connected={state.connected} preview={(c) => <Preview file={file} content={c} />} restore={(c) => { session.setMeta(c.meta); editor.commands.setContent(c.doc); }} />}
+          {panel === 'versions' && <Versions<DocumentContent> session={session} editable={editable} connected={state.connected} preview={(c) => <VersionPreview file={file} content={c} now={editor.getJSON() as Node} author={t('Since then')} />} restore={(c) => { session.setMeta(c.meta); editor.chain().setMeta('settled', true).setContent(c.doc).run(); }} />}
           {panel === 'page' && <PageSetup meta={meta} editable={editable} onChange={(m) => session.setMeta(m)} />}
         </aside>}
         <nav className="rail" aria-label={t('Panels')}>
           <IconButton label={open ? t('Comments: {n}', { n: open }) : t('Comments')} active={panel === 'comments'} onClick={() => toggle('comments')}><MessageSquare />{open > 0 && <span className="count">{open}</span>}</IconButton>
+          <ChangesButton editor={editor} tracking={meta.tracking} active={panel === 'changes'} onClick={() => toggle('changes')} />
           <IconButton label={t('Outline')} active={panel === 'outline'} onClick={() => toggle('outline')}><ListTree /></IconButton>
           <IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>
           <IconButton label={t('Page setup')} active={panel === 'page'} onClick={() => toggle('page')}><Settings2 /></IconButton>
@@ -138,6 +154,11 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       <Status editor={editor} zoom={zoom} onZoom={setZoom} />
     </div>
   );
+}
+
+function ChangesButton({ editor, tracking, active, onClick }: { editor: Editor; tracking: boolean; active: boolean; onClick: () => void }) {
+  const n = useDocument(editor, () => changesOf(editor.state.doc).length);
+  return <IconButton label={n ? t('Changes: {n}', { n }) : tracking ? t('Changes are tracked') : t('Changes')} className={tracking ? 'tracking' : ''} active={active} onClick={onClick}><FilePenLine />{n > 0 && <span className="count">{n > 99 ? '99+' : n}</span>}</IconButton>;
 }
 
 function useComments(session: DocSession): Comment[] {

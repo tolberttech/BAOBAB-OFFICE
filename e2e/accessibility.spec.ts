@@ -44,6 +44,8 @@ for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 
     // Nothing in the side panel may be cut off.
     expect(await page.locator('.panel-side').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
     await scan(page, `${name}-writer`);
+    await page.getByRole('button', { name: 'Changes', exact: true }).click(); await page.getByLabel('Track changes').check(); await text.getByText('[Explain the problem').click({ clickCount: 3 }); await page.keyboard.type('Families walk four hours for water.');
+    await expect(page.locator('.changes li').first()).toBeVisible(); await scan(page, `${name}-changes`); await page.getByLabel('Track changes').uncheck(); await expect(page.locator('.saved')).toHaveText('Saved');
     await page.getByRole('button', { name: 'Home' }).click();
     await expect(page.getByRole('link', { name: /Project proposal/ })).toBeVisible();
     await expect(page.getByText('waiting to reach the server')).toHaveCount(0);

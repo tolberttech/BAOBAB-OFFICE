@@ -1,8 +1,8 @@
 import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Check, RotateCcw, Trash2 } from 'lucide-react';
-import { useState } from 'react';
-import { outline, type Comment, type DocumentContent, type Meta } from '@baobab/docs';
+import { useMemo, useState } from 'react';
+import { compare, outline, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
 import type { User } from '../api.ts';
 import { assetUrl } from '../assets.ts';
 import { t, when } from '../i18n.ts';
@@ -68,7 +68,11 @@ export function PageSetup({ meta, editable, onChange }: { meta: Meta; editable: 
   );
 }
 
-/** A version of a document, only to look at. */
+/** A version of a document, with what was changed since then when that is asked for. */
+export function VersionPreview({ file, content, now, author }: { file: string; content: DocumentContent; now: Node; author: string }) {
+  const [differences, setDifferences] = useState(false), marked = useMemo(() => (differences ? { ...content, doc: compare(content.doc, now, { author, at: '' }) } : content), [differences, content, now, author]);
+  return <><label className="check"><input type="checkbox" checked={differences} onChange={(e) => setDifferences(e.target.checked)} />{t('Mark what has changed since then')}</label><Preview key={String(differences)} file={file} content={marked} /></>;
+}
 export function Preview({ file, content }: { file: string; content: DocumentContent }) {
   const editor = useEditor({ extensions: documentExtensions({ load: (a) => assetUrl(file, a) }), content: content.doc, editable: false });
   return <div className="version-text"><EditorContent editor={editor} /></div>;

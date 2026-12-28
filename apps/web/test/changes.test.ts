@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { getSchema } from '@tiptap/core';
+import type { Node } from '@tiptap/pm/model';
+import { EditorState, TextSelection, type Transaction } from '@tiptap/pm/state';
+import { splitBlock } from '@tiptap/pm/commands';
+import { changesOf, settle, suggest } from '../src/editor/changes.ts';
+import { documentExtensions } from '../src/editor/extensions.ts';
+
+const schema = getSchema(documentExtensions()), ama = { id: 'a', name: 'Ama' }, kofi = { id: 'k', name: 'Kofi' };
+const p = (...parts: string[]) => ({ type: 'paragraph', ...(parts.length ? { content: parts.map((text) => ({ type: 'text', text })) } : {}) });
+const open = (...content: object[]) => EditorState.create({ schema, doc: schema.nodeFromJSON({ type: 'doc', content }) });
+/** Writes [new] and {gone} around the words, so a whole state fits on one line. */
+const show = (doc: Node) => { const out: string[] = []; doc.descendants((n) => { if (n.isTextblock) out.push(''); if (n.isText) { let s = n.text!; for (const m of n.marks) { if (m.type.name === 'insertion') s = `[${s}]`; if (m.type.name === 'deletion') s = `{${s}}`; } out[out.length - 1] += s; } }); return out.join('|').replaceAll('][', '').replaceAll('}{', ''); };
+const act = (s: EditorState, make: (tr: Transaction) => Transaction, me = ama, now?: Date) => { const tr = make(s.tr); return s.apply(suggest(s, tr, me, now) ?? tr); };
+const at = (s: EditorState, from: number, to = from) => s.apply(s.tr.setSelection(TextSelection.create(s.doc, from, to)));
+const end = (s: EditorState, accept: boolean) => show(settle(s.tr, changesOf(s.doc), accept).doc);
+
+test('typing and deleting become suggestions, and the caret goes where Word puts it', () => {
+  let s = at(open(p('Hello world')), 7); // Hello |world
+  for (const [i, c] of [...'big '].entries()) s = act(s, (tr) => tr.insertText(c), ama, new Date(Date.UTC(2026, 0, 1, 8, i)));
+  assert.equal(show(s.doc), 'Hello [big ]world'); assert.equal(changesOf(s.doc).length, 1, 'one change, also when minutes pass between letters');
+  s = act(s, (tr) => tr.delete(s.selection.from - 1, s.selection.from)); assert.equal(show(s.doc), 'Hello [big]world', 'own new words really go');
+  const back = at(open(p('abc')), 4); let b = act(back, (tr) => tr.delete(3, 4)); assert.equal(b.selection.from, 3); b = act(b, (tr) => tr.delete(2, 3)); assert.equal(show(b.doc), 'a{bc}'); assert.equal(b.selection.from, 2); assert.equal(changesOf(b.doc).length, 1);
+  const forward = act(at(open(p('abc')), 1), (tr) => tr.delete(1, 2)); assert.equal(show(forward.doc), '{a}bc'); assert.equal(forward.selection.from, 2);
+  const over = act(at(open(p('one two three')), 5, 8), (tr) => tr.insertText('2')); assert.equal(show(over.doc), 'one {two}[2] three'); assert.equal(over.selection.from, 9);
+  const typed = act(over, (tr) => tr.insertText('nd')); assert.equal(show(typed.doc), 'one {two}[2nd] three');
+});
+
+test('accepting and rejecting give the new and the old text back', () => {
+  const start = open(p('First one'), p('Second'), p('Third one')), old = show(start.doc);
+  // From the middle of the first paragraph to the middle of the last, replaced by a word.
+  let s = act(at(start, 7, 24), (tr) => tr.insertText('X')); assert.equal(show(s.doc), 'First {one}|{Second}|{Thir}[X]d one');
+  assert.equal(end(s, false), old); assert.equal(end(s, true), 'First |Xd one', 'a paragraph without words is gone');
+  s = at(start, 10); s = act(s, (tr) => { let out = tr; splitBlock(s, (x) => { out = x; }); return out; }); s = act(s, (tr) => tr.insertText('New line')); assert.equal(show(s.doc), 'First one|[New line]|Second|Third one'); assert.equal(end(s, false), old); assert.equal(end(s, true), 'First one|New line|Second|Third one');
+  const pasted = act(at(start, 12), (tr) => tr.replaceSelection(schema.nodeFromJSON({ type: 'doc', content: [p('alpha'), p('beta')] }).slice(1, 12))); assert.equal(end(pasted, true).split('|').length, 4); assert.match(show(pasted.doc), /\[alpha\].*\[beta\]/); assert.equal(end(pasted, false).replaceAll('|', ''), old.replaceAll('|', ''));
+});
+
+test('several people: each change keeps its author, and one can be settled alone', () => {
+  let s = act(at(open(p('Pay 100 now')), 5, 8), (tr) => tr.insertText('200')); s = act(at(s, 1), (tr) => tr.insertText('Please ')), s = act(at(s, 1), (tr) => tr.insertText('Do '), kofi);
+  assert.deepEqual(changesOf(s.doc).map((c) => [c.author, c.kind, c.text]), [['Kofi', 'insertion', 'Do '], ['Ama', 'insertion', 'Please '], ['Ama', 'deletion', '100'], ['Ama', 'insertion', '200']]);
+  const mine = settle(s.tr, changesOf(s.doc).filter((c) => c.author === 'Ama'), true).doc; assert.equal(show(mine), '[Do ]Please Pay 200 now');
+  // Kofi crosses out what Ama added: both are kept until someone decides.
+  const x = act(at(s, 4, 11), (tr) => tr.deleteSelection(), kofi); assert.equal(changesOf(x.doc).filter((c) => c.text === 'Please ').length, 2); assert.match(end(x, true), /^Do Pay 200/); assert.match(end(x, false), /^Pay 100 now/);
+});
+
+test('replacing in many places, lists, tables, pictures and code', () => {
+  const many = act(open(p('a cat, a cat, a cat')), (tr) => { for (const i of [3, 10, 17]) tr.replaceWith(i, i + 3, schema.text('dog')); return tr; }); assert.equal(show(many.doc), 'a {cat}[dog], a {cat}[dog], a {cat}[dog]');
+  const uneven = act(open(p('a cat, a cat')), (tr) => tr.insertText('elephant', 3, 6).insertText('elephant', 15, 18)); assert.equal(show(uneven.doc), 'a {cat}[elephant], a {cat}[elephant]');
+  const list = open({ type: 'bulletList', content: ['one', 'two', 'three'].map((w) => ({ type: 'listItem', content: [p(w)] })) }), all = show(list.doc); let two = 0; list.doc.descendants((n, pos) => { if (n.text === 'two') two = pos; });
+  const cut = act(at(list, two, two + 3), (tr) => tr.deleteSelection()); assert.equal(end(cut, false), all); assert.equal(end(cut, true), 'one|three');
+  const cell = (w: string) => ({ type: 'tableCell', content: [p(w)] }), table = open({ type: 'table', content: [['a', 'b'], ['c', 'd']].map((r) => ({ type: 'tableRow', content: r.map(cell) })) }, p('end'));
+  const range = (from: string, to: string) => { let a = 0, b = 0; table.doc.descendants((n, pos) => { if (n.text === from) a = pos; if (n.text === to) b = pos + 1; }); return [a, b] as const; };
+  const row = act(table, (tr) => { const [a] = range('c', 'c'), [d] = range('d', 'd'); return tr.delete(a, a + 1).delete(d - 1, d); }); assert.equal(show(row.doc), 'a|b|{c}|{d}|end'); assert.equal(end(row, true), 'a|b|end'); assert.equal(end(row, false), 'a|b|c|d|end');
+  const whole = act(table, (tr) => tr.delete(0, table.doc.firstChild!.nodeSize)); assert.equal(show(whole.doc), '{a}|{b}|{c}|{d}|end'); assert.equal(end(whole, true), 'end');
+  const image = open({ type: 'paragraph', content: [{ type: 'text', text: 'x' }, { type: 'image', attrs: { asset: 'f'.repeat(64) } }] }), noImage = act(image, (tr) => tr.delete(2, 3)); assert.equal(changesOf(noImage.doc)[0]!.kind, 'deletion'); assert.equal(noImage.doc.firstChild!.childCount, 2);
+  const code = act(at(open({ type: 'codeBlock', content: [{ type: 'text', text: 'let' }] }), 4), (tr) => tr.insertText('s')); assert.equal(show(code.doc), 'lets', 'code has no marks, so it simply changes');
+});

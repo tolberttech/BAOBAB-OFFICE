@@ -1,3 +1,4 @@
+import { colorOf } from '../editor/color.ts';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { t } from '../i18n.ts';
@@ -82,8 +83,7 @@ export function Toasts() {
 export function Avatar({ name, color, decorative }: { name: string; color?: string; decorative?: boolean }) {
   return <span className="avatar" title={name} style={{ background: color ?? colorOf(name) }} {...(decorative ? { 'aria-hidden': true } : { role: 'img', 'aria-label': name })}>{name.trim().split(/\s+/).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase()}</span>;
 }
-const COLORS = ['#1d6b3f', '#1f4d8f', '#8a4b08', '#7a2e6b', '#0f6674', '#9b2c2c', '#4a5a1c', '#5b3fa0'];
-export const colorOf = (s: string) => COLORS[[...s].reduce((n, c) => (n * 31 + c.codePointAt(0)!) >>> 0, 7) % COLORS.length]!;
+export { colorOf };
 
 export const Logo = () => <span className="logo"><img src="/icon.svg" alt="" width="30" height="30" /><span><b>Baobab</b> Office</span></span>;
 

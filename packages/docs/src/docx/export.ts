@@ -2,7 +2,7 @@
 import {
   AlignmentType, BorderStyle, CommentRangeEnd, CommentRangeStart, CommentReference, Document, ExternalHyperlink, Footer, FootnoteReferenceRun, Header, HeadingLevel, ImageRun,
   LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, Paragraph, ShadingType, Tab, Table, TableCell, TableLayoutType, TableOfContents, TableRow, TextRun,
-  VerticalAlignTable, WidthType, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ParagraphChild,
+  VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ParagraphChild,
 } from 'docx';
 import { HEADINGS, imageSize, imageType, PAGE_MM, PARAGRAPH, outline, safeLink, type DocumentContent, type Node } from '../index.ts';
 
@@ -11,6 +11,14 @@ export interface ExportOptions {
   asset: (id: string) => Promise<Uint8Array | null>;
   author?: string;
 }
+
+class ChangeAttributes extends XmlAttributeComponent<{ id: number; author: string; date: string }> { protected override readonly xmlKeys = { id: 'w:id', author: 'w:author', date: 'w:date' }; }
+/** Marks what it holds as added or taken out. The library has such classes for plain text only. */
+class Tracked extends XmlComponent {
+  constructor(kind: 'ins' | 'del', id: number, author: string, date: string, child: XmlComponent) { super(`w:${kind}`); this.root.push(new ChangeAttributes({ id, author, date }), child); }
+}
+/** Word keeps the letters of deleted text under another name. */
+function asDeleted(run: XmlComponent): XmlComponent { for (const c of (run as unknown as { root: { rootKey?: string }[] }).root) if (c?.rootKey === 'w:t') c.rootKey = 'w:delText'; return run; }
 
 const twips = (pt: number) => Math.round(pt * 20);
 const mm = (n: number) => Math.round(n * 56.6929);
@@ -60,6 +68,15 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     };
   };
 
+  let changes = 10_000;
+  const tracked = (n: Node, run: XmlComponent): ParagraphChild => {
+    for (const [type, kind] of [['deletion', 'del'], ['insertion', 'ins']] as const) {
+      const m = n.marks?.find((x) => x.type === type); if (!m) continue; const date = new Date(m.attrs?.at);
+      run = new Tracked(kind, changes++, printable(String(m.attrs?.author || 'Unknown')), `${(Number.isNaN(date.getTime()) ? new Date(0) : date).toISOString().slice(0, 19)}Z`, kind === 'del' ? asDeleted(run) : run);
+    }
+    return run as unknown as ParagraphChild;
+  };
+
   const inline = async (nodes: Node[] | undefined, around: Around): Promise<ParagraphChild[]> => {
     const out: ParagraphChild[] = [];
     for (const n of nodes ?? []) {
@@ -67,14 +84,14 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       for (const id of ids) if (!firstUse.has(id)) { firstUse.add(id); out.push(new CommentRangeStart(number.get(id)!)); }
       if (n.type === 'text') {
         const children = withTabs((n.text ?? '').replace(/\n/g, ' '));
-        const run = new TextRun({ ...runOptions(n, around), children });
+        const run = tracked(n, new TextRun({ ...runOptions(n, around), children })) as TextRun;
         const href = safeLink(n.marks?.find((m) => m.type === 'link')?.attrs?.href);
         out.push(href ? new ExternalHyperlink({ link: href, children: [run] }) : run);
-      } else if (n.type === 'hardBreak') out.push(new TextRun({ break: 1 }));
+      } else if (n.type === 'hardBreak') out.push(tracked(n, new TextRun({ break: 1 })));
       else if (n.type === 'footnote') {
         const id = Object.keys(footnotes).length + 1;
         footnotes[id] = { children: String(n.attrs?.text ?? '').split('\n').map((t) => new Paragraph({ children: [new TextRun({ text: ` ${printable(t)}`, size: '9pt' })] })) };
-        out.push(new FootnoteReferenceRun(id));
+        out.push(tracked(n, new FootnoteReferenceRun(id)));
       } else if (n.type === 'image') {
         const id = String(n.attrs?.asset ?? '');
         if (!pictures.has(id)) pictures.set(id, await options.asset(id));
@@ -84,7 +101,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         if (!data || !kind) { out.push(new TextRun({ text: `[Picture: ${printable(n.attrs?.alt || 'not available')}]`, italics: true })); continue; }
         const [w, h] = imageSize(data) ?? [400, 300];
         const width = Math.min(Number(n.attrs?.width) || w, around.width);
-        out.push(new ImageRun({ type: kind, data, transformation: { width: Math.round(width), height: Math.round((width * h) / w) }, altText: { name: 'Picture', title: '', description: printable(String(n.attrs?.alt ?? '')) } }));
+        out.push(tracked(n, new ImageRun({ type: kind, data, transformation: { width: Math.round(width), height: Math.round((width * h) / w) }, altText: { name: 'Picture', title: '', description: printable(String(n.attrs?.alt ?? '')) } })));
       }
       for (const id of ids) if (lastText.get(id) === n) { out.push(new CommentRangeEnd(number.get(id)!), new TextRun({ children: [new CommentReference(number.get(id)!)] })); }
     }
@@ -193,7 +210,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
 
   const file = new Document({
     title: printable(meta.title), creator: options.author ?? 'Baobab Office', lastModifiedBy: options.author ?? 'Baobab Office', description: '',
-    features: { updateFields: false },
+    features: { updateFields: false, trackRevisions: meta.tracking },
     styles: {
       default: {
         document: { run: { font: meta.font, size: `${meta.fontSize}pt` }, paragraph: { spacing: { after: twips(PARAGRAPH.after), line: Math.round(PARAGRAPH.line * 240), lineRule: LineRuleType.AUTO } } },

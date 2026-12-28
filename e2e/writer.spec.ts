@@ -259,3 +259,29 @@ test('a phone-sized screen has no sideways scrolling and every control can be re
   await page.getByRole('button', { name: 'Page setup' }).click();
   await expect(page.getByLabel('Paper')).toBeVisible();
 });
+
+test('changes are tracked between two people, reviewed, and go to Word and back', async ({ page, browser }) => {
+  await register(page); await blank(page); await title(page, 'Lease'); await text(page).click(); await page.keyboard.type('The rent is 100 shillings each month.');
+  await page.getByRole('button', { name: 'Changes', exact: true }).click(); await page.getByLabel('Track changes').check(); await saved(page);
+  const kofi = await person(browser, 'Kofi Boateng'); await page.getByRole('button', { name: 'Share' }).click(); await page.getByLabel('Email of a Baobab user').fill(kofi.email); await page.getByRole('dialog').getByRole('button', { name: 'Share', exact: true }).click(); await expect(page.locator('.people-list')).toContainText('Kofi'); await page.getByRole('button', { name: 'Done' }).click();
+  await kofi.page.goto(page.url()); await text(kofi.page).getByText('The rent').dblclick({ position: { x: 5, y: 5 } }); await kofi.page.keyboard.type('Our');
+  await expect(text(page).locator('del', { hasText: 'The' })).toBeVisible(); await expect(text(page).locator('ins', { hasText: 'Our' })).toBeVisible();
+  await text(page).click(); await page.keyboard.press('Control+End'); await page.keyboard.type(' Always.'); for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
+  const panel = page.locator('.changes'); await expect(panel.locator('li')).toHaveCount(3); await expect(panel.locator('li').last()).toContainText('Alwa');
+  await panel.getByLabel('Show').selectOption('final'); await expect(text(page).locator('del').first()).toBeHidden(); await panel.getByLabel('Show').selectOption('all');
+  await saved(page); const [file] = await Promise.all([page.waitForEvent('download'), (async () => { await page.getByRole('button', { name: 'Download' }).click(); await page.getByRole('menuitem', { name: /Word document/ }).click(); })()]), word = await readFile((await file.path())!), read = await importDocx(new Uint8Array(word));
+  expect(read.meta.tracking).toBe(true); expect([...walk(read.doc)].flatMap((n) => (n.marks ?? []).filter((m) => /tion$/.test(m.type)).map((m) => `${m.type} ${m.attrs!.author} ${n.text}`))).toEqual(['deletion Kofi Boateng The', 'insertion Kofi Boateng Our', 'insertion Ama Mensah  Alwa']);
+  await panel.locator('li').first().getByRole('button', { name: 'Accept' }).click(); await panel.locator('li').first().getByRole('button', { name: 'Accept' }).click(); await panel.locator('li').first().getByRole('button', { name: 'Reject' }).click();
+  await expect(panel.getByText('There are no changes to look at.')).toBeVisible(); await expect(text(kofi.page)).toHaveText('Our rent is 100 shillings each month.');
+  await text(page).click(); await page.keyboard.press('Control+z'); await expect(text(page)).toContainText('Alwa'); await panel.getByRole('button', { name: /Reject/ }).last().click(); await kofi.context.close();
+  // The old file against the document as it is now.
+  await panel.getByLabel('Track changes').uncheck(); await text(page).click(); await page.keyboard.press('Control+End'); await page.keyboard.type(' Paid by Friday.');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), panel.getByRole('button', { name: /Compare with a Word file/ }).click()]); await chooser.setFiles({ name: 'Lease old.docx', mimeType: 'application/octet-stream', buffer: word }); await expect(page.getByLabel('Name of the file')).toHaveValue('Lease, compared with Lease old'); await expect(text(page).locator('ins', { hasText: 'Paid by Friday' })).toBeVisible();
+});
+
+test('typing with an input method works while changes are tracked', async ({ page }) => {
+  await register(page); await blank(page); await page.keyboard.type('Hello '); await page.keyboard.press('Control+Shift+E'); const cdp = await page.context().newCDPSession(page);
+  // A phone's keyboard, and those for many languages, send words like this.
+  for (const s of ['n', 'ni', 'nin', 'ninh']) await cdp.send('Input.imeSetComposition', { text: s, selectionStart: s.length, selectionEnd: s.length }); await cdp.send('Input.insertText', { text: 'ninhao' }); await page.keyboard.type(' ok');
+  await expect(text(page)).toHaveText('Hello ninhao ok'); await expect(text(page).locator('ins')).toHaveText('ninhao ok');
+});

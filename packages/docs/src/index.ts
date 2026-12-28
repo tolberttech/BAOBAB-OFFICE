@@ -16,6 +16,8 @@ export interface Meta {
   header: string;
   footer: string;
   pageNumbers: PageNumbers;
+  /** New changes are recorded as suggestions until someone accepts them. */
+  tracking: boolean;
   font: string;
   /** Points. */
   fontSize: number;
@@ -24,7 +26,7 @@ export interface Meta {
 export const DEFAULT_META: Meta = {
   title: 'Untitled document', pageSize: 'A4', landscape: false,
   marginTop: 25.4, marginRight: 25.4, marginBottom: 25.4, marginLeft: 25.4,
-  header: '', footer: '', pageNumbers: 'none', font: 'Calibri', fontSize: 11,
+  header: '', footer: '', pageNumbers: 'none', tracking: false, font: 'Calibri', fontSize: 11,
 };
 
 /** A comment, or a reply when `parent` is set. The commented text carries a `comment` mark with the same id. */
@@ -66,6 +68,7 @@ export function cleanMeta(raw: Record<string, unknown>): Meta {
     marginBottom: num(raw.marginBottom, 0, 100, d.marginBottom), marginLeft: num(raw.marginLeft, 0, 80, d.marginLeft),
     header: str(raw.header, 500, ''), footer: str(raw.footer, 500, ''),
     pageNumbers: (['none', 'left', 'center', 'right'] as const).find((p) => p === raw.pageNumbers) ?? 'none',
+    tracking: raw.tracking === true,
     font: cleanFont(raw.font) ?? d.font,
     fontSize: num(raw.fontSize, 6, 72, d.fontSize),
   };
@@ -83,6 +86,8 @@ const BLOCKS = new Set(['paragraph', 'heading', 'codeBlock', 'tableRow', 'pageBr
 export function plainText(node: Node): string {
   let out = '';
   const visit = (n: Node) => {
+    // Words someone suggested taking out no longer count.
+    if (n.marks?.some((m) => m.type === 'deletion')) return;
     if (n.text) out += n.text;
     else if (n.type === 'hardBreak') out += '\n';
     n.content?.forEach(visit);
@@ -106,6 +111,8 @@ export function safeLink(href: unknown): string | null {
   const clean = href.trim();
   return /^(https?:\/\/|mailto:|tel:)/i.test(clean) ? clean : null;
 }
+
+export { compare } from './compare.ts';
 
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
 export type ImageType = (typeof IMAGE_TYPES)[number];

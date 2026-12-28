@@ -6,7 +6,9 @@ Not built: Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations
 
 ## Writer
 
-- No track changes, document comparison, mail merge, bibliography, columns, form fields, document protection or grammar help. Spelling uses the browser's own checker.
+- Tracked changes cover words, pictures and footnotes. Changes to formatting, new and joined paragraphs, and table rows and columns are made right away. Accepting or rejecting removes a paragraph that loses all its words.
+- Comparing works with a Word file and with earlier versions. An empty line that was added or removed is not marked.
+- No mail merge, bibliography, columns, form fields, document protection or grammar help. Spelling uses the browser's own checker.
 - The page on screen is one continuous sheet. Page breaks fall where they really fall only in PDF, Word and print.
 - The table of contents has page numbers in Word after "Update field", but not in the PDF.
 - Footnotes are plain text. Browser printing puts them at the end; Word and PDF put them at the foot of the page.
@@ -15,7 +17,7 @@ Not built: Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations
 ## Word files
 
 - Opens `.docx` only, not `.doc` or `.odt`.
-- These are changed or left out on opening, and the person is told each time: tracked changes, text boxes, charts, equations, sections, columns, custom numbering, tab stops, form fields, embedded files, pictures in EMF or WMF, and headers that differ by page. The original file can always be downloaded again.
+- These are changed or left out on opening, and the person is told each time: tracked formatting, text boxes, charts, equations, sections, columns, custom numbering, tab stops, form fields, embedded files, pictures in EMF or WMF, and headers that differ by page. The original file can always be downloaded again.
 - Tested with a file built on Word's template, a LibreOffice file, files made for the tests, and exports opened in LibreOffice. **Not tested in Microsoft Word itself**, which was not available. Try it with your own files before relying on it.
 
 ## Sheets

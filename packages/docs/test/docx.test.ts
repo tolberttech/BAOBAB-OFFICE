@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { deflateSync } from 'node:zlib';
-import { strToU8, zipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { cleanMeta, DEFAULT_META, plainText, sha256Hex, walk, type Comment, type DocumentContent, type Node } from '../src/index.ts';
 import { exportDocx, importDocx } from '../src/docx/index.ts';
 
@@ -146,7 +146,7 @@ function word(body: string, parts: Record<string, string> = {}, rels = ''): Uint
 test('warns about everything it cannot keep', async () => {
   const run = (x: string) => `<w:r><w:t xml:space="preserve">${x}</w:t></w:r>`;
   const { doc, warnings } = await importDocx(word(`
-    <w:p><w:ins w:author="A">${run('kept')}</w:ins><w:del><w:r><w:delText>gone</w:delText></w:r></w:del></w:p>
+    <w:p><w:pPr><w:rPr><w:ins w:author="A"/></w:rPr></w:pPr><w:ins w:author="A">${run('kept')}</w:ins><w:del><w:r><w:delText>gone</w:delText></w:r></w:del></w:p>
     <w:p><m:oMath><m:r><m:t>x=1</m:t></m:r></m:oMath></w:p>
     <w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing><wp:anchor><wps:txbx><w:txbxContent><w:p>${run('boxed')}</w:p></w:txbxContent></wps:txbx></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict><w:txbxContent><w:p>${run('boxed')}</w:p></w:txbxContent></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>
     <w:p><w:r><w:drawing><wp:inline><c:chart r:id="q"/></wp:inline></w:drawing></w:r></w:p>
@@ -156,7 +156,17 @@ test('warns about everything it cannot keep', async () => {
   assert.deepEqual(warnings.map((w) => w.code).sort(), ['chart', 'columns', 'embedded', 'equation', 'sections', 'textbox', 'tracked']);
   const text = plainText(doc);
   assert.ok(text.includes('kept') && text.includes('x=1') && !text.includes('gone'));
+  assert.deepEqual(findText(doc, 'gone')!.marks!.map((m) => m.type), ['deletion'], 'deleted words stay, marked as deleted');
   assert.equal(text.match(/boxed/g)!.length, 1, 'the fallback copy of a text box is not imported as well');
+});
+
+test('suggested changes survive a trip through Word files, with author and time', async () => {
+  const by = (type: string, author = 'Ama & Co') => ({ type, attrs: { author, authorId: null, at: '2026-05-04T10:00:00.000Z' } }), picture = png(), asset = await sha256Hex(picture);
+  const doc: Node = { type: 'doc', content: [p('Pay ', t('100', by('deletion')), t('200', { type: 'bold' }, by('insertion')), ' by ', t('Kofi', by('insertion', 'Kofi'), by('deletion')), t('here', { type: 'link', attrs: { href: 'https://example.org' } }, by('insertion'))), p({ type: 'image', attrs: { asset, alt: 'x', width: 80 }, marks: [by('deletion')] }, 'end')] };
+  const file = await exportDocx({ doc, meta: { ...DEFAULT_META, tracking: true }, comments: [] }, { asset: async () => picture }), xml = strFromU8(unzipSync(file)['word/document.xml']!);
+  assert.match(xml, /<w:del w:id="\d+" w:author="Ama &amp; Co" w:date="2026-05-04T10:00:00Z"><w:r><w:delText/); assert.match(xml, /<w:ins [^>]*w:author="Kofi"[^>]*><w:del /);
+  const back = await importDocx(file); assert.deepEqual(back.warnings, []); assert.equal(back.meta.tracking, true); const order = (n: Node): unknown => ({ text: n.text, type: n.type, marks: n.marks?.map((m) => `${m.type} ${m.attrs?.author ?? ''}`).sort(), content: n.content?.map(order) }); assert.deepEqual(order(back.doc), order(doc));
+  assert.equal(plainText(back.doc), 'Pay 200 by here\nend', 'words that are to go no longer count');
 });
 
 test('reads fields, legal numbering, continued lists and inherited styles', async () => {

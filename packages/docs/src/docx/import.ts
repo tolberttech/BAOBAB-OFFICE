@@ -15,7 +15,7 @@ export class DocxError extends Error {}
 const LIMIT_BYTES = 200 * 1024 * 1024, LIMIT_ENTRIES = 5000;
 
 const WARNINGS = {
-  tracked: 'Tracked changes were accepted: insertions kept, deletions removed.',
+  tracked: 'Tracked changes to formatting and to the ends of paragraphs were accepted. Added and deleted words are still marked.',
   textbox: 'Text boxes were moved into the body text.',
   chart: 'Charts and diagrams could not be brought in.',
   picture: 'Some pictures use a format browsers cannot show (such as EMF or WMF) and were left out.',
@@ -102,6 +102,8 @@ class Importer {
   private pictures = new Map<string, { asset: string } | null>();
   private listCounters = new Map<string, number>();
   private openComments = new Set<string>();
+  /** Suggested changes around the place that is being read. */
+  private changes: Mark[] = [];
   private commentIds = new Map<string, string>();
   private fields: { instr: string; showing: boolean }[] = [];
   private meta: Meta = { ...DEFAULT_META };
@@ -138,6 +140,7 @@ class Importer {
     this.loadNotes('footnotes', 'footnote'); this.loadNotes('endnotes', 'endnote');
     const comments = this.loadComments();
     this.loadPage(body, fileName);
+    this.meta.tracking = !!on(child(this.related('settings'), 'trackRevisions'));
 
     const content = this.blocks(body.children, this.main);
     if (!content.length) content.push({ type: 'paragraph' });
@@ -315,8 +318,7 @@ class Importer {
           const gallery = find(child(e, 'sdtPr'), 'docPartGallery')?.attrs.val;
           if (gallery === 'Table of Contents') flat.push({ node: { type: 'tableOfContents' } });
           else visit(child(e, 'sdtContent')?.children ?? []);
-        } else if (e.name === 'ins' || e.name === 'moveTo') { this.warn('tracked'); visit(e.children); } else if (e.name === 'customXml') visit(e.children);
-        else if (e.name === 'del' || e.name === 'moveFrom') this.warn('tracked');
+        } else if (['ins', 'moveTo', 'del', 'moveFrom'].includes(e.name)) this.changed(e, () => visit(e.children)); else if (e.name === 'customXml') visit(e.children);
         else if (e.name === 'AlternateContent') visit((child(e, 'Choice') ?? child(e, 'Fallback'))?.children ?? []);
         else if (e.name === 'commentRangeStart') this.openComments.add(e.attrs.id ?? '');
         else if (e.name === 'commentRangeEnd') this.openComments.delete(e.attrs.id ?? '');
@@ -354,7 +356,7 @@ class Importer {
     const pPr = child(p, 'pPr');
     const style = this.resolved(val(pPr, 'pStyle') ?? this.defaultStyle);
     const props: ParaProps = { ...style.para, ...this.paraProps(pPr) };
-    if (child(child(pPr, 'rPr'), 'ins') || child(child(pPr, 'rPr'), 'del')) this.warn('tracked');
+    if (child(child(pPr, 'rPr'), 'ins') || child(child(pPr, 'rPr'), 'del') || child(pPr, 'pPrChange')) this.warn('tracked');
 
     let level = 0;
     for (const s of style.chain) { const m = /^heading ([1-6])$/.exec(s.name); if (m) level = Number(m[1]); }
@@ -395,6 +397,12 @@ class Importer {
     return [...result, ...extra];
   }
 
+  private changed(e: El, read: () => void) {
+    const type = e.name === 'ins' || e.name === 'moveTo' ? 'insertion' : 'deletion', date = new Date(e.attrs.date ?? '');
+    const mark: Mark = { type, attrs: { author: (e.attrs.author ?? '').slice(0, 100) || 'Unknown', authorId: null, at: Number.isNaN(date.getTime()) ? '' : date.toISOString() } }, outer = this.changes;
+    this.changes = [...outer.filter((m) => m.type !== type), mark]; read(); this.changes = outer;
+  }
+
   private inlines(elements: El[], ctx: { part: string; style: RunProps; heading: number; inline: Node[]; extra: Block[]; link: string | null; onToc: () => void }) {
     for (const e of elements) switch (e.name) {
       case 'r': this.textRun(e, ctx); break;
@@ -406,8 +414,7 @@ class Importer {
       case 'fldSimple':
         if (/^\s*TOC\b/.test(e.attrs.instr ?? '')) ctx.onToc(); else this.inlines(e.children, ctx);
         break;
-      case 'ins': case 'moveTo': this.warn('tracked'); this.inlines(e.children, ctx); break;
-      case 'del': case 'moveFrom': this.warn('tracked'); break;
+      case 'ins': case 'moveTo': case 'del': case 'moveFrom': this.changed(e, () => this.inlines(e.children, ctx)); break;
       case 'sdt':
         if (['checkbox', 'dropDownList', 'comboBox', 'date'].some((n) => child(child(e, 'sdtPr'), n))) this.warn('form');
         this.inlines(child(e, 'sdtContent')?.children ?? [], ctx); break;
@@ -444,7 +451,7 @@ class Importer {
         if (c.name === 'instrText') { if (this.fields.at(-1)) this.fields.at(-1)!.instr += textOf(c); continue; }
         if (this.fields.some((f) => !f.showing)) continue;
         switch (c.name) {
-          case 't': text(textOf(c)); break;
+          case 't': case 'delText': text(textOf(c)); break;
           case 'tab': case 'ptab': text('\t'); break;
           case 'noBreakHyphen': text('\u2011'); break;
           case 'softHyphen': text('\u00ad'); break;
@@ -459,7 +466,9 @@ class Importer {
         }
       }
     };
+    const first = ctx.inline.length; if (child(rPr, 'rPrChange')) this.warn('tracked');
     visit(r.children);
+    if (this.changes.length) for (const n of ctx.inline.slice(first)) if (n.type !== 'text' && n.type !== 'pageBreak') n.marks = [...(n.marks ?? []), ...this.changes];
   }
 
   private marks(p: RunProps, heading: number, link: string | null): Mark[] {
@@ -480,6 +489,7 @@ class Importer {
     const highlight = p.highlight ?? p.background;
     if (highlight) marks.push({ type: 'highlight', attrs: { color: highlight } });
     if (link) marks.push({ type: 'link', attrs: { href: link } });
+    marks.push(...this.changes);
     for (const id of this.openComments) { const mapped = this.commentIds.get(id); if (mapped) marks.push({ type: 'comment', attrs: { id: mapped } }); }
     return marks;
   }
@@ -519,7 +529,7 @@ class Importer {
     const ends: number[] = [];
     for (const tr of rowEls) {
       const trPr = child(tr, 'trPr'), header = on(child(trPr, 'tblHeader'));
-      if (child(trPr, 'del')) { this.warn('tracked'); continue; }
+      if (child(trPr, 'del') || child(trPr, 'ins')) this.warn('tracked');
       const cells: Cell[] = [];
       let col = 0;
       const blank = (n: number) => { for (let i = 0; i < n; i++) cells.push({ node: { type: 'tableCell', content: [{ type: 'paragraph' }] }, col: col++, span: 1 }); };
