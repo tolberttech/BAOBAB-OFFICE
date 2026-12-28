@@ -22,7 +22,7 @@ test('a presentation: two people at once, search, versions, copy and export', as
   const copy = (await kofi.call('POST', `/api/files/${file}/copy`)).json; assert.deepEqual([copy.kind, copy.role], ['presentation', 'owner']);
   const x = await ama.call('GET', `/api/files/${file}/export?format=pptx`), back = (await importPptx(x.bytes)).presentation; assert.deepEqual(titles(back), titles(ad.read()));
   assert.equal((await ama.call('GET', `/api/files/${file}/export?format=xlsx`)).status, 400);
-  const zip = unzipSync((await ama.call('GET', '/api/me/export')).bytes), json = Object.keys(zip).find((f) => /^Presentations\/.*\.json$/.test(f)); assert.ok(Object.keys(zip).some((f) => /^Presentations\/.*\.pptx$/.test(f))); assert.match(strFromU8(zip[json!]!), /harmattan/);
+  const zip = unzipSync((await ama.call('GET', '/api/me/export')).bytes), json = Object.keys(zip).find((f) => /^Files\/.*\.json$/.test(f)); assert.ok(Object.keys(zip).some((f) => /^Files\/.*\.pptx$/.test(f))); assert.match(strFromU8(zip[json!]!), /harmattan/);
 });
 
 test('a presentation as PDF', { skip: !existsSync('/usr/bin/soffice') && 'LibreOffice is not installed' }, async (t) => {

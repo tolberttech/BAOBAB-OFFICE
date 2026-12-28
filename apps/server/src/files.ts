@@ -11,25 +11,28 @@ import type { Db, Queryable, Row } from './db.ts';
 import { forbidden, notFound, UserError } from './errors.ts';
 
 export type Role = 'owner' | 'editor' | 'viewer';
-export type Kind = 'document' | 'spreadsheet' | 'presentation';
-export interface FileInfo { id: string; kind: Kind; title: string; preview: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null }
+/** What is edited in Baobab. */
+export type Made = 'document' | 'spreadsheet' | 'presentation';
+/** `file` is anything else: it is kept as it was uploaded. */
+export type Kind = Made | 'file';
+export interface FileInfo { /** The folder it is in, when this person can open that folder. */ folder: string | null; /** The bytes of an upload, and its name when it was uploaded. */ size: number | null; content: string | null; name: string | null; linked: boolean; id: string; kind: Kind; title: string; preview: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null }
 export type View = 'recent' | 'mine' | 'shared' | 'starred' | 'trash';
 
 export const MAX_ASSET = 15 * 1024 * 1024, MAX_ORIGINAL = 50 * 1024 * 1024, MAX_STATE = 30 * 1024 * 1024;
 const AUTO_VERSION_MINUTES = 10, AUTO_VERSIONS_KEPT = 100, PAGE = 100;
 /** PostgreSQL text cannot hold a zero byte. */
-const clean = (s: string) => s.replaceAll('\0', '');
+export const clean = (s: string) => s.replaceAll('\0', '');
 
 const COLUMNS = `f.id, f.kind, f.title, left(f.body, 200) AS preview, f.owner_id, f.created_at, f.updated_at, f.trashed_at, o.name AS owner, b.name AS updated_by,
-  s.role AS share_role, coalesce(u.starred, false) AS starred, u.opened_at, EXISTS (SELECT 1 FROM shares x WHERE x.file_id = f.id) AS shared, (SELECT name FROM originals g WHERE g.file_id = f.id) AS original`;
-const FROM = `FROM files f JOIN users o ON o.id = f.owner_id LEFT JOIN users b ON b.id = f.updated_by LEFT JOIN shares s ON s.file_id = f.id AND s.user_id = $1 LEFT JOIN user_files u ON u.file_id = f.id AND u.user_id = $1`;
+  least(s.role, d.role) AS share_role, CASE WHEN f.owner_id = $1 OR d.role IS NOT NULL THEN f.folder_id END AS folder, c.size::float8 AS size, c.id AS content, c.name AS content_name, EXISTS (SELECT 1 FROM links l WHERE l.file_id = f.id AND (l.expires_at IS NULL OR l.expires_at > now())) AS linked, coalesce(u.starred, false) AS starred, u.opened_at, (EXISTS (SELECT 1 FROM shares x WHERE x.file_id = f.id) OR (f.folder_id IS NOT NULL AND EXISTS (SELECT 1 FROM folder_shares x WHERE x.folder_id IN (SELECT p.id FROM folder_path(f.folder_id) p)))) AS shared, (SELECT name FROM originals g WHERE g.file_id = f.id) AS original`;
+const FROM = `FROM files f JOIN users o ON o.id = f.owner_id LEFT JOIN users b ON b.id = f.updated_by LEFT JOIN shares s ON s.file_id = f.id AND s.user_id = $1 LEFT JOIN user_files u ON u.file_id = f.id AND u.user_id = $1 LEFT JOIN folders_of($1) d ON d.id = f.folder_id LEFT JOIN contents c ON c.id = f.content_id`;
 const info = (r: Row, me: string): FileInfo => ({
-  id: r.id, kind: r.kind, title: r.title, preview: r.preview, role: r.owner_id === me ? 'owner' : r.share_role, owner: r.owner, starred: r.starred, shared: r.shared,
+  folder: r.folder, size: r.size, content: r.content, name: r.content_name, linked: r.linked, id: r.id, kind: r.kind, title: r.title, preview: r.preview, role: r.owner_id === me ? 'owner' : r.share_role, owner: r.owner, starred: r.starred, shared: r.shared,
   createdAt: r.created_at, updatedAt: r.updated_at, openedAt: r.opened_at, trashedAt: r.trashed_at, updatedBy: r.updated_by, original: r.original,
 });
 
 /** The whole content in plain form, as versions keep it. */
-export const readContent = (kind: Kind, doc: Y.Doc): DocumentContent | Workbook | Presentation => (kind === 'spreadsheet' ? new Book(doc, { still: true }).toWorkbook() : kind === 'presentation' ? readDeck(doc) : readDocument(doc));
+export const readContent = (kind: Made, doc: Y.Doc): DocumentContent | Workbook | Presentation => (kind === 'spreadsheet' ? new Book(doc, { still: true }).toWorkbook() : kind === 'presentation' ? readDeck(doc) : readDocument(doc));
 export function readDocument(doc: Y.Doc): DocumentContent {
   const json = yXmlFragmentToProsemirrorJSON(doc.getXmlFragment(Y_BODY)) as DocumentContent['doc'];
   if (!json.content?.length) json.content = [{ type: 'paragraph' }];
@@ -42,7 +45,7 @@ export class Files {
 
   /** Every read and write goes through here, so that access is decided in one place. A file in the trash is visible only to its owner. */
   async access(user: string, file: string, need: Role): Promise<FileInfo> {
-    const [r] = await this.db.query(`SELECT ${COLUMNS} ${FROM} WHERE f.id = $2 AND (f.owner_id = $1 OR (s.role IS NOT NULL AND f.trashed_at IS NULL))`, [user, file]);
+    const [r] = await this.db.query(`SELECT ${COLUMNS} ${FROM} WHERE f.id = $2 AND (f.owner_id = $1 OR (least(s.role, d.role) IS NOT NULL AND f.trashed_at IS NULL))`, [user, file]);
     if (!r) throw notFound();
     const found = info(r, user);
     if (need === 'owner' && found.role !== 'owner') throw forbidden('Only the owner of this file can do that.');
@@ -51,34 +54,37 @@ export class Files {
     return found;
   }
 
-  async list(user: string, view: View, search: string, offset: number): Promise<{ files: FileInfo[]; more: boolean }> {
+  /** With `folder` only what is in that folder, or, for null, what is in none. */
+  async list(user: string, view: View, search: string, offset: number, folder?: string | null, sort: 'updated' | 'name' | 'size' = 'updated'): Promise<{ files: FileInfo[]; more: boolean }> {
     const where = {
-      recent: '(f.owner_id = $1 OR s.role IS NOT NULL) AND f.trashed_at IS NULL', mine: 'f.owner_id = $1 AND f.trashed_at IS NULL', shared: 's.role IS NOT NULL AND f.trashed_at IS NULL',
-      starred: '(f.owner_id = $1 OR s.role IS NOT NULL) AND u.starred AND f.trashed_at IS NULL', trash: 'f.owner_id = $1 AND f.trashed_at IS NOT NULL',
+      recent: '(f.owner_id = $1 OR least(s.role, d.role) IS NOT NULL) AND f.trashed_at IS NULL', mine: `${folder ? '(f.owner_id = $1 OR d.role IS NOT NULL)' : 'f.owner_id = $1'} AND f.trashed_at IS NULL`, shared: 's.role IS NOT NULL AND f.trashed_at IS NULL',
+      starred: '(f.owner_id = $1 OR least(s.role, d.role) IS NOT NULL) AND u.starred AND f.trashed_at IS NULL', trash: 'f.owner_id = $1 AND f.trashed_at IS NOT NULL AND f.trashed_with IS NULL',
     }[view];
     const params: unknown[] = [user, offset];
-    let match = '';
+    let match = '', inside = ''; if (folder === null) inside = 'AND f.folder_id IS NULL'; else if (folder) { params.push(folder); inside = `AND f.folder_id = $${params.length}`; }
     // The last word may be half typed, so it also matches the start of longer words.
     const words = search.match(/[\p{L}\p{N}]+/gu)?.slice(0, 12);
-    if (search.trim()) { if (!words) return { files: [], more: false }; params.push(words.map((w, i) => `'${w}'${i === words.length - 1 ? ':*' : ''}`).join(' & ')); match = `AND f.words @@ to_tsquery('simple', $3)`; }
-    const order = view === 'recent' ? 'greatest(u.opened_at, CASE WHEN f.owner_id = $1 THEN f.updated_at END)' : view === 'trash' ? 'f.trashed_at' : 'f.updated_at';
-    const rows = await this.db.query(`SELECT ${COLUMNS} ${FROM} WHERE ${where} ${match} ORDER BY ${order} DESC NULLS LAST, f.id LIMIT ${PAGE + 1} OFFSET $2`, params);
+    if (search.trim()) { if (!words) return { files: [], more: false }; params.push(words.map((w, i) => `'${w}'${i === words.length - 1 ? ':*' : ''}`).join(' & ')); match = `AND f.words @@ to_tsquery('simple', $${params.length})`; }
+    const order = sort === 'name' ? 'lower(f.title) ASC, f.updated_at' : sort === 'size' ? 'c.size' : view === 'recent' ? 'greatest(u.opened_at, CASE WHEN f.owner_id = $1 THEN f.updated_at END)' : view === 'trash' ? 'f.trashed_at' : 'f.updated_at';
+    const rows = await this.db.query(`SELECT ${COLUMNS} ${FROM} WHERE ${where} ${inside} ${match} ORDER BY ${order} DESC NULLS LAST, f.id LIMIT ${PAGE + 1} OFFSET $2`, params);
     return { files: rows.slice(0, PAGE).map((r) => info(r, user)), more: rows.length > PAGE };
   }
 
   /** The browser chooses the id, so a file made offline keeps its address, and sending the request twice makes one file. */
-  async create(user: string, id: string, title: string, kind: Kind): Promise<FileInfo> {
+  async create(user: string, id: string, title: string, kind: Kind, folder: string | null = null): Promise<FileInfo> {
     await this.db.tx(async (q) => {
-      const [made] = await q.query(`INSERT INTO files (id, owner_id, kind, title, updated_by) VALUES ($1, $2, $4, $3, $2) ON CONFLICT (id) DO NOTHING RETURNING id`, [id, user, clean(title), kind]);
+      // In a folder it belongs to the owner of the folder. When the folder is gone or closed to this person by now, the file is made at the top, so that work done offline is never refused.
+      const [into] = folder ? await q.query(`SELECT f.id, f.owner_id FROM folders f LEFT JOIN folders_of($1) d ON d.id = f.id WHERE f.id = $2 AND f.trashed_at IS NULL AND (f.owner_id = $1 OR d.role = 'editor')`, [user, folder]) : [undefined], owner = into?.owner_id ?? user;
+      const [made] = await q.query(`INSERT INTO files (id, owner_id, kind, title, updated_by, folder_id) VALUES ($1, $5, $4, $3, $2, $6) ON CONFLICT (id) DO NOTHING RETURNING id`, [id, user, clean(title), kind, owner, into?.id ?? null]);
       if (!made) {
-        const [existing] = await q.query('SELECT owner_id FROM files WHERE id = $1', [id]);
-        if (existing?.owner_id !== user) throw new UserError(409, 'id_taken', 'This file could not be created. Try again.');
+        const [existing] = await q.query(`SELECT f.owner_id FROM files f LEFT JOIN folders_of($1) d ON d.id = f.folder_id WHERE f.id = $2 AND (f.owner_id = $1 OR d.role = 'editor')`, [user, id]);
+        if (!existing) throw new UserError(409, 'id_taken', 'This file could not be created. Try again.');
         return;
       }
       await q.query('INSERT INTO user_files (user_id, file_id, opened_at) VALUES ($1, $2, now()) ON CONFLICT DO NOTHING', [user, id]);
       await record(q, 'file_created', { user, file: id });
     });
-    return this.access(user, id, 'owner');
+    return this.access(user, id, 'editor');
   }
 
   async opened(user: string, file: string) {
@@ -88,9 +94,11 @@ export class Files {
     await this.access(user, file, 'viewer');
     await this.db.query('INSERT INTO user_files (user_id, file_id, starred) VALUES ($1, $2, $3) ON CONFLICT (user_id, file_id) DO UPDATE SET starred = $3', [user, file, starred]);
   }
+  /** Only for uploads: what is edited in Baobab holds its own title, which the page changes. */
+  async rename(user: string, file: string, title: string) { await this.access(user, file, 'editor'); await this.db.query(`UPDATE files SET title = $2, updated_at = now(), updated_by = $3 WHERE id = $1 AND kind = 'file'`, [file, clean(title), user]); }
   async trash(user: string, file: string, trashed: boolean) {
     await this.access(user, file, 'owner');
-    await this.db.query('UPDATE files SET trashed_at = CASE WHEN $2 THEN now() END WHERE id = $1', [file, trashed]);
+    await this.db.query('UPDATE files SET trashed_at = CASE WHEN $2 THEN now() END, trashed_with = NULL, folder_id = CASE WHEN NOT $2 AND EXISTS (SELECT 1 FROM folders p WHERE p.id = folder_id AND p.trashed_at IS NOT NULL) THEN NULL ELSE folder_id END WHERE id = $1', [file, trashed]);
     await record(this.db, trashed ? 'file_trashed' : 'file_restored', { user, file });
   }
   async remove(user: string, file: string) {
@@ -106,27 +114,33 @@ export class Files {
     const source = await this.access(user, file, 'viewer'), id = randomUUID();
     const doc = await this.load(file);
     doc.getMap(Y_META).set('title', `Copy of ${source.title}`.slice(0, 200));
-    const [used] = await this.db.query('SELECT coalesce(sum(length(data)), 0)::float8 AS n FROM assets WHERE file_id = $1', [file]);
     await this.db.tx(async (q) => {
-      await this.room(q, user, used!.n);
-      await q.query(`INSERT INTO files (id, owner_id, kind, title, body, state, updated_by) SELECT $1, $2, kind, $3, body, $4, $2 FROM files WHERE id = $5`, [id, user, `Copy of ${source.title}`.slice(0, 200), Buffer.from(Y.encodeStateAsUpdate(doc)), file]);
+      // Next to the first one when this person may add files there, otherwise among their own files.
+      const [into] = await q.query(`SELECT p.id, p.owner_id FROM files f JOIN folders p ON p.id = f.folder_id LEFT JOIN folders_of($1) d ON d.id = p.id WHERE f.id = $2 AND (p.owner_id = $1 OR d.role = 'editor')`, [user, file]), owner = into?.owner_id ?? user;
+      await this.room(q, owner, await this.sizeOf(q, file));
+      await q.query(`INSERT INTO files (id, owner_id, kind, title, body, state, updated_by, folder_id) SELECT $1, $6, kind, $3, body, $4, $2, $7 FROM files WHERE id = $5`, [id, user, `Copy of ${source.title}`.slice(0, 200), source.kind === 'file' ? null : Buffer.from(Y.encodeStateAsUpdate(doc)), file, owner, into?.id ?? null]);
+      if (source.content) {
+        const content = randomUUID(); await q.query('INSERT INTO contents (id, file_id, name, size, part_size, complete, created_by) SELECT $1, $2, name, size, part_size, true, $3 FROM contents WHERE id = $4', [content, id, user, source.content]);
+        await q.query('INSERT INTO parts (content_id, n, data) SELECT $1, n, data FROM parts WHERE content_id = $2', [content, source.content]); await q.query('UPDATE files SET content_id = $2 WHERE id = $1', [id, content]);
+      }
       await q.query('INSERT INTO assets (file_id, hash, type, data) SELECT $1, hash, type, data FROM assets WHERE file_id = $2', [id, file]);
       await record(q, 'file_created', { user, file: id, detail: { copyOf: file } });
     });
-    return this.access(user, id, 'owner');
+    return this.access(user, id, 'editor');
   }
 
   // ---- Sharing -----------------------------------------------------------------------------------------------------
 
   async people(user: string, file: string) {
     await this.access(user, file, 'viewer');
-    return (await this.db.query(`SELECT u.id, u.name, u.email, 'owner' AS role, 0 AS n, f.created_at FROM files f JOIN users u ON u.id = f.owner_id WHERE f.id = $1
-      UNION ALL SELECT u.id, u.name, u.email, s.role, 1, s.created_at FROM shares s JOIN users u ON u.id = s.user_id WHERE s.file_id = $1 ORDER BY n, created_at`, [file])).map(({ id, name, email, role }) => ({ id, name, email, role: role as Role }));
+    return (await this.db.query(`SELECT u.id, u.name, u.email, 'owner' AS role, 0 AS n, f.created_at, NULL AS via FROM files f JOIN users u ON u.id = f.owner_id WHERE f.id = $1
+      UNION ALL SELECT u.id, u.name, u.email, s.role, 1, s.created_at, NULL FROM shares s JOIN users u ON u.id = s.user_id WHERE s.file_id = $1
+      UNION ALL SELECT u.id, u.name, u.email, s.role, 2, s.created_at, p.name FROM files f CROSS JOIN LATERAL folder_path(f.folder_id) p JOIN folder_shares s ON s.folder_id = p.id JOIN users u ON u.id = s.user_id WHERE f.id = $1 ORDER BY n, created_at`, [file])).map(({ id, name, email, role, via }) => ({ id, name, email, role: role as Role, /** The shared folder that lets them in. */ via: via as string | null }));
   }
   async share(user: string, file: string, email: string, role: 'viewer' | 'editor'): Promise<string> {
     await this.access(user, file, 'owner');
     const [other] = await this.db.query('SELECT id, name FROM users WHERE email = $1', [email.toLowerCase()]);
-    if (!other) throw new UserError(404, 'no_account', 'Nobody has a Baobab account with that email yet. Ask them to register first, then share again.');
+    if (!other) throw new UserError(404, 'no_account', 'Nobody has a Baobab account with that email yet. Ask them to register first, or share with a link.');
     if (other.id === user) throw new UserError(400, 'self', 'This file is already yours.');
     await this.db.tx(async (q) => {
       await q.query('INSERT INTO shares (file_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT (file_id, user_id) DO UPDATE SET role = $3', [file, other.id, role]);
@@ -169,14 +183,14 @@ export class Files {
     });
   }
 
-  private async addVersion(q: Queryable, file: string, kind: Kind, doc: Y.Doc, by: string | null, name: string | null): Promise<string> {
+  private async addVersion(q: Queryable, file: string, kind: Made, doc: Y.Doc, by: string | null, name: string | null): Promise<string> {
     const id = randomUUID(), content = JSON.stringify(readContent(kind, doc)).replaceAll('\\u0000', '');
     await q.query('INSERT INTO versions (id, file_id, name, content, size, created_by) VALUES ($1, $2, $3, $4, $5, $6)', [id, file, name, content, content.length, by]);
     // Named versions are kept until someone deletes the file; automatic ones make room for newer ones.
     await q.query(`DELETE FROM versions WHERE id IN (SELECT id FROM versions WHERE file_id = $1 AND name IS NULL ORDER BY created_at DESC OFFSET ${AUTO_VERSIONS_KEPT})`, [file]);
     return id;
   }
-  async nameVersion(user: string, file: string, kind: Kind, doc: Y.Doc, name: string) {
+  async nameVersion(user: string, file: string, kind: Made, doc: Y.Doc, name: string) {
     const id = await this.db.tx((q) => this.addVersion(q, file, kind, doc, user, name));
     await record(this.db, 'version_saved', { user, file, detail: { name } });
     return id;
@@ -204,10 +218,13 @@ export class Files {
     const [r] = await q.query(`SELECT (coalesce((SELECT sum(length(state)) FROM files WHERE owner_id = $1), 0)
       + coalesce((SELECT sum(length(a.data)) FROM assets a JOIN files f ON f.id = a.file_id WHERE f.owner_id = $1), 0)
       + coalesce((SELECT sum(length(g.data)) FROM originals g JOIN files f ON f.id = g.file_id WHERE f.owner_id = $1), 0)
+      + coalesce((SELECT sum(c.size) FROM contents c JOIN files f ON f.id = c.file_id WHERE f.owner_id = $1), 0)
       + coalesce((SELECT sum(v.size) FROM versions v JOIN files f ON f.id = v.file_id WHERE f.owner_id = $1), 0))::float8 AS n`, [user]);
     return r!.n;
   }
-  private async room(q: Queryable, owner: string, extra: number) {
+  /** What a copy of this file takes. */
+  async sizeOf(q: Queryable, file: string): Promise<number> { const [r] = await q.query(`SELECT (coalesce((SELECT sum(length(data)) FROM assets WHERE file_id = $1), 0) + coalesce((SELECT c.size FROM files f JOIN contents c ON c.id = f.content_id WHERE f.id = $1), 0))::float8 AS n`, [file]); return r!.n; }
+  async room(q: Queryable, owner: string, extra: number) {
     if (await this.used(q, owner) + extra > this.limit) throw new UserError(413, 'storage_full', 'The owner’s storage is full. Delete files from the trash to make room.');
   }
 
@@ -228,9 +245,9 @@ export class Files {
     return r ? { type: r.type, data: r.data } : null;
   }
   async putOriginal(user: string, file: string, name: string, data: Buffer) {
-    await this.access(user, file, 'owner');
+    await this.access(user, file, 'editor');
     await this.db.tx(async (q) => {
-      await this.room(q, user, data.length);
+      const [f] = await q.query('SELECT owner_id FROM files WHERE id = $1', [file]); await this.room(q, f!.owner_id, data.length);
       await q.query('INSERT INTO originals (file_id, name, data) VALUES ($1, $2, $3) ON CONFLICT (file_id) DO NOTHING', [file, clean(name), data]);
       await record(q, 'file_imported', { user, file, detail: { name } });
     });

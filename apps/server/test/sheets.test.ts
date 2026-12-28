@@ -24,7 +24,7 @@ test('a spreadsheet: two people at once, search, versions, copy and export', asy
   const x = await ama.call('GET', `/api/files/${file}/export?format=xlsx`), back = bookOf((await importXlsx(x.bytes)).workbook); assert.equal(back.text(back.order[0]!, 22, 1), '₦600.00');
   assert.match((await ama.call('GET', `/api/files/${file}/export?format=csv`)).bytes.toString(), /Mortgage,₦400\.00/);
   assert.equal((await ama.call('GET', `/api/files/${file}/export?format=docx`)).status, 400); assert.equal((await ama.call('PUT', `/api/files/${crypto.randomUUID()}`, { title: 'x', kind: 'virus' })).status, 400);
-  const zip = unzipSync((await ama.call('GET', '/api/me/export')).bytes); assert.ok(zip['Spreadsheets/Monthly budget.xlsx']); assert.match(strFromU8(zip['Spreadsheets/Monthly budget.json']!), /Mortgage/);
+  const zip = unzipSync((await ama.call('GET', '/api/me/export')).bytes); assert.ok(zip['Files/Monthly budget.xlsx']); assert.match(strFromU8(zip['Files/Monthly budget.json']!), /Mortgage/);
 });
 
 test('a spreadsheet as PDF', { skip: !existsSync('/usr/bin/soffice') && 'LibreOffice is not installed' }, async (t) => {

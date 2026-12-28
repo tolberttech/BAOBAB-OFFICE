@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import cookie from '@fastify/cookie';
 import staticFiles from '@fastify/static';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
-import { strToU8, zipSync } from 'fflate';
+import { Readable } from 'node:stream';
+import { strToU8 } from 'fflate';
 import type * as Y from 'yjs';
 import { z } from 'zod';
 import { exportDocx } from '@baobab/docs/docx';
@@ -12,12 +13,14 @@ import { exportPptx } from '@baobab/slides/pptx';
 import { Accounts, record, type Session } from './accounts.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
+import { Drive, PART, type Content } from './drive.ts';
 import { UserError } from './errors.ts';
-import { Files, MAX_ASSET, MAX_ORIGINAL, readContent, readDocument, type FileInfo, type View } from './files.ts';
+import { Files, MAX_ASSET, MAX_ORIGINAL, readContent, readDocument, type FileInfo, type Made, type View } from './files.ts';
 import { Limiter } from './limits.ts';
 import { CLOSE, Live } from './live.ts';
 import { PdfMaker } from './pdf.ts';
 import { SheetWorker } from './sheets.ts';
+import { namer, zipStream, type Entry } from './zip.ts';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const email = z.string().trim().max(254).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Enter a complete email address.');
@@ -25,17 +28,19 @@ const password = z.string().min(10, 'Use at least 10 characters for your passwor
 const anyPassword = z.string().min(1).max(200), code = z.string().max(40).optional();
 const id = z.uuid();
 
-const FORMATS: Record<FileInfo['kind'], string[]> = { document: ['docx', 'pdf'], spreadsheet: ['xlsx', 'csv', 'pdf'], presentation: ['pptx', 'pdf'] };
+const FORMATS: Record<FileInfo['kind'], string[]> = { file: [], document: ['docx', 'pdf'], spreadsheet: ['xlsx', 'csv', 'pdf'], presentation: ['pptx', 'pdf'] };
 const TYPES = { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', csv: 'text/csv; charset=utf-8', pdf: 'application/pdf' };
+/** What the browser may show itself. Never web pages or SVG pictures: they can hold programs. */
+const SHOWN: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac' };
 const WEB = join(import.meta.dirname, '../../web/dist');
 const SECURITY = {
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; media-src 'self' blob:; worker-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
 
 export async function createApp(config: Config, db: Db) {
-  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker();
+  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker();
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 1024 * 1024, logger: config.logLevel === 'silent' ? false : { level: config.logLevel, redact: ['req.headers.cookie', 'req.headers.authorization'] }, forceCloseConnections: true });
   const COOKIE = config.production ? '__Host-baobab' : 'baobab';
   await app.register(cookie);
@@ -73,8 +78,20 @@ export async function createApp(config: Config, db: Db) {
   };
   const setCookie = (reply: FastifyReply, token: string) => reply.setCookie(COOKIE, token, { path: '/', httpOnly: true, sameSite: 'lax', secure: config.production, maxAge: 30 * 86400 });
   const fileId = (r: FastifyRequest) => { const p = id.safeParse((r.params as { id: string }).id); if (!p.success) throw new UserError(404, 'not_found', 'This file does not exist, or you do not have access to it.'); return p.data; };
+  const disposition = (how: 'attachment' | 'inline', name: string) => `${how}; filename*=UTF-8''${encodeURIComponent(safeName(name)).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
   const download = (reply: FastifyReply, name: string, type: string, data: Uint8Array) => reply
-    .header('Content-Type', type).header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(safeName(name)).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`).send(Buffer.from(data));
+    .header('Content-Type', type).header('Content-Disposition', disposition('attachment', name)).send(Buffer.from(data));
+  /** An uploaded file, whole or the piece that was asked for, as players do to jump inside a film. Only pictures, sound and film are ever shown by the browser itself. */
+  const sendContent = (r: FastifyRequest, reply: FastifyReply, c: Content, title: string) => {
+    const end = /\.([a-z0-9]+)$/i.exec(c.name)?.[1]?.toLowerCase() ?? '', shown = (r.query as { show?: string }).show !== undefined ? SHOWN[end] : undefined, name = title.toLowerCase().endsWith(`.${end}`) || !end ? title : `${title}.${end}`;
+    reply.header('Content-Type', shown ?? 'application/octet-stream').header('Content-Disposition', disposition(shown ? 'inline' : 'attachment', name)).header('Accept-Ranges', 'bytes').header('Content-Security-Policy', "default-src 'none'; sandbox");
+    const range = /^bytes=(\d*)-(\d*)$/.exec(r.headers.range ?? ''); let from = 0, to = c.size - 1;
+    if (range && (range[1] || range[2])) {
+      if (range[1]) { from = Number(range[1]); if (range[2]) to = Math.min(to, Number(range[2])); } else from = Math.max(0, c.size - Number(range[2]));
+      if (from > to) return reply.status(416).header('Content-Range', `bytes */${c.size}`).send(); reply.status(206).header('Content-Range', `bytes ${from}-${to}/${c.size}`);
+    }
+    reply.header('Content-Length', to - from + 1); return c.size ? reply.send(Readable.from(drive.bytes(c, from, to), { objectMode: false })) : reply.send('');
+  };
 
   // ---- Accounts ----------------------------------------------------------------------------------------------------
 
@@ -109,29 +126,28 @@ export async function createApp(config: Config, db: Db) {
 
   const docx = async (file: string, doc: Y.Doc, author: string) => exportDocx(readDocument(doc), { asset: async (h) => (await files.asset(file, h))?.data ?? null, author });
   /** Any file in the form Microsoft Office reads. */
-  const office = async (f: { id: string; kind: FileInfo['kind'] }, doc: Y.Doc, author: string): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array }> => {
+  const office = async (f: { id: string; kind: Made }, doc: Y.Doc, author: string): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array }> => {
     if (f.kind === 'spreadsheet') return { type: 'xlsx', data: await sheets.write(doc, 'xlsx') };
     if (f.kind === 'presentation') return { type: 'pptx', data: await exportPptx(readDeck(doc), { asset: async (h) => (await files.asset(f.id, h))?.data ?? null, author }) };
     return { type: 'docx', data: await docx(f.id, doc, author) };
   };
+  /** A file as it goes into a zip: Office files in their Office format, others as they were uploaded. With `all` also as open JSON, and the file it was imported from. */
+  async function* entries(f: { id: string; kind: FileInfo['kind']; title: string }, author: string, at: string, name: (s: string) => string, all = false): AsyncGenerator<Entry> {
+    if (f.kind === 'file') { const c = await drive.content(f.id); if (c) { const end = /\.[a-z0-9]{1,8}$/i.exec(c.name)?.[0] ?? '', title = safeName(f.title); yield { name: name(at + (title.toLowerCase().endsWith(end.toLowerCase()) ? title : title + end)), data: drive.bytes(c) }; } return; }
+    const doc = await live.current(f.id), made = await office({ id: f.id, kind: f.kind }, doc, author), base = name(`${at}${safeName(f.title)}.${made.type}`); yield { name: base, data: made.data }; if (!all) return;
+    yield { name: name(`${base.slice(0, -5)}.json`), data: strToU8(JSON.stringify(readContent(f.kind, doc), null, 1)) }; const original = await files.original(f.id); if (original) yield { name: name(`${base.slice(0, -5)} (as imported)${/\.[a-z]{3,4}$/i.exec(original.name)?.[0] ?? ''}`), data: original.data };
+  }
+  const sendZip = (reply: FastifyReply, title: string, list: AsyncIterable<Entry>) => reply.header('Content-Type', 'application/zip').header('Content-Disposition', disposition('attachment', `${title}.zip`)).send(zipStream(list));
   /** Everything the person owns: each file in its Office format and as open JSON, its pictures and the file it came from. */
   app.get('/api/me/export', async (r, reply) => {
     const { user } = await me(r);
     limiter.hit(`export:${user.id}`, 5, 3600);
-    const zip: Record<string, Uint8Array> = {}, taken = new Set<string>();
-    for (const f of await db.query('SELECT id, kind, title, trashed_at FROM files WHERE owner_id = $1 ORDER BY created_at', [user.id])) {
-      const doc = await live.current(f.id), made = await office(f as { id: string; kind: FileInfo['kind'] }, doc, user.name);
-      let name = `${f.trashed_at ? 'Trash/' : { docx: 'Documents/', xlsx: 'Spreadsheets/', pptx: 'Presentations/' }[made.type]}${safeName(f.title)}`;
-      if (taken.has(name.toLowerCase())) name += ` (${f.id.slice(0, 8)})`;
-      taken.add(name.toLowerCase());
-      zip[`${name}.${made.type}`] = made.data;
-      zip[`${name}.json`] = strToU8(JSON.stringify(readContent(f.kind, doc), null, 1));
-      const original = await files.original(f.id);
-      if (original) zip[`${name} (as imported)${/\.[a-z]{3,4}$/i.exec(original.name)?.[0] ?? ''}`] = original.data;
-    }
-    zip['account.json'] = strToU8(JSON.stringify({ user, exportedAt: new Date().toISOString(), activity: await accounts.activity(user.id) }, null, 1));
-    await record(db, 'data_exported', { user: user.id, ip: r.ip });
-    return download(reply, 'Baobab Office export.zip', 'application/zip', zipSync(zip, { level: 1 }));
+    const activity = await accounts.activity(user.id); await record(db, 'data_exported', { user: user.id, ip: r.ip });
+    const rows = await db.query("SELECT f.id, f.kind, f.title, f.trashed_at, (SELECT string_agg(p.name, '/' ORDER BY p.up DESC) FROM folder_path(f.folder_id) p) AS path FROM files f WHERE f.owner_id = $1 ORDER BY f.created_at", [user.id]), name = namer();
+    return sendZip(reply, 'Baobab Office export', (async function* () {
+      yield { name: 'account.json', data: strToU8(JSON.stringify({ user, exportedAt: new Date().toISOString(), activity }, null, 1)) };
+      for (const f of rows) for await (const e of entries({ id: f.id, kind: f.kind, title: f.title }, user.name, `${f.trashed_at ? 'Trash' : 'Files'}/${f.path ? `${(f.path as string).split('/').map(safeName).join('/')}/` : ''}`, name, true)) yield e;
+    })());
   });
   app.post('/api/me/delete', async (r, reply) => {
     const { user } = await me(r), input = z.object({ password: anyPassword, code }).parse(r.body);
@@ -147,13 +163,17 @@ export async function createApp(config: Config, db: Db) {
   // ---- Files -------------------------------------------------------------------------------------------------------
 
   app.get('/api/files', async (r) => {
-    const { user } = await me(r), q = z.object({ view: z.enum(['recent', 'mine', 'shared', 'starred', 'trash']).default('recent'), q: z.string().max(200).default(''), offset: z.coerce.number().int().min(0).default(0) }).parse(r.query);
-    return files.list(user.id, q.view as View, q.q, q.offset);
+    const { user } = await me(r), q = z.object({ view: z.enum(['recent', 'mine', 'shared', 'starred', 'trash']).default('recent'), q: z.string().max(200).default(''), offset: z.coerce.number().int().min(0).default(0), folder: z.union([z.literal('top'), id]).optional(), sort: z.enum(['updated', 'name', 'size']).default('updated') }).parse(r.query);
+    const at = q.folder === 'top' ? null : q.folder, found = await files.list(user.id, q.view as View, q.q, q.offset, q.q ? undefined : at, q.sort);
+    if (q.offset || q.q) return found; if (at) { const folder = await drive.folder(user.id, at, 'viewer'); return { ...found, folder, path: await drive.path(user.id, at), folders: await drive.list(user.id, 'mine', at) }; }
+    return { ...found, folders: q.view === 'mine' && at === null ? await drive.list(user.id, 'mine') : q.view === 'shared' || q.view === 'trash' ? await drive.list(user.id, q.view) : [] };
   });
-  app.put('/api/files/:id', async (r) => { const { user } = await me(r); const b = z.object({ title: text(200), kind: z.enum(['document', 'spreadsheet', 'presentation']).default('document') }).parse(r.body); return files.create(user.id, fileId(r), b.title, b.kind); });
+  app.put('/api/files/:id', async (r) => { const { user } = await me(r); const b = z.object({ title: text(200), kind: z.enum(['document', 'spreadsheet', 'presentation', 'file']).default('document'), folder: id.nullish() }).parse(r.body); return files.create(user.id, fileId(r), b.title, b.kind, b.folder ?? null); });
   app.get('/api/files/:id', async (r) => { const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'); await files.opened(user.id, f.id); return f; });
   app.patch('/api/files/:id', async (r) => {
-    const { user } = await me(r), file = fileId(r), b = z.object({ starred: z.boolean().optional(), trashed: z.boolean().optional() }).parse(r.body);
+    const { user } = await me(r), file = fileId(r), b = z.object({ starred: z.boolean().optional(), trashed: z.boolean().optional(), folder: id.nullable().optional(), title: text(200).optional() }).parse(r.body);
+    if (b.title !== undefined) await files.rename(user.id, file, b.title);
+    if (b.folder !== undefined) { await live.flush(file).catch(() => {}); await drive.moveFile(user.id, file, b.folder); await live.kick(file); }
     if (b.starred !== undefined) await files.star(user.id, file, b.starred);
     if (b.trashed !== undefined) { if (b.trashed) await live.flush(file).catch(() => {}); await files.trash(user.id, file, b.trashed); await live.kick(file); }
     return files.access(user.id, file, 'viewer');
@@ -181,13 +201,14 @@ export async function createApp(config: Config, db: Db) {
   app.get('/api/files/:id/versions', async (r) => files.versions((await me(r)).user.id, fileId(r)));
   app.post('/api/files/:id/versions', async (r) => {
     const { user } = await me(r), file = fileId(r), { name } = z.object({ name: text(100) }).parse(r.body);
-    const { kind } = await files.access(user.id, file, 'editor');
+    const { kind } = await files.access(user.id, file, 'editor'); if (kind === 'file') throw new UserError(400, 'wrong_kind', 'Upload a new file to make a new version.');
     await live.flush(file);
     return { id: await files.nameVersion(user.id, file, kind, await live.current(file), name) };
   });
   app.get('/api/files/:id/versions/:version', async (r) => files.version((await me(r)).user.id, fileId(r), id.parse((r.params as { version: string }).version)));
   app.get('/api/files/:id/activity', async (r) => files.activity((await me(r)).user.id, fileId(r)));
 
+  const upload = (r: FastifyRequest) => id.parse((r.params as { upload: string }).upload), folderId = (r: FastifyRequest) => { const p = id.safeParse((r.params as { id: string }).id); if (!p.success) throw new UserError(404, 'not_found', 'This folder does not exist, or you do not have access to it.'); return p.data; };
   const raw = (r: FastifyRequest): Buffer => { if (!Buffer.isBuffer(r.body) || !r.body.length) throw new UserError(400, 'empty', 'The file is empty.'); return r.body; };
   app.put('/api/files/:id/assets/:hash', { bodyLimit: MAX_ASSET }, async (r) => { await files.putAsset((await me(r)).user.id, fileId(r), (r.params as { hash: string }).hash, raw(r)); return { ok: true }; });
   app.get('/api/files/:id/assets/:hash', async (r, reply) => {
@@ -205,10 +226,74 @@ export async function createApp(config: Config, db: Db) {
     const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'), { format, sheet } = z.object({ format: z.enum(['docx', 'xlsx', 'pptx', 'csv', 'pdf']), sheet: z.string().max(64).optional() }).parse(r.query);
     if (!FORMATS[f.kind].includes(format)) throw new UserError(400, 'wrong_format', 'This kind of file cannot be saved in that format.');
     limiter.hit(`${format === 'pdf' ? 'pdf' : 'export-file'}:${user.id}`, format === 'pdf' ? 60 : 300, 3600);
-    const doc = await live.current(f.id), made = format === 'csv' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'csv', sheet) } : await office(f, doc, user.name);
+    const doc = await live.current(f.id), made = format === 'csv' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'csv', sheet) } : await office({ id: f.id, kind: f.kind as Made }, doc, user.name);
     const data = format === 'pdf' ? await pdf.make(made.data, made.type) : made.data;
     await record(db, 'exported', { user: user.id, file: f.id, ip: r.ip, detail: { format } });
     return download(reply, `${f.title}.${format}`, TYPES[format], data);
+  });
+
+  // ---- Drive -------------------------------------------------------------------------------------------------------
+
+  app.put('/api/files/:id/uploads/:upload', async (r) => { const { user } = await me(r), b = z.object({ name: text(255), size: z.number().int().min(0).max(config.storageLimit) }).parse(r.body); return drive.begin(user.id, fileId(r), upload(r), b.name, b.size); });
+  app.put('/api/files/:id/uploads/:upload/parts/:n', { bodyLimit: PART }, async (r) => { const { user } = await me(r); await drive.putPart(user.id, fileId(r), upload(r), z.coerce.number().int().min(0).max(100_000).parse((r.params as { n: string }).n), raw(r)); return { ok: true }; });
+  app.post('/api/files/:id/uploads/:upload/done', async (r) => { const { user } = await me(r), file = fileId(r); await drive.finish(user.id, file, upload(r)); return files.access(user.id, file, 'viewer'); });
+  app.get('/api/files/:id/uploads', async (r) => drive.uploads((await me(r)).user.id, fileId(r)));
+  app.post('/api/files/:id/uploads/:upload/use', async (r) => { const { user } = await me(r), file = fileId(r); await drive.useUpload(user.id, file, upload(r)); return files.access(user.id, file, 'viewer'); });
+  app.get('/api/files/:id/content', async (r, reply) => {
+    const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'), c = await drive.content(f.id, z.object({ upload: id.optional() }).parse(r.query).upload);
+    if (!c) throw new UserError(404, 'not_found', 'This file has not been uploaded completely yet.'); return sendContent(r, reply, c, f.title);
+  });
+
+  app.get('/api/folders', async (r) => drive.list((await me(r)).user.id, 'all'));
+  app.put('/api/folders/:id', async (r) => { const { user } = await me(r), b = z.object({ name: text(200), parent: id.nullish() }).parse(r.body); return drive.createFolder(user.id, folderId(r), b.name, b.parent ?? null); });
+  app.patch('/api/folders/:id', async (r) => {
+    const { user } = await me(r), folder = folderId(r), b = z.object({ name: text(200).optional(), parent: id.nullable().optional(), trashed: z.boolean().optional() }).parse(r.body);
+    if (b.name !== undefined) await drive.renameFolder(user.id, folder, b.name); if (b.parent !== undefined) { await drive.moveFolder(user.id, folder, b.parent); for (const f of await drive.filesIn(folder)) await live.kick(f); }
+    if (b.trashed !== undefined) { if (b.trashed) for (const f of await drive.filesIn(folder)) await live.flush(f).catch(() => {}); for (const f of await drive.trashFolder(user.id, folder, b.trashed)) await live.kick(f); }
+    return drive.folder(user.id, folder, 'viewer');
+  });
+  app.delete('/api/folders/:id', async (r) => { const { user } = await me(r); for (const f of await drive.removeFolder(user.id, folderId(r))) await live.kick(f, undefined, CLOSE.gone); return { ok: true }; });
+  app.delete('/api/trash', async (r) => { const { user } = await me(r), gone = await drive.emptyTrash(user.id); for (const f of gone) await live.kick(f, undefined, CLOSE.gone); return { files: gone }; });
+  app.get('/api/folders/:id/people', async (r) => drive.folderPeople((await me(r)).user.id, folderId(r)));
+  app.post('/api/folders/:id/people', async (r) => {
+    const { user } = await me(r), folder = folderId(r), b = z.object({ email, role: z.enum(['viewer', 'editor']) }).parse(r.body); limiter.hit(`share:${user.id}`, 100, 3600);
+    const other = await drive.shareFolder(user.id, folder, b.email, b.role); for (const f of await drive.filesIn(folder)) await live.kick(f, other); return drive.folderPeople(user.id, folder);
+  });
+  app.delete('/api/folders/:id/people/:user', async (r) => { const { user } = await me(r), folder = folderId(r), other = id.parse((r.params as { user: string }).user); await drive.unshareFolder(user.id, folder, other); for (const f of await drive.filesIn(folder)) await live.kick(f, other); return { ok: true }; });
+
+  /** Several files and folders as one zip. */
+  app.get('/api/zip', async (r, reply) => {
+    const { user } = await me(r), ids = z.string().max(20_000).default('').transform((s) => s.split(',').filter(Boolean)).pipe(z.array(id).max(500)), q = z.object({ files: ids, folders: ids }).parse(r.query); limiter.hit(`zip:${user.id}`, 60, 3600);
+    const chosen = await Promise.all(q.files.map((f) => files.access(user.id, f, 'viewer'))), folders = await Promise.all(q.folders.map((f) => drive.folder(user.id, f, 'viewer'))); if (chosen.length + folders.length === 0) throw new UserError(400, 'empty', 'Choose at least one file.');
+    return sendZip(reply, folders.length === 1 && !chosen.length ? folders[0]!.name : chosen.length === 1 && !folders.length ? chosen[0]!.title : 'Baobab files', inside(chosen, folders, user.name));
+  });
+  async function* inside(chosen: { id: string; kind: FileInfo['kind']; title: string }[], folders: { id: string; name: string }[], author: string): AsyncGenerator<Entry> {
+    const name = namer(); for (const f of chosen) yield* entries(f, author, '', name);
+    for (const top of folders) {
+      const base = name(safeName(top.name)), rows = await db.query("SELECT f.id, f.kind, f.title, (SELECT string_agg(p.name, '/' ORDER BY p.up DESC) FROM folder_path(f.folder_id) p WHERE p.up < (SELECT q.up FROM folder_path(f.folder_id) q WHERE q.id = $1)) AS path FROM files f WHERE f.trashed_at IS NULL AND f.folder_id IN (SELECT id FROM folder_tree($1)) ORDER BY f.title", [top.id]);
+      for (const f of rows) yield* entries({ id: f.id, kind: f.kind, title: f.title }, author, `${base}/${f.path ? `${(f.path as string).split('/').map(safeName).join('/')}/` : ''}`, name);
+    }
+  }
+
+  for (const [where, target] of [['files', (r: FastifyRequest) => ({ file: fileId(r) })], ['folders', (r: FastifyRequest) => ({ folder: folderId(r) })]] as const) {
+    app.get(`/api/${where}/:id/link`, async (r) => ({ link: await drive.link((await me(r)).user.id, target(r)) }));
+    app.put(`/api/${where}/:id/link`, async (r) => { const { user } = await me(r), b = z.object({ password: z.string().min(4, 'Use at least 4 characters for the password of a link.').max(200).nullable().optional(), expires: z.iso.datetime({ offset: true }).nullable().optional() }).parse(r.body ?? {}); limiter.hit(`link:${user.id}`, 100, 3600); if ('file' in target(r)) await live.flush(fileId(r)).catch(() => {}); return { link: await drive.setLink(user.id, target(r), b) }; });
+    app.delete(`/api/${where}/:id/link`, async (r) => { await drive.unlink((await me(r)).user.id, target(r)); return { link: null }; });
+  }
+
+  // ---- Visitors with a link ----------------------------------------------------------------------------------------
+
+  const token = (r: FastifyRequest) => (r.params as { token: string }).token.slice(0, 100), visitor = (r: FastifyRequest) => { limiter.hit(`visit:${r.ip}`, 1200, 60); const q = (r.query as { pass?: unknown }).pass; return drive.visit(token(r), typeof q === 'string' ? q : String(r.headers['x-link-pass'] ?? '')); };
+  app.post('/api/open/:token', async (r) => { limiter.hit(`enter:${r.ip}`, 20, 900); limiter.hit(`enter:${token(r)}`, 100, 3600); return { pass: await drive.enter(token(r), z.object({ password: anyPassword }).parse(r.body).password) }; });
+  app.get('/api/open/:token', async (r) => { const at = await visitor(r); await drive.counted(token(r)); return { owner: at.owner, folder: at.folder, file: at.file ? await drive.linkedFile(at, at.file) : null }; });
+  app.get('/api/open/:token/folders/:id', async (r) => drive.linkedFolder(await visitor(r), folderId(r)));
+  const linked = async (r: FastifyRequest) => drive.linkedFile(await visitor(r), fileId(r));
+  app.get('/api/open/:token/files/:id', async (r) => { const f = await linked(r); return { ...f, body: f.kind === 'file' ? null : readContent(f.kind, await live.current(f.id)) }; });
+  app.get('/api/open/:token/files/:id/assets/:hash', async (r, reply) => { const f = await linked(r), a = await files.asset(f.id, (r.params as { hash: string }).hash); if (!a) throw new UserError(404, 'not_found', 'This picture does not exist.'); return reply.header('Content-Type', a.type).send(a.data); });
+  app.get('/api/open/:token/files/:id/content', async (r, reply) => { const f = await linked(r), c = await drive.content(f.id); if (!c) throw new UserError(404, 'not_found', 'This file has not been uploaded completely yet.'); return sendContent(r, reply, c, f.title); });
+  app.get('/api/open/:token/files/:id/export', async (r, reply) => {
+    const f = await linked(r), { format } = z.object({ format: z.enum(['office', 'pdf']) }).parse(r.query); if (f.kind === 'file') throw new UserError(400, 'wrong_format', 'This kind of file cannot be saved in that format.'); limiter.hit(`${format}:${r.ip}`, format === 'pdf' ? 20 : 100, 3600);
+    const made = await office({ id: f.id, kind: f.kind }, await live.current(f.id), 'Baobab Office'); return format === 'pdf' ? download(reply, `${f.title}.pdf`, TYPES.pdf, await pdf.make(made.data, made.type)) : download(reply, `${f.title}.${made.type}`, TYPES[made.type], made.data);
   });
 
   // ---- Live editing ------------------------------------------------------------------------------------------------
@@ -223,7 +308,7 @@ export async function createApp(config: Config, db: Db) {
       const token = app.parseCookie(request.headers.cookie ?? '')[COOKIE], session = await accounts.session(token);
       if (!session) return refuse('401 Unauthorized');
       const user = session.user.id, file = match[1]!, access = await files.access(user, file, 'viewer').catch(() => null);
-      if (!access) return refuse('403 Forbidden');
+      if (!access) return refuse('403 Forbidden'); if (access.kind === 'file') return refuse('404 Not Found');
       // A file in the trash can be read, not changed.
       const role = access.trashedAt ? 'viewer' : access.role;
       const check = async () => { const s = await accounts.session(token), now = s && await files.access(user, file, 'viewer').catch(() => null); return !!now && (now.trashedAt ? 'viewer' : now.role) === role; };
@@ -241,7 +326,7 @@ export async function createApp(config: Config, db: Db) {
     return reply.status(404).send({ error: 'not_found', message: 'There is nothing at this address.' });
   });
   app.addHook('preClose', async () => { await live.close(); limiter.close(); });
-  return { app, accounts, files, live };
+  return { app, accounts, files, live, drive };
 }
 
 const safeName = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/^\.+/, '').replace(/\s+/g, ' ').trim().slice(0, 150) || 'Untitled';
