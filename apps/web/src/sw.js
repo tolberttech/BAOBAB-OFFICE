@@ -13,5 +13,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
   const key = event.request.mode === 'navigate' ? '/' : event.request;
-  event.respondWith(caches.open(CACHE).then((cache) => cache.match(key)).then((hit) => hit ?? fetch(event.request)));
+  event.respondWith(caches.open(CACHE).then((cache) => cache.match(key)).then((hit) => hit ?? fetch(event.request).then((answer) => {
+    // Fonts for PDF files stay here once one needed them.
+    if (url.pathname.startsWith('/pdf/') && answer.ok) { const copy = answer.clone(); event.waitUntil(caches.open(CACHE).then((cache) => cache.put(event.request, copy))); }
+    return answer;
+  })));
 });

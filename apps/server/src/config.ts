@@ -6,7 +6,7 @@ export interface Config {
   production: boolean; host: string; port: number; dataDir: string; databaseUrl: string | null;
   /** The address people type, when a proxy changes the Host header. */
   publicUrl: string | null;
-  secretKey: Buffer; allowRegistration: boolean; trustProxy: boolean; storageLimit: number; soffice: string | null; logLevel: string;
+  secretKey: Buffer; allowRegistration: boolean; trustProxy: boolean; storageLimit: number; soffice: string | null; /** Host and port of a ClamAV scanner for uploaded files. */ scanner: string | null; logLevel: string;
 }
 
 const flag = (v: string | undefined, fallback: boolean) => (v === undefined || v === '' ? fallback : /^(1|true|yes|on)$/i.test(v));
@@ -21,6 +21,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowRegistration: flag(env.ALLOW_REGISTRATION, true), trustProxy: flag(env.TRUST_PROXY, false),
     storageLimit: (Number(env.STORAGE_LIMIT_MB) || 1024) * 1024 * 1024,
     soffice: env.SOFFICE_PATH || ['/usr/bin/soffice', '/Applications/LibreOffice.app/Contents/MacOS/soffice', 'C:\\Program Files\\LibreOffice\\program\\soffice.exe'].find((p) => existsSync(p)) || null,
+    scanner: env.CLAMAV || null,
     logLevel: env.LOG_LEVEL || 'info',
   };
 }

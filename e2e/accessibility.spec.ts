@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { expect, test, type Page } from '@playwright/test';
+import { PDFDocument } from 'pdf-lib';
 
 const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
@@ -59,6 +60,11 @@ for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 
     await stage.getByRole('option').first().click(); for (const panel of ['Design', 'Format', 'Animation']) { await page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name: panel }).click(); expect(await page.locator('.panel-side').evaluate((e) => e.scrollWidth <= e.clientWidth), panel).toBe(true); await scan(page, `${name}-slides-${panel.toLowerCase()}`); }
     await page.getByRole('complementary').getByRole('button', { name: 'Close' }).click(); await stage.focus(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Tab'); expect(await page.evaluate(() => document.activeElement?.className)).not.toContain('canvas-focus');
     await page.getByRole('button', { name: 'Present', exact: true }).click(); await expect(page.getByRole('dialog', { name: 'Presentation' })).toBeVisible(); await scan(page, `${name}-show`); await page.keyboard.press('Escape'); await page.goto(`${page.url()}/speaker`); await expect(page.getByRole('heading', { name: 'Notes' })).toBeVisible(); await scan(page, `${name}-speaker`);
+    await page.goto('/mine'); await page.getByRole('button', { name: 'New folder' }).click(); await page.getByLabel('Name', { exact: true }).fill('Contracts'); await scan(page, `${name}-new-folder`); await page.keyboard.press('Enter'); await expect(page.getByRole('link', { name: /Contracts/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Upload', exact: true }).click(); const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: 'Files' }).click()]); const d = await PDFDocument.create(), sheet = d.addPage(); sheet.drawText('Lease'); d.getForm().createTextField('Full name').addToPage(sheet, { x: 40, y: 500, width: 200, height: 20 }); await chooser.setFiles([{ name: 'Lease.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await d.save()) }]);
+    await expect(page.locator('.notice')).toHaveCount(0); await page.getByLabel('Choose Contracts').check(); await scan(page, `${name}-drive`); await page.getByLabel('Choose Contracts').uncheck(); await page.getByRole('button', { name: 'Show as pictures' }).click(); await scan(page, `${name}-drive-grid`); await page.getByRole('button', { name: 'Show as a list' }).click();
+    await page.getByRole('button', { name: 'More for Contracts' }).click(); await page.getByRole('menuitem', { name: 'Share' }).click(); await page.getByRole('button', { name: 'Make a link' }).click(); const link = await page.getByLabel('The link').inputValue(); await scan(page, `${name}-share`); await page.getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('link', { name: /Lease/ }).click(); await expect(page.locator('.textLayer').getByText('Lease')).toBeVisible(); await scan(page, `${name}-pdf`); await page.getByRole('button', { name: 'Sign', exact: true }).click(); await scan(page, `${name}-sign`); await page.goto(link); await expect(page.getByText('This folder is empty.')).toBeVisible(); await scan(page, `${name}-visit`);
     await page.goto('/settings');
     await expect(page.getByRole('heading', { name: 'Settings' }).or(page.getByRole('heading').first())).toBeVisible();
     await scan(page, `${name}-settings`);

@@ -72,6 +72,14 @@ test('any file: sent in parts, continued after a break, read in pieces, replaced
   const empty = await upload(ama, 'empty.txt', Buffer.alloc(0)); assert.equal((await ama.call('GET', `/api/files/${empty.file}/content`)).bytes.length, 0);
 });
 
+test('uploads are checked for viruses when a scanner is connected, and wait when it is away', async (t) => {
+  // Speaks the language of ClamAV: pieces with their length in front, ended by a length of nothing.
+  const { createServer } = await import('node:net'); let seen = 0; const clam = createServer((c) => { let all = Buffer.alloc(0); c.on('data', (d) => { all = Buffer.concat([all, d as Buffer]); let at = 10; const body: Buffer[] = []; for (;;) { if (all.length < at + 4) return; const n = all.readUInt32BE(at); at += 4; if (!n) break; if (all.length < at + n) return; body.push(all.subarray(at, at + n)); at += n; } const text = Buffer.concat(body); seen = text.length; c.end(text.includes('EICAR') ? 'stream: Eicar-Signature FOUND\0' : 'stream: OK\0'); }); }); await new Promise<void>((ok) => clam.listen(0, '127.0.0.1', ok));
+  const s = await start(t, { scanner: `127.0.0.1:${(clam.address() as { port: number }).port}` }), ama = await s.person(); await upload(ama, 'big.bin', Buffer.alloc(PART + 77)); assert.equal(seen, PART + 77);
+  const file = randomUUID(), at = `/api/files/${file}/uploads/${randomUUID()}`, bad = Buffer.from('EICAR test'); await ama.call('PUT', `/api/files/${file}`, { title: 'bad.txt', kind: 'file' }); await ama.call('PUT', at, { name: 'bad.txt', size: bad.length }); await ama.call('PUT', `${at}/parts/0`, bad); const r = await ama.call('POST', `${at}/done`); assert.equal(r.json.error, 'virus'); assert.match(r.json.message, /Eicar/); assert.equal((await ama.call('GET', `/api/files/${file}/content`)).status, 404);
+  await new Promise((ok) => clam.close(ok)); const next = `/api/files/${file}/uploads/${randomUUID()}`; await ama.call('PUT', next, { name: 'ok.txt', size: 2 }); await ama.call('PUT', `${next}/parts/0`, Buffer.from('ok')); assert.equal((await ama.call('POST', `${next}/done`)).status, 503);
+});
+
 test('storage is counted before the bytes arrive, and nobody else can add to an upload', async (t) => {
   const s = await start(t, { storageLimit: 1_000_000 }), ama = await s.person(), kofi = await s.person('Kofi'), file = randomUUID(), at = `/api/files/${file}/uploads`; await ama.call('PUT', `/api/files/${file}`, { title: 'Big', kind: 'file' });
   const id = randomUUID(); assert.equal((await ama.call('PUT', `${at}/${id}`, { name: 'Big', size: 700_000 })).status, 200); assert.equal((await ama.call('PUT', `${at}/${randomUUID()}`, { name: 'Big', size: 700_000 })).json.error, 'storage_full');

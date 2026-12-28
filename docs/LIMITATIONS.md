@@ -2,7 +2,7 @@
 
 ## The product
 
-Not built: PDF tools, Drive, Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
+Not built: Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
 
 ## Writer
 
@@ -48,9 +48,25 @@ Not built: PDF tools, Drive, Mail, Calendar, Teams, Forms, Grandpa AI, desktop a
 - These are changed or left out on opening, and the person is told each time: animations of other kinds, sound and video, effects, gradients, SmartArt (it becomes shapes), chart and table styles, joined cells, comments, embedded files, equations and macros. The original file can always be downloaded again.
 - Tested with a file on PowerPoint's own template made by python-pptx, and by going through LibreOffice and back. **Not tested in Microsoft PowerPoint itself**, which was not available. Try it with your own files before relying on it.
 
+## Drive
+
+- Films and sound play only in the formats the browser knows, mostly MP4, WebM and MP3. There is no preview for old Office files, Photoshop and the like.
+- Files over 400 KB show an icon instead of a small picture in the list, to save data.
+- Sharing, moving, copying and making folders need a connection. Uploading, renaming and making documents do not.
+- Files are in the database of the server. The limit is 1 GB for each person unless the operator changes it.
+- The words inside uploaded files are not searched, only their names.
+
+## PDF
+
+- A signature is a drawing on the page, not a digital certificate that proves who signed.
+- Text that is already in a PDF cannot be rewritten. There is no recognition of words in scans, and nothing is blacked out for good.
+- A PDF with a password can be read but not changed.
+- Letters outside Western European alphabets are put in as a sharp picture, because the built-in PDF font lacks them. They look and print right, but cannot be searched.
+- When pages from another PDF are added, its form fields are not.
+
 ## Offline
 
-- A file must have been opened on the device before it can be opened offline.
+- A file must have been opened on the device, or chosen with "Keep on this device", before it can be opened offline.
 - Signing in, sharing, version history and PDF need a connection.
 - Browsers may delete stored data when a device is almost full, Safari also after weeks without a visit. The app asks the browser to keep it. Work already sent to the server is safe.
 - Tested in Chromium only. Firefox and Safari have not been tested.
@@ -58,7 +74,6 @@ Not built: PDF tools, Drive, Mail, Calendar, Teams, Forms, Grandpa AI, desktop a
 ## Everything else
 
 - No email of any kind: no confirmation, reset, invitation or notice. Sharing works only with people who already have an account.
-- No folders, and no links for people without an account.
 - English only. The text is ready for translation, but no language is claimed until someone has translated and tested it.
 - An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
 - One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.

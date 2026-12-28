@@ -16,6 +16,8 @@
 | Heavy or hostile formulas | Formulas are read by our own parser and never run as code. None can fetch anything. The server calculates in a separate thread with a memory and time limit, so one workbook cannot stop the others. |
 | Text that looks like a formula | It stays text when exported to Excel |
 | Hostile pictures | Type read from the bytes, not the name. No SVG. Size limits. |
+| Uploaded files that are web pages or programs | Always sent as a download, in a sandbox. Only pictures, sound and film are shown by the browser itself, by the ending of the name. PDFs are drawn by PDF.js with our own fonts; programs inside them are never run. |
+| Links for people without an account | 256 random bits, stored as a hash and encrypted for their owner. A password is checked slowly, at most 20 tries from one address in 15 minutes. An end date, a new password, the trash and switching off all end access at once. Visitors can only read. |
 | Shared computers | Signing out deletes everything kept on the device. Pictures and files are not left in the browser's cache. |
 | Finding out what happened | Sign-ins, sharing, exports, deletion and security changes are recorded, and people see their own |
 
@@ -30,7 +32,7 @@ In order of importance for a public launch:
 3. **An editor could sign a comment with another name.** Names on comments and cursors come from the browser. The activity log, versions and "changed by" come from the server and cannot be forged this way.
 4. **Documents are not encrypted on the device** beyond what the device does itself. Someone who can open the browser profile can read them. They are not end-to-end encrypted on the server either.
 5. Someone whose access ends while they are offline keeps the copy on their device until it next connects.
-6. No virus scan. Only Word files, spreadsheets, presentations and pictures are accepted; this is required before Drive accepts any file.
+6. **Uploaded files are checked for viruses only when a scanner is connected** (`CLAMAV`, see [Deployment](DEPLOYMENT.md)). Connect one before opening registration to everyone. Without one, Drive still never runs or shows a file as a web page.
 7. No independent security test has been made.
 
 ## Before AI arrives

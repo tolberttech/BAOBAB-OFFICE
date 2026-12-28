@@ -21,7 +21,7 @@ export function stateAt(slide: Slide, step: number): StateOf {
 }
 function useSize(): [number, number] { const [s, set] = useState<[number, number]>([innerWidth, innerHeight]); useEffect(() => { const f = () => set([innerWidth, innerHeight]); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []); return s; }
 
-export function Show({ deck, file, from, onClose }: { deck: Deck; file: string; from: string | null; onClose: (last: string) => void }) {
+export function Show({ deck, file, from, onClose, guest }: { /** Someone with a link, who has no speaker window. */ guest?: boolean; deck: Deck; file: string; from: string | null; onClose: (last: string) => void }) {
   useSyncExternalStore(deck.subscribe, () => deck.version);
   const show = deck.read(), slides = useMemo(() => { const l = show.slides.filter((s) => !s.hidden || s.id === from); return l.length ? l : show.slides; }, [show, from]), [at, setAt] = useState<At>(() => ({ slide: from ?? slides[0]?.id ?? '', step: 0, black: false, since: Date.now(), over: false })), [w, h] = useSize();
   const root = useRef<HTMLDivElement>(null), now = useRef(at), typed = useRef(''), [before, setBefore] = useState<Slide | null>(null), [tool, setTool] = useState<'pen' | 'laser' | null>(null), [ink, setInk] = useState<Record<string, string[]>>({}), [dot, setDot] = useState<[number, number] | null>(null), [quiet, setQuiet] = useState(false), [isFull, setFull] = useState(true), air = useRef<BroadcastChannel | null>(null), leave = useRef(onClose); leave.current = onClose;
@@ -74,7 +74,7 @@ export function Show({ deck, file, from, onClose }: { deck: Deck; file: string; 
       <div className="show-tools" role="toolbar" aria-label={t('Presenting')} onPointerDown={(e) => e.stopPropagation()}>
         <IconButton label={t('Back')} onClick={back}><ChevronLeft /></IconButton><span>{index + 1} / {slides.length}</span><IconButton label={t('Next')} onClick={next}><ChevronRight /></IconButton>
         <IconButton label={t('Pen')} active={tool === 'pen'} onClick={() => setTool(tool === 'pen' ? null : 'pen')}><Pencil /></IconButton><IconButton label={t('Pointer')} active={tool === 'laser'} onClick={() => setTool(tool === 'laser' ? null : 'laser')}><Pointer /></IconButton>{!!ink[slide.id]?.length && <IconButton label={t('Wipe the drawing away')} onClick={() => setInk({ ...ink, [slide.id]: [] })}><Eraser /></IconButton>}
-        <IconButton label={t('Black screen')} active={at.black} onClick={() => move({ black: !at.black })}><Moon /></IconButton><IconButton label={t('Speaker window')} onClick={() => openSpeaker(file)}><MonitorUp /></IconButton>{!isFull && <IconButton label={t('Full screen')} onClick={() => void root.current?.requestFullscreen?.().catch(() => {})}><Maximize /></IconButton>}<IconButton label={t('Close')} onClick={end}><X /></IconButton>
+        <IconButton label={t('Black screen')} active={at.black} onClick={() => move({ black: !at.black })}><Moon /></IconButton>{!guest && <IconButton label={t('Speaker window')} onClick={() => openSpeaker(file)}><MonitorUp /></IconButton>}{!isFull && <IconButton label={t('Full screen')} onClick={() => void root.current?.requestFullscreen?.().catch(() => {})}><Maximize /></IconButton>}<IconButton label={t('Close')} onClick={end}><X /></IconButton>
       </div>
     </div>
   );

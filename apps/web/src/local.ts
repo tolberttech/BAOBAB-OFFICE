@@ -3,17 +3,20 @@
  * so people sharing a computer do not see each other's files, and signing out deletes theirs.
  */
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { FileInfo, Kind } from './api.ts';
+import type { FileInfo, Folder, Kind } from './api.ts';
 
-export interface Upload { key: string; file: string; kind: 'asset' | 'original'; hash: string; name: string }
+export interface Upload { key: string; file: string; kind: 'asset' | 'original' | /** The bytes of an uploaded file. `hash` is then the number of the upload. */ 'content'; hash: string; name: string }
 interface Schema extends DBSchema {
   files: { key: string; value: FileInfo };
   /** Files made on this device that the server has not been told about. */
-  creates: { key: string; value: { id: string; title: string; /** Missing in entries from before spreadsheets existed. */ kind?: Kind } };
+  creates: { key: string; value: { id: string; title: string; /** Missing in entries from before spreadsheets existed. */ kind?: Kind; folder?: string | null } };
   uploads: { key: string; value: Upload };
   blobs: { key: string; value: { hash: string; blob: Blob } };
   /** Documents with changes the server has not confirmed. */
   unsent: { key: string; value: { id: string } };
+  folders: { key: string; value: Folder };
+  /** Files this person wants on this device, with the state that is here. */
+  kept: { key: string; value: { id: string; at: string; content: string | null } };
 }
 
 let db: Promise<IDBPDatabase<Schema>> | null = null, owner = '';
@@ -24,7 +27,11 @@ export function useOwner(user: string) {
   if (owner === user) return;
   owner = user;
   void db?.then((d) => d.close());
-  db = openDB<Schema>(prefix(), 1, { upgrade(d) { for (const [name, key] of [['files', 'id'], ['creates', 'id'], ['uploads', 'key'], ['blobs', 'hash'], ['unsent', 'id']] as const) d.createObjectStore(name, { keyPath: key }); } });
+  db = openDB<Schema>(prefix(), 2, {
+    upgrade(d) { for (const [name, key] of [['files', 'id'], ['creates', 'id'], ['uploads', 'key'], ['blobs', 'hash'], ['unsent', 'id'], ['folders', 'id'], ['kept', 'id']] as const) if (!d.objectStoreNames.contains(name)) d.createObjectStore(name, { keyPath: key }); },
+    // Another tab has a newer version of the app: it must not wait for this one.
+    blocking(_a, _b, event) { (event.target as IDBDatabase).close(); location.reload(); },
+  });
 }
 export const local = () => { if (!db) throw new Error('Nobody is signed in.'); return db; };
 
@@ -33,7 +40,7 @@ export async function keepInfo(files: FileInfo[]): Promise<FileInfo[]> {
   const tx = (await local()).transaction(['files', 'unsent'], 'readwrite'), store = tx.objectStore('files');
   const merged = await Promise.all(files.map(async (f) => {
     const [mine, unsent] = await Promise.all([store.get(f.id), tx.objectStore('unsent').getKey(f.id)]);
-    const next = { ...f, original: f.original ?? mine?.original ?? null, ...(mine && unsent ? { title: mine.title, preview: mine.preview, updatedAt: mine.updatedAt } : {}) };
+    const next = { ...f, original: f.original ?? mine?.original ?? null, ...(mine && unsent ? { title: mine.title, preview: mine.preview, updatedAt: mine.updatedAt } : {}), ...(f.kind === 'file' && !f.content && mine ? { size: mine.size, name: mine.name } : {}) };
     void store.put(next);
     return next;
   }));
@@ -49,7 +56,8 @@ export async function pendingCount(): Promise<number> {
 export async function forget(file: string) {
   const d = await local();
   await Promise.all([d.delete('files', file), d.delete('creates', file), d.delete('unsent', file)]);
-  for (const u of await d.getAll('uploads')) if (u.file === file) await d.delete('uploads', u.key);
+  for (const u of await d.getAll('uploads')) if (u.file === file) { await d.delete('uploads', u.key); if (u.kind === 'content') await d.delete('blobs', u.hash); }
+  const kept = await d.get('kept', file); if (kept) { await d.delete('kept', file); if (kept.content) await d.delete('blobs', kept.content); }
   indexedDB.deleteDatabase(docStore(file));
 }
 export async function wipe() {

@@ -59,3 +59,7 @@ NODE_ENV=production DATABASE_URL=postgres://… SECRET_KEY=… PUBLIC_URL=https:
 Put a proxy with HTTPS in front that passes WebSockets. Set `TRUST_PROXY=true` only when that proxy sets `X-Forwarded-For` itself; otherwise anyone can pretend to have another address. All settings are explained in `.env.example`.
 
 `GET /api/health` answers 200 when the server and its database work.
+
+## Checking uploads for viruses
+
+Run [ClamAV](https://www.clamav.net) where only this server can reach it, for example with the image `clamav/clamav`, and set `CLAMAV=clamav:3310`. Set `StreamMaxLength` in its settings to at least `STORAGE_LIMIT_MB`: a file it cannot check is held back, not let through. While the scanner is away, uploads wait and are tried again.

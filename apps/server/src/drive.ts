@@ -1,4 +1,5 @@
 /** Folders, files of any kind in parts, and links for people without an account. */
+import { scan } from './scan.ts';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { record } from './accounts.ts';
 import type { Db, Row } from './db.ts';
@@ -21,8 +22,8 @@ const FROM = 'FROM folders f JOIN users o ON o.id = f.owner_id LEFT JOIN folders
 const info = (r: Row, me: string): Folder => ({ id: r.id, name: r.name, parent: r.parent_id, role: r.owner_id === me ? 'owner' : r.role, owner: r.owner, shared: r.shared, linked: r.linked, createdAt: r.created_at, updatedAt: r.updated_at, trashedAt: r.trashed_at });
 
 export class Drive {
-  private db: Db; private files: Files; private key: Buffer;
-  constructor(db: Db, files: Files, key: Buffer) { this.db = db; this.files = files; this.key = key; }
+  private db: Db; private files: Files; private key: Buffer; private scanner: string | null;
+  constructor(db: Db, files: Files, key: Buffer, scanner: string | null = null) { this.scanner = scanner; this.db = db; this.files = files; this.key = key; }
 
   // ---- Folders -----------------------------------------------------------------------------------------------------
 
@@ -156,6 +157,13 @@ export class Drive {
   }
   async finish(user: string, file: string, id: string) {
     await this.files.access(user, file, 'editor');
+    if (this.scanner) {
+      const [c] = await this.db.query('SELECT c.id, c.file_id, c.name, c.size::float8 AS size, c.part_size, c.complete, (SELECT count(*) FROM parts WHERE content_id = c.id)::int AS n FROM contents c WHERE id = $1 AND file_id = $2', [id, file]);
+      if (c && !c.complete && c.n === Math.ceil(c.size / c.part_size)) {
+        let found: string | null; try { found = await scan(this.scanner, this.bytes({ id: c.id, file: c.file_id, name: c.name, size: c.size, partSize: c.part_size })); } catch { throw new UserError(503, 'scanner_away', 'Files cannot be checked for viruses right now. It is tried again by itself.'); }
+        if (found) { await this.db.query('DELETE FROM contents WHERE id = $1', [id]); await record(this.db, 'virus_found', { user, file, detail: { name: c.name, virus: found } }); throw new UserError(422, 'virus', `This file was refused, because it contains a virus (${found}).`); }
+      }
+    }
     await this.db.tx(async (q) => {
       const [c] = await q.query('SELECT name, size, part_size, complete, (SELECT count(*) FROM parts WHERE content_id = c.id)::int AS n FROM contents c WHERE id = $1 AND file_id = $2 FOR UPDATE', [id, file]);
       if (!c) throw notFound('This upload is not known. Start it again.'); if (c.complete) return;

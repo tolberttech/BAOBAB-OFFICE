@@ -17,6 +17,8 @@ services:
       PUBLIC_URL: "https://${DOMAIN:?set it in .env}"
       TRUST_PROXY: "true"
       ALLOW_REGISTRATION: "${ALLOW_REGISTRATION:-true}"
+      # Host and port of a ClamAV server. Every uploaded file is then checked for viruses.
+      CLAMAV: "${CLAMAV:-}"
       STORAGE_LIMIT_MB: "${STORAGE_LIMIT_MB:-1024}"
       LOG_LEVEL: "${LOG_LEVEL:-info}"
   proxy:

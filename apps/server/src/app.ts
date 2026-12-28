@@ -40,7 +40,7 @@ const SECURITY = {
 };
 
 export async function createApp(config: Config, db: Db) {
-  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker();
+  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker();
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 1024 * 1024, logger: config.logLevel === 'silent' ? false : { level: config.logLevel, redact: ['req.headers.cookie', 'req.headers.authorization'] }, forceCloseConnections: true });
   const COOKIE = config.production ? '__Host-baobab' : 'baobab';
   await app.register(cookie);

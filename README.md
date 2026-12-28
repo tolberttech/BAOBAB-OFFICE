@@ -2,7 +2,7 @@
 
 **Create. Collaborate. Accomplish.** An African-born productivity platform that keeps working when the internet does not.
 
-Version 0.1 contains **Home**, **Baobab Writer**, **Baobab Sheets** and **Baobab Slides**. The other apps in the plan are not built yet, and the product does not pretend otherwise: see the [roadmap](docs/ROADMAP.md) and [what is missing](docs/LIMITATIONS.md).
+Version 0.1 contains **Home**, **Baobab Drive**, **Baobab Writer**, **Baobab Sheets** and **Baobab Slides**. The other apps in the plan are not built yet, and the product does not pretend otherwise: see the [roadmap](docs/ROADMAP.md) and [what is missing](docs/LIMITATIONS.md).
 
 What works today:
 
@@ -13,6 +13,9 @@ What works today:
 - Excel files: open `.xlsx`, `.xlsm` and `.csv`, change them, download `.xlsx`, `.csv` or PDF, with the same list of what could not be kept.
 - Slides: six themes, eight layouts, shapes, pictures, tables, charts, animations and changes between slides, speaker notes, four templates. Presenting works on a full screen with a pen, a pointer and a second window for the speaker.
 - PowerPoint files: open `.pptx`, change them, download `.pptx` or PDF, print slides, notes or handouts.
+- Drive: folders, any kind of file, uploads that continue after a broken connection, previews, moving and downloading many at once, versions, a trash that gives everything back.
+- Links that open a file or folder for people without an account, with a password and a last day if you want.
+- PDF tools on the device: sign, write, draw, mark, add notes, fill in forms, turn, reorder, take out and add pages, join PDFs and photos into one.
 - Offline: open the app, work, and create files without a connection. Changes merge when it returns, including when two people changed the same file.
 - Sharing with named people as viewer or editor, and working together live.
 - Version history: automatic and named versions, preview and restore.

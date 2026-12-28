@@ -49,6 +49,8 @@ test('two-step sign-in, recovery codes and turning it off', async (t) => {
   const s = await start(t), ama = await s.person();
   assert.equal((await ama.call('POST', '/api/me/mfa', { password: 'wrong' })).status, 403);
   const { secret } = (await ama.call('POST', '/api/me/mfa', { password: PASSWORD })).json, key = unbase32(secret);
+  // Codes change every 30 seconds. Too close to that moment, the older code used here would be too old.
+  const left = 30_000 - (Date.now() % 30_000); if (left < 6000) await new Promise((done) => setTimeout(done, left + 50));
   const step = currentStep();
   const { codes } = (await ama.call('POST', '/api/me/mfa/confirm', { code: totp(key, step - 1) })).json;
   assert.equal(codes.length, 10);

@@ -34,7 +34,7 @@ Facts about the Grandpa AI API that shape Phase 5:
 | PDF | LibreOffice on the server, given only DOCX, XLSX and PPTX that we produced. | Good page layout without passing strangers' files to a large native program. Browser printing is the fallback offline. |
 | Server | Node 22 running TypeScript directly, Fastify, one process. | One language across the product. No build step on the server. |
 | Database | PostgreSQL. PGlite, the same engine embedded, for trials and tests. | One set of SQL. The tests run on both. |
-| S3 storage | **Not yet.** Pictures and originals are in PostgreSQL. | One thing to back up. Drive (Phase 6) brings large files and moves bytes to S3-compatible storage behind the functions in `files.ts`. |
+| S3 storage | **Not yet, also after Drive.** Uploaded files are in PostgreSQL in parts of 4 MB. | One thing to back up, one thing to restore, and a file and its rights can never disagree. An upload continues after a break, and only one part is in memory. Bytes are read and written in one place, `drive.ts`, so moving them later touches nothing else. |
 | Redis, queues, microservices | **Not yet.** | Nothing needs them at this size. The point where that changes is in section 5. |
 | Desktop | Tauri, in Phase 10. | Small installers and the same web app. Needs signing certificates for Windows and macOS. |
 
@@ -88,6 +88,6 @@ flowchart LR
 | A file's room lives in one process. Two server processes would each save correctly, because saving merges, but people on different processes would not see each other type. | More open documents than one machine can hold. | Send a file's connections to one process by its id, or add Redis between processes. |
 | Rate limits are in memory. | More than one process. | Move them to PostgreSQL or Redis. |
 | A document's state is limited to 30 MB. Yjs keeps traces of deleted text. | Very old, heavily edited documents. | Compact from a version when nobody has it open. |
-| Pictures are in the database. | Backups become slow. | S3-compatible storage in Phase 6. |
+| Pictures and uploaded files are in the database. | Backups become slow, or the disk grows past some hundreds of GB. | S3-compatible storage behind `putPart` and `bytes` in `drive.ts`. |
 
 No load test has been run, so there is no claim here about how many people one server can hold.

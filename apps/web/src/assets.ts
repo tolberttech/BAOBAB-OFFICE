@@ -5,6 +5,9 @@ import { local } from './local.ts';
 import { countPending, sendAll } from './outbox.ts';
 
 const urls = new Map<string, string>();
+/** Set while someone looks at a file through a link: pictures then come from there, and nothing is kept on the device. */
+let visit: ((file: string, hash: string) => string) | null = null;
+export const visiting = (f: typeof visit) => { visit = f; };
 
 export async function keepAsset(file: string, bytes: Uint8Array): Promise<string> {
   const hash = await sha256Hex(bytes), d = await local();
@@ -20,6 +23,7 @@ export async function claimAsset(file: string, hash: string) {
 }
 export async function loadAsset(file: string, hash: string): Promise<Blob | null> {
   if (!isAssetId(hash)) return null;
+  if (visit) { try { return await (await request('GET', visit(file, hash))).blob(); } catch { return null; } }
   const d = await local(), kept = await d.get('blobs', hash);
   if (kept) return kept.blob;
   try {

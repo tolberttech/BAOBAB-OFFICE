@@ -22,7 +22,7 @@ Changes must come from the site itself: the server checks `Origin` and `Sec-Fetc
 | `GET /me/sessions` | | `{ current, sessions }` |
 | `DELETE /me/sessions/:id` | | |
 | `GET /me/activity` | | Recent security events |
-| `GET /me/export` | | ZIP: every document as DOCX and every spreadsheet as XLSX, all as JSON too, imported originals, account. 5 an hour. |
+| `GET /me/export` | | ZIP, in your folders: every file in its Office format and as JSON, uploads as they were sent, imported originals, account. 5 an hour. |
 | `POST /me/delete` | `password, code?` | Deletes the account and its files |
 
 ## Files
@@ -31,10 +31,10 @@ File ids are UUIDs made by the client, so a request can be repeated safely. `→
 
 | Request | Notes |
 | --- | --- |
-| `GET /files?view=&q=&offset=` | `view`: recent, mine, shared, starred, trash. `q` searches names and text. |
-| `PUT /files/:id` | `{ title, kind? }`, `kind`: document or spreadsheet. Creates it, or answers with the one you already have. |
+| `GET /files?view=&q=&offset=&folder=&sort=` | `view`: recent, mine, shared, starred, trash. `q` searches names and text. With `view=mine`, `folder` is an id or `top`, and the answer has `folders`, `folder` and `path` too. `sort`: updated, name, size. |
+| `PUT /files/:id` | `{ title, kind?, folder? }`, `kind`: document, spreadsheet, presentation or file. Creates it, or answers with the one you already have. |
 | `GET /files/:id` | → viewer |
-| `PATCH /files/:id` | `{ starred?, trashed? }`. Trash → owner. |
+| `PATCH /files/:id` | `{ starred?, trashed?, folder?, title? }`. Trash → owner. `title` only for uploaded files; others hold their own. |
 | `DELETE /files/:id` | → owner, and only from the trash |
 | `POST /files/:id/copy` | → viewer |
 | `GET /files/:id/people` | → viewer |
@@ -46,6 +46,32 @@ File ids are UUIDs made by the client, so a request can be repeated safely. `→
 | `PUT` and `GET /files/:id/assets/:hash` | Pictures. The name is the SHA-256 of the bytes. 15 MB. |
 | `PUT /files/:id/original?name=`, `GET /files/:id/original` | The file it was imported from. 50 MB. |
 | `GET /files/:id/export?format=&sheet=` | → viewer. Documents: docx, pdf. Spreadsheets: xlsx, pdf, or csv for one `sheet` id. Presentations: pptx, pdf. PDF 60 an hour. |
+
+## Uploads
+
+A `file` holds uploaded bytes. They are sent in parts, so that a broken connection costs one part.
+
+| Request | Notes |
+| --- | --- |
+| `PUT /files/:id/uploads/:upload` | `{ name, size }`. → editor. Answers `{ part, have, complete }`: the size of a part and the parts that are there already. Repeat it to continue. |
+| `PUT /files/:id/uploads/:upload/parts/:n` | The bytes of part `n`, from 0 |
+| `POST /files/:id/uploads/:upload/done` | Makes it the present state. Checked for viruses when a scanner is set. |
+| `GET /files/:id/uploads`, `POST /files/:id/uploads/:upload/use` | Earlier states, and going back to one |
+| `GET /files/:id/content?upload=&show` | The bytes. `Range` works. With `show`, pictures, sound and film come with their type; everything else is a download. |
+
+## Folders and links
+
+| Request | Notes |
+| --- | --- |
+| `GET /folders` | All folders this person can open |
+| `PUT /folders/:id` | `{ name, parent? }` |
+| `PATCH /folders/:id` | `{ name?, parent?, trashed? }`. What is inside goes along. |
+| `DELETE /folders/:id`, `DELETE /trash` | → owner. Only from the trash. |
+| `GET`, `POST`, `DELETE /folders/:id/people` | As for files. The right holds for everything inside; the stronger of two rights counts. |
+| `GET /zip?files=&folders=` | Ids with commas between. Made while it is sent. |
+| `GET`, `PUT`, `DELETE /files/:id/link` and `/folders/:id/link` | → owner. `{ password?, expires? }`; null takes one away. |
+| `GET /open/:token`, `POST /open/:token` | For visitors, without signing in. POST `{ password }` answers `{ pass }`, sent along as `?pass=`. |
+| `GET /open/:token/folders/:id`, `/open/:token/files/:id`, and under a file `/content`, `/assets/:hash`, `/export?format=office` or `pdf` | Only what the link covers |
 
 ## Live editing
 

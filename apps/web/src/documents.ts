@@ -4,15 +4,17 @@ import * as Y from 'yjs';
 import { DEFAULT_META, emptyDoc, sha256Hex, type DocumentContent } from '@baobab/docs';
 import type { Workbook } from '@baobab/sheets';
 import type { Presentation } from '@baobab/slides';
-import type { FileInfo, Kind } from './api.ts';
+import type { FileInfo, Made } from './api.ts';
 import { keepAsset } from './assets.ts';
 import { LocalCopy } from './copy.ts';
 import { documentExtensions } from './editor/extensions.ts';
 import { docStore, local } from './local.ts';
 import { countPending, sendAll } from './outbox.ts';
 
+export interface More { assets?: Map<string, Uint8Array>; original?: File; owner: string; /** The folder it is made in. */ folder?: string | null }
+
 /** Makes a document on this device, with or without a connection, and queues it for the server. */
-export async function createDocument(content: Partial<DocumentContent>, more: { assets?: Map<string, Uint8Array>; original?: File; owner: string }): Promise<string> {
+export async function createDocument(content: Partial<DocumentContent>, more: More): Promise<string> {
   const id = crypto.randomUUID(), meta = { ...DEFAULT_META, ...content.meta };
   const doc = new Y.Doc(), copy = new LocalCopy(docStore(id), doc);
   prosemirrorJSONToYXmlFragment(getSchema(documentExtensions()), content.doc ?? emptyDoc(), doc.getXmlFragment('body'));
@@ -25,14 +27,14 @@ export async function createDocument(content: Partial<DocumentContent>, more: { 
   return id;
 }
 /** Makes a spreadsheet the same way. */
-export async function createSpreadsheet(content: Workbook, more: { original?: File; owner: string }): Promise<string> {
+export async function createSpreadsheet(content: Workbook, more: More): Promise<string> {
   const { fillDoc } = await import('@baobab/sheets'), id = crypto.randomUUID(), doc = new Y.Doc(), copy = new LocalCopy(docStore(id), doc);
   fillDoc(doc, content);
   await copy.close();
   await register('spreadsheet', id, content.meta.title, more);
   return id;
 }
-export async function createPresentation(content: Presentation, more: { assets?: Map<string, Uint8Array>; original?: File; owner: string }): Promise<string> {
+export async function createPresentation(content: Presentation, more: More): Promise<string> {
   const { fillDeck } = await import('@baobab/slides'), id = crypto.randomUUID(), doc = new Y.Doc(), copy = new LocalCopy(docStore(id), doc);
   fillDeck(doc, content);
   await copy.close();
@@ -40,11 +42,11 @@ export async function createPresentation(content: Presentation, more: { assets?:
   return id;
 }
 
-async function register(kind: Kind, id: string, title: string, more: { assets?: Map<string, Uint8Array>; original?: File; owner: string }) {
+async function register(kind: Made, id: string, title: string, more: More) {
   const d = await local(), now = new Date().toISOString();
-  const info: FileInfo = { id, kind, title, preview: '', role: 'owner', owner: more.owner, starred: false, shared: false, createdAt: now, updatedAt: now, openedAt: now, trashedAt: null, updatedBy: null, original: more.original?.name ?? null };
+  const info: FileInfo = { id, kind, title, preview: '', role: 'owner', owner: more.owner, starred: false, shared: false, createdAt: now, updatedAt: now, openedAt: now, trashedAt: null, updatedBy: null, original: more.original?.name ?? null, folder: more.folder ?? null };
   await d.put('files', info);
-  await d.put('creates', { id, title, kind });
+  await d.put('creates', { id, title, kind, folder: more.folder ?? null });
   await d.put('unsent', { id });
   for (const bytes of more.assets?.values() ?? []) await keepAsset(id, bytes);
   if (more.original) {

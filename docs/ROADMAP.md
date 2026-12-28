@@ -10,22 +10,20 @@ The order is that of the brief. A phase is done when its software works, is docu
 | 3 | Sheets | **First release done.** Pivot tables, comments on cells, results that spread over cells, pictures and named ranges remain. |
 | 4 | Slides | **First release done.** Sound and video, comments, own master slides, connected lines and joined table cells remain. |
 | 5 | Grandpa AI across the apps | Needs an API key and allowance |
-| 6 | Drive and PDF | Folders, any file type, links, S3 storage, PDF tools |
+| 6 | Drive and PDF | **Done.** S3 storage is put off until the size asks for it: see [Architecture](ARCHITECTURE.md). |
 | 7 | Offline and sync | **Done for Writer, Sheets and Slides.** Each new app adds its own. |
 | 8 | Collaboration and Teams | **Live editing, comments and sharing done.** Chat, channels and calls remain. |
 | 9 | Mail, Calendar, Forms | Needs an email provider |
 | 10 | Desktop apps | Needs signing certificates |
 | 11 | Organisations, roles, single sign-on, retention, languages, billing | |
 
-## Next: Phase 6, Drive and PDF
+## Next: more of Microsoft Office
 
-Phase 5, Grandpa AI, needs a key with an allowance, so it waits and Phase 6 goes first.
+Phase 5, Grandpa AI, needs a key with an allowance, so it waits. Until then the apps come closer to Word, Excel and PowerPoint, from the lists of what remains above, most used first:
 
-1. **Folders**, any file type, moving many files at once, details and previews.
-2. **Links** that open a file for people without an account, with an end date and a password.
-3. **PDF tools** on the device: join, split, turn, reorder, sign, fill in, comment.
-4. **More of Microsoft Office** in Writer, Sheets and Slides, from the list of what remains above.
-5. Accepted when: a folder of mixed files is uploaded, shared by link and opened by someone without an account, and a PDF is signed offline.
+1. **Writer**: track changes, columns, mail merge, comparing documents, bibliography.
+2. **Sheets**: pivot tables, comments on cells, results that spread, named ranges, pictures.
+3. **Slides**: comments, joined cells, connected lines, gradients and shadows, sound and video.
 
 ## The 18 acceptance criteria
 
@@ -43,7 +41,7 @@ Phase 5, Grandpa AI, needs a key with an allowance, so it waits and Phase 6 goes
 | 8 | XLSX | **Met, with listed losses** | `sheets.spec.ts`: a budget from Excel; `xlsx.test.ts`. Not yet opened in Microsoft Excel itself. |
 | 9 | Presentations | **Met** | `slides.spec.ts`: write, draw, change the theme and reopen; the speaker window |
 | 10 | PPTX | **Met, with listed losses** | `slides.spec.ts`: a presentation from PowerPoint; `pptx.test.ts`. Not yet opened in Microsoft PowerPoint itself. |
-| 11 | Upload and download files | **Partly**: Word, Excel and PowerPoint files, CSV and pictures | Any file type in Phase 6 |
+| 11 | Upload and download files | **Met** | `drive.test.ts`, `drive.spec.ts` |
 | 12 | Share with permissions | **Met** | `files.test.ts`; `sheets.spec.ts` and `writer.spec.ts`: two people share |
 | 13 | Grandpa AI changes authorised documents | Not started | Phase 5 |
 | 14 | Work offline | **Met** for Writer, Sheets and Slides | `writer.spec.ts`, `sheets.spec.ts`, `slides.spec.ts`: offline |
@@ -52,7 +50,7 @@ Phase 5, Grandpa AI, needs a key with an allowance, so it waits and Phase 6 goes
 | 17 | Recover earlier versions | **Met** | `writer.spec.ts`, `sheets.spec.ts`: versions |
 | 18 | Export your data | **Met** | `files.test.ts`: export |
 
-Twelve are met, three more with listed losses, one in part, and two are not started.
+Thirteen are met, three more with listed losses, and two are not started.
 
 ## What is needed from the owner
 

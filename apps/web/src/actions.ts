@@ -9,21 +9,26 @@ import { TEMPLATES, templateContent } from '@baobab/docs/templates';
 import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
 import { SLIDE_TEMPLATES } from '@baobab/slides/templates';
 
+/** The folder that is open on the home page. What is made from there is made in it. */
+let here: string | null = null;
+export const workIn = (folder: string | null) => { here = folder; };
+export const workingIn = () => here;
+
 export async function newDocument(user: User, template?: string) {
   try {
     const chosen = TEMPLATES.find((x) => x.id === template);
-    go(`/d/${await createDocument(chosen ? templateContent(chosen) : {}, { owner: user.name })}`);
+    go(`/d/${await createDocument(chosen ? templateContent(chosen) : {}, { owner: user.name, folder: here })}`);
   } catch (e) { toast(messageOf(e), { error: true }); }
 }
 
 export async function newSpreadsheet(user: User, template = 'blank') {
   try {
     const chosen = SHEET_TEMPLATES.find((x) => x.id === template)!, sign = localCurrency();
-    go(`/s/${await createSpreadsheet(chosen.make(sign), { owner: user.name })}`);
+    go(`/s/${await createSpreadsheet(chosen.make(sign), { owner: user.name, folder: here })}`);
   } catch (e) { toast(messageOf(e), { error: true }); }
 }
 export async function newPresentation(user: User, template = 'blank') {
-  try { go(`/p/${await createPresentation(SLIDE_TEMPLATES.find((x) => x.id === template)!.make(), { owner: user.name })}`); } catch (e) { toast(messageOf(e), { error: true }); }
+  try { go(`/p/${await createPresentation(SLIDE_TEMPLATES.find((x) => x.id === template)!.make(), { owner: user.name, folder: here })}`); } catch (e) { toast(messageOf(e), { error: true }); }
 }
 /** The money sign for the country this device is set to, when that is known. */
 function localCurrency(): string | undefined {
@@ -34,7 +39,7 @@ function localCurrency(): string | undefined {
 /** What an import could not keep, shown once when the file opens. */
 export const importNotes = new Map<string, { code: string; message: string }[]>();
 export const IMPORTS = '.docx,.xlsx,.xlsm,.pptx,.pptm,.ppsx,.potx,.csv,.tsv';
-export async function importFile(user: User, file: File) {
+export async function importFile(user: User, file: File, folder = here) {
   try {
     const type = /\.(docx|xlsx|xlsm|pptx|pptm|ppsx|potx|csv|tsv)$/i.exec(file.name)?.[1]?.toLowerCase();
     if (!type) throw new Error(t('Baobab opens Word documents (.docx), Excel spreadsheets (.xlsx), PowerPoint presentations (.pptx) and tables of text (.csv).'));
@@ -42,23 +47,24 @@ export async function importFile(user: User, file: File) {
     toast(t('Opening {name}…', { name: file.name }));
     const bytes = new Uint8Array(await file.arrayBuffer()), done = (id: string, path: string, warnings: { code: string; message: string }[]) => { if (warnings.length) importNotes.set(id, warnings); go(path); };
     if (type === 'docx') {
-      const { importDocx } = await import('@baobab/docs/docx'), { warnings, assets, ...content } = await importDocx(bytes, file.name), id = await createDocument(content, { assets, original: file, owner: user.name });
+      const { importDocx } = await import('@baobab/docs/docx'), { warnings, assets, ...content } = await importDocx(bytes, file.name), id = await createDocument(content, { assets, original: file, owner: user.name, folder });
       return done(id, `/d/${id}`, warnings);
     }
     if (type.startsWith('xls')) {
-      const { importXlsx } = await import('@baobab/sheets/xlsx'), { workbook, warnings } = await importXlsx(bytes, file.name), id = await createSpreadsheet(workbook, { original: file, owner: user.name });
+      const { importXlsx } = await import('@baobab/sheets/xlsx'), { workbook, warnings } = await importXlsx(bytes, file.name), id = await createSpreadsheet(workbook, { original: file, owner: user.name, folder });
       return done(id, `/s/${id}`, warnings);
     }
     if (type.startsWith('p')) {
-      const { importPptx } = await import('@baobab/slides/pptx'), { presentation, assets, warnings } = await importPptx(bytes, file.name), id = await createPresentation(presentation, { assets, original: file, owner: user.name });
+      const { importPptx } = await import('@baobab/slides/pptx'), { presentation, assets, warnings } = await importPptx(bytes, file.name), id = await createPresentation(presentation, { assets, original: file, owner: user.name, folder });
       return done(id, `/p/${id}`, warnings);
     }
     // Older programs save CSV in the Windows alphabet; text that is not valid UTF-8 is read that way.
     let text: string; try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { text = new TextDecoder('windows-1252').decode(bytes); }
-    const { csvWorkbook } = await import('@baobab/sheets'), id = await createSpreadsheet(csvWorkbook(text, file.name.replace(/\.[^.]+$/, '').slice(0, 200)), { original: file, owner: user.name });
+    const { csvWorkbook } = await import('@baobab/sheets'), id = await createSpreadsheet(csvWorkbook(text, file.name.replace(/\.[^.]+$/, '').slice(0, 200)), { original: file, owner: user.name, folder });
     done(id, `/s/${id}`, []);
   } catch (e) { toast(messageOf(e), { error: true }); }
 }
+export const isOffice = (name: string) => /\.(docx|xlsx|xlsm|pptx|pptm|ppsx|potx|csv|tsv)$/i.test(name);
 export function pickFile(accept: string): Promise<File | null> {
   return new Promise((done) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => done(i.files?.[0] ?? null); i.oncancel = () => done(null); i.click(); });
 }

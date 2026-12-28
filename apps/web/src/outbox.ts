@@ -1,6 +1,6 @@
 /** Sends work that was done offline: first new files, then pictures and imported originals, then changes to documents that are not open. */
 import { api, ApiError, request, type FileInfo } from './api.ts';
-import { keepInfo, local, pendingCount } from './local.ts';
+import { forget, keepInfo, local, pendingCount } from './local.ts';
 import { DocSession, openSessions } from './session.ts';
 
 const listeners = new Set<() => void>();
@@ -13,7 +13,7 @@ let creating: Promise<void> | null = null;
 export const sendCreates = (): Promise<void> => (creating ??= (async () => {
   const d = await local();
   for (const c of await d.getAll('creates')) {
-    const info = await api<FileInfo>('PUT', `/files/${c.id}`, { title: c.title, kind: c.kind ?? 'document' });
+    const info = await api<FileInfo>('PUT', `/files/${c.id}`, { title: c.title, kind: c.kind ?? 'document', folder: c.folder ?? null });
     await keepInfo([info]);
     await d.delete('creates', c.id);
   }
@@ -22,6 +22,7 @@ export const sendCreates = (): Promise<void> => (creating ??= (async () => {
 async function sendUploads() {
   const d = await local();
   for (const u of await d.getAll('uploads')) {
+    if (u.kind === 'content') continue;
     const blob = (await d.get('blobs', u.hash))?.blob;
     try {
       if (blob) await request('PUT', u.kind === 'asset' ? `/files/${u.file}/assets/${u.hash}` : `/files/${u.file}/original?name=${encodeURIComponent(u.name)}`, blob);
@@ -45,12 +46,60 @@ async function sendDocuments() {
   }
 }
 
+// ---- Uploaded files: sent in parts next to everything else, so that a long film does not hold up a letter ----
+
+export interface Moving { file: string; name: string; size: number; sent: number; state: 'waiting' | 'sending' | 'done' | 'failed'; message?: string }
+let moving: Moving[] = [];
+export const uploads = { subscribe: outbox.subscribe, list: () => moving, clear: () => { moving = moving.filter((m) => m.state === 'waiting' || m.state === 'sending'); listeners.forEach((f) => f()); } };
+export function follow(file: string, part: Partial<Moving> & { name?: string }) {
+  const old = moving.find((m) => m.file === file), next = { file, name: '', size: 0, sent: 0, state: 'waiting' as const, ...old, ...part };
+  moving = old ? moving.map((m) => (m === old ? next : m)) : [...moving, next]; listeners.forEach((f) => f());
+}
+export async function stopUpload(file: string) {
+  const d = await local(), u = await d.get('uploads', `${file}/content`); if (!u) return;
+  await d.delete('uploads', u.key); await d.delete('blobs', u.hash); moving = moving.filter((m) => m.file !== file);
+  await dropEmpty(file);
+  await countPending(); listeners.forEach((f) => f());
+}
+/** A file that never arrived would only be an empty name. */
+async function dropEmpty(file: string) {
+  const d = await local(); if ((await d.get('files', file))?.content) return;
+  if (!(await d.get('creates', file))) { await api('PATCH', `/files/${file}`, { trashed: true }).catch(() => {}); await api('DELETE', `/files/${file}`).catch(() => {}); } await forget(file);
+}
+let sending: Promise<void> | null = null;
+function sendContents(): Promise<void> {
+  return (sending ??= (async () => {
+    const d = await local(), tried = new Set<string>();
+    for (;;) {
+      const u = (await d.getAll('uploads')).find((x) => x.kind === 'content' && !tried.has(x.hash)); if (!u) return; tried.add(u.hash);
+      const blob = (await d.get('blobs', u.hash))?.blob; if (!blob) { await d.delete('uploads', u.key); continue; }
+      const at = `/files/${u.file}/uploads/${u.hash}`; follow(u.file, { name: u.name, size: blob.size, state: 'sending' });
+      try {
+        const { part, have, complete } = await api<{ part: number; have: number[]; complete: boolean }>('PUT', at, { name: u.name, size: blob.size }), done = new Set(have), length = (n: number) => Math.min(part, blob.size - n * part); let sent = have.reduce((s, n) => s + length(n), 0), stopped = false;
+        follow(u.file, { sent });
+        if (!complete) for (let n = 0; n * part < blob.size; n++) { if (done.has(n)) continue; if ((await d.get('uploads', u.key))?.hash !== u.hash) { stopped = true; break; } await request('PUT', `${at}/parts/${n}`, blob.slice(n * part, n * part + length(n))); follow(u.file, { sent: (sent += length(n)) }); }
+        if (stopped) continue;
+        const [info] = await keepInfo([await api<FileInfo>('POST', `${at}/done`)]) as [FileInfo], kept = await d.get('kept', u.file);
+        // Unless this file is kept here, its room is given back. A newer state that was made meanwhile stays in the queue.
+        if (kept) { if (kept.content && kept.content !== u.hash) await d.delete('blobs', kept.content); await d.put('kept', { id: u.file, at: info.updatedAt, content: u.hash }); } else await d.delete('blobs', u.hash);
+        if ((await d.get('uploads', u.key))?.hash === u.hash) await d.delete('uploads', u.key);
+        follow(u.file, { sent: blob.size, state: 'done' });
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.offline || error.status === 429 || error.status === 401 || error.status >= 500) { follow(u.file, { state: 'waiting' }); throw error; }
+        follow(u.file, { state: 'failed', message: error.message }); if (error.code === 'storage_full') continue;
+        await d.delete('uploads', u.key); await d.delete('blobs', u.hash); await dropEmpty(u.file);
+      }
+      await countPending();
+    }
+  })().catch(() => { /* the timer tries again */ }).finally(() => { sending = null; void countPending(); }));
+}
+
 let running: Promise<void> | null = null;
 let again = false;
 export function sendAll(): Promise<void> {
   if (running) { again = true; return running; }
   running = (async () => {
-    try { do { again = false; await sendCreates(); await sendUploads(); await sendDocuments(); } while (again); } catch { /* still offline: the timer tries again */ }
+    try { do { again = false; await sendCreates(); void sendContents(); await sendUploads(); await sendDocuments(); } while (again); } catch { /* still offline: the timer tries again */ }
     await countPending();
   })().finally(() => { running = null; });
   return running;

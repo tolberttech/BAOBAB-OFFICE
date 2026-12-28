@@ -137,7 +137,7 @@ export class DocSession {
       const step = sync.readSyncMessage(d, e, this.doc, this);
       // The answer to the server's question carries everything it is missing.
       if (encoding.length(e) > 1) this.ws?.send(encoding.toUint8Array(e) as Uint8Array<ArrayBuffer>);
-      if (step === sync.messageYjsSyncStep2) { this.gotServer = true; if (this.state.phase !== 'ready') this.set({ phase: 'ready', meta: this.readMeta() }); this.checkSaved(); }
+      if (step === sync.messageYjsSyncStep2) { this.gotServer = true; this.set(this.state.phase === 'ready' ? {} : { phase: 'ready', meta: this.readMeta() }); this.checkSaved(); }
     } else if (kind === 1) awareness.applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(d), this);
     else if (kind === 2) { this.stored = Y.decodeStateVector(decoding.readVarUint8Array(d)); this.checkSaved(); }
   }

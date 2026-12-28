@@ -11,7 +11,7 @@ import { DocSession, type SessionState } from './session.ts';
 import { Avatar, Button, Dialog, download, IconButton, Popover, toast } from './ui/kit.tsx';
 
 export const Splash = () => <div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>;
-const Sorry = ({ icon, title, children, more }: { icon: ReactNode; title: string; children: ReactNode; more?: ReactNode }) => <main className="sorry">{icon}<h1>{title}</h1><p>{children}</p>{more}<Button look="primary" onClick={() => go('/')}>{t('Go to Home')}</Button></main>;
+export const Sorry = ({ icon, title, children, more }: { icon: ReactNode; title: string; children: ReactNode; more?: ReactNode }) => <main className="sorry">{icon}<h1>{title}</h1><p>{children}</p>{more}<Button look="primary" onClick={() => go('/')}>{t('Go to Home')}</Button></main>;
 
 /** Opens a file and shows it, or says why that is not possible. `rescue` saves this device's changes as a new file and gives its address. */
 export function OpenFile({ file, rescue, children }: { file: string; rescue: (session: DocSession, title: string) => Promise<string>; children: (session: DocSession, state: SessionState) => ReactNode }) {
@@ -45,7 +45,7 @@ export function FileBar({ session, state, user, usual, downloads, making, extra 
       <Popover menu align="right" label={t('Download')} disabled={making} button={making ? <LoaderCircle className="spin" /> : <Download />}>{() => downloads}</Popover>
       {extra}
       <Button look="primary" icon={<UserPlus />} onClick={() => setShare(true)}>{t('Share')}</Button>
-      {share && <Share file={file} title={meta.title} user={user} role={role} onClose={() => setShare(false)} />}
+      {share && <Share target={{ file }} path={location.pathname} title={meta.title} user={user} role={role} onClose={() => setShare(false)} />}
     </header>
   );
 }
@@ -65,7 +65,7 @@ export async function saveOriginal(file: string, info: FileInfo | null) {
   } catch (e) { toast(messageOf(e), { error: true }); }
 }
 
-function Title({ value, usual, editable, onChange }: { value: string; usual: string; editable: boolean; onChange: (s: string) => void }) {
+export function Title({ value, usual, editable, onChange }: { value: string; usual: string; editable: boolean; onChange: (s: string) => void }) {
   const [text, setText] = useState(value), [editing, setEditing] = useState(false);
   useEffect(() => { if (!editing) setText(value); }, [value, editing]);
   return <input className="title" aria-label={t('Name of the file')} value={text} maxLength={200} readOnly={!editable} size={Math.min(40, Math.max(8, text.length))} onFocus={(e) => { setEditing(true); if (value === usual && editable) e.target.select(); }} onChange={(e) => setText(e.target.value)}
