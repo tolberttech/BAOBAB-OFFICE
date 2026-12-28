@@ -1,0 +1,1 @@
+{"name":"@baobab/docs","version":"0.1.0","private":true,"type":"module","license":"UNLICENSED","exports":{".":"./src/index.ts","./docx":"./src/docx/index.ts","./templates":"./src/templates.ts"},"dependencies":{"@tiptap/core":"^3.35.3","docx":"^9.21.0","fast-xml-parser":"^5.12.2","fflate":"^0.8.4"}}

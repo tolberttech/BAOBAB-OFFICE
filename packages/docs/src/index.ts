@@ -1,0 +1,146 @@
+/** The Baobab document model: shared by the editor, the server and the file converters. */
+
+export interface Mark { type: string; attrs?: Record<string, any> }
+export interface Node { type: string; attrs?: Record<string, any>; content?: Node[]; text?: string; marks?: Mark[] }
+
+export type PageSize = 'A4' | 'Letter';
+export type PageNumbers = 'none' | 'left' | 'center' | 'right';
+
+/** Everything about a document that is not its body. Stored key by key in a shared map, so two people can change different settings at once. */
+export interface Meta {
+  title: string;
+  pageSize: PageSize;
+  landscape: boolean;
+  /** Millimetres. */
+  marginTop: number; marginRight: number; marginBottom: number; marginLeft: number;
+  header: string;
+  footer: string;
+  pageNumbers: PageNumbers;
+  font: string;
+  /** Points. */
+  fontSize: number;
+}
+
+export const DEFAULT_META: Meta = {
+  title: 'Untitled document', pageSize: 'A4', landscape: false,
+  marginTop: 25.4, marginRight: 25.4, marginBottom: 25.4, marginLeft: 25.4,
+  header: '', footer: '', pageNumbers: 'none', font: 'Calibri', fontSize: 11,
+};
+
+/** A comment, or a reply when `parent` is set. The commented text carries a `comment` mark with the same id. */
+export interface Comment { id: string; author: string; authorId?: string; text: string; at: string; parent?: string; resolved?: boolean }
+
+export interface DocumentContent { doc: Node; meta: Meta; comments: Comment[] }
+
+export const PAGE_MM: Record<PageSize, [number, number]> = { A4: [210, 297], Letter: [215.9, 279.4] };
+
+export interface HeadingStyle { size: number; color: string; before: number; after: number; italic?: boolean }
+/** Used by both the editor's stylesheet and the DOCX styles, so a heading looks the same in both. */
+export const HEADINGS: HeadingStyle[] = [
+  { size: 20, color: '#14305c', before: 18, after: 6 },
+  { size: 16, color: '#14305c', before: 14, after: 4 },
+  { size: 13, color: '#1f4d8f', before: 12, after: 4 },
+  { size: 12, color: '#1f4d8f', before: 10, after: 2 },
+  { size: 11, color: '#1f4d8f', before: 10, after: 2 },
+  { size: 11, color: '#4a5568', before: 10, after: 2, italic: true },
+];
+/** Space after a normal paragraph (points) and line height (multiple), unless the paragraph says otherwise. */
+export const PARAGRAPH = { after: 8, line: 1.15 };
+
+/** The names the collaborative document uses for its parts. */
+export const Y_BODY = 'body', Y_META = 'meta', Y_COMMENTS = 'comments';
+
+export const emptyDoc = (): Node => ({ type: 'doc', content: [{ type: 'paragraph' }] });
+
+const num = (v: unknown, min: number, max: number, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback);
+const str = (v: unknown, max: number, fallback: string) => (typeof v === 'string' ? v.slice(0, max) : fallback);
+
+/** Settings arrive from other people's browsers and imported files, so every value is checked before use. */
+export function cleanMeta(raw: Record<string, unknown>): Meta {
+  const d = DEFAULT_META;
+  return {
+    title: str(raw.title, 200, d.title).trim() || d.title,
+    pageSize: raw.pageSize === 'Letter' ? 'Letter' : 'A4',
+    landscape: raw.landscape === true,
+    marginTop: num(raw.marginTop, 0, 100, d.marginTop), marginRight: num(raw.marginRight, 0, 80, d.marginRight),
+    marginBottom: num(raw.marginBottom, 0, 100, d.marginBottom), marginLeft: num(raw.marginLeft, 0, 80, d.marginLeft),
+    header: str(raw.header, 500, ''), footer: str(raw.footer, 500, ''),
+    pageNumbers: (['none', 'left', 'center', 'right'] as const).find((p) => p === raw.pageNumbers) ?? 'none',
+    font: cleanFont(raw.font) ?? d.font,
+    fontSize: num(raw.fontSize, 6, 72, d.fontSize),
+  };
+}
+
+export const cleanFont = (v: unknown): string | null => (typeof v === 'string' && /^[\p{L}\p{N} _-]{1,60}$/u.test(v) ? v : null);
+
+export function* walk(node: Node): Generator<Node> {
+  yield node;
+  for (const child of node.content ?? []) yield* walk(child);
+}
+
+const BLOCKS = new Set(['paragraph', 'heading', 'codeBlock', 'tableRow', 'pageBreak', 'horizontalRule', 'tableOfContents']);
+/** The words of a document, for search and previews. */
+export function plainText(node: Node): string {
+  let out = '';
+  const visit = (n: Node) => {
+    if (n.text) out += n.text;
+    else if (n.type === 'hardBreak') out += '\n';
+    n.content?.forEach(visit);
+    if (BLOCKS.has(n.type) && !out.endsWith('\n')) out += '\n';
+  };
+  visit(node);
+  return out.trim();
+}
+
+export interface OutlineItem { level: number; text: string }
+export const outline = (doc: Node): OutlineItem[] =>
+  [...walk(doc)].filter((n) => n.type === 'heading').map((n) => ({ level: Number(n.attrs?.level) || 1, text: plainText(n) })).filter((h) => h.text);
+
+/** The pictures a document uses. Each is named by the SHA-256 of its bytes. */
+export const assetsOf = (doc: Node): string[] => [...new Set([...walk(doc)].filter((n) => n.type === 'image').map((n) => n.attrs?.asset).filter(isAssetId))];
+export const isAssetId = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+
+/** Links in documents may only open the web, mail or phone. Anything else (javascript:, file:) is dropped. */
+export function safeLink(href: unknown): string | null {
+  if (typeof href !== 'string') return null;
+  const clean = href.trim();
+  return /^(https?:\/\/|mailto:|tel:)/i.test(clean) ? clean : null;
+}
+
+export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
+export type ImageType = (typeof IMAGE_TYPES)[number];
+/** Reads the type from the bytes themselves; a file's name or declared type is not trusted. */
+export function imageType(b: Uint8Array): ImageType | null {
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return 'image/gif';
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
+  return null;
+}
+/** Width and height in pixels from the file header, or null when it cannot be read. */
+export function imageSize(b: Uint8Array): [number, number] | null {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength), type = imageType(b);
+  try {
+    if (type === 'image/png') return [v.getUint32(16), v.getUint32(20)];
+    if (type === 'image/gif') return [v.getUint16(6, true), v.getUint16(8, true)];
+    if (type === 'image/jpeg') {
+      for (let i = 2; i < b.length - 9;) {
+        if (b[i] !== 0xff) { i++; continue; }
+        const m = b[i + 1]!;
+        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return [v.getUint16(i + 7), v.getUint16(i + 5)];
+        i += m === 0xff ? 1 : (m >= 0xd0 && m <= 0xd9) || m === 1 ? 2 : 2 + v.getUint16(i + 2);
+      }
+    }
+    if (type === 'image/webp') {
+      const kind = String.fromCharCode(...b.slice(12, 16));
+      if (kind === 'VP8X') return [1 + (v.getUint32(24, true) & 0xffffff), 1 + (v.getUint32(27, true) & 0xffffff)];
+      if (kind === 'VP8 ') return [v.getUint16(26, true) & 0x3fff, v.getUint16(28, true) & 0x3fff];
+      if (kind === 'VP8L') { const n = v.getUint32(21, true); return [1 + (n & 0x3fff), 1 + ((n >> 14) & 0x3fff)]; }
+    }
+  } catch { /* cut-off file */ }
+  return null;
+}
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}

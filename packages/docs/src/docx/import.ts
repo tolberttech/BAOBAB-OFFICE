@@ -1,0 +1,573 @@
+/**
+ * DOCX → Baobab document. Runs in the browser (so importing works offline) and on the server.
+ *
+ * Whatever cannot be represented is reported in `warnings`, so the person can decide before relying on the result.
+ * The caller keeps the original file, so nothing is ever truly lost.
+ */
+import { unzipSync, strFromU8 } from 'fflate';
+import { cleanFont, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
+import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
+
+export interface ImportWarning { code: string; message: string; count: number }
+export interface ImportResult extends DocumentContent { assets: Map<string, Uint8Array>; warnings: ImportWarning[] }
+export class DocxError extends Error {}
+
+const LIMIT_BYTES = 200 * 1024 * 1024, LIMIT_ENTRIES = 5000;
+
+const WARNINGS = {
+  tracked: 'Tracked changes were accepted: insertions kept, deletions removed.',
+  textbox: 'Text boxes were moved into the body text.',
+  chart: 'Charts and diagrams could not be brought in.',
+  picture: 'Some pictures use a format browsers cannot show (such as EMF or WMF) and were left out.',
+  floating: 'Pictures that floated beside text now sit in line with it.',
+  equation: 'Equations were changed to plain text.',
+  sections: 'Several sections were joined into one. Page settings and headers come from the last section.',
+  columns: 'Newspaper-style columns became a single column.',
+  endnote: 'Endnotes became footnotes.',
+  noteStyle: 'Formatting inside footnotes was removed.',
+  numbering: 'Custom list numbering was simplified.',
+  headingNumbers: 'Automatic heading numbers were left out.',
+  tabs: 'Custom tab stops were replaced by standard ones.',
+  headerFooter: 'Headers and footers keep their text, but not pictures, tables or formatting.',
+  headerVariants: 'Different headers for first or even pages were left out.',
+  form: 'Form fields became plain text.',
+  embedded: 'Embedded files were left out.',
+} as const;
+type WarningCode = keyof typeof WARNINGS;
+
+interface RunProps { bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; color?: string | null; size?: number; font?: string; highlight?: string | null; background?: string | null; script?: 'sub' | 'super' | null; caps?: boolean; hidden?: boolean }
+interface ParaProps { align?: string; before?: number; after?: number; line?: number; indent?: number; firstLine?: number; numId?: string; level?: number; outline?: number; shade?: string }
+interface Style { name: string; basedOn?: string; run: RunProps; para: ParaProps; borders?: El }
+interface Level { ordered: boolean; type: string | null; start: number; simple: boolean }
+
+const HIGHLIGHT: Record<string, string> = { yellow: '#ffff00', green: '#00ff00', cyan: '#00ffff', magenta: '#ff00ff', blue: '#0000ff', red: '#ff0000', darkBlue: '#000080', darkCyan: '#008080', darkGreen: '#008000', darkMagenta: '#800080', darkRed: '#800000', darkYellow: '#808000', darkGray: '#808080', lightGray: '#c0c0c0', black: '#000000', white: '#ffffff' };
+const LIST_TYPES: Record<string, string | null> = { decimal: null, decimalZero: null, lowerLetter: 'a', upperLetter: 'A', lowerRoman: 'i', upperRoman: 'I' };
+
+const on = (e: El | undefined): boolean | undefined => e && !['0', 'false', 'off', 'none'].includes(e.attrs.val ?? '1');
+const hex = (v: string | undefined): string | undefined => (v && /^[0-9a-f]{6}$/i.test(v) ? `#${v.toLowerCase()}` : undefined);
+/** Twentieths of a point, or a measurement with a unit as newer files write it, in points. */
+const points = (v: string | undefined): number | undefined => {
+  if (v === undefined) return undefined;
+  const m = /^(-?[\d.]+)(pt|in|cm|mm)?$/.exec(v);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  return Math.round((m[2] === 'pt' ? n : m[2] === 'in' ? n * 72 : m[2] === 'cm' ? n * 28.3465 : m[2] === 'mm' ? n * 2.83465 : n / 20) * 100) / 100;
+};
+const defined = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+
+function resolvePath(base: string, target: string): string {
+  if (target.startsWith('/')) return target.slice(1);
+  const parts = base.split('/').slice(0, -1);
+  for (const p of target.split('/')) if (p === '..') parts.pop(); else if (p !== '.') parts.push(p);
+  return parts.join('/');
+}
+
+export async function importDocx(bytes: Uint8Array, fileName = 'document.docx'): Promise<ImportResult> {
+  let files: Record<string, Uint8Array>;
+  try {
+    let total = 0, entries = 0;
+    files = unzipSync(bytes, { filter: (f) => {
+      total += f.originalSize;
+      if (++entries > LIMIT_ENTRIES || total > LIMIT_BYTES) throw new DocxError('This file is too large to open safely.');
+      return true;
+    } });
+  } catch (error) {
+    if (error instanceof DocxError) throw error;
+    // Old .doc files, and password-protected .docx files, start with this signature.
+    if (bytes[0] === 0xd0 && bytes[1] === 0xcf) throw new DocxError('This is an older .doc file, or it is protected with a password. Open it in the program that made it, save it as .docx without a password, and try again.');
+    throw new DocxError('This is not a Word document, or it is damaged.');
+  }
+  try {
+    return await new Importer(files).run(fileName);
+  } catch (error) {
+    if (error instanceof DocxError) throw error;
+    throw new DocxError('This document could not be read. It may be damaged.', { cause: error });
+  }
+}
+
+/** What a paragraph turned into, before list items are gathered into lists. */
+interface Block { node: Node; list?: { numId: string; level: number } }
+
+class Importer {
+  private files: Record<string, Uint8Array>;
+  private main = 'word/document.xml';
+  private styles = new Map<string, Style>();
+  private defaultStyle = '';
+  private base: { run: RunProps; para: ParaProps } = { run: {}, para: {} };
+  private theme: Record<string, string> = {};
+  private nums = new Map<string, Map<number, Level>>();
+  private notes = new Map<string, string>();
+  private counts = new Map<WarningCode, number>();
+  private assets = new Map<string, Uint8Array>();
+  private pictures = new Map<string, { asset: string } | null>();
+  private listCounters = new Map<string, number>();
+  private openComments = new Set<string>();
+  private commentIds = new Map<string, string>();
+  private fields: { instr: string; showing: boolean }[] = [];
+  private meta: Meta = { ...DEFAULT_META };
+  private relations = new Map<string, Map<string, { type: string; target: string; external: boolean }>>();
+
+  constructor(files: Record<string, Uint8Array>) { this.files = files; }
+
+  private warn(code: WarningCode) { this.counts.set(code, (this.counts.get(code) ?? 0) + 1); }
+  private part(path: string): El | undefined { const f = this.files[path]; return f && parseXml(strFromU8(f).replace(/^\uFEFF/, '')); }
+  private rels(path: string) {
+    let map = this.relations.get(path);
+    if (!map) {
+      const at = path.lastIndexOf('/');
+      const xml = this.part(`${path.slice(0, at)}/_rels/${path.slice(at + 1)}.rels`);
+      map = new Map(all(xml, 'Relationship').map((r) => [r.attrs.Id ?? '', { type: (r.attrs.Type ?? '').split('/').pop()!, target: r.attrs.TargetMode === 'External' ? r.attrs.Target ?? '' : resolvePath(path, r.attrs.Target ?? ''), external: r.attrs.TargetMode === 'External' }]));
+      this.relations.set(path, map);
+    }
+    return map;
+  }
+  private related(type: string): El | undefined {
+    const rel = [...this.rels(this.main).values()].find((r) => r.type === type);
+    return rel && this.part(rel.target);
+  }
+
+  async run(fileName: string): Promise<ImportResult> {
+    const root = this.files['_rels/.rels'] && parseXml(strFromU8(this.files['_rels/.rels']));
+    const target = all(root || undefined, 'Relationship').find((r) => r.attrs.Type?.endsWith('/officeDocument'))?.attrs.Target;
+    if (target) this.main = target.replace(/^\//, '');
+    const body = child(this.part(this.main), 'body');
+    if (!body) throw new DocxError('This is not a Word document. It may be a spreadsheet or a presentation.');
+
+    await this.loadPictures();
+    this.loadTheme(); this.loadStyles(); this.loadNumbering();
+    this.loadNotes('footnotes', 'footnote'); this.loadNotes('endnotes', 'endnote');
+    const comments = this.loadComments();
+    this.loadPage(body, fileName);
+
+    const content = this.blocks(body.children, this.main);
+    if (!content.length) content.push({ type: 'paragraph' });
+    // The editor needs somewhere to type after a final table or page break.
+    if (!['paragraph', 'heading'].includes(content.at(-1)!.type)) content.push({ type: 'paragraph' });
+    const doc: Node = { type: 'doc', content };
+    return {
+      doc, meta: cleanMeta(this.meta as unknown as Record<string, unknown>), comments, assets: this.assets,
+      warnings: [...this.counts].map(([code, count]) => ({ code, count, message: WARNINGS[code] })),
+    };
+  }
+
+  // ---- Parts read before the body ----------------------------------------------------------------------------------
+
+  private async loadPictures() {
+    for (const [path, data] of Object.entries(this.files)) {
+      if (!/\/media\//.test(path)) continue;
+      if (!imageType(data)) { this.pictures.set(path, null); continue; }
+      const asset = await sha256Hex(data);
+      this.assets.set(asset, data);
+      this.pictures.set(path, { asset });
+    }
+  }
+
+  private loadTheme() {
+    const scheme = find(this.related('theme'), 'fontScheme');
+    const latin = (which: string) => child(child(scheme, which), 'latin')?.attrs.typeface ?? '';
+    this.theme = { major: latin('majorFont'), minor: latin('minorFont') };
+  }
+
+  private loadStyles() {
+    const xml = this.related('styles');
+    const defaults = child(xml, 'docDefaults');
+    this.base = { run: this.runProps(child(child(defaults, 'rPrDefault'), 'rPr')), para: this.paraProps(child(child(defaults, 'pPrDefault'), 'pPr')) };
+    for (const s of all(xml, 'style')) {
+      const id = s.attrs.styleId ?? '';
+      this.styles.set(id, {
+        name: (val(s, 'name') ?? id).toLowerCase(), basedOn: val(s, 'basedOn'),
+        run: this.runProps(child(s, 'rPr')), para: this.paraProps(child(s, 'pPr')), borders: child(child(s, 'tblPr'), 'tblBorders'),
+      });
+      if (s.attrs.type === 'paragraph' && on({ ...s, attrs: { val: s.attrs.default ?? '0' } })) this.defaultStyle = id;
+    }
+    const normal = this.resolved(this.defaultStyle);
+    this.meta.font = cleanFont(normal.run.font) ?? 'Times New Roman';
+    this.meta.fontSize = normal.run.size ?? 10;
+  }
+
+  private chain(id: string | undefined): Style[] {
+    const out: Style[] = [];
+    for (const seen = new Set<string>(); id && !seen.has(id);) { seen.add(id); const s = this.styles.get(id); if (!s) break; out.unshift(s); id = s.basedOn; }
+    return out;
+  }
+  /** Document defaults, then the style and everything it is based on. */
+  private resolved(id: string | undefined) {
+    const chain = this.chain(id);
+    return { run: Object.assign({}, this.base.run, ...chain.map((s) => s.run)) as RunProps, para: Object.assign({}, this.base.para, ...chain.map((s) => s.para)) as ParaProps, chain };
+  }
+
+  private loadNumbering() {
+    const xml = this.related('numbering');
+    const abstract = new Map(all(xml, 'abstractNum').map((a) => [a.attrs.abstractNumId, a]));
+    const readLevel = (l: El): Level => {
+      const fmt = val(l, 'numFmt') ?? 'decimal', text = val(l, 'lvlText') ?? '';
+      const ordered = !['bullet', 'none'].includes(fmt);
+      return { ordered, type: LIST_TYPES[fmt] ?? null, start: Number(val(l, 'start') ?? 1), simple: !ordered || (fmt in LIST_TYPES && /^\(?%\d[.)]?$/.test(text)) };
+    };
+    for (const n of all(xml, 'num')) {
+      let a = abstract.get(val(n, 'abstractNumId'));
+      const link = val(a, 'numStyleLink');
+      if (link) a = all(xml, 'abstractNum').find((x) => val(x, 'styleLink') === link) ?? a;
+      const levels = new Map(all(a, 'lvl').map((l) => [Number(l.attrs.ilvl), readLevel(l)]));
+      for (const o of all(n, 'lvlOverride')) {
+        const i = Number(o.attrs.ilvl), full = child(o, 'lvl'), start = val(o, 'startOverride');
+        if (full) levels.set(i, readLevel(full));
+        if (start && levels.has(i)) levels.set(i, { ...levels.get(i)!, start: Number(start) });
+      }
+      this.nums.set(n.attrs.numId ?? '', levels);
+    }
+  }
+
+  private loadNotes(part: string, name: string) {
+    for (const n of all(this.related(part), name)) {
+      if (n.attrs.type && n.attrs.type !== 'normal') continue;
+      this.notes.set(`${name}:${n.attrs.id}`, all(n, 'p').map((p) => findAll(p, 't').map(textOf).join('')).join('\n').trim());
+      if (findAll(n, 'r').some((r) => { const p = child(r, 'rPr'); return on(child(p, 'b')) || on(child(p, 'i')); })) this.warn('noteStyle');
+    }
+  }
+
+  private loadComments(): Comment[] {
+    return all(this.related('comments'), 'comment').map((c) => {
+      const id = `c${crypto.randomUUID()}`;
+      this.commentIds.set(c.attrs.id ?? '', id);
+      const at = new Date(c.attrs.date ?? '');
+      return { id, author: (c.attrs.author || 'Unknown').slice(0, 100), text: all(c, 'p').map((p) => findAll(p, 't').map(textOf).join('')).join('\n'), at: (Number.isNaN(at.getTime()) ? new Date() : at).toISOString() };
+    });
+  }
+
+  private loadPage(body: El, fileName: string) {
+    const meta = this.meta;
+    const props = this.files['docProps/core.xml'] ? this.part('docProps/core.xml') : undefined;
+    const title = child(props, 'title');
+    meta.title = fileName.replace(/\.docx$/i, '') || (title && textOf(title).trim()) || meta.title;
+    const sections = findAll(body, 'sectPr'), last = child(body, 'sectPr') ?? sections.at(-1);
+    if (sections.length > 1) this.warn('sections');
+    if (sections.some((s) => Number(child(s, 'cols')?.attrs.num ?? 1) > 1)) this.warn('columns');
+    const size = child(last, 'pgSz')?.attrs, mar = child(last, 'pgMar')?.attrs;
+    const w = points(size?.w) ?? 595, h = points(size?.h) ?? 842;
+    meta.landscape = w > h;
+    meta.pageSize = Math.abs(Math.min(w, h) - 612) < Math.abs(Math.min(w, h) - 595) ? 'Letter' : 'A4';
+    const mm = (v: string | undefined, d: number) => { const p = points(v); return p === undefined ? d : Math.round(Math.abs(p) * 0.352778 * 10) / 10; };
+    meta.marginTop = mm(mar?.top, 25.4); meta.marginBottom = mm(mar?.bottom, 25.4); meta.marginLeft = mm(mar?.left, 25.4); meta.marginRight = mm(mar?.right, 25.4);
+    for (const kind of ['header', 'footer'] as const) {
+      const refs = all(last, `${kind}Reference`);
+      if (refs.some((r) => r.attrs.type === 'first' || r.attrs.type === 'even')) this.warn('headerVariants');
+      const ref = refs.find((r) => (r.attrs.type ?? 'default') === 'default');
+      const rel = ref && this.rels(this.main).get(ref.attrs.id ?? '');
+      const xml = rel && this.part(rel.target);
+      if (!xml) continue;
+      if (find(xml, 'drawing') || find(xml, 'pict') || find(xml, 'tbl')) this.warn('headerFooter');
+      const lines: string[] = [];
+      for (const p of findAll(xml, 'p')) {
+        const hasPage = findAll(p, 'instrText').some((i) => /^\s*PAGE\b/.test(textOf(i))) || findAll(p, 'fldSimple').some((f) => /^\s*PAGE\b/.test(f.attrs.instr ?? ''));
+        if (hasPage) {
+          const jc = child(child(p, 'pPr'), 'jc')?.attrs.val ?? this.resolved(val(child(p, 'pPr'), 'pStyle')).para.align;
+          meta.pageNumbers = jc === 'center' ? 'center' : jc === 'right' || jc === 'end' ? 'right' : 'left';
+          continue;
+        }
+        const text = findAll(p, 'r').map((r) => r.children.map((c) => (c.name === 't' ? textOf(c) : c.name === 'tab' ? '  ' : '')).join('')).join('').trim();
+        if (text) lines.push(text);
+      }
+      meta[kind] = lines.join(' ').slice(0, 500);
+    }
+  }
+
+  // ---- Properties --------------------------------------------------------------------------------------------------
+
+  private runProps(p: El | undefined): RunProps {
+    if (!p) return {};
+    const fonts = child(p, 'rFonts')?.attrs, u = child(p, 'u'), color = val(p, 'color'), size = val(p, 'sz'), high = val(p, 'highlight'), shd = child(p, 'shd'), va = val(p, 'vertAlign');
+    const themed = fonts?.asciiTheme ?? fonts?.hAnsiTheme;
+    return defined<RunProps>({
+      bold: on(child(p, 'b')), italic: on(child(p, 'i')), underline: u && (u.attrs.val ?? 'single') !== 'none', strike: on(child(p, 'strike')) ?? on(child(p, 'dstrike')),
+      color: color === 'auto' ? null : hex(color), size: size ? points(/[a-z]/.test(size) ? size : `${Number(size) / 2}pt`) : undefined,
+      font: (themed ? this.theme[themed.startsWith('major') ? 'major' : 'minor'] : undefined) || fonts?.ascii || fonts?.hAnsi || undefined,
+      highlight: high === 'none' ? null : high ? HIGHLIGHT[high] : undefined, background: shd ? hex(shd.attrs.fill) ?? null : undefined,
+      script: va === 'subscript' ? 'sub' : va === 'superscript' ? 'super' : va ? null : undefined, caps: on(child(p, 'caps')), hidden: on(child(p, 'vanish')),
+    });
+  }
+
+  private paraProps(p: El | undefined): ParaProps {
+    if (!p) return {};
+    const sp = child(p, 'spacing')?.attrs, ind = child(p, 'ind')?.attrs, num = child(p, 'numPr'), jc = val(p, 'jc'), out = val(p, 'outlineLvl');
+    if (child(p, 'tabs') && all(child(p, 'tabs'), 'tab').some((t) => t.attrs.val !== 'clear')) this.warn('tabs');
+    const hanging = points(ind?.hanging);
+    return defined<ParaProps>({
+      align: jc && ({ center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify', left: 'left', start: 'left' } as Record<string, string>)[jc],
+      before: points(sp?.before), after: points(sp?.after),
+      line: sp?.line && (sp.lineRule ?? 'auto') === 'auto' ? Math.round((Number(sp.line) / 240) * 100) / 100 : undefined,
+      indent: points(ind?.left ?? ind?.start), firstLine: hanging !== undefined ? -hanging : points(ind?.firstLine),
+      numId: val(num, 'numId'), level: num && Number(val(num, 'ilvl') ?? 0), outline: out ? Number(out) : undefined,
+    });
+  }
+
+  // ---- Body --------------------------------------------------------------------------------------------------------
+
+  private blocks(elements: El[], part: string): Node[] {
+    const flat: Block[] = [];
+    const visit = (list: El[]) => {
+      for (const e of list) {
+        if (e.name === 'p') flat.push(...this.paragraph(e, part));
+        else if (e.name === 'tbl') flat.push({ node: this.table(e, part) });
+        else if (e.name === 'sdt') {
+          const gallery = find(child(e, 'sdtPr'), 'docPartGallery')?.attrs.val;
+          if (gallery === 'Table of Contents') flat.push({ node: { type: 'tableOfContents' } });
+          else visit(child(e, 'sdtContent')?.children ?? []);
+        } else if (e.name === 'ins' || e.name === 'moveTo') { this.warn('tracked'); visit(e.children); } else if (e.name === 'customXml') visit(e.children);
+        else if (e.name === 'del' || e.name === 'moveFrom') this.warn('tracked');
+        else if (e.name === 'AlternateContent') visit((child(e, 'Choice') ?? child(e, 'Fallback'))?.children ?? []);
+        else if (e.name === 'commentRangeStart') this.openComments.add(e.attrs.id ?? '');
+        else if (e.name === 'commentRangeEnd') this.openComments.delete(e.attrs.id ?? '');
+      }
+    };
+    visit(elements);
+    // A table of contents written as a bare field gives one node per line; one is enough.
+    return this.gatherLists(flat.filter((b, i) => b.node.type !== 'tableOfContents' || flat[i - 1]?.node.type !== 'tableOfContents'));
+  }
+
+  private gatherLists(flat: Block[]): Node[] {
+    const out: Node[] = [];
+    const stack: { node: Node; numId: string; level: number }[] = [];
+    for (const { node, list } of flat) {
+      if (!list) { stack.length = 0; out.push(node); continue; }
+      const { numId, level } = list;
+      const def = this.nums.get(numId)?.get(level) ?? { ordered: false, type: null, start: 1, simple: true };
+      while (stack.length && (stack.at(-1)!.level > level || (stack.at(-1)!.level === level && stack.at(-1)!.numId !== numId))) stack.pop();
+      if (stack.at(-1)?.level !== level) {
+        const key = `${numId}:${level}`, nested = stack.length > 0;
+        // The same list picked up again after a paragraph goes on counting, as it does in Word.
+        const start = def.ordered ? (nested ? def.start : this.listCounters.get(key) ?? def.start) : 1;
+        const made: Node = def.ordered ? { type: 'orderedList', attrs: { start, type: def.type }, content: [] } : { type: 'bulletList', content: [] };
+        if (nested) stack.at(-1)!.node.content!.at(-1)!.content!.push(made); else out.push(made);
+        if (def.ordered) this.listCounters.set(key, start);
+        stack.push({ node: made, numId, level });
+      }
+      if (def.ordered) this.listCounters.set(`${numId}:${level}`, (this.listCounters.get(`${numId}:${level}`) ?? def.start) + 1);
+      stack.at(-1)!.node.content!.push({ type: 'listItem', content: [node] });
+    }
+    return out;
+  }
+
+  private paragraph(p: El, part: string): Block[] {
+    const pPr = child(p, 'pPr');
+    const style = this.resolved(val(pPr, 'pStyle') ?? this.defaultStyle);
+    const props: ParaProps = { ...style.para, ...this.paraProps(pPr) };
+    if (child(child(pPr, 'rPr'), 'ins') || child(child(pPr, 'rPr'), 'del')) this.warn('tracked');
+
+    let level = 0;
+    for (const s of style.chain) { const m = /^heading ([1-6])$/.exec(s.name); if (m) level = Number(m[1]); }
+    if (!level && props.outline !== undefined && props.outline < 6) level = props.outline + 1;
+
+    const inline: Node[] = [], extra: Block[] = [];
+    let toc = false;
+    const ctx = { part, style: style.run, heading: level, inline, extra, link: null as string | null, onToc: () => { toc = true; } };
+    this.inlines(p.children, ctx);
+    if (toc || (this.fields.some((f) => /^\s*TOC\b/.test(f.instr)) && this.fields.length)) return [{ node: { type: 'tableOfContents' } }];
+
+    const heading = HEADINGS[level - 1];
+    const usual = { before: heading?.before ?? 0, after: heading?.after ?? PARAGRAPH.after, line: PARAGRAPH.line };
+    const inList = !!props.numId && props.numId !== '0' && !level;
+    if (props.numId && props.numId !== '0' && level) this.warn('headingNumbers');
+    if (inList && this.nums.get(props.numId!)?.get(props.level ?? 0)?.simple === false) this.warn('numbering');
+    const before = props.before ?? 0, after = props.after ?? 0, line = props.line ?? 1;
+    const attrs = defined({
+      ...(level ? { level } : {}),
+      textAlign: props.align && props.align !== 'left' ? props.align : undefined,
+      spaceBefore: before !== usual.before ? before : undefined, spaceAfter: after !== usual.after ? after : undefined, lineHeight: line !== usual.line ? line : undefined,
+      // List indentation comes from the list itself.
+      indent: !inList && props.indent ? props.indent : undefined, firstLine: !inList && props.firstLine ? props.firstLine : undefined,
+    });
+    // A page break splits the paragraph it sits in.
+    const groups: Node[][] = [[]];
+    for (const n of merge(inline)) if (n.type === 'pageBreak') groups.push([]); else groups.at(-1)!.push(n);
+    const make = (content: Node[]): Block => ({
+      node: { type: level ? 'heading' : 'paragraph', ...(Object.keys(attrs).length ? { attrs } : {}), ...(content.length ? { content } : {}) },
+      ...(inList ? { list: { numId: props.numId!, level: props.level ?? 0 } } : {}),
+    });
+    const result: Block[] = [];
+    if (on(child(pPr, 'pageBreakBefore'))) result.push({ node: { type: 'pageBreak' } });
+    groups.forEach((g, i) => {
+      if (i) result.push({ node: { type: 'pageBreak' } });
+      if (g.length || groups.length === 1) result.push(make(g));
+    });
+    return [...result, ...extra];
+  }
+
+  private inlines(elements: El[], ctx: { part: string; style: RunProps; heading: number; inline: Node[]; extra: Block[]; link: string | null; onToc: () => void }) {
+    for (const e of elements) switch (e.name) {
+      case 'r': this.textRun(e, ctx); break;
+      case 'hyperlink': {
+        const rel = this.rels(ctx.part).get(e.attrs.id ?? '');
+        this.inlines(e.children, { ...ctx, link: rel?.external ? safeLink(rel.target) : null });
+        break;
+      }
+      case 'fldSimple':
+        if (/^\s*TOC\b/.test(e.attrs.instr ?? '')) ctx.onToc(); else this.inlines(e.children, ctx);
+        break;
+      case 'ins': case 'moveTo': this.warn('tracked'); this.inlines(e.children, ctx); break;
+      case 'del': case 'moveFrom': this.warn('tracked'); break;
+      case 'sdt':
+        if (['checkbox', 'dropDownList', 'comboBox', 'date'].some((n) => child(child(e, 'sdtPr'), n))) this.warn('form');
+        this.inlines(child(e, 'sdtContent')?.children ?? [], ctx); break;
+      case 'smartTag': case 'customXml': case 'dir': case 'bdo': this.inlines(e.children, ctx); break;
+      case 'commentRangeStart': this.openComments.add(e.attrs.id ?? ''); break;
+      case 'commentRangeEnd': this.openComments.delete(e.attrs.id ?? ''); break;
+      case 'oMath': case 'oMathPara': {
+        const text = findAll(e, 't').map(textOf).join('');
+        if (text) { this.warn('equation'); ctx.inline.push({ type: 'text', text, marks: [{ type: 'italic' }] }); }
+        break;
+      }
+      case 'AlternateContent': this.inlines((child(e, 'Choice') ?? child(e, 'Fallback'))?.children ?? [], ctx); break;
+    }
+  }
+
+  private textRun(r: El, ctx: Parameters<Importer['inlines']>[1]) {
+    const rPr = child(r, 'rPr');
+    const props: RunProps = Object.assign({}, ctx.style, ...this.chain(val(rPr, 'rStyle')).map((s) => s.run), this.runProps(rPr));
+    if (props.hidden) return;
+    const field = this.fields.at(-1);
+    const link = ctx.link ?? (field?.showing ? safeLink(/^\s*HYPERLINK\s+"([^"]+)"/.exec(field.instr)?.[1]) : null);
+    const marks = this.marks(props, ctx.heading, link);
+    const push = (n: Node) => ctx.inline.push(n);
+    const text = (t: string) => { if (t) push({ type: 'text', text: props.caps ? t.toUpperCase() : t, ...(marks.length ? { marks } : {}) }); };
+    const visit = (children: El[]) => {
+      for (const c of children) {
+        if (c.name === 'fldChar') {
+          const type = c.attrs.fldCharType;
+          if (type === 'begin') { if (child(c, 'ffData')) this.warn('form'); this.fields.push({ instr: '', showing: false }); } else if (type === 'separate' && this.fields.at(-1)) {
+            this.fields.at(-1)!.showing = true;
+          } else if (type === 'end') { const f = this.fields.pop(); if (f && /^\s*TOC\b/.test(f.instr)) ctx.onToc(); }
+          continue;
+        }
+        if (c.name === 'instrText') { if (this.fields.at(-1)) this.fields.at(-1)!.instr += textOf(c); continue; }
+        if (this.fields.some((f) => !f.showing)) continue;
+        switch (c.name) {
+          case 't': text(textOf(c)); break;
+          case 'tab': case 'ptab': text('\t'); break;
+          case 'noBreakHyphen': text('\u2011'); break;
+          case 'softHyphen': text('\u00ad'); break;
+          case 'sym': { const code = parseInt(c.attrs.char ?? '', 16); if (code) text(SYMBOLS[code & 0xff] ?? String.fromCodePoint(code)); break; }
+          case 'cr': push({ type: 'hardBreak' }); break;
+          case 'br': push({ type: c.attrs.type === 'page' ? 'pageBreak' : 'hardBreak' }); break;
+          case 'footnoteReference': push({ type: 'footnote', attrs: { text: this.notes.get(`footnote:${c.attrs.id}`) ?? '' } }); break;
+          case 'endnoteReference': this.warn('endnote'); push({ type: 'footnote', attrs: { text: this.notes.get(`endnote:${c.attrs.id}`) ?? '' } }); break;
+          case 'drawing': case 'pict': this.drawing(c, ctx); break;
+          case 'object': this.warn('embedded'); break;
+          case 'AlternateContent': visit((child(c, 'Choice') ?? child(c, 'Fallback'))?.children ?? []); break;
+        }
+      }
+    };
+    visit(r.children);
+  }
+
+  private marks(p: RunProps, heading: number, link: string | null): Mark[] {
+    const marks: Mark[] = [], h = HEADINGS[heading - 1];
+    // Headings are bold and coloured by the editor's own style, so only differences are written down.
+    if (p.bold && !h) marks.push({ type: 'bold' });
+    if (p.italic && !h?.italic) marks.push({ type: 'italic' });
+    if (p.underline && !link) marks.push({ type: 'underline' });
+    if (p.strike) marks.push({ type: 'strike' });
+    if (p.script) marks.push({ type: p.script === 'sub' ? 'subscript' : 'superscript' });
+    const color = p.color ?? '#000000', size = p.size ?? 10, font = cleanFont(p.font);
+    const style = defined({
+      color: color !== (h?.color ?? '#000000') && !link ? color : undefined,
+      fontSize: size !== (h?.size ?? this.meta.fontSize) ? `${size}pt` : undefined,
+      fontFamily: font && font !== this.meta.font ? font : undefined,
+    });
+    if (Object.keys(style).length) marks.push({ type: 'textStyle', attrs: style });
+    const highlight = p.highlight ?? p.background;
+    if (highlight) marks.push({ type: 'highlight', attrs: { color: highlight } });
+    if (link) marks.push({ type: 'link', attrs: { href: link } });
+    for (const id of this.openComments) { const mapped = this.commentIds.get(id); if (mapped) marks.push({ type: 'comment', attrs: { id: mapped } }); }
+    return marks;
+  }
+
+  private drawing(d: El, ctx: Parameters<Importer['inlines']>[1]) {
+    for (const box of findAll(d, 'txbxContent')) {
+      this.warn('textbox');
+      for (const node of this.blocks(box.children, ctx.part)) ctx.extra.push({ node });
+    }
+    if (find(d, 'chart') || find(d, 'relIds')) this.warn('chart');
+    if (find(d, 'OLEObject')) this.warn('embedded');
+    const anchored = !!child(d, 'anchor'), extent = find(d, 'extent')?.attrs, alt = find(d, 'docPr')?.attrs.descr;
+    const refs = [...findAll(d, 'blip').map((b) => b.attrs.embed), ...findAll(d, 'imagedata').map((i) => i.attrs.id)];
+    for (const ref of refs) {
+      const rel = this.rels(ctx.part).get(ref ?? '');
+      const picture = rel && !rel.external ? this.pictures.get(rel.target) : null;
+      if (!picture) { this.warn('picture'); continue; }
+      if (anchored) this.warn('floating');
+      let width = extent?.cx ? Math.round(Number(extent.cx) / 9525) : undefined;
+      if (!width) { const css = /width:([\d.]+)pt/.exec(find(d, 'shape')?.attrs.style ?? ''); if (css) width = Math.round(Number(css[1]) / 0.75); }
+      ctx.inline.push({ type: 'image', attrs: { asset: picture.asset, alt: alt ?? '', ...(width ? { width } : {}) } });
+    }
+  }
+
+  private table(t: El, part: string): Node {
+    const tblPr = child(t, 'tblPr'), grid = all(child(t, 'tblGrid'), 'gridCol').map((g) => Math.round((points(g.attrs.w) ?? 0) / 0.75));
+    const borders = child(tblPr, 'tblBorders') ?? this.chain(val(tblPr, 'tblStyle')).findLast((s) => s.borders)?.borders;
+    const visible = (b: El | undefined) => !!b?.children.some((s) => s.attrs.val && !['nil', 'none'].includes(s.attrs.val));
+    const cellBorders = findAll(t, 'tcBorders').some(visible);
+    interface Cell { node: Node; col: number; span: number }
+    const open = new Map<number, Node>(); // cells still growing downwards, by column
+    const rows: Node[] = [];
+    let columns = grid.length;
+    const rowEls: El[] = [];
+    const collect = (list: El[]) => { for (const e of list) { if (e.name === 'tr') rowEls.push(e); else if (e.name === 'sdt') collect(child(e, 'sdtContent')?.children ?? []); else if (e.name === 'ins') collect(e.children); } };
+    collect(t.children);
+    const ends: number[] = [];
+    for (const tr of rowEls) {
+      const trPr = child(tr, 'trPr'), header = on(child(trPr, 'tblHeader'));
+      if (child(trPr, 'del')) { this.warn('tracked'); continue; }
+      const cells: Cell[] = [];
+      let col = 0;
+      const blank = (n: number) => { for (let i = 0; i < n; i++) cells.push({ node: { type: 'tableCell', content: [{ type: 'paragraph' }] }, col: col++, span: 1 }); };
+      blank(Number(val(trPr, 'gridBefore') ?? 0));
+      const tcs = tr.children.flatMap((e) => (e.name === 'tc' ? [e] : e.name === 'sdt' ? all(child(e, 'sdtContent'), 'tc') : []));
+      for (const tc of tcs) {
+        const tcPr = child(tc, 'tcPr'), span = Math.max(1, Number(val(tcPr, 'gridSpan') ?? 1)), merge = child(tcPr, 'vMerge');
+        if (merge && merge.attrs.val !== 'restart' && open.has(col)) {
+          const above = open.get(col)!;
+          above.attrs = { ...above.attrs, rowspan: (above.attrs?.rowspan ?? 1) + 1 };
+          col += span;
+          continue;
+        }
+        const fill = hex(child(tcPr, 'shd')?.attrs.fill), content = this.blocks(tc.children, part);
+        const widths = grid.slice(col, col + span);
+        const node: Node = {
+          type: header ? 'tableHeader' : 'tableCell',
+          attrs: defined({ colspan: span, rowspan: 1, colwidth: widths.length === span && widths.every((w) => w > 0) ? widths : null, background: fill }),
+          content: content.length ? content : [{ type: 'paragraph' }],
+        };
+        if (merge) open.set(col, node); else for (let c = col; c < col + span; c++) open.delete(c);
+        cells.push({ node, col, span });
+        col += span;
+      }
+      ends.push(col);
+      columns = Math.max(columns, col);
+      if (cells.length) rows.push({ type: 'tableRow', content: cells.map((c) => c.node) });
+      else {
+        // Every cell of this row belongs to a cell above. Such a row has no height of its own, so take it back out.
+        for (const node of new Set(open.values())) if ((node.attrs?.rowspan ?? 1) > 1) node.attrs!.rowspan--;
+        ends.pop();
+      }
+    }
+    // Rows that stop short are filled, because the editor needs every row to be the same width.
+    rows.forEach((row, i) => { for (let c = ends[i]!; c < columns; c++) row.content!.push({ type: 'tableCell', content: [{ type: 'paragraph' }] }); });
+    if (!rows.length) return { type: 'paragraph' };
+    return { type: 'table', attrs: { borders: visible(borders) || cellBorders }, content: rows };
+  }
+}
+
+/** The symbol-font characters Word uses most, as ordinary Unicode. */
+const SYMBOLS: Record<number, string> = { 0xb7: '•', 0xa7: '▪', 0xfc: '✓', 0xfb: '✗', 0xe0: '→', 0xdf: '←', 0xa8: '□', 0xfe: '☑', 0x6f: '□', 0x4a: '☺' };
+
+/** Joins neighbouring pieces of text that look the same; Word splits sentences into many runs. */
+function merge(nodes: Node[]): Node[] {
+  const out: Node[] = [];
+  for (const n of nodes) {
+    const last = out.at(-1);
+    if (n.type === 'text' && last?.type === 'text' && JSON.stringify(last.marks ?? []) === JSON.stringify(n.marks ?? [])) last.text += n.text!;
+    else out.push({ ...n });
+  }
+  return out;
+}

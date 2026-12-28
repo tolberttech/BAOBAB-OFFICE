@@ -1,0 +1,210 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { promisify } from 'node:util';
+import { deflateSync } from 'node:zlib';
+import { strToU8, zipSync } from 'fflate';
+import { cleanMeta, DEFAULT_META, plainText, sha256Hex, walk, type Comment, type DocumentContent, type Node } from '../src/index.ts';
+import { exportDocx, importDocx } from '../src/docx/index.ts';
+
+const fixture = (name: string) => readFile(new URL(`./fixtures/${name}`, import.meta.url));
+const p = (...content: (Node | string)[]): Node => ({ type: 'paragraph', content: content.map((c) => (typeof c === 'string' ? { type: 'text', text: c } : c)) });
+const t = (text: string, ...marks: Node['marks'] & {}): Node => ({ type: 'text', text, marks });
+const byType = (doc: Node, type: string) => [...walk(doc)].filter((n) => n.type === type);
+const findText = (doc: Node, text: string) => [...walk(doc)].find((n) => n.text?.includes(text));
+
+function png(): Uint8Array {
+  const crc = (b: Buffer) => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+  const chunk = (type: string, d: Buffer) => { const body = Buffer.concat([Buffer.from(type), d]), out = Buffer.alloc(8); out.writeUInt32BE(d.length); out.writeUInt32BE(crc(body), 4); return Buffer.concat([out.subarray(0, 4), body, out.subarray(4)]); };
+  const head = Buffer.alloc(13); head.writeUInt32BE(40); head.writeUInt32BE(20, 4); head[8] = 8; head[9] = 2;
+  return new Uint8Array(Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.alloc((1 + 120) * 20))), chunk('IEND', Buffer.alloc(0))]));
+}
+
+/** One of everything Writer can hold. */
+async function everything(): Promise<{ content: DocumentContent; picture: Uint8Array }> {
+  const picture = png(), asset = await sha256Hex(picture);
+  const cell = (text: string, attrs = {}, type = 'tableCell'): Node => ({ type, attrs: { colspan: 1, rowspan: 1, colwidth: [100], ...attrs }, content: [p(text)] });
+  const comments: Comment[] = [{ id: 'c1', author: 'Ama Mensah', text: 'Check this figure', at: '2026-05-04T10:00:00.000Z' }, { id: 'c2', parent: 'c1', author: 'Kofi', text: 'Done', at: '2026-05-04T11:00:00.000Z' }];
+  const doc: Node = { type: 'doc', content: [
+    { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Annual report' }] },
+    { type: 'tableOfContents' },
+    { type: 'paragraph', attrs: { textAlign: 'justify', lineHeight: 1.5, spaceAfter: 12, indent: 36, firstLine: -18 }, content: [
+      { type: 'text', text: 'Plain ' }, t('bold', { type: 'bold' }), t('italic', { type: 'italic' }), t('under', { type: 'underline' }), t('strike', { type: 'strike' }), t('2', { type: 'subscript' }), t('3', { type: 'superscript' }),
+      t('styled', { type: 'textStyle', attrs: { color: '#b3321f', fontSize: '18pt', fontFamily: 'Georgia' } }), t('marked', { type: 'highlight', attrs: { color: '#ffff00' } }),
+      t('link', { type: 'link', attrs: { href: 'https://example.org/?a=1&b=2' } }), t('noted', { type: 'comment', attrs: { id: 'c1' } }), { type: 'footnote', attrs: { text: 'See <appendix> & notes' } },
+    ] },
+    { type: 'bulletList', content: [{ type: 'listItem', content: [p('One'), { type: 'orderedList', attrs: { start: 1, type: 'a' }, content: [{ type: 'listItem', content: [p('Inner')] }] }] }, { type: 'listItem', content: [p('Two')] }] },
+    { type: 'orderedList', attrs: { start: 4, type: null }, content: [{ type: 'listItem', content: [p('Four')] }, { type: 'listItem', content: [p('Five')] }] },
+    { type: 'table', attrs: { borders: true }, content: [
+      { type: 'tableRow', content: [cell('A', {}, 'tableHeader'), cell('B', {}, 'tableHeader'), cell('C', {}, 'tableHeader')] },
+      { type: 'tableRow', content: [cell('wide', { colspan: 2, colwidth: [100, 100], background: '#d5f5e3' }), cell('tall', { rowspan: 2 })] },
+      { type: 'tableRow', content: [cell('x'), cell('y')] },
+    ] },
+    p({ type: 'image', attrs: { asset, alt: 'A chart', width: 80 } }),
+    { type: 'pageBreak' }, p('Tab\there', { type: 'hardBreak' }, 'Ɛʋɛ عربي 你好 “q”'),
+  ] };
+  return { picture, content: { doc, comments, meta: { ...DEFAULT_META, title: 'Annual report', pageSize: 'Letter', landscape: true, marginLeft: 30, header: 'Baobab Ltd', footer: 'Private', pageNumbers: 'right', font: 'Georgia', fontSize: 12 } } };
+}
+
+test('a document survives being exported to DOCX and imported again', async () => {
+  const { content, picture } = await everything();
+  const file = await exportDocx(content, { asset: async () => picture });
+  const back = await importDocx(file, 'Annual report.docx');
+  assert.deepEqual(back.warnings, []);
+  assert.deepEqual(back.meta, content.meta);
+  assert.equal(back.doc.content!.length, content.doc.content!.length);
+
+  const attrs = back.doc.content![2]!.attrs!;
+  assert.deepEqual(attrs, { textAlign: 'justify', lineHeight: 1.5, spaceAfter: 12, indent: 36, firstLine: -18 });
+  const marks = (text: string) => findText(back.doc, text)?.marks;
+  assert.deepEqual(marks('Plain'), undefined);
+  for (const [text, type] of [['bold', 'bold'], ['italic', 'italic'], ['under', 'underline'], ['strike', 'strike'], ['2', 'subscript'], ['3', 'superscript']] as const) assert.deepEqual(marks(text), [{ type }], text);
+  assert.deepEqual(marks('styled'), [{ type: 'textStyle', attrs: { color: '#b3321f', fontSize: '18pt', fontFamily: 'Georgia' } }].map((m) => { delete (m.attrs as any).fontFamily; return m; }), 'Georgia is the document font, so it is not repeated');
+  assert.deepEqual(marks('marked'), [{ type: 'highlight', attrs: { color: '#ffff00' } }]);
+  assert.deepEqual(marks('link'), [{ type: 'link', attrs: { href: 'https://example.org/?a=1&b=2' } }]);
+  assert.equal(byType(back.doc, 'footnote')[0]?.attrs?.text, 'See <appendix> & notes');
+
+  assert.equal(back.comments.length, 1);
+  assert.equal(back.comments[0]!.author, 'Ama Mensah');
+  assert.equal(back.comments[0]!.text, 'Check this figure\nKofi: Done');
+  assert.equal(marks('noted')?.[0]?.attrs?.id, back.comments[0]!.id);
+
+  const strip = (n: Node): unknown => ({ t: n.type, ...(n.type === 'orderedList' ? n.attrs : {}), ...(n.text ? { x: n.text } : {}), c: n.content?.map(strip) });
+  assert.deepEqual(back.doc.content!.slice(3, 5).map(strip), content.doc.content!.slice(3, 5).map(strip));
+  const cells = byType(back.doc, 'tableCell').map((c) => [plainText(c), c.attrs!.colspan, c.attrs!.rowspan, c.attrs!.background]);
+  assert.deepEqual(cells, [['wide', 2, 1, '#d5f5e3'], ['tall', 1, 2, undefined], ['x', 1, 1, undefined], ['y', 1, 1, undefined]]);
+  assert.equal(byType(back.doc, 'tableHeader').length, 3);
+  assert.deepEqual(byType(back.doc, 'tableHeader')[0]!.attrs!.colwidth, [100]);
+  assert.equal(back.doc.content!.find((n) => n.type === 'table')!.attrs!.borders, true);
+  const image = byType(back.doc, 'image')[0]!;
+  assert.deepEqual(image.attrs, { asset: await sha256Hex(picture), alt: 'A chart', width: 80 });
+  assert.deepEqual(back.assets.get(image.attrs!.asset), picture);
+  assert.ok(findText(back.doc, 'Tab\there') && findText(back.doc, 'Ɛʋɛ عربي 你好 “q”'));
+});
+
+test('a second round trip changes nothing', async () => {
+  const { content, picture } = await everything();
+  const once = await importDocx(await exportDocx(content, { asset: async () => picture }), 'x.docx');
+  const twice = await importDocx(await exportDocx(once, { asset: async () => picture }), 'x.docx');
+  const ids = (v: unknown) => JSON.stringify(v).replace(/"c[0-9a-f-]{36}"/g, '"id"');
+  assert.equal(ids(twice.doc), ids(once.doc));
+  assert.deepEqual(twice.meta, once.meta);
+});
+
+test('reads a file built on a Microsoft Word template', async () => {
+  const { doc, meta, warnings } = await importDocx(await fixture('word-template.docx'), 'Farm report.docx');
+  assert.equal(meta.title, 'Farm report');
+  assert.equal(meta.landscape, true);
+  assert.equal(meta.marginLeft, 20);
+  assert.equal(meta.header, 'Ministry of Agriculture');
+  assert.equal(meta.footer, 'Confidential');
+  assert.deepEqual(doc.content!.map((n) => n.type), ['heading', 'paragraph', 'heading', 'bulletList', 'orderedList', 'table', 'paragraph', 'paragraph', 'pageBreak', 'paragraph']);
+  assert.equal(doc.content![1]!.attrs?.textAlign, 'justify');
+  assert.deepEqual(findText(doc, '12 percent')!.marks, [{ type: 'bold' }]);
+  assert.deepEqual(findText(doc, 'in Lofa')!.marks, [{ type: 'italic' }, { type: 'textStyle', attrs: { color: '#b3321f', fontSize: '14pt' } }]);
+  assert.equal(findText(doc, 'Marked')!.marks![0]!.type, 'highlight');
+  assert.equal(doc.content![4]!.content!.length, 3);
+  const table = doc.content![5]!;
+  assert.equal(table.attrs!.borders, true);
+  assert.equal(table.content![0]!.content![0]!.attrs!.colspan, 2);
+  assert.equal(table.content![1]!.content![2]!.attrs!.rowspan, 2);
+  assert.equal(table.content![2]!.content!.length, 2);
+  assert.equal(byType(doc, 'image')[0]!.attrs!.width, 96);
+  assert.ok(findText(doc, 'Naïve façade — “quotes”, العربية, Ɛʋɛ, 你好'));
+  assert.deepEqual(warnings.filter((w) => w.code !== 'tabs'), []);
+});
+
+test('reads a file written by LibreOffice', async () => {
+  const { doc } = await importDocx(await fixture('libreoffice.docx'));
+  assert.equal(doc.content![0]!.type, 'heading');
+  assert.equal(findText(doc, 'the agenda')!.marks!.find((m) => m.type === 'link')!.attrs!.href, 'https://example.org/agenda');
+  const list = byType(doc, 'orderedList')[0]!;
+  assert.equal(list.content!.length, 2);
+  assert.equal(list.content![0]!.content![1]!.type, 'bulletList');
+  assert.equal(list.content![0]!.content![1]!.content!.length, 2);
+  assert.equal(byType(doc, 'tableRow').length, 2);
+  assert.equal([...walk(doc)].find((n) => n.type === 'paragraph' && plainText(n) === 'Signed')!.attrs?.textAlign, 'center');
+});
+
+/** A file with only the parts under test, written the way Word writes them. */
+function word(body: string, parts: Record<string, string> = {}, rels = ''): Uint8Array {
+  const ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:wps="x" xmlns:wp="y" xmlns:c="z"';
+  const base = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const names = Object.keys(parts);
+  return zipSync(Object.fromEntries(Object.entries({
+    '_rels/.rels': `<Relationships><Relationship Id="r1" Type="${base}/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/document.xml': `<?xml version="1.0"?><w:document ${ns}><w:body>${body}</w:body></w:document>`,
+    'word/_rels/document.xml.rels': `<Relationships>${names.map((n, i) => `<Relationship Id="p${i}" Type="${base}/${n}" Target="${n}.xml"/>`).join('')}${rels}</Relationships>`,
+    ...Object.fromEntries(names.map((n) => [`word/${n}.xml`, `<w:${n} ${ns}>${parts[n]}</w:${n}>`])),
+  }).map(([k, v]) => [k, strToU8(v)])));
+}
+
+test('warns about everything it cannot keep', async () => {
+  const run = (x: string) => `<w:r><w:t xml:space="preserve">${x}</w:t></w:r>`;
+  const { doc, warnings } = await importDocx(word(`
+    <w:p><w:ins w:author="A">${run('kept')}</w:ins><w:del><w:r><w:delText>gone</w:delText></w:r></w:del></w:p>
+    <w:p><m:oMath><m:r><m:t>x=1</m:t></m:r></m:oMath></w:p>
+    <w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing><wp:anchor><wps:txbx><w:txbxContent><w:p>${run('boxed')}</w:p></w:txbxContent></wps:txbx></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict><w:txbxContent><w:p>${run('boxed')}</w:p></w:txbxContent></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>
+    <w:p><w:r><w:drawing><wp:inline><c:chart r:id="q"/></wp:inline></w:drawing></w:r></w:p>
+    <w:p><w:r><w:object/></w:r></w:p>
+    <w:p><w:pPr><w:sectPr><w:cols w:num="2"/></w:sectPr></w:pPr></w:p>
+    <w:sectPr/>`));
+  assert.deepEqual(warnings.map((w) => w.code).sort(), ['chart', 'columns', 'embedded', 'equation', 'sections', 'textbox', 'tracked']);
+  const text = plainText(doc);
+  assert.ok(text.includes('kept') && text.includes('x=1') && !text.includes('gone'));
+  assert.equal(text.match(/boxed/g)!.length, 1, 'the fallback copy of a text box is not imported as well');
+});
+
+test('reads fields, legal numbering, continued lists and inherited styles', async () => {
+  const li = (x: string, num = 1, lvl = 0) => `<w:p><w:pPr><w:numPr><w:ilvl w:val="${lvl}"/><w:numId w:val="${num}"/></w:numPr></w:pPr><w:r><w:t>${x}</w:t></w:r></w:p>`;
+  const f = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+  const { doc, warnings, meta } = await importDocx(word(`
+    <w:p>${f('begin')}<w:r><w:instrText>TOC \\o "1-3"</w:instrText></w:r>${f('separate')}<w:r><w:t>Old entry</w:t></w:r></w:p><w:p><w:r><w:t>Another</w:t></w:r>${f('end')}</w:p>
+    <w:p><w:pPr><w:pStyle w:val="Fancy"/></w:pPr><w:r><w:t>Styled heading</w:t></w:r></w:p>
+    ${li('one')}${li('two')}<w:p><w:r><w:t>between</w:t></w:r></w:p>${li('three')}${li('Article', 2)}
+    <w:p>${f('begin')}<w:r><w:instrText>HYPERLINK "https://example.org"</w:instrText></w:r>${f('separate')}<w:r><w:t>site</w:t></w:r>${f('end')}<w:hyperlink r:id="bad"><w:r><w:t>trap</w:t></w:r></w:hyperlink></w:p>`, {
+    styles: `<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial"/><w:sz w:val="24"/></w:rPr></w:rPrDefault></w:docDefaults>
+      <w:style w:type="paragraph" w:styleId="H1"><w:name w:val="heading 1"/><w:pPr><w:jc w:val="center"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Fancy"><w:name w:val="Fancy"/><w:basedOn w:val="H1"/></w:style>`,
+    numbering: `<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="upperRoman"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="Article %1"/></w:lvl></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>`,
+  }, '<Relationship Id="bad" Type="x/hyperlink" Target="javascript:alert(1)" TargetMode="External"/>'));
+  assert.deepEqual([meta.font, meta.fontSize], ['Arial', 12]);
+  assert.equal(byType(doc, 'tableOfContents').length, 1);
+  assert.ok(!plainText(doc).includes('Old entry') && !plainText(doc).includes('Another'));
+  const heading = byType(doc, 'heading')[0]!;
+  assert.deepEqual([heading.attrs!.level, heading.attrs!.textAlign], [1, 'center']);
+  assert.deepEqual(byType(doc, 'orderedList').map((l) => l.attrs), [{ start: 1, type: 'I' }, { start: 3, type: 'I' }, { start: 1, type: null }]);
+  assert.deepEqual(warnings.map((w) => w.code), ['numbering']);
+  assert.equal(findText(doc, 'site')!.marks!.find((m) => m.type === 'link')!.attrs!.href, 'https://example.org');
+  assert.ok(!findText(doc, 'trap')!.marks?.some((m) => m.type === 'link'), 'script links are removed');
+});
+
+test('refuses files that are not safe or not Word documents', async () => {
+  await assert.rejects(importDocx(strToU8('hello')), /not a Word document/);
+  await assert.rejects(importDocx(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0, 0])), /older \.doc file/);
+  await assert.rejects(importDocx(zipSync({ 'xl/workbook.xml': strToU8('<x/>') })), /not a Word document/);
+  const entity = zipSync({ 'word/document.xml': strToU8('<!DOCTYPE x [<!ENTITY a "aaaa">]><w:document><w:body><w:p/></w:body></w:document>') });
+  await assert.rejects(importDocx(entity), /could not be read/);
+  const bomb = zipSync({ 'word/document.xml': strToU8('<w:document/>'), 'word/media/a.png': new Uint8Array(210 * 1024 * 1024) });
+  assert.ok(bomb.length < 1024 * 1024);
+  await assert.rejects(importDocx(bomb), /too large/);
+});
+
+test('settings from outside are kept within bounds', () => {
+  const m = cleanMeta({ title: ' ', marginLeft: 1e9, fontSize: NaN, font: 'x;} body{', pageNumbers: 'nope', header: 5 });
+  assert.deepEqual([m.title, m.marginLeft, m.fontSize, m.font, m.pageNumbers, m.header], ['Untitled document', 80, 11, 'Calibri', 'none', '']);
+});
+
+test('LibreOffice opens an exported file and shows all its text', { skip: !existsSync('/usr/bin/soffice') && 'LibreOffice is not installed' }, async (ctx) => {
+  const dir = await mkdtemp(join(tmpdir(), 'baobab-'));
+  ctx.after(() => rm(dir, { recursive: true, force: true }));
+  const { content, picture } = await everything();
+  await writeFile(join(dir, 'a.docx'), await exportDocx(content, { asset: async () => picture }));
+  await promisify(execFile)('soffice', [`-env:UserInstallation=file://${dir}/profile`, '--headless', '--convert-to', 'txt:Text (encoded):UTF8', '--outdir', dir, join(dir, 'a.docx')], { timeout: 60_000 });
+  const text = await readFile(join(dir, 'a.txt'), 'utf8');
+  for (const word of ['Annual report', 'bold', 'Inner', '4. Four', '5. Five', 'wide', 'tall', 'Ɛʋɛ عربي 你好']) assert.ok(text.includes(word), `${word} is missing from:\n${text}`);
+});

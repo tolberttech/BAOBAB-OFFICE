@@ -1,0 +1,223 @@
+/** Baobab document → DOCX. Runs in the browser (so exporting works offline) and on the server. */
+import {
+  AlignmentType, BorderStyle, CommentRangeEnd, CommentRangeStart, CommentReference, Document, ExternalHyperlink, Footer, FootnoteReferenceRun, Header, HeadingLevel, ImageRun,
+  LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, Paragraph, ShadingType, Tab, Table, TableCell, TableLayoutType, TableOfContents, TableRow, TextRun,
+  VerticalAlignTable, WidthType, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ParagraphChild,
+} from 'docx';
+import { HEADINGS, imageSize, imageType, PAGE_MM, PARAGRAPH, outline, safeLink, type DocumentContent, type Node } from '../index.ts';
+
+export interface ExportOptions {
+  /** Finds a picture's bytes by its id. */
+  asset: (id: string) => Promise<Uint8Array | null>;
+  author?: string;
+}
+
+const twips = (pt: number) => Math.round(pt * 20);
+const mm = (n: number) => Math.round(n * 56.6929);
+const bare = (color: unknown): string | undefined => {
+  if (typeof color !== 'string') return undefined;
+  if (/^#[0-9a-f]{6}$/i.test(color)) return color.slice(1).toUpperCase();
+  if (/^#[0-9a-f]{3}$/i.test(color)) return [...color.slice(1)].map((c) => c + c).join('').toUpperCase();
+  const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(color);
+  return rgb ? rgb.slice(1, 4).map((n) => Math.min(255, Number(n)).toString(16).padStart(2, '0')).join('').toUpperCase() : undefined;
+};
+const ALIGN: Record<string, (typeof AlignmentType)[keyof typeof AlignmentType]> = { center: AlignmentType.CENTER, right: AlignmentType.RIGHT, justify: AlignmentType.JUSTIFIED };
+const LEVELS = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4, HeadingLevel.HEADING_5, HeadingLevel.HEADING_6];
+const FORMATS: Record<string, (typeof LevelFormat)[keyof typeof LevelFormat]> = { a: LevelFormat.LOWER_LETTER, A: LevelFormat.UPPER_LETTER, i: LevelFormat.LOWER_ROMAN, I: LevelFormat.UPPER_ROMAN };
+/** XML cannot hold these characters, and Word refuses a file that contains one. */
+const printable = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '');
+
+const withTabs = (s: string): (string | Tab)[] => printable(s).split(/(\t)/).filter(Boolean).map((t) => (t === '\t' ? new Tab() : t));
+
+/** What surrounds a block: the list it is in, how deep, and quote or code formatting. */
+interface Around { list?: { reference: string; level: number }; depth: number; quote?: boolean; header?: boolean; width: number }
+
+export async function exportDocx({ doc, meta, comments }: DocumentContent, options: ExportOptions): Promise<Uint8Array> {
+  const numbering: { reference: string; levels: ILevelsOptions[] }[] = [];
+  const footnotes: Record<string, { children: Paragraph[] }> = {};
+  const pictures = new Map<string, Uint8Array | null>();
+  const threads = comments.filter((c) => !c.parent), number = new Map(threads.map((c, i) => [c.id, i]));
+  // A comment can cover several pieces of text; Word wants one start and one end for the whole.
+  const firstUse = new Set<string>(), lastText = new Map<string, Node>();
+  const scan = (n: Node) => { for (const m of n.marks ?? []) if (m.type === 'comment') lastText.set(m.attrs?.id, n); n.content?.forEach(scan); };
+  scan(doc);
+
+  const [shortSide, longSide] = PAGE_MM[meta.pageSize];
+  const pageWidth = meta.landscape ? longSide : shortSide;
+  const textWidth = ((pageWidth - meta.marginLeft - meta.marginRight) / 25.4) * 96;
+
+  const runOptions = (n: Node, around: Around): Omit<IRunOptions, 'children'> & Record<string, unknown> => {
+    const has = (t: string) => n.marks?.find((m) => m.type === t);
+    const style = has('textStyle')?.attrs, size = parseFloat(style?.fontSize ?? '');
+    const high = bare(has('highlight')?.attrs?.color ?? (has('highlight') ? '#ffff00' : undefined)) ?? bare(style?.backgroundColor);
+    return {
+      ...(has('bold') || around.header ? { bold: true } : {}), ...(has('italic') ? { italics: true } : {}), ...(has('strike') ? { strike: true } : {}),
+      ...(has('underline') ? { underline: {} } : {}), ...(has('subscript') ? { subScript: true } : {}), ...(has('superscript') ? { superScript: true } : {}),
+      ...(bare(style?.color) ? { color: bare(style?.color) } : {}), ...(size > 0 ? { size: `${size}pt` as const } : {}),
+      ...(has('code') ? { font: 'Courier New' } : style?.fontFamily ? { font: String(style.fontFamily).split(',')[0]!.replace(/["']/g, '').trim() } : {}),
+      ...(high ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: high } } : {}),
+      ...(has('link') ? { style: 'Hyperlink' } : {}),
+    };
+  };
+
+  const inline = async (nodes: Node[] | undefined, around: Around): Promise<ParagraphChild[]> => {
+    const out: ParagraphChild[] = [];
+    for (const n of nodes ?? []) {
+      const ids = (n.marks ?? []).filter((m) => m.type === 'comment' && number.has(m.attrs?.id)).map((m) => m.attrs!.id as string);
+      for (const id of ids) if (!firstUse.has(id)) { firstUse.add(id); out.push(new CommentRangeStart(number.get(id)!)); }
+      if (n.type === 'text') {
+        const children = withTabs((n.text ?? '').replace(/\n/g, ' '));
+        const run = new TextRun({ ...runOptions(n, around), children });
+        const href = safeLink(n.marks?.find((m) => m.type === 'link')?.attrs?.href);
+        out.push(href ? new ExternalHyperlink({ link: href, children: [run] }) : run);
+      } else if (n.type === 'hardBreak') out.push(new TextRun({ break: 1 }));
+      else if (n.type === 'footnote') {
+        const id = Object.keys(footnotes).length + 1;
+        footnotes[id] = { children: String(n.attrs?.text ?? '').split('\n').map((t) => new Paragraph({ children: [new TextRun({ text: ` ${printable(t)}`, size: '9pt' })] })) };
+        out.push(new FootnoteReferenceRun(id));
+      } else if (n.type === 'image') {
+        const id = String(n.attrs?.asset ?? '');
+        if (!pictures.has(id)) pictures.set(id, await options.asset(id));
+        const data = pictures.get(id), type = data && imageType(data);
+        const kind = type === 'image/png' ? 'png' : type === 'image/jpeg' ? 'jpg' : type === 'image/gif' ? 'gif' : null;
+        // Word cannot be relied on to show WebP. The editor turns WebP into PNG when a picture is added.
+        if (!data || !kind) { out.push(new TextRun({ text: `[Picture: ${printable(n.attrs?.alt || 'not available')}]`, italics: true })); continue; }
+        const [w, h] = imageSize(data) ?? [400, 300];
+        const width = Math.min(Number(n.attrs?.width) || w, around.width);
+        out.push(new ImageRun({ type: kind, data, transformation: { width: Math.round(width), height: Math.round((width * h) / w) }, altText: { name: 'Picture', title: '', description: printable(String(n.attrs?.alt ?? '')) } }));
+      }
+      for (const id of ids) if (lastText.get(id) === n) { out.push(new CommentRangeEnd(number.get(id)!), new TextRun({ children: [new CommentReference(number.get(id)!)] })); }
+    }
+    return out;
+  };
+
+  const paragraphOptions = (n: Node, around: Around): IParagraphOptions => {
+    const a = n.attrs ?? {}, indent = Number(a.indent) || 0, first = Number(a.firstLine) || 0;
+    const spacing = {
+      ...(typeof a.spaceBefore === 'number' ? { before: twips(a.spaceBefore) } : {}), ...(typeof a.spaceAfter === 'number' ? { after: twips(a.spaceAfter) } : {}),
+      ...(typeof a.lineHeight === 'number' ? { line: Math.round(a.lineHeight * 240), lineRule: LineRuleType.AUTO } : {}),
+    };
+    return {
+      ...(ALIGN[a.textAlign] ? { alignment: ALIGN[a.textAlign] } : {}), ...(Object.keys(spacing).length ? { spacing } : {}),
+      ...(around.list ? { numbering: around.list } : around.depth || indent || first ? { indent: { left: twips(indent + around.depth * 18), ...(first < 0 ? { hanging: twips(-first) } : first ? { firstLine: twips(first) } : {}) } } : {}),
+      ...(around.quote ? { style: 'Quote' } : {}),
+    };
+  };
+
+  const blocks = async (nodes: Node[] | undefined, around: Around): Promise<(Paragraph | Table | TableOfContents)[]> => {
+    const out: (Paragraph | Table | TableOfContents)[] = [];
+    for (const n of nodes ?? []) switch (n.type) {
+      case 'paragraph': out.push(new Paragraph({ ...paragraphOptions(n, around), children: await inline(n.content, around) })); break;
+      case 'heading': out.push(new Paragraph({ ...paragraphOptions(n, around), heading: LEVELS[(Number(n.attrs?.level) || 1) - 1], children: await inline(n.content, around) })); break;
+      case 'blockquote': out.push(...await blocks(n.content, { ...around, quote: true })); break;
+      case 'codeBlock':
+        for (const line of (n.content ?? []).map((c) => c.text ?? '').join('').split('\n')) out.push(new Paragraph({ style: 'Code', children: [new TextRun({ children: withTabs(line) })] }));
+        break;
+      case 'horizontalRule': out.push(new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: 'A0AEC0', space: 1 } }, children: [] })); break;
+      case 'pageBreak': out.push(new Paragraph({ spacing: { before: 0, after: 0 }, children: [new PageBreak()] })); break;
+      case 'tableOfContents':
+        out.push(new TableOfContents('Contents', { hyperlink: true, headingStyleRange: '1-3', cachedEntries: outline(doc).filter((h) => h.level <= 3).map((h) => ({ title: printable(h.text), level: h.level })) }));
+        break;
+      case 'bulletList': case 'orderedList': {
+        const level = around.list ? around.list.level + 1 : 0, depth = Math.min(level, 8);
+        const reference = `list${numbering.length + 1}`;
+        const ordered = n.type === 'orderedList', type = n.attrs?.type as string | null;
+        // Each list gets its own definition, so that numbering starts where the editor shows it starting.
+        numbering.push({ reference, levels: Array.from({ length: 9 }, (_, i): ILevelsOptions => ({
+          level: i, format: ordered ? FORMATS[type ?? ''] ?? LevelFormat.DECIMAL : LevelFormat.BULLET, text: ordered ? `%${i + 1}.` : ['•', '◦', '▪'][i % 3]!,
+          start: ordered && i === depth ? Number(n.attrs?.start) || 1 : 1, alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 720 + i * 360, hanging: 360 } } },
+        })) });
+        for (const item of n.content ?? []) {
+          const [first, ...rest] = item.content ?? [];
+          if (first && first.type !== 'paragraph') out.push(new Paragraph({ numbering: { reference, level: depth }, children: [] }));
+          for (const c of first ? [first] : []) out.push(...await blocks([c], { ...around, list: { reference, level: depth } }));
+          for (const c of rest) out.push(...await blocks([c], /List$/.test(c.type) ? { ...around, list: { reference, level: depth } } : { ...around, list: undefined, depth: depth + 2 }));
+        }
+        break;
+      }
+      case 'table': out.push(await table(n, around)); break;
+    }
+    return out;
+  };
+
+  const table = async (t: Node, around: Around): Promise<Table> => {
+    const count = Math.max(1, ...(t.content ?? []).slice(0, 1).map((r) => (r.content ?? []).reduce((s, c) => s + (Number(c.attrs?.colspan) || 1), 0)));
+    const widths: number[] = Array(count).fill(0);
+    for (const row of t.content ?? []) {
+      let col = 0;
+      for (const c of row.content ?? []) {
+        const span = Number(c.attrs?.colspan) || 1;
+        if (Array.isArray(c.attrs?.colwidth) && row === t.content![0]) c.attrs.colwidth.forEach((w: number, i: number) => { if (w) widths[col + i] = w; });
+        col += span;
+      }
+    }
+    const known = widths.reduce((s, w) => s + w, 0), empty = widths.filter((w) => !w).length;
+    const share = empty ? Math.max(40, (around.width - known) / empty) : 0;
+    let final = widths.map((w) => w || share);
+    const total = final.reduce((s, w) => s + w, 0);
+    if (total > around.width) final = final.map((w) => (w * around.width) / total);
+    const twip = final.map((w) => Math.round(w * 15));
+    const line = t.attrs?.borders === false ? { style: BorderStyle.NONE, size: 0, color: 'auto' } : { style: BorderStyle.SINGLE, size: 4, color: 'A0AEC0' };
+
+    const rows: TableRow[] = [];
+    const occupied: number[] = Array(count).fill(0); // how many more rows a cell above covers, per column
+    for (const row of t.content ?? []) {
+      let col = 0;
+      const cells: TableCell[] = [];
+      for (const c of row.content ?? []) {
+        while (occupied[col]) { occupied[col]!--; col++; }
+        const span = Number(c.attrs?.colspan) || 1, down = Number(c.attrs?.rowspan) || 1, fill = bare(c.attrs?.background);
+        const width = final.slice(col, col + span).reduce((s, w) => s + w, 0);
+        const children = await blocks(c.content, { depth: 0, width: Math.max(20, width - 16), header: c.type === 'tableHeader' });
+        if (!(children.at(-1) instanceof Paragraph)) children.push(new Paragraph({}));
+        cells.push(new TableCell({ children: children as (Paragraph | Table)[], columnSpan: span, rowSpan: down, width: { size: Math.round(width * 15), type: WidthType.DXA }, verticalAlign: VerticalAlignTable.TOP, ...(fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill } } : {}) }));
+        for (let i = 0; i < span; i++) occupied[col + i] = down - 1;
+        col += span;
+      }
+      for (; col < count; col++) if (occupied[col]) occupied[col]!--;
+      rows.push(new TableRow({ children: cells, tableHeader: !!row.content?.length && row.content.every((c) => c.type === 'tableHeader'), cantSplit: true }));
+    }
+    return new Table({
+      rows, columnWidths: twip, layout: TableLayoutType.FIXED, width: { size: twip.reduce((s, w) => s + w, 0), type: WidthType.DXA },
+      borders: { top: line, bottom: line, left: line, right: line, insideHorizontal: line, insideVertical: line }, margins: { top: 40, bottom: 40, left: 100, right: 100 },
+    });
+  };
+
+  const children = await blocks(doc.content, { depth: 0, width: textWidth });
+  if (children.at(-1) instanceof Table) children.push(new Paragraph({}));
+  const pageLine = () => new Paragraph({ alignment: ALIGN[meta.pageNumbers] ?? AlignmentType.LEFT, spacing: { after: 0 }, children: [new TextRun({ children: [PageNumber.CURRENT], size: '9pt' })] });
+  const small = (text: string) => new Paragraph({ spacing: { after: 0 }, children: [new TextRun({ text: printable(text), size: '9pt', color: '4A5568' })] });
+  const footer = [...(meta.footer ? [small(meta.footer)] : []), ...(meta.pageNumbers !== 'none' ? [pageLine()] : [])];
+  const replies = (id: string) => comments.filter((c) => c.parent === id);
+
+  const file = new Document({
+    title: printable(meta.title), creator: options.author ?? 'Baobab Office', lastModifiedBy: options.author ?? 'Baobab Office', description: '',
+    features: { updateFields: false },
+    styles: {
+      default: {
+        document: { run: { font: meta.font, size: `${meta.fontSize}pt` }, paragraph: { spacing: { after: twips(PARAGRAPH.after), line: Math.round(PARAGRAPH.line * 240), lineRule: LineRuleType.AUTO } } },
+        ...Object.fromEntries(HEADINGS.map((h, i) => [`heading${i + 1}`, {
+          run: { bold: true, italics: h.italic, color: bare(h.color), size: `${h.size}pt`, font: meta.font }, paragraph: { spacing: { before: twips(h.before), after: twips(h.after) }, keepNext: true },
+        }])),
+      },
+      paragraphStyles: [
+        { id: 'Quote', name: 'Quote', basedOn: 'Normal', quickFormat: true, run: { italics: true, color: '4A5568' }, paragraph: { indent: { left: 480 }, border: { left: { style: BorderStyle.SINGLE, size: 18, color: '2E8B57', space: 10 } } } },
+        { id: 'Code', name: 'Code', basedOn: 'Normal', quickFormat: true, run: { font: 'Courier New', size: '9.5pt' }, paragraph: { spacing: { before: 0, after: 0, line: 240 }, shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F1F5F9' } } },
+        ...[1, 2, 3].map((n) => ({ id: `TOC${n}`, name: `toc ${n}`, basedOn: 'Normal', paragraph: { spacing: { after: 60 }, indent: { left: (n - 1) * 240 } } })),
+      ],
+    },
+    numbering: { config: numbering }, footnotes,
+    ...(threads.length ? { comments: { children: threads.map((c, i) => ({ id: i, author: printable(c.author), date: new Date(c.at), initials: c.author.slice(0, 2).toUpperCase(), children: [c.text, ...replies(c.id).map((r) => `${r.author}: ${r.text}`)].flatMap((t) => t.split('\n')).map((t) => new Paragraph({ children: [new TextRun(printable(t))] })) })) } } : {}),
+    sections: [{
+      properties: { page: {
+        // The library swaps width and height itself for landscape pages.
+        size: { width: mm(shortSide), height: mm(longSide), orientation: meta.landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
+        margin: { top: mm(meta.marginTop), right: mm(meta.marginRight), bottom: mm(meta.marginBottom), left: mm(meta.marginLeft), header: mm(Math.min(12.5, meta.marginTop / 2)), footer: mm(Math.min(12.5, meta.marginBottom / 2)) },
+      } },
+      ...(meta.header ? { headers: { default: new Header({ children: [small(meta.header)] }) } } : {}),
+      ...(footer.length ? { footers: { default: new Footer({ children: footer }) } } : {}),
+      children,
+    }],
+  });
+  return new Uint8Array(await Packer.toArrayBuffer(file));
+}

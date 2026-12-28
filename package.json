@@ -1,0 +1,36 @@
+{
+  "name": "baobab-office",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "description": "Baobab Office: an African-born productivity platform. Create. Collaborate. Accomplish.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run build -w @baobab/web",
+    "start": "node --disable-warning=ExperimentalWarning apps/server/src/main.ts",
+    "admin": "node --disable-warning=ExperimentalWarning apps/server/src/admin.ts",
+    "typecheck": "tsc -p packages/docs && tsc -p apps/server && tsc -p apps/web",
+    "test": "node --disable-warning=ExperimentalWarning --test \"packages/*/test/*.test.ts\" \"apps/*/test/*.test.ts\"",
+    "test:e2e": "playwright test",
+    "check": "npm run typecheck && npm test && npm run build && npm run test:e2e"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
