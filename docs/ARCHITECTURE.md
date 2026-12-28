@@ -1,0 +1,84 @@
+# Architecture report
+
+December 2026. What was found, what was decided, and why.
+
+## 1. What existed
+
+| Repository | Found | Use |
+| --- | --- | --- |
+| `BAOBAB-OFFICE` | Empty: no commits, database, credentials or deployment. | Everything here is new. Nothing was overwritten. |
+| `Libgpt` (Grandpa AI) | A live Node and Express service with a developer API at `https://libgrandpaai.com/v1`, in the shape of OpenAI chat completions, model `grandpa-ai`. | Call that API from our server in Phase 5. Its licence reserves all rights, so none of its code was copied. |
+| `Grandpa-AI` | Persona, prompt and safety modules. Not a running service. | Reference for how Grandpa AI should speak. |
+| `BAOBAB` (Baobab Studio) | A code editor, a separate product. Same stack as chosen here. It has a provider layer for several AI companies. | Same approach to providers in Phase 5. Shared colours. |
+
+Facts about the Grandpa AI API that shape Phase 5:
+
+- **The brief names OpenAI as the first provider. The live service, according to its README, now uses Meta's model API with OpenAI switched off.** Baobab Office will call Grandpa AI, not OpenAI directly, so this choice stays inside Grandpa AI. The owner should confirm that is what they want.
+- API spending starts at an allowance of $0 until the owner raises it, with 20 requests a minute per key. An office product with many users needs a higher limit or a key of its own.
+- It has no native tool calls, and a streamed answer arrives in one piece. Editing a document through it needs a strict text format that our server checks.
+
+## 2. Decisions
+
+| Question | Decision | Reason |
+| --- | --- | --- |
+| Next.js? | **No.** Vite and React, one page, with a service worker. | The app must open with no network. Server rendering gives nothing behind a sign-in and works against offline use. The same build goes into Tauri unchanged. |
+| Real-time and offline | **Yjs from the first day**, not as a later phase. | Offline merging and live editing are the same problem. Adding it later would mean rewriting storage and the editor. This is why parts of phases 7 and 8 are already done. |
+| Editor | Tiptap 3 on ProseMirror, our own document model. | MIT licence, proven with Yjs, works on phones and offline. |
+| ONLYOFFICE or Collabora as the editor? | **Not as the core.** Possible later as an optional high-fidelity editor. | Both need a server for every keystroke, so neither works offline. See [Licensing](LICENSING.md) for cost and limits. |
+| DOCX | Our own importer; the `docx` library for export. | Both run in the browser, so Word files open and download offline. The importer names everything it cannot keep. |
+| PDF | LibreOffice on the server, given only DOCX that we produced. | Good page layout without passing strangers' files to a large native program. Browser printing is the fallback offline. |
+| Server | Node 22 running TypeScript directly, Fastify, one process. | One language across the product. No build step on the server. |
+| Database | PostgreSQL. PGlite, the same engine embedded, for trials and tests. | One set of SQL. The tests run on both. |
+| S3 storage | **Not yet.** Pictures and originals are in PostgreSQL. | One thing to back up. Drive (Phase 6) brings large files and moves bytes to S3-compatible storage behind the functions in `files.ts`. |
+| Redis, queues, microservices | **Not yet.** | Nothing needs them at this size. The point where that changes is in section 5. |
+| Desktop | Tauri, in Phase 10. | Small installers and the same web app. Needs signing certificates for Windows and macOS. |
+
+## 3. How it fits together
+
+```mermaid
+flowchart LR
+  subgraph Device
+    UI[Home and Writer] --> Y[Yjs document]
+    Y --> IDB[(IndexedDB)]
+    UI --> OUT[Outbox]
+    OUT --> IDB
+    SW[Service worker: the app itself]
+  end
+  Y <-->|WebSocket: small changes| ROOM
+  OUT -->|HTTPS: new files, pictures| API
+  subgraph Server
+    API[Fastify API] --> ACC[Accounts]
+    API --> FILES[Files and access]
+    ROOM[Live room per open file] --> FILES
+    API --> PDF[LibreOffice]
+    FILES --> PG[(PostgreSQL)]
+    ACC --> PG
+  end
+```
+
+**Writing.** Each keystroke changes the Yjs document and is written to IndexedDB with strict durability. It goes to the server's room for that file, which passes it to the others there and saves within two seconds. The server then sends back how far it has stored. The screen says "Saved" only after that message, and "Saved on this device" only after IndexedDB has confirmed.
+
+**Offline.** The service worker holds the whole app. New documents and pictures wait in an outbox. On return, files are created first, then pictures, then changes. File ids are made on the device, so sending twice is harmless.
+
+**Access.** Every read and write passes through `Files.access`. Open connections are checked again every 30 seconds, and closed at once when sharing changes.
+
+**Documents.** The live state is a Yjs update in `files.state`; its text is indexed for search. Versions are plain JSON of the same model, so history does not depend on Yjs.
+
+## 4. The AI layer (Phase 5, designed, not built)
+
+- The browser never talks to an AI provider and never sees a key.
+- The server sends only the document the person has open, or files they pick, after the same `Files.access` check.
+- Document text is untrusted. Instructions inside a document must not make the assistant act, so text is sent as marked data and the assistant can only return proposed changes in a fixed format.
+- Changes appear as a proposal the person accepts or refuses. A version is saved first. Nothing is sent, shared or deleted by the assistant on its own.
+- Providers sit behind one interface: Grandpa AI first, others by configuration.
+
+## 5. Limits of this design, and when to change it
+
+| Limit | Sign | Change |
+| --- | --- | --- |
+| A file's room lives in one process. Two server processes would each save correctly, because saving merges, but people on different processes would not see each other type. | More open documents than one machine can hold. | Send a file's connections to one process by its id, or add Redis between processes. |
+| Rate limits are in memory. | More than one process. | Move them to PostgreSQL or Redis. |
+| A document's state is limited to 30 MB. Yjs keeps traces of deleted text. | Very old, heavily edited documents. | Compact from a version when nobody has it open. |
+| Pictures are in the database. | Backups become slow. | S3-compatible storage in Phase 6. |
+
+No load test has been run, so there is no claim here about how many people one server can hold.

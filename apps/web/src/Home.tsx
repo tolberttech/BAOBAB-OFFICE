@@ -69,10 +69,10 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
         <header className="top">
           <IconButton label={t('Menu')} className="only-small" onClick={() => setNav(true)}><Menu /></IconButton>
           <button type="button" className="search" onClick={onSearch}><Search /><span>{t('Search files and commands')}</span><kbd>Ctrl K</kbd></button>
-          <Popover menu align="right" label={t('Account')} button={<Avatar name={user.name} />}>{() => <><div className="who"><b>{user.name}</b><small>{user.email}</small></div><MenuItem icon={<Gear />} onClick={() => go('/settings')}>{t('Settings')}</MenuItem><MenuItem icon={<LogOut />} onClick={onSignOut}>{t('Sign out')}</MenuItem></>}</Popover>
+          <Popover menu align="right" label={t('Account')} button={<Avatar decorative name={user.name} />}>{() => <><div className="who"><b>{user.name}</b><small>{user.email}</small></div><MenuItem icon={<Gear />} onClick={() => go('/settings')}>{t('Settings')}</MenuItem><MenuItem icon={<LogOut />} onClick={onSignOut}>{t('Sign out')}</MenuItem></>}</Popover>
         </header>
         <main>
-          {(offline || pending > 0) && <p className="notice"><CloudOff />{offline ? t('You are offline. Documents you have opened on this device still work.') : t('{n} files are waiting to reach the server.', { n: pending })}</p>}
+          {(offline || pending > 0) && <p className="notice"><CloudOff />{offline ? t('You are offline. Documents you have opened on this device still work.') : pending === 1 ? t('1 file is waiting to reach the server.') : t('{n} files are waiting to reach the server.', { n: pending })}</p>}
           {problem && <p className="notice error">{problem}</p>}
           {view.id === 'recent' && (
             <section className="start" aria-label={t('Start something new')}>

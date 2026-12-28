@@ -306,7 +306,9 @@ class Importer {
   private blocks(elements: El[], part: string): Node[] {
     const flat: Block[] = [];
     const visit = (list: El[]) => {
-      for (const e of list) {
+      for (const [i, e] of list.entries()) {
+        // The editor writes the title of a table of contents itself.
+        if (e.name === 'p' && val(child(e, 'pPr'), 'pStyle') === 'TOCHeading' && list[i + 1]?.name === 'sdt') continue;
         if (e.name === 'p') flat.push(...this.paragraph(e, part));
         else if (e.name === 'tbl') flat.push({ node: this.table(e, part) });
         else if (e.name === 'sdt') {

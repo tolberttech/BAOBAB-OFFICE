@@ -1,0 +1,35 @@
+# What is missing or limited
+
+## The product
+
+Not built: Sheets, Slides, PDF tools, Drive, Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
+
+## Writer
+
+- No track changes, document comparison, mail merge, bibliography, columns, form fields, document protection or grammar help. Spelling uses the browser's own checker.
+- The page on screen is one continuous sheet. Page breaks fall where they really fall only in PDF, Word and print.
+- The table of contents has page numbers in Word after "Update field", but not in the PDF.
+- Footnotes are plain text. Browser printing puts them at the end; Word and PDF put them at the foot of the page.
+- One header, one footer and one page size for the whole document.
+
+## Word files
+
+- Opens `.docx` only, not `.doc` or `.odt`.
+- These are changed or left out on opening, and the person is told each time: tracked changes, text boxes, charts, equations, sections, columns, custom numbering, tab stops, form fields, embedded files, pictures in EMF or WMF, and headers that differ by page. The original file can always be downloaded again.
+- Tested with a file built on Word's template, a LibreOffice file, files made for the tests, and exports opened in LibreOffice. **Not tested in Microsoft Word itself**, which was not available. Try it with your own files before relying on it.
+
+## Offline
+
+- A document must have been opened on the device before it can be opened offline.
+- Signing in, sharing, version history and PDF need a connection.
+- Browsers may delete stored data when a device is almost full, Safari also after weeks without a visit. The app asks the browser to keep it. Work already sent to the server is safe.
+- Tested in Chromium only. Firefox and Safari have not been tested.
+
+## Everything else
+
+- No email of any kind: no confirmation, reset, invitation or notice. Sharing works only with people who already have an account.
+- No folders, and no links for people without an account.
+- English only. The text is ready for translation, but no language is claimed until someone has translated and tested it.
+- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer and Settings. Nobody has yet tested with a screen reader.
+- One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.
+- No automatic backups or monitoring. [Deployment](DEPLOYMENT.md) gives a backup command that was tested.

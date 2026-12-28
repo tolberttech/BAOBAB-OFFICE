@@ -116,6 +116,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       case 'horizontalRule': out.push(new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: 'A0AEC0', space: 1 } }, children: [] })); break;
       case 'pageBreak': out.push(new Paragraph({ spacing: { before: 0, after: 0 }, children: [new PageBreak()] })); break;
       case 'tableOfContents':
+        out.push(new Paragraph({ style: 'TOCHeading', children: [new TextRun('Contents')] }));
         out.push(new TableOfContents('Contents', { hyperlink: true, headingStyleRange: '1-3', cachedEntries: outline(doc).filter((h) => h.level <= 3).map((h) => ({ title: printable(h.text), level: h.level })) }));
         break;
       case 'bulletList': case 'orderedList': {
@@ -203,6 +204,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       paragraphStyles: [
         { id: 'Quote', name: 'Quote', basedOn: 'Normal', quickFormat: true, run: { italics: true, color: '4A5568' }, paragraph: { indent: { left: 480 }, border: { left: { style: BorderStyle.SINGLE, size: 18, color: '2E8B57', space: 10 } } } },
         { id: 'Code', name: 'Code', basedOn: 'Normal', quickFormat: true, run: { font: 'Courier New', size: '9.5pt' }, paragraph: { spacing: { before: 0, after: 0, line: 240 }, shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F1F5F9' } } },
+        { id: 'TOCHeading', name: 'TOC Heading', basedOn: 'Normal', run: { bold: true }, paragraph: { spacing: { after: 60 }, keepNext: true } },
         ...[1, 2, 3].map((n) => ({ id: `TOC${n}`, name: `toc ${n}`, basedOn: 'Normal', paragraph: { spacing: { after: 60 }, indent: { left: (n - 1) * 240 } } })),
       ],
     },

@@ -1,0 +1,29 @@
+# One server with HTTPS: copy .env.example to .env, fill it in, then: docker compose up -d --build
+services:
+  db:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment: { POSTGRES_USER: baobab, POSTGRES_DB: baobab, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set it in .env}" }
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U baobab"], interval: 5s, retries: 20 }
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: "postgres://baobab:${POSTGRES_PASSWORD}@db:5432/baobab"
+      SECRET_KEY: "${SECRET_KEY:?set it in .env}"
+      PUBLIC_URL: "https://${DOMAIN:?set it in .env}"
+      TRUST_PROXY: "true"
+      ALLOW_REGISTRATION: "${ALLOW_REGISTRATION:-true}"
+      STORAGE_LIMIT_MB: "${STORAGE_LIMIT_MB:-1024}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    command: ["caddy", "reverse-proxy", "--from", "${DOMAIN}", "--to", "app:4100"]
+    ports: ["80:80", "443:443"]
+    volumes: ["certificates:/data"]
+volumes: { db: {}, certificates: {} }

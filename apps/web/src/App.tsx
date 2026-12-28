@@ -25,7 +25,7 @@ export function App() {
     api<{ user: User }>('GET', '/me').then((r) => setUser(r.user)).catch((e) => { if (!(e instanceof ApiError) || !e.offline) setUser(null); }).finally(() => setChecked(true));
   }, [setUser]);
   const id = user?.id;
-  useEffect(() => { if (id) { startOutbox(); void sendAll(); } }, [id]);
+  useEffect(() => { if (id) { startOutbox(); void sendAll(); /* Work kept here should outlast a full disk. The browser decides. */ void navigator.storage?.persist?.().catch(() => {}); } }, [id]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
     addEventListener('keydown', key);

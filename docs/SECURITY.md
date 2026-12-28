@@ -1,0 +1,40 @@
+# Security
+
+## What protects people now
+
+| Risk | Protection |
+| --- | --- |
+| Stolen password database | scrypt (N=32768, r=8, p=3) with a salt for each person |
+| Password guessing | 10 tries for one address and email in 15 minutes, 50 for an email, 200 for an address. The answer is the same for unknown emails. |
+| Stolen session | Random token, stored only as a hash. HttpOnly, Secure and SameSite cookie. Ends after 30 days without use. People can see and end their sessions. A password change ends the others. |
+| Password alone | Two-step sign-in (TOTP), each code usable once, with recovery codes. Its secret is encrypted with AES-256-GCM and tied to the account. |
+| Requests from other sites | Origin and Sec-Fetch-Site are checked on every change and on live connections |
+| Script injection | A content policy that allows only our own scripts. Documents are a checked structure, never raw HTML. Links are limited to safe kinds. |
+| Reading someone's file | One access check for every route. A file you may not see answers as if it did not exist. |
+| Access after sharing ends | Live connections close at once, and are checked again every 30 seconds |
+| Hostile Word files | Limits on unpacked size and on the number of parts, no DTDs or entities, nothing fetched from outside. LibreOffice only ever opens files that we wrote. |
+| Hostile pictures | Type read from the bytes, not the name. No SVG. Size limits. |
+| Shared computers | Signing out deletes everything kept on the device. Pictures and files are not left in the browser's cache. |
+| Finding out what happened | Sign-ins, sharing, exports, deletion and security changes are recorded, and people see their own |
+
+Tests in `apps/server/test`, `packages/docs/test` and `e2e` cover accounts, two-step sign-in, password guessing, requests from other sites, file access, access ending while a document is open, pictures, unsafe Word files and signing out. The secure cookie, the content policy and the refusal of other sites were also checked in the production image.
+
+## Known gaps
+
+In order of importance for a public launch:
+
+1. **Email addresses are not confirmed.** Someone could register with another person's address, and then receive what is shared with that address. Until an email service is connected, set `ALLOW_REGISTRATION=false` once your people have joined, or run it for people who know each other.
+2. **No password reset by the person.** An operator does it: see [Deployment](DEPLOYMENT.md).
+3. **An editor could sign a comment with another name.** Names on comments and cursors come from the browser. The activity log, versions and "changed by" come from the server and cannot be forged this way.
+4. **Documents are not encrypted on the device** beyond what the device does itself. Someone who can open the browser profile can read them. They are not end-to-end encrypted on the server either.
+5. Someone whose access ends while they are offline keeps the copy on their device until it next connects.
+6. No virus scan. Only Word files and pictures are accepted; this is required before Drive accepts any file.
+7. No independent security test has been made.
+
+## Before AI arrives
+
+Document text must be treated as untrusted: see section 4 of [Architecture](ARCHITECTURE.md). AI keys belong in the server's environment and never in the web app.
+
+## Reporting
+
+There is no address for reports yet. The owner should choose one before launch.

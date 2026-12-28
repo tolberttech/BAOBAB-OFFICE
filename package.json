@@ -20,7 +20,8 @@
     "typecheck": "tsc -p packages/docs && tsc -p apps/server && tsc -p apps/web && tsc -p .",
     "test": "node --disable-warning=ExperimentalWarning --test \"packages/*/test/*.test.ts\" \"apps/*/test/*.test.ts\"",
     "test:e2e": "playwright test",
-    "check": "npm run typecheck && npm test && npm run build && npm run test:e2e"
+    "check": "npm run typecheck && npm test && npm run build && npm run test:e2e",
+    "notices": "node scripts/notices.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
@@ -30,6 +31,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.4.0",
+    "axe-core": "^4.14.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
   }

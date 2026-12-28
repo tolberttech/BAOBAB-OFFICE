@@ -12,7 +12,7 @@ import { cleanMeta, plainText, type Meta, type Node } from '@baobab/docs';
 import { api, ApiError, type FileInfo, type Role } from './api.ts';
 import { LocalCopy } from './copy.ts';
 import { docStore, keepInfo, local } from './local.ts';
-import { sendCreates } from './outbox.ts';
+import { countPending, sendCreates } from './outbox.ts';
 
 export type Phase = 'loading' | 'ready' | 'unavailable' | 'denied' | 'deleted';
 export interface SessionState { phase: Phase; connected: boolean; saved: boolean; /** Everything is written to this device's disk. */ kept: boolean; /** This device refuses to store more. */ full: boolean; role: Role; info: FileInfo | null; meta: Meta }
@@ -145,7 +145,7 @@ export class DocSession {
     if (saved) for (const [client, clock] of Y.decodeStateVector(Y.encodeStateVector(this.doc))) if ((this.stored.get(client) ?? 0) < clock) { saved = false; break; }
     // Without a connection, a document whose every change was confirmed earlier is still saved.
     if (!saved && !this.marked) saved = !this.gotServer;
-    if (saved && this.marked) { this.marked = false; void local().then((d) => d.delete('unsent', this.file)); }
+    if (saved && this.marked) { this.marked = false; void local().then((d) => d.delete('unsent', this.file)).then(countPending); }
     if (saved !== this.state.saved) this.set({ saved });
   }
   /** Resolves to true once the server has everything, or false after `ms`. */

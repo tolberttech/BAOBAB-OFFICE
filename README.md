@@ -1,0 +1,47 @@
+# Baobab Office
+
+**Create. Collaborate. Accomplish.** An African-born productivity platform that keeps working when the internet does not.
+
+Version 0.1 contains **Home** and **Baobab Writer**. The other apps in the plan are not built yet, and the product does not pretend otherwise: see the [roadmap](docs/ROADMAP.md) and [what is missing](docs/LIMITATIONS.md).
+
+What works today:
+
+- Accounts, with two-step sign-in, a list of signed-in devices, an activity log, data export and account deletion.
+- Writer: styles, fonts, lists, tables, pictures, links, footnotes, comments, table of contents, headers and footers, page setup, find and replace, six templates.
+- Word files: open `.docx`, change them, download `.docx` or PDF. Anything that cannot be kept is listed when the file is opened, and the original file stays available.
+- Offline: open the app, write, and create documents without a connection. Changes merge when it returns, including when two people changed the same document.
+- Sharing with named people as viewer or editor, and writing together live.
+- Version history: automatic and named versions, preview and restore.
+- Search inside documents, light and dark theme, phone to desktop, installable as a web app.
+
+## Run it on your computer
+
+Needs Node 22.18 or newer. LibreOffice is optional and adds PDF download.
+
+```sh
+npm install
+npm run dev        # http://localhost:5173, reloads as you edit
+```
+
+Or as it runs in production: `npm run build && npm start`, then open http://localhost:4100. No database is needed for a trial: an embedded PostgreSQL keeps its files in `data/`.
+
+To put it on a server with HTTPS and PostgreSQL, see [Deployment](docs/DEPLOYMENT.md).
+
+## Check it
+
+```sh
+npm run check      # types, tests, build, browser tests
+```
+
+`TEST_DATABASE_URL=postgres://… npm test` runs the server tests on a real PostgreSQL server.
+
+## Where things are
+
+| Folder | Contents |
+| --- | --- |
+| `packages/docs` | The document format, DOCX import and export, templates. Runs in the browser and on the server. |
+| `apps/server` | API, live editing, storage, PDF. `migrations/` holds the database. |
+| `apps/web` | The app people see: Home, Writer, settings, offline storage. |
+| `e2e` | Browser tests that use the app as a person would. |
+
+Documents: [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [API](docs/API.md) · [Security](docs/SECURITY.md) · [Deployment](docs/DEPLOYMENT.md) · [Licensing](docs/LICENSING.md) · [Limitations](docs/LIMITATIONS.md)

@@ -1,0 +1,53 @@
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { expect, test, type Page } from '@playwright/test';
+
+const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+
+/** Rules of WCAG 2.2 level A and AA that a program can check. Passing them is a floor, not proof that the screens are easy to use. */
+async function scan(page: Page, screen: string) {
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${screen}.png` });
+  await page.evaluate(axe);
+  const found = await page.evaluate(async () => {
+    const { violations } = await (window as unknown as { axe: { run(d: Document, o: object): Promise<{ violations: { id: string; nodes: { target: string[] }[] }[] }> } }).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] });
+    // While writing, the arrow keys move the caret and the table scrolls with it. axe cannot know that, and a table that took focus would take it from the text.
+    const caret = (id: string, target: string) => id === 'scrollable-region-focusable' && document.querySelector(target)?.closest('[contenteditable=true]');
+    // The initials on the account button are a picture hidden from screen readers; this experimental rule reads them as the button's words.
+    const initials = (id: string, target: string) => id === 'label-content-name-mismatch' && document.querySelector(`${target} > .avatar[aria-hidden]`);
+    return violations.map((v) => ({ ...v, nodes: v.nodes.filter((n) => !caret(v.id, n.target.join(' ')) && !initials(v.id, n.target.join(' '))) })).filter((v) => v.nodes.length).map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+  });
+  expect(found, screen).toEqual([]);
+}
+
+for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 850 }, 'light'], ['desktop-dark', { width: 1360, height: 850 }, 'dark'], ['phone', { width: 380, height: 760 }, 'light']] as const) {
+  test(`accessibility rules: ${name}`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport, colorScheme, reducedMotion: 'reduce' }), page = await context.newPage();
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await scan(page, `${name}-sign-in`);
+    await page.getByRole('button', { name: 'Create an account' }).click();
+    await page.getByLabel('Your name').fill('Ama Mensah');
+    await page.getByLabel('Email').fill(`ama-${crypto.randomUUID().slice(0, 8)}@example.org`);
+    await page.getByLabel('Password').fill('a long password 1');
+    await page.getByRole('button', { name: 'Create account' }).click();
+    await page.getByRole('button', { name: 'Project proposal' }).click();
+    const text = page.getByRole('textbox', { name: 'Document text' });
+    await text.getByText('[Explain the problem').click({ clickCount: 3 });
+    await page.keyboard.press('Control+Alt+m');
+    await page.getByPlaceholder('Comment', { exact: false }).first().fill('Say how many families.');
+    await page.getByRole('button', { name: 'Comment', exact: true }).last().click();
+    await expect(page.getByText('Say how many families.')).toBeVisible();
+    await expect(page.locator('.saved')).toHaveText('Saved');
+    // Nothing in the side panel may be cut off.
+    expect(await page.locator('.panel-side').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await scan(page, `${name}-writer`);
+    await page.getByRole('button', { name: 'Home' }).click();
+    await expect(page.getByRole('link', { name: /Project proposal/ })).toBeVisible();
+    await expect(page.getByText('waiting to reach the server')).toHaveCount(0);
+    await scan(page, `${name}-home`);
+    await page.goto('/settings');
+    await expect(page.getByRole('heading', { name: 'Settings' }).or(page.getByRole('heading').first())).toBeVisible();
+    await scan(page, `${name}-settings`);
+    await context.close();
+  });
+}

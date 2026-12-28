@@ -7,8 +7,10 @@ import { Avatar, Button, Dialog, Field, IconButton, toast } from '../ui/kit.tsx'
 
 export function Share({ file, title, user, role, onClose }: { file: string; title: string; user: User; role: Role; onClose: () => void }) {
   const [people, setPeople] = useState<Person[] | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), owner = role === 'owner';
-  const run = useCallback(async (work: () => Promise<unknown>) => { setBusy(true); setError(''); try { await work(); setPeople(await api('GET', `/files/${file}/people`)); return true; } catch (e) { setError(messageOf(e)); return false; } finally { setBusy(false); } }, [file]);
-  useEffect(() => { void sendAll().then(() => run(async () => {})); }, [run]);
+  const load = useCallback(async () => setPeople(await api('GET', `/files/${file}/people`)), [file]);
+  const run = async (work: () => Promise<unknown>) => { setBusy(true); setError(''); try { await work(); await load(); return true; } catch (e) { setError(messageOf(e)); return false; } finally { setBusy(false); } };
+  // On a slow connection this first list can arrive after someone has already pressed Share, so it must leave their answer on screen.
+  useEffect(() => { void sendAll().then(load).catch((e) => setError((shown) => shown || messageOf(e))); }, [load]);
   const give = (email: string, r: string) => run(() => api('POST', `/files/${file}/people`, { email, role: r }));
   return (
     <Dialog title={t('Share “{title}”', { title })} onClose={onClose}>

@@ -147,6 +147,20 @@ test('open a Word file, change it, and download Word and PDF', async ({ page }) 
   if ((await (await page.request.get('/api/info')).json()).pdf) expect((await get('PDF')).bytes.subarray(0, 5).toString()).toBe('%PDF-');
 });
 
+test('a refused share stays on screen when the list of people arrives late', async ({ page }) => {
+  await register(page);
+  await blank(page); await page.keyboard.type('Plan'); await saved(page);
+  let release = () => {}; const held = new Promise<void>((r) => { release = r; }); let first = true;
+  await page.route('**/people', async (route) => { if (route.request().method() === 'GET' && first) { first = false; await held; } await route.continue(); });
+  await page.getByRole('button', { name: 'Share' }).click();
+  await page.getByLabel('Email of a Baobab user').fill('nobody@example.org');
+  await page.getByRole('dialog').getByRole('button', { name: 'Share', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Nobody has a Baobab account');
+  release();
+  await expect(page.getByRole('dialog')).toContainText('Ama Mensah');
+  await expect(page.getByRole('alert')).toContainText('Nobody has a Baobab account');
+});
+
 test('go back to an earlier version', async ({ page }) => {
   await register(page);
   await blank(page);
@@ -178,6 +192,7 @@ test('find and replace, tables, footnotes and undo', async ({ page }) => {
   await page.getByLabel('Replace with').fill('x');
   await page.getByRole('button', { name: 'Replace all' }).click();
   await expect(text(page)).toHaveText('x dog x xalogue');
+  await expect(page.getByLabel('Find', { exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(text(page)).toBeFocused();
   await page.keyboard.press('Control+z');
@@ -211,7 +226,9 @@ test('signing out removes everything from the device', async ({ page }) => {
   await blank(page);
   await page.keyboard.type('Private'); await saved(page);
   await page.getByRole('button', { name: 'Home' }).click();
-  await page.getByRole('button', { name: 'Account' }).click(); await page.getByRole('menuitem', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: 'Account' }).click();
+  // The app starts again from nothing once the device is clean.
+  await Promise.all([page.waitForEvent('load'), page.getByRole('menuitem', { name: 'Sign out' }).click()]);
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await expect.poll(() => page.evaluate(async () => (await indexedDB.databases()).filter((d) => d.name!.startsWith('baobab-')).length)).toBe(0);
   expect(await page.evaluate(() => localStorage.getItem('baobab-user'))).toBeNull();

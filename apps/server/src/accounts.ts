@@ -21,7 +21,8 @@ export class Accounts {
   constructor(db: Db, key: Buffer, limiter: Limiter) { this.db = db; this.key = key; this.limiter = limiter; }
 
   async register(input: { email: string; name: string; password: string }, client: Client): Promise<{ token: string; user: User }> {
-    this.limiter.hit(`register:${client.ip}`, 30, 3600);
+    // A whole school can share one address, and may join in one lesson.
+    this.limiter.hit(`register:${client.ip}`, 300, 3600);
     const hash = await hashPassword(input.password), email = input.email.toLowerCase();
     return this.db.tx(async (q) => {
       const [row] = await q.query('INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, $3, $4) ON CONFLICT (email) DO NOTHING RETURNING *', [randomUUID(), email, input.name, hash]);

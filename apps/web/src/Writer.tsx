@@ -75,6 +75,13 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
     editorProps: { attributes: { 'aria-label': t('Document text'), role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true', class: 'text' } },
   }, [session]);
   useEffect(() => { if (editor.isEditable !== editable) editor.setEditable(editable, false); }, [editor, editable]);
+  // Without a caret to move, the keyboard can only reach the far side of a wide table if the table itself takes focus.
+  useEffect(() => {
+    const reach = () => { for (const w of editor.view.dom.querySelectorAll<HTMLElement>('.tableWrapper')) if (editable) w.removeAttribute('tabindex'); else w.tabIndex = 0; };
+    reach();
+    editor.on('update', reach);
+    return () => { editor.off('update', reach); };
+  }, [editor, editable]);
   useEffect(() => { document.title = `${meta.title} · Baobab Writer`; }, [meta.title]);
 
   const comments = useComments(session);
@@ -160,7 +167,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
           {panel === 'page' && <PageSetup meta={meta} editable={editable} onChange={(m) => session.setMeta(m)} />}
         </aside>}
         <nav className="rail" aria-label={t('Panels')}>
-          <IconButton label={t('Comments')} active={panel === 'comments'} onClick={() => toggle('comments')}><MessageSquare />{open > 0 && <span className="count">{open}</span>}</IconButton>
+          <IconButton label={open ? t('Comments: {n}', { n: open }) : t('Comments')} active={panel === 'comments'} onClick={() => toggle('comments')}><MessageSquare />{open > 0 && <span className="count">{open}</span>}</IconButton>
           <IconButton label={t('Outline')} active={panel === 'outline'} onClick={() => toggle('outline')}><ListTree /></IconButton>
           <IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>
           <IconButton label={t('Page setup')} active={panel === 'page'} onClick={() => toggle('page')}><Settings2 /></IconButton>
@@ -220,7 +227,7 @@ function People({ session, me }: { session: DocSession; me: User }) {
     f(); session.awareness.on('change', f);
     return () => session.awareness.off('change', f);
   }, [session, me]);
-  return <span className="people" aria-label={t('Also here')}>{names.slice(0, 5).map((n) => <Avatar key={n.name} {...n} />)}{names.length > 5 && <small>+{names.length - 5}</small>}</span>;
+  return <span className="people" role="group" aria-label={t('Also here')}>{names.slice(0, 5).map((n) => <Avatar key={n.name} {...n} />)}{names.length > 5 && <small>+{names.length - 5}</small>}</span>;
 }
 
 /** Re-reads something from the document shortly after typing pauses. */
