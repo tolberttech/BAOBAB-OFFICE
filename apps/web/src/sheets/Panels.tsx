@@ -80,11 +80,6 @@ export function FilterMenu({ desk, c, onClose }: { desk: Desk; c: number; onClos
   );
 }
 
-export function ListDialog({ desk, onClose }: { desk: Desk; onClose: () => void }) {
-  const s = desk.s!, { q, sel } = desk, [text, setText] = useState(() => desk.book.listAt(s, sel.r, sel.c)?.join(', ') ?? ''), [wrong, setWrong] = useState('');
-  const save = (list: string | null) => { try { desk.book.setList(s, q, list); onClose(); } catch (e) { if (!(e instanceof SheetError || e instanceof FormulaSyntax)) throw e; setWrong(t(e.message)); } };
-  return <Dialog title={t('List of choices for {place}', { place: rangeName(q) })} onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); save(text.trim() || null); }}><Field label={t('Choices')} autoFocus value={text} error={wrong || undefined} hint={t('With commas between them, for example: Paid, Waiting, Late. Or the cells that hold them, for example =A2:A20')} onChange={(e) => setText(e.target.value)} /><footer><Button onClick={() => save(null)}>{t('No list')}</Button><Button type="submit" look="primary">{t('Save')}</Button></footer></form></Dialog>;
-}
 export function SizeDialog({ desk, axis, onClose }: { desk: Desk; axis: 'rows' | 'cols'; onClose: () => void }) {
   const s = desk.s!, { q } = desk, edges = axis === 'cols' ? s.lefts : s.tops, at = axis === 'cols' ? q.c1 : q.r1, [n, setN] = useState(String(Math.round(edges[at + 1]! - edges[at]!)));
   return <Dialog title={axis === 'cols' ? t('Column width') : t('Row height')} onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); desk.run(() => desk.book.resize(s, axis, at, axis === 'cols' ? q.c2 : q.r2, Number(n))); onClose(); }}><Field label={t('Pixels')} type="number" min={axis === 'cols' ? 16 : 8} max={1200} required autoFocus value={n} onChange={(e) => setN(e.target.value)} /><footer><Button onClick={() => { desk.run(() => desk.book.resize(s, axis, at, axis === 'cols' ? q.c2 : q.r2, null)); onClose(); }}>{t('Usual size')}</Button><Button type="submit" look="primary">{t('Save')}</Button></footer></form></Dialog>;

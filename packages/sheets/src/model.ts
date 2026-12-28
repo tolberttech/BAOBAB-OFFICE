@@ -32,7 +32,14 @@ export const ICONS: IconSet[] = ['arrows', 'lights', 'signs', 'flags'];
 export interface Rule { id: string; range: string; kind: RuleKind; a?: string; b?: string; style?: Style; colors?: string[]; icons?: IconSet }
 /** Something a person wrote about a cell. Several on one cell are a conversation, in the order of `at`. */
 export interface Note { id: string; cell: string; /** Who wrote it, when that is a person here. */ by: string; name: string; at: number; text: string; /** The conversation that starts here is finished. */ done?: 1 }
-export interface ListRule { range: string; /** The choices, or a range as "=A1:A9". */ list: string }
+export type EntryKind = 'whole' | 'number' | 'date' | 'length' | 'formula';
+export type EntryTest = 'between' | 'notBetween' | 'equal' | 'notEqual' | 'greater' | 'less' | 'atLeast' | 'atMost';
+export const ENTRY_KINDS: EntryKind[] = ['whole', 'number', 'date', 'length', 'formula'], ENTRY_TESTS: EntryTest[] = ['between', 'notBetween', 'equal', 'notEqual', 'greater', 'less', 'atLeast', 'atMost'];
+/** What may be typed in some cells: one of a list, or, with `kind`, what passes a test. `a` and `b` are values or formulas. */
+export interface ListRule {
+  range: string; /** The choices, or a range as "=A1:A9". */ list: string; kind?: EntryKind; test?: EntryTest; a?: string; b?: string;
+  /** Shown when a cell is chosen. */ hint?: string; /** Shown when something else is typed. */ message?: string; /** Warns, and lets the person go on. */ soft?: 1;
+}
 /** Column offset in the range (0 is the first) to the displayed values that stay visible. */
 export interface Filter { range: string; keep: Record<number, string[]> }
 

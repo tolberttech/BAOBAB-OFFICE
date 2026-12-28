@@ -204,7 +204,7 @@ export class Calculator {
   once(ast: Ast, s: SheetData, at: { r: number; c: number }): Value { const v = attempt(() => { try { return this.evaluate(ast, s, at); } catch (e) { if (e instanceof Wait) { this.active.clear(); this.frames = 0; this.result(e.of); return this.evaluate(ast, s, at); } throw e; } }); return isGrid(v) ? (v.rows * v.cols === 1 ? v.at(0, 0) : err('#SPILL!')) : v; }
 
   /** The table a formula leads to, for showing what is in it. */
-  table(ast: Ast, s: SheetData): Grid | null { const v = attempt(() => this.evaluate(ast, s, { r: 0, c: 0 })); return isGrid(v) ? v : null; }
+  table(ast: Ast, s: SheetData, at = { r: 0, c: 0 }): Grid | null { this.once(ast, s, at); const v = attempt(() => this.evaluate(ast, s, at)); return isGrid(v) ? v : null; }
   grid(s: SheetData, q: Rect): Grid {
     const g: Grid = { rows: q.r2 - q.r1 + 1, cols: q.c2 - q.c1 + 1, at: (r, c) => this.value(s, q.r1 + r, q.c1 + c), on: { sheet: s.id, q } };
     return g;

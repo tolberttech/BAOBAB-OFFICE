@@ -62,7 +62,7 @@ test('a file as Excel writes it', async () => {
   assert.deepEqual([1, 2, 3].map((r) => [b.input(s, r, 2), b.value(s, r, 2)]), [['=B2*RATE+$B$2', 150], ['=B3*RATE+$B$2', 200], ['=B4*RATE+$B$2', 250]].map(([f, v]) => [(f as string).replace('RATE', 'Rate'), v]));
   assert.deepEqual([b.text(s, 0, 0), b.text(s, 1, 0), b.text(s, 2, 0), b.text(s, 1, 1), b.text(s, 3, 3), b.value(s, 3, 5), b.value(s, 3, 6)], ['Item\na &#10; b', 'Rent (monthly)', '01/01/2026', '100.00', 'last', 7, 9]);
   assert.deepEqual(b.style(s, 0, 0), { b: 1, color: '#ffffff', fill: '#2e75b6' }); assert.equal(workbook.sheets[0]!.colInfo[0]!.size, 180);
-  assert.deepEqual(warnings.map((w) => w.code).sort(), ['formulas', 'functions', 'links', 'protection', 'rich']);
+  assert.deepEqual(warnings.map((w) => w.code).sort(), ['formulas', 'functions', 'protection', 'rich']); assert.equal(b.input(s, 0, 0), '=HYPERLINK("#x","Item\na &#10; b")');
 });
 
 test('files that are not spreadsheets, or are damaged, say so', async () => {

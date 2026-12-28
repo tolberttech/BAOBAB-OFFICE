@@ -1,7 +1,7 @@
-import { MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
+import { ExternalLink, Link, MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { Book, colName, fillDoc, inside, parseRange, placesIn, rangeName, show, type SheetView, type Workbook } from '@baobab/sheets';
+import { Book, colName, fillDoc, inside, linkAt, parseRange, placesIn, rangeName, show, type SheetView, type Workbook } from '@baobab/sheets';
 import { ApiError, messageOf, request, type User } from '../api.ts';
 import { createSpreadsheet } from '../documents.ts';
 import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Splash, Versions } from '../Frame.tsx';
@@ -12,12 +12,13 @@ import { ChartView, KIND_NAMES } from './Chart.tsx';
 import { Desk } from './desk.ts';
 import { box, Grid, PrintSheet, type Mark, type Pane } from './Grid.tsx';
 import { forgetWidths, heightOf } from './measure.ts';
-import { ChartPanel, FilterMenu, FindBar, FunctionsPanel, ListDialog, Preview, RulesPanel, SizeDialog } from './Panels.tsx';
+import { ChartPanel, FilterMenu, FindBar, FunctionsPanel, Preview, RulesPanel, SizeDialog } from './Panels.tsx';
 import { TextBox } from './TextBox.tsx';
 import { NamesPanel } from './Names.tsx';
 import { NotesPanel } from './Notes.tsx';
 import { makePivot, pivotHere, PivotPanel } from './Pivot.tsx';
 import { Toolbar } from './Toolbar.tsx';
+import { DuplicatesDialog, EntryDialog, LinkDialog, SeekDialog, SparkDialog, SplitDialog, type Tool } from './Tools.tsx';
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 /** For the places a formula names, in the order they appear. */
@@ -50,14 +51,15 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   const { book } = desk, { file } = session, { meta, role, info } = state, editable = role !== 'viewer';
   useSyncExternalStore(book.subscribe, book.snapshot); useSyncExternalStore(desk.subscribe, desk.snapshot);
   desk.editable = editable;
-  const [panel, setPanel] = useState<Panel>(null), [writing, setWriting] = useState(false), [find, setFind] = useState(false), [zoom, setZoom] = useState(1), [making, setMaking] = useState(false), [menu, setMenu] = useState<Spot | null>(null), [filter, setFilter] = useState<{ c: number; at: Spot } | null>(null), [list, setList] = useState<Spot | null>(null), [dialog, setDialog] = useState<'list' | 'rows' | 'cols' | null>(null), [printing, setPrinting] = useState(false), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), asValues = useRef(false);
+  const [panel, setPanel] = useState<Panel>(null), [writing, setWriting] = useState(false), [find, setFind] = useState(false), [zoom, setZoom] = useState(1), [making, setMaking] = useState(false), [menu, setMenu] = useState<Spot | null>(null), [filter, setFilter] = useState<{ c: number; at: Spot } | null>(null), [list, setList] = useState<Spot | null>(null), [dialog, setDialog] = useState<Tool | 'rows' | 'cols' | null>(null), [printing, setPrinting] = useState(false), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), asValues = useRef(false);
   const s = desk.s, others = useOthers(session, desk, book.version);
   useEffect(() => { document.title = `${meta.title} · Baobab Sheets`; }, [meta.title]);
   const back = useCallback(() => focus.current?.focus({ preventScroll: true }), []);
   // When a text box closes, the keyboard belongs to the sheet again.
   const was = useRef(!!desk.typing);
   useLayoutEffect(() => { if (was.current && !desk.typing) back(); was.current = !!desk.typing; });
-  useEffect(() => { back(); }, [back, !!s]);
+  // The same after a dialog, once it is off the page.
+  useEffect(() => { if (!dialog) back(); }, [back, !!s, dialog]);
   const { sel } = desk, here = s && { sheet: s.id, a: s.key(sel.a.r, sel.a.c), e: s.key(sel.e.r, sel.e.c) };
   useEffect(() => { session.awareness.setLocalState({ user: { name: user.name, color: colorOf(user.id) }, ...(here ? { at: here } : {}) }); }, [session, user, here?.sheet, here?.a, here?.e]);
   useEffect(() => { const on = () => flushSync(() => setPrinting(true)), off = () => setPrinting(false); addEventListener('beforeprint', on); addEventListener('afterprint', off); return () => { removeEventListener('beforeprint', on); removeEventListener('afterprint', off); }; }, []);
@@ -150,6 +152,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   }
   const cut = desk.marked; if (cut?.sheet === s.id) marks.push({ q: cut.q, color: '#1d7a46', dashed: true });
   const cells = <CellMenu desk={desk} s={s} onCopy={(c) => void copy(c)} onPaste={(o) => void paste(o)} onSize={setDialog} onComment={comment} />, y = desk.typing, toggle = (p: Panel) => setPanel(panel === p ? null : p);
+  const Asked = dialog && dialog !== 'rows' && dialog !== 'cols' ? { entry: EntryDialog, link: LinkDialog, spark: SparkDialog, duplicates: DuplicatesDialog, split: SplitDialog, seek: SeekDialog }[dialog] : null;
   const over = (p: Pane) => <>
     {book.charts(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} s={s} chart={c} zoom={zoom} onOpen={() => setPanel('chart')} onFocusBack={back} />)}
     {y && y.where === 'cell' && y.sheet === s.id && inside(p, y.r, y.c) && <TextBox desk={desk} where="cell" style={editorBox(desk, s, y.r, y.c, p)} />}
@@ -159,7 +162,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       <FileBar session={session} state={state} user={user} usual="Untitled spreadsheet" making={making} downloads={<>
         <MenuItem icon={<FileSpreadsheet />} onClick={makeXlsx}>{t('Excel spreadsheet (.xlsx)')}</MenuItem><MenuItem icon={<Download />} onClick={makePdf}>{t('PDF')}</MenuItem><MenuItem icon={<FileText />} onClick={makeCsv}>{t('This sheet as text (.csv)')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print this sheet')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
-      {editable ? <Toolbar desk={desk} onChart={addChart} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onList={() => setDialog('list')} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
+      {editable ? <Toolbar desk={desk} onChart={addChart} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={setDialog} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} />
       <div className="formula-bar"><NameBox desk={desk} onDone={back} /><SquareFunction aria-hidden="true" /><TextBox desk={desk} where="bar" shown={book.input(s, sel.r, sel.c)} /></div>
       <div className="desk">
@@ -183,7 +186,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       {menu && <Floating at={menu} label={t('Cells')} menu onClose={() => { setMenu(null); back(); }}>{cells}</Floating>}
       {filter && <Floating at={filter.at} label={t('Filter')} onClose={() => { setFilter(null); back(); }}><FilterMenu desk={desk} c={filter.c} onClose={() => { setFilter(null); back(); }} /></Floating>}
       {list && <Floating at={list} label={t('Choices')} menu onClose={() => { setList(null); back(); }}>{(book.listAt(s, sel.r, sel.c) ?? []).map((x) => <MenuItem key={x} onClick={() => desk.run(() => book.type(s, sel.r, sel.c, x))}>{x}</MenuItem>)}</Floating>}
-      {dialog === 'list' && <ListDialog desk={desk} onClose={() => { setDialog(null); back(); }} />}{(dialog === 'rows' || dialog === 'cols') && <SizeDialog desk={desk} axis={dialog} onClose={() => { setDialog(null); back(); }} />}
+      {Asked && <Asked desk={desk} onClose={() => { setDialog(null); back(); }} />}{(dialog === 'rows' || dialog === 'cols') && <SizeDialog desk={desk} axis={dialog} onClose={() => { setDialog(null); back(); }} />}
       {printing && <div className="print-area"><PrintSheet book={book} s={s} />{book.charts(s).map((c) => <ChartView key={c.id} book={book} on={c.on} q={c.q} chart={c} w={Math.min(c.w, 680)} h={c.h} />)}</div>}
     </div>
   );
@@ -231,7 +234,7 @@ function NameBox({ desk, onDone }: { desk: Desk; onDone: () => void }) {
   return <><datalist id="sheet-names">{desk.book.namesOf().filter((n) => n.at).map((n) => <option key={n.name} value={n.name} />)}</datalist><input className="name-box" list="sheet-names" aria-label={t('Place. Type one to go there, or a name for the chosen cells')} value={text ?? now} spellCheck={false} onFocus={(e) => { setText(now); const el = e.target; requestAnimationFrame(() => { if (document.activeElement === el) el.select(); }); }} onBlur={() => setText(null)} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (desk.goTo(e.currentTarget.value.trim())) onDone(); } if (e.key === 'Escape') onDone(); }} /></>;
 }
 
-function CellMenu({ desk, s, onCopy, onPaste, onSize, onComment }: { desk: Desk; s: SheetView; onComment: () => void; onCopy: (cut: boolean) => void; onPaste: (only: 'all' | 'values' | 'look') => void; onSize: (axis: 'rows' | 'cols') => void }) {
+function CellMenu({ desk, s, onCopy, onPaste, onSize, onComment }: { desk: Desk; s: SheetView; onComment: () => void; onCopy: (cut: boolean) => void; onPaste: (only: 'all' | 'values' | 'look') => void; onSize: (what: Tool | 'rows' | 'cols') => void }) {
   const { q } = desk, rows = q.r2 - q.r1 + 1, cols = q.c2 - q.c1 + 1, many = (one: string, more: string, n: number) => (n === 1 ? t(one) : t(more, { n }));
   const hidden = (axis: 'rows' | 'cols') => { const [a, b, e] = axis === 'rows' ? [q.r1, q.r2, s.tops] : [q.c1, q.c2, s.lefts]; for (let i = Math.max(0, a - 1); i <= Math.min(e.length - 2, b + 1); i++) if (desk.book.line(s, axis === 'rows' ? 'rowInfo' : 'colInfo', i).hidden) return true; return false; };
   const unhide = (axis: 'rows' | 'cols') => { const [a, b, n] = axis === 'rows' ? [q.r1, q.r2, s.rows.length] : [q.c1, q.c2, s.cols.length]; let i = a, j = b; const is = (k: number) => k >= 0 && k < n && !!desk.book.line(s, axis === 'rows' ? 'rowInfo' : 'colInfo', k).hidden; while (is(i - 1)) i--; while (is(j + 1)) j++; desk.run(() => desk.book.hide(s, axis, i, j, false)); };
@@ -243,6 +246,7 @@ function CellMenu({ desk, s, onCopy, onPaste, onSize, onComment }: { desk: Desk;
     {!desk.wholeCols && <><Item icon={<ArrowUp />} onClick={() => desk.insert('rows')}>{many('Insert a row above', 'Insert {n} rows above', rows)}</Item><Item icon={<ArrowDown />} onClick={() => desk.insert('rows', true)}>{many('Insert a row below', 'Insert {n} rows below', rows)}</Item></>}
     {!desk.wholeRows && <><Item icon={<ArrowLeft />} onClick={() => desk.insert('cols')}>{many('Insert a column left', 'Insert {n} columns left', cols)}</Item><Item icon={<ArrowRight />} onClick={() => desk.insert('cols', true)}>{many('Insert a column right', 'Insert {n} columns right', cols)}</Item></>}<hr />
     {!desk.wholeCols && <Item icon={<Trash2 />} onClick={() => desk.remove('rows')}>{many('Delete the row', 'Delete {n} rows', rows)}</Item>}{!desk.wholeRows && <Item icon={<Trash2 />} onClick={() => desk.remove('cols')}>{many('Delete the column', 'Delete {n} columns', cols)}</Item>}
+    {linkAt(desk.book, s, desk.sel.r, desk.sel.c) && <Item icon={<ExternalLink />} onClick={() => desk.openLink(linkAt(desk.book, s, desk.sel.r, desk.sel.c)!)}>{t('Open the link')}</Item>}<Item icon={<Link />} onClick={() => onSize('link')}>{t('Link')}</Item>
     <Item icon={<MessageSquarePlus />} hint="Shift F2" onClick={onComment}>{t('Comment')}</Item>
     <Item hint="Del" onClick={() => desk.clear()}>{t('Clear the contents')}</Item><hr />
     {!desk.wholeCols && <Item icon={<MoveVertical />} onClick={() => onSize('rows')}>{t('Row height…')}</Item>}{!desk.wholeRows && <Item icon={<MoveHorizontal />} onClick={() => onSize('cols')}>{t('Column width…')}</Item>}

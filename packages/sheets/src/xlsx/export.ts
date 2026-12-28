@@ -3,8 +3,8 @@ import { strToU8, zipSync } from 'fflate';
 import { type Book, type SheetView } from '../book.ts';
 import { CHART_COLORS, chartData } from '../chart.ts';
 import { tokens } from '../formula.ts';
-import { address, cleanStyle, COL_WIDTH, colName, parseAddress, parseRange, quoteSheet, rangeName, ROW_HEIGHT, styleText, type Chart, type Rect, type Rule, type Scalar, type Sheet, type Style } from '../model.ts';
-import { ERROR_CODES, isError } from '../values.ts';
+import { address, cleanStyle, COL_WIDTH, colName, parseAddress, parseRange, quoteSheet, rangeName, ROW_HEIGHT, styleText, type Chart, type Rect, type Rule, type Scalar, type Sheet, type Style, type ListRule } from '../model.ts';
+import { ERROR_CODES, isError, readInput } from '../values.ts';
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', PKG = 'http://schemas.openxmlformats.org/package/2006';
 const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -59,12 +59,16 @@ export function exportXlsx(book: Book, { results = true, values = false }: { res
   w.sheets.forEach((s, n) => {
     const view = book.order[n]!, notes = new Map<string, { r: number; c: number; text: string; who: string }>(), at = `xl/worksheets/_rels/sheet${n + 1}.xml.rels`;
     // What a formula fills beside itself is written too, for programs that do not work it out.
-    const own = new Map<string, string>();
+    const own = new Map<string, string>(), sparks: SparkLine[] = [];
+    for (const [a, cell] of Object.entries(s.cells)) if (cell.f !== undefined && /^SPARKLINE\(/i.test(cell.f)) {
+      const from = /^SPARKLINE\(\s*((?:(?:'(?:[^']|'')+'|[\p{L}\p{N}_.]+)!)?\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?)\s*[,)]/iu.exec(cell.f)?.[1], p = parseAddress(a)!, spark = book.drawnIn(view, p.r, p.c)?.spark;
+      delete cell.f; delete cell.c; if (from && spark) sparks.push({ a, from: from.includes('!') ? from : `${quoteSheet(s.name)}!${from}`, kind: spark.kind, color: spark.color });
+    }
     for (const [a, cell] of Object.entries(s.cells)) if (cell.f !== undefined) { const p = parseAddress(a)!, q = book.fills(view, p.r, p.c), plain = values || /\bPIVOT\(/i.test(cell.f); if (plain) { delete cell.f; if (cell.c !== undefined) { cell.v = cell.c; delete cell.c; } } if (q) { if (!plain) { own.set(a, rangeName(q)); arrays = true; } if (results || plain) for (let r = q.r1; r <= q.r2; r++) for (let c = q.c1; c <= q.c2; c++) { const k = address(r, c), v = book.value(view, r, c), st = book.style(view, r, c); if (k === a) { if (Object.keys(st).length) cell.s = st; if (plain) { if (v === null) delete cell.v; else cell.v = isError(v) ? v.code : v; } } else s.cells[k] = { ...(v !== null ? { v: isError(v) ? v.code : v } : {}), ...(Object.keys(st).length ? { s: st } : {}) }; } } else if (plain && cell.v === undefined) { const v = book.value(view, p.r, p.c); if (v !== null) cell.v = isError(v) ? v.code : v; } }
     for (const x of s.notes ?? []) { const p = parseAddress(x.cell)!, was = notes.get(x.cell); notes.set(x.cell, { ...p, who: was?.who ?? x.name, text: `${was ? `${was.text}\n` : ''}${x.name ? `${x.name}:\n` : ''}${x.text}` }); }
     const drawing = `${s.charts.length ? '<drawing r:id="rId1"/>' : ''}${notes.size ? `<legacyDrawing r:id="rId${s.charts.length ? 3 : 2}"/>` : ''}`;
     if (notes.size) { put(`xl/comments${n + 1}.xml`, commentsXml([...notes.values()]), 'spreadsheetml.comments'); files[`xl/drawings/vmlDrawing${n + 1}.vml`] = strToU8(boxes([...notes.values()], n + 1)); }
-    put(`xl/worksheets/sheet${n + 1}.xml`, sheetXml(s, view, looks, str, drawing, own, known, n === w.sheets.findIndex((x) => !x.hidden)), 'spreadsheetml.worksheet');
+    put(`xl/worksheets/sheet${n + 1}.xml`, sheetXml(s, view, looks, str, drawing, own, known, n === w.sheets.findIndex((x) => !x.hidden), sparks), 'spreadsheetml.worksheet');
     const links = [...(s.charts.length ? [['drawing', `../drawings/drawing${n + 1}.xml`]] : []), ...(notes.size ? [['comments', `../comments${n + 1}.xml`], ['vmlDrawing', `../drawings/vmlDrawing${n + 1}.vml`]] : [])];
     if (links.length) put(at, rels(links));
     if (!s.charts.length) return;
@@ -87,7 +91,7 @@ export function exportXlsx(book: Book, { results = true, values = false }: { res
 const rels = (list: [string, string][] | string[][]) => `${HEAD}<Relationships xmlns="${PKG}/relationships">${list.map(([type, target], i) => `<Relationship Id="rId${i + 1}" Type="${REL}/${type}" Target="${target}"/>`).join('')}</Relationships>`;
 const fixed = (q: Rect) => { const p = (r: number, c: number) => `$${colName(c)}$${r + 1}`; return q.r1 === q.r2 && q.c1 === q.c2 ? p(q.r1, q.c1) : `${p(q.r1, q.c1)}:${p(q.r2, q.c2)}`; };
 
-function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => number, drawing: string, own: Map<string, string>, known: Set<string>, active: boolean): string {
+function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => number, drawing: string, own: Map<string, string>, known: Set<string>, active: boolean, sparks: SparkLine[]): string {
   const rows = new Map<number, string[]>(); let right = 0;
   const value = (v: Scalar) => (typeof v === 'number' ? ['', String(v)] : typeof v === 'boolean' ? [' t="b"', v ? '1' : '0'] : null);
   // Excel wants the cells of a row from left to right.
@@ -110,9 +114,20 @@ function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => n
   const total = view.lefts[Math.min(right + 1, view.cols.length)] ?? 0;
   return `${HEAD}<worksheet xmlns="${NS}" xmlns:r="${REL}"><sheetPr>${s.color ? `<tabColor rgb="FF${s.color.slice(1).toUpperCase()}"/>` : ''}<pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView${active ? ' tabSelected="1"' : ''} workbookViewId="0">${fr || fc ? `<pane${fc ? ` xSplit="${fc}"` : ''}${fr ? ` ySplit="${fr}"` : ''} topLeftCell="${corner}" activePane="${pane}" state="frozen"/><selection pane="${pane}"/>` : ''}</sheetView></sheetViews>`
     + `<sheetFormatPr defaultColWidth="${(COL_WIDTH / 7).toFixed(6)}" defaultRowHeight="${ROW_HEIGHT * 0.75}"/>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${data}</sheetData>${filter}${s.merges.length ? `<mergeCells count="${s.merges.length}">${s.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}${s.rules.map((r, i) => ruleXml(r, i + 1, looks)).join('')}`
-    + `${s.lists.length ? `<dataValidations count="${s.lists.length}">${s.lists.map((l) => `<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" sqref="${l.range}"><formula1>${esc(l.list.startsWith('=') ? l.list.slice(1) : `"${l.list.replaceAll('"', '""')}"`)}</formula1></dataValidation>`).join('')}</dataValidations>` : ''}`
-    + `<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${total > 760 ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/>${drawing}</worksheet>`;
+    + `${s.lists.length ? `<dataValidations count="${s.lists.length}">${s.lists.map(entryXml).join('')}</dataValidations>` : ''}`
+    + `<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${total > 760 ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/>${drawing}${sparksXml(sparks)}</worksheet>`;
 }
+
+const TESTS = { between: 'between', notBetween: 'notBetween', equal: 'equal', notEqual: 'notEqual', greater: 'greaterThan', less: 'lessThan', atLeast: 'greaterThanOrEqual', atMost: 'lessThanOrEqual' };
+function entryXml(l: ListRule): string {
+  const limit = (x = '') => { if (x.startsWith('=')) return excelFormula(x.slice(1)); const { v } = readInput(x); return typeof v === 'number' ? String(v) : `"${x.replaceAll('"', '""')}"`; }, two = l.kind && l.kind !== 'formula' && /^(between|notBetween)$/.test(l.test ?? 'between');
+  const type = l.kind ? { whole: 'whole', number: 'decimal', date: 'date', length: 'textLength', formula: 'custom' }[l.kind] : 'list', words = (name: string, x: string | undefined) => (x ? ` ${name}="${esc(x.slice(0, 255))}"` : '');
+  return `<dataValidation type="${type}"${l.soft ? ' errorStyle="warning"' : ''}${l.kind && l.kind !== 'formula' ? ` operator="${TESTS[l.test ?? 'between']}"` : ''} allowBlank="1" showInputMessage="1" showErrorMessage="1"${words('error', l.message)}${words('prompt', l.hint)} sqref="${l.range}"><formula1>${esc(l.kind ? limit(l.a) : l.list.startsWith('=') ? excelFormula(l.list.slice(1)) : `"${l.list.replaceAll('"', '""')}"`)}</formula1>${two ? `<formula2>${esc(limit(l.b))}</formula2>` : ''}</dataValidation>`;
+}
+/** Small charts in cells. Excel keeps them beside the cells, not in them. */
+const X14 = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
+export interface SparkLine { a: string; from: string; kind: 'line' | 'column' | 'winloss'; color: string }
+const sparksXml = (list: SparkLine[]) => (list.length ? `<extLst><ext uri="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}" xmlns:x14="${X14}"><x14:sparklineGroups xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">${list.map((x) => `<x14:sparklineGroup${x.kind === 'line' ? '' : ` type="${x.kind === 'column' ? 'column' : 'stacked'}"`} displayEmptyCellsAs="gap"${x.kind === 'line' ? '' : ' negative="1"'}><x14:colorSeries rgb="FF${x.color.slice(1).toUpperCase()}"/><x14:colorNegative rgb="FFC0392B"/><x14:sparklines><x14:sparkline><xm:f>${esc(x.from)}</xm:f><xm:sqref>${x.a}</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup>`).join('')}</x14:sparklineGroups></ext></extLst>` : '');
 
 /** The words of the comments, and the yellow boxes Excel shows them in. */
 type Said = { r: number; c: number; text: string; who: string };

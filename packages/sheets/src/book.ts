@@ -11,10 +11,11 @@ import { attempt, compare, criterion, FUNCTIONS, type Grid } from './functions.t
 import { decode, encode, FormulaSyntax, parse, parseRef, shift, tokens, type Ast, type Places } from './formula.ts';
 import {
   address, CHART_KINDS, cleanScalar, cleanStyle, COL_WIDTH, colName, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, meets, parseAddress, parseRange, rangeName, rect, ROW_HEIGHT, styleText, validSheetName,
-  type Cell, type Chart, type Filter, type Line, type ListRule, type Note, type Rect, type Rule, type Scalar, type Sheet, type Style, type Workbook, ICONS, type IconSet,
+  type Cell, type Chart, type Filter, type Line, type ListRule, type Note, type Rect, type Rule, type Scalar, type Sheet, type Style, type Workbook, ICONS, type IconSet, ENTRY_KINDS,
 } from './model.ts';
 import { writeCsv } from './csv.ts';
 import { validName } from './names.ts';
+import { sparkAt, type Spark } from './tools.ts';
 import { err, isDateFormat, isError, readInput, readNumber, show, valueText, type Shown, type Value } from './values.ts';
 
 /** Changes made here, as opposed to those arriving from others. Only these are undone by Undo. */
@@ -70,7 +71,7 @@ export function fillDoc(doc: Y.Doc, w: Workbook) {
       const parts: Record<(typeof PARTS)[number], Y.Map<any>> = {
         cells, look: lk, rowInfo: line(rows, s.rowInfo), colInfo: line(cols, s.colInfo), merges, set,
         charts: new Y.Map(s.charts.map((c) => { const { sheet, ...rest } = c, on = sheet ? places.sheetByName(sheet) : id, t = made.find((x) => x.id === on), q = parseRange(c.range); return [c.id, { ...rest, ...(on !== id && on ? { sheet: on } : {}), range: t && q && q.r2 < t.rows.length && q.c2 < t.cols.length ? `${t.rows[q.r1]}:${t.cols[q.c1]}|${t.rows[q.r2]}:${t.cols[q.c2]}` : '' }]; })),
-        rules: listOf(s.rules.map((r) => ({ ...r, ...(r.a !== undefined ? { a: formula(r.a) } : {}), ...(r.b !== undefined ? { b: formula(r.b) } : {}) })), (r) => r.id), lists: listOf(s.lists.map((l) => ({ ...l, list: formula(l.list) ?? '' })), () => newId()),
+        rules: listOf(s.rules.map((r) => ({ ...r, ...(r.a !== undefined ? { a: formula(r.a) } : {}), ...(r.b !== undefined ? { b: formula(r.b) } : {}) })), (r) => r.id), lists: listOf(s.lists.map((l) => ({ ...l, list: formula(l.list) ?? '', ...(l.a !== undefined ? { a: formula(l.a)! } : {}), ...(l.b !== undefined ? { b: formula(l.b)! } : {}) })), () => newId()),
       };
       y.set('rows', Y.Array.from(rows)); y.set('cols', Y.Array.from(cols));
       for (const p of PARTS) y.set(p, parts[p]);
@@ -104,7 +105,7 @@ export class Book {
   heightOf: ((s: SheetView, r: number, cols: number[]) => number) | null = null;
   readonly doc: Y.Doc; readonly calc = new Calculator(); readonly undo: Y.UndoManager;
   order: SheetView[] = []; version = 0;
-  private sheets: Y.Map<YSheet>; private styles: Y.Map<Style>; private names: Y.Map<string>; private notes: Y.Map<SavedNote>; private listeners = new Set<() => void>(); private looks = new Map<string, Style>(); private rules = new Map<string, LiveRule[]>(); 
+  private sheets: Y.Map<YSheet>; private styles: Y.Map<Style>; private names: Y.Map<string>; private notes: Y.Map<SavedNote>; private listeners = new Set<() => void>(); private looks = new Map<string, Style>(); private rules = new Map<string, LiveRule[]>(); private entries = new Map<string, { rule: ListRule; q: Rect; list: string[] | null; set?: Set<string> }[]>(); 
 
   /** `still` reads the content without preparing to calculate or follow changes, which is much quicker for keeping a version. */
   constructor(doc: Y.Doc, { still = false }: { still?: boolean } = {}) {
@@ -124,7 +125,7 @@ export class Book {
   private follow = (events: Y.YEvent<any>[] | Y.YEvent<any>) => {
     const list = Array.isArray(events) ? events : [events], changed: { sheet: SheetData; key: string }[] = [];
     let everything = false, shape = false, subtotals = false;
-    this.rules.clear(); this.noted = null;
+    this.rules.clear(); this.entries.clear(); this.noted = null;
     for (const e of list) {
       if (e.target === this.notes) continue;
       if (e.target === this.styles) { this.looks.clear(); continue; }
@@ -154,7 +155,7 @@ export class Book {
   }
   private rebuild() {
     const before = new Map(this.calc.sheets) as Map<string, SheetView>;
-    this.looks.clear(); this.rules.clear(); this.calc.clear();
+    this.looks.clear(); this.rules.clear(); this.entries.clear(); this.calc.clear();
     this.order = []; this.noted = null;
     for (const [id, y] of this.sheets) {
       if (!(y instanceof Y.Map) || !(y.get('rows') instanceof Y.Array) || !(y.get('cols') instanceof Y.Array) || PARTS.some((p) => !(y.get(p) instanceof Y.Map))) continue;
@@ -272,7 +273,7 @@ export class Book {
   explain(s: SheetView, r: number, c: number): string | null {
     const f = s.formulas.get(s.key(r, c)), v = this.value(s, r, c);
     if (f?.ast && f.kept !== undefined) { const n = this.calc.unknown(f.ast); if (n) return `Baobab Sheets does not have the function ${n} yet. This is the result saved in the original file, and it does not change.`; }
-    if (!isError(v)) return null;
+    if (!isError(v)) return s.raw.has(s.key(r, c)) ? this.wrong(s, r, c) : null;
     if (v.code === '#NAME?') { const n = f?.ast && this.calc.unknown(f.ast); return n ? `There is no function called ${n}.` : f?.problem || 'The formula uses a name that does not exist.'; }
     if (v.code === '#SPILL!' && f?.spill) return f.spill.why === 'edge' ? 'The result does not fit on the sheet. Add rows or columns, or move the formula.' : f.spill.why === 'other' ? 'Another formula already fills some of these cells.' : `The result needs the cells ${rangeName(f.spill.box)}, but ${this.inTheWay(s, f.spill.box, r, c)} not empty.`;
     if (v.code === '#REF!' && f && /^PIVOT\(/i.test(f.kept === undefined ? (s.raw.get(f.key) as StoredFormula).f : '')) return 'A column this pivot table uses is no longer in its data.';
@@ -510,9 +511,15 @@ export class Book {
       for (const [i, k] of by.entries()) { const x = keys.get(a)![i]!, y = keys.get(b)![i]!, p = kindOf(x), n = kindOf(y); if (p === 9 || n === 9) { if (p !== n) return p - n; continue; } const d = p !== n ? p - n : p === 3 ? 0 : compare(x, y); if (d) return k.down ? -d : d; }
       return a - b;
     });
+    this.arrange(s, t, rows);
+  }
+  /** Puts the rows given at the top of a block, in that order. Rows that are not named go, and what is left at the end becomes empty. */
+  arrange(s: SheetView, t: Rect, rows: number[]) {
+    if (s.merges.some((m) => meets(m, t))) throw new SheetError('Separate the merged cells first.');
     const edits: Edit[] = [];
     rows.forEach((from, i) => { const to = t.r1 + i; if (from !== to) for (let c = t.c1; c <= t.c2; c++) edits.push({ r: to, c, raw: this.moved(s, this.typed(s, from, c), to - from, 0), style: this.style(s, from, c) }); });
-    if (edits.length) this.change(() => { const to = new Map(rows.map((from, i) => [from, t.r1 + i])), talks = this.notesOf(s).filter((x) => inside(t, x.r, x.c)); this.edit(s, edits); for (const x of talks) for (const n of x.list) this.notes.set(n.id, { ...this.notes.get(n.id)!, cell: s.key(to.get(x.r) ?? x.r, x.c) }); });
+    for (let r = t.r1 + rows.length; r <= t.r2; r++) for (let c = t.c1; c <= t.c2; c++) edits.push({ r, c, raw: null, style: null });
+    if (edits.length) this.change(() => { const to = new Map(rows.map((from, i) => [from, t.r1 + i])), talks = this.notesOf(s).filter((x) => inside(t, x.r, x.c)); this.edit(s, edits); for (const x of talks) for (const n of x.list) { const r = to.get(x.r); if (r === undefined) this.notes.delete(n.id); else this.notes.set(n.id, { ...this.notes.get(n.id)!, cell: s.key(r, x.c) }); } });
   }
   /** Fills `to` from the pattern in `from`: numbers and dates count on, other values repeat, formulas move. */
   fill(s: SheetView, from: Rect, to: Rect) {
@@ -558,13 +565,70 @@ export class Book {
     for (const l of live) if (inside(l.q, r, c)) { const st = l.at(r, c); if (st) out = { ...st, ...(out ?? {}) }; }
     return out;
   }
-  /** The bar or the sign that the colour rules draw in a cell. */
-  drawnIn(s: SheetView, r: number, c: number): Drawn | null { this.ruled(s, r, c); let out: Drawn | null = null; for (const l of this.rules.get(s.id) ?? []) if (l.draws && inside(l.q, r, c)) out = Object.assign({}, l.drawn(r, c), out); return out; }
-  setList(s: SheetView, q: Rect, list: string | null) { const text = list?.startsWith('=') ? `=${this.formula(s, list.slice(1)).f}` : list; this.change(() => { const m = map<ListRule>(s.y, 'lists'); for (const [id, l] of [...m]) { const o = this.whereIs(s, String(l?.range)); if (!o || meets(o, q)) m.delete(id); } if (text) m.set(newId(), { range: this.save(s, q), list: text }); }); }
+  /** The small chart, bar or sign that is drawn in a cell. */
+  drawnIn(s: SheetView, r: number, c: number): Drawn | null { this.ruled(s, r, c); const spark = sparkAt(this, s, r, c); let out: Drawn | null = spark ? { spark } : null; for (const l of this.rules.get(s.id) ?? []) if (l.draws && inside(l.q, r, c)) out = Object.assign({}, l.drawn(r, c), out); return out; }
+  setList(s: SheetView, q: Rect, list: string | null) { this.setEntry(s, q, list ? { list } : null); }
+  /** Sets what may be typed in some cells, or lets anything be typed there. Cells beside them keep the rule they had. */
+  setEntry(s: SheetView, q: Rect, rule: Omit<ListRule, 'range'> | null) {
+    const f = (x: string | undefined) => (x?.startsWith('=') ? `=${this.formula(s, x.slice(1)).f}` : x);
+    if (rule?.kind && !ENTRY_KINDS.includes(rule.kind)) throw new SheetError('This kind of rule is not known.');
+    if (rule?.kind && !rule.a?.trim()) throw new SheetError('Say what is allowed.'); if (rule?.kind && rule.kind !== 'formula' && /^(between|notBetween)$/.test(rule.test ?? '') && !rule.b?.trim()) throw new SheetError('Fill in both limits.');
+    const made = rule && { ...rule, list: f(rule.list) ?? '', ...(rule.a !== undefined ? { a: f(rule.kind === 'formula' && !rule.a.startsWith('=') ? `=${rule.a}` : rule.a)! } : {}), ...(rule.b !== undefined ? { b: f(rule.b)! } : {}) };
+    this.change(() => {
+      const m = map<ListRule>(s.y, 'lists');
+      for (const [id, l] of [...m]) {
+        const o = this.whereIs(s, String(l?.range)); if (o && !meets(o, q)) continue; m.delete(id); if (!o) continue;
+        const from = Math.max(o.r1, q.r1), to = Math.min(o.r2, q.r2), move = (x: string | undefined, p: Rect) => (x?.startsWith('=') ? `=${(this.moved(s, { f: this.plain(x, s).slice(1) }, p.r1 - o.r1, p.c1 - o.c1) as StoredFormula).f}` : x);
+        for (const p of [{ ...o, r2: q.r1 - 1 }, { ...o, r1: q.r2 + 1 }, { ...o, r1: from, r2: to, c2: q.c1 - 1 }, { ...o, r1: from, r2: to, c1: q.c2 + 1 }]) if (p.r1 <= p.r2 && p.c1 <= p.c2) m.set(newId(), { ...l, range: this.save(s, p), ...(l.a !== undefined ? { a: move(l.a, p)! } : {}), ...(l.b !== undefined ? { b: move(l.b, p)! } : {}) });
+      }
+      if (made) m.set(newId(), { ...made, range: this.save(s, q) });
+    });
+  }
+  private entriesOf(s: SheetView) {
+    let l = this.entries.get(s.id); if (!l) this.entries.set(s.id, l = [...map<ListRule>(s.y, 'lists').values()].flatMap((x) => { const q = x && typeof x === 'object' ? this.whereIs(s, String(x.range)) : null; return q ? [{ rule: x, q, list: null }] : []; }));
+    return l;
+  }
+  private entryFor(s: SheetView, r: number, c: number) { return this.entriesOf(s).find((l) => inside(l.q, r, c)); }
+  /** The rule for a cell, as people read it. */
+  entryAt(s: SheetView, r: number, c: number): (ListRule & { q: Rect }) | null { const l = this.entryFor(s, r, c); return l ? { ...this.readable(s, l.rule), q: l.q } : null; }
+  private readable(s: SheetView, l: ListRule): ListRule { const p = (x: string) => (x.startsWith('=') ? this.plain(x, s) : x); return { ...l, list: p(String(l.list ?? '')), ...(l.a !== undefined ? { a: p(String(l.a)) } : {}), ...(l.b !== undefined ? { b: p(String(l.b)) } : {}) }; }
   listAt(s: SheetView, r: number, c: number): string[] | null {
-    for (const l of map<ListRule>(s.y, 'lists').values()) { const q = l && this.whereIs(s, String(l.range)); if (!q || !inside(q, r, c)) continue; const text = String(l.list); if (!text.startsWith('=')) return text.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 1000);
-      try { const ast = parse(text.slice(1)), t = ast.t === 'range' ? this.sheet(ast.a.sheet) ?? s : null, p = t && ast.t === 'range' ? this.whereIs(t, `${ast.a.row}:${ast.a.col}|${ast.b.row}:${ast.b.col}`) : null; if (!t || !p) return null; const out: string[] = []; for (let i = p.r1; i <= Math.min(p.r2, p.r1 + 5000); i++) for (let j = p.c1; j <= p.c2; j++) { const x = this.text(t, i, j); if (x) out.push(x); } return [...new Set(out)]; } catch { return null; } }
-    return null;
+    const l = this.entryFor(s, r, c); if (!l || l.rule.kind) return null; if (l.list) return l.list; const text = String(l.rule.list);
+    if (!text.startsWith('=')) return l.list = text.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 1000);
+    try { const v = this.calc.table(parse(text.slice(1)), s, { r: l.q.r1, c: l.q.c1 }); if (!v) return null; const out = new Set<string>(), ast = parse(text.slice(1)), t = ast.t === 'range' ? this.sheet(ast.a.sheet) ?? s : null, p = t && ast.t === 'range' ? this.whereIs(t, `${ast.a.row}:${ast.a.col}|${ast.b.row}:${ast.b.col}`) : null;
+      for (let i = 0; i < Math.min(v.rows, 5000); i++) for (let j = 0; j < v.cols; j++) { const x = t && p ? this.text(t, p.r1 + i, p.c1 + j) : valueText(v.at(i, j)); if (x) out.add(x); } return l.list = [...out]; } catch { return null; }
+  }
+  /** Puts something in a cell for a moment to see what would follow, without telling anyone. */
+  trial<T>(s: SheetView, r: number, c: number, raw: Raw | null, work: () => T): T {
+    const key = s.key(r, c), was = s.raw.get(key), put = (x: Raw | undefined) => { this.calc.set(s, key, x); this.calc.changed([{ sheet: s, key }]); };
+    put(raw ?? undefined); try { return work(); } finally { put(was); }
+  }
+  /** What the rule for a cell says against an entry, or null when it is fine. Choices from a list are checked where they are typed. */
+  refuses(s: SheetView, r: number, c: number, text: string): { message: string; soft: boolean } | null {
+    const l = this.entryFor(s, r, c); if (!l?.rule.kind || text === '') return null;
+    const { raw } = this.read(s, r, c, text), good = this.trial(s, r, c, raw, () => this.passes(s, l, r, c));
+    return good ? null : { message: this.against(s, l, r, c), soft: !!l.rule.soft };
+  }
+  /** What is wrong with what a cell holds now, by the rule for it. */
+  private wrong(s: SheetView, r: number, c: number): string | null {
+    const l = this.entryFor(s, r, c); if (!l || this.passes(s, l, r, c)) return null;
+    return this.against(s, l, r, c);
+  }
+  private limit(s: SheetView, q: Rect, r: number, c: number, x: string | undefined): Value { if (x === undefined) return null; if (!x.startsWith('=')) return readInput(x).v; try { return this.calc.once(moveAst(parse(x.slice(1)), s, r - q.r1, c - q.c1), s, { r, c }); } catch { return err('#NAME?'); } }
+  private against(s: SheetView, l: { rule: ListRule; q: Rect }, r: number, c: number): string {
+    const { rule, q } = l; if (rule.message?.trim()) return rule.message.trim(); if (!rule.kind) return 'This is not one of the choices for this cell.'; if (rule.kind === 'formula') return entryText(this.readable(s, rule));
+    // People see the limit itself, not where it is written.
+    const seen = (x: string | undefined) => { if (!x?.startsWith('=')) return x; const v = this.limit(s, q, r, c, x); return typeof v === 'number' ? show(v, rule.kind === 'date' ? 'yyyy-mm-dd' : undefined).text : undefined; }, a = seen(rule.a), b = seen(rule.b);
+    return entryText({ ...rule, ...(a !== undefined ? { a } : {}), ...(b !== undefined ? { b } : { ...(rule.test === 'between' || !rule.test ? { test: 'atLeast' as const } : {}) }) });
+  }
+  private passes(s: SheetView, l: { rule: ListRule; q: Rect }, r: number, c: number): boolean {
+    const v = this.value(s, r, c), { rule, q } = l; if (v === null || v === '' || isError(v)) return true;
+    if (!rule.kind) { const list = this.listAt(s, r, c); if (!list) return true; const own = this.entryFor(s, r, c)!, set = own.set ??= new Set(list.map((x) => x.toLowerCase())); return set.has(this.text(s, r, c).trim().toLowerCase()) || set.has(valueText(v).toLowerCase()); }
+    const limit = (x: string | undefined) => this.limit(s, q, r, c, x);
+    const a = limit(rule.a); if (rule.kind === 'formula') return a === true || (typeof a === 'number' && a !== 0);
+    const n = rule.kind === 'length' ? valueText(v).length : v; if (typeof n !== 'number' || (rule.kind === 'whole' && !Number.isInteger(n))) return false;
+    const b = limit(rule.b); if (typeof a !== 'number') return true; const two = typeof b === 'number' ? b : rule.test === 'notBetween' ? a : Infinity, low = Math.min(a, two), high = Math.max(a, two);
+    switch (rule.test) { case 'notBetween': return n < low || n > high; case 'equal': return compare(n, a) === 0; case 'notEqual': return compare(n, a) !== 0; case 'greater': return n > a; case 'less': return n < a; case 'atLeast': return n >= a; case 'atMost': return n <= a; default: return n >= low && n <= high; }
   }
 
   // Names for ranges, values and formulas
@@ -636,7 +700,7 @@ export class Book {
       map(t.y, 'set').set('frozen', from.frozen);
       for (const c of from.charts) { const { range, sheet, id: _id, ...rest } = c, q = parseRange(range); if (q && !sheet) this.setChart(t, { ...rest, q }); }
       for (const r of from.rules) { const { range, id: _id, ...rest } = r, q = parseRange(range); if (q) this.addRule(t, q, rest); }
-      for (const l of from.lists) { const q = parseRange(l.range); if (q) this.setList(t, q, l.list); }
+      for (const l of from.lists) { const q = parseRange(l.range); if (q) { const { range: _r, ...rest } = l; this.setEntry(t, q, rest); } }
       for (const n of from.notes ?? []) { const p = parseAddress(n.cell); if (p) this.addNote(t, p.r, p.c, n); }
     });
     return id;
@@ -662,7 +726,7 @@ export class Book {
       return {
         ...emptySheet(s.name, s.id), rows: s.rows.length, cols: s.cols.length, cells, rowInfo: lines('rowInfo', s.rows.length), colInfo: lines('colInfo', s.cols.length), merges: s.merges.map(rangeName), frozen: s.frozen,
         charts: this.charts(s).flatMap(({ q, on, sheet: _s, ...c }) => (q ? [{ ...c, range: rangeName(q), ...(on !== s ? { sheet: on.name } : {}) }] : [])),
-        rules: this.rulesOf(s).map(({ q, ...r }) => ({ ...r, range: rangeName(q) })), lists: [...map<ListRule>(s.y, 'lists').values()].flatMap((l) => { const q = l && this.whereIs(s, String(l.range)); return q ? [{ range: rangeName(q), list: l.list.startsWith('=') ? this.plain(l.list, s) : l.list }] : []; }),
+        rules: this.rulesOf(s).map(({ q, ...r }) => ({ ...r, range: rangeName(q) })), lists: [...map<ListRule>(s.y, 'lists').values()].flatMap((l) => { const q = l && this.whereIs(s, String(l.range)); return q ? [{ ...this.readable(s, l), range: rangeName(q) }] : []; }),
         ...(f ? { filter: { range: rangeName(f.q), keep: Object.fromEntries([...f.keep].map(([c, v]) => [c - f.q.c1, [...v]])) } satisfies Filter } : {}), ...(s.color ? { color: s.color } : {}), ...(s.hiddenSheet ? { hidden: 1 as const } : {}), ...(this.notes.size ? { notes: this.notesOf(s).flatMap((x) => x.list) } : {}),
       };
     });
@@ -685,7 +749,7 @@ function nextName(v: Scalar | null, step: number): Scalar | null {
   return v;
 }
 
-export interface Drawn { bar?: { from: number; to: number; color: string }; icon?: { set: IconSet; level: 0 | 1 | 2 } }
+export interface Drawn { spark?: Spark; bar?: { from: number; to: number; color: string }; icon?: { set: IconSet; level: 0 | 1 | 2 } }
 class LiveRule {
   q: Rect; private book: Book; private s: SheetView; private rule: Rule; private style: Style; private ready = false; private low = 0; private high = 0; private middle = 0; private many = new Map<string, number>(); private asts: (Ast | null)[] = []; private a: Value = null; private b: Value = null;
   constructor(book: Book, s: SheetView, rule: Rule, q: Rect) { this.book = book; this.s = s; this.rule = rule; this.q = q; this.style = cleanStyle(rule.style); }
@@ -748,5 +812,12 @@ function blend(colors: string[], v: number, low: number, middle: number, high: n
   const [from, to, share] = list.length > 2 ? (v <= middle ? [list[0]!, list[1]!, middle === low ? 1 : (v - low) / (middle - low)] : [list[1]!, list[2]!, high === middle ? 0 : (v - middle) / (high - middle)]) : [list[0]!, list.at(-1)!, high === low ? 1 : (v - low) / (high - low)];
   const x = (c: string, i: number) => parseInt(c.slice(1 + i * 2, 3 + i * 2), 16);
   return `#${[0, 1, 2].map((i) => Math.round(x(from, i) + (x(to, i) - x(from, i)) * Math.min(1, Math.max(0, share))).toString(16).padStart(2, '0')).join('')}`;
+}
+/** What a rule allows, in words. */
+export function entryText(l: ListRule): string {
+  if (l.kind === 'formula') return `This does not pass the test ${l.a}.`;
+  const what = { whole: 'a whole number', number: 'a number', date: 'a date', length: 'a text whose length is' }[l.kind as 'whole'] ?? 'a value', a = l.a ?? '', b = l.b ?? '', late = l.kind === 'date';
+  const how = { between: `between ${a} and ${b}`, notBetween: `not between ${a} and ${b}`, equal: `equal to ${a}`, notEqual: `other than ${a}`, greater: `${late ? 'after' : 'greater than'} ${a}`, less: `${late ? 'before' : 'less than'} ${a}`, atLeast: `${late ? 'from' : 'of at least'} ${a}`, atMost: `${late ? 'up to' : 'of at most'} ${a}` }[l.test ?? 'between'];
+  return `Type ${what} ${l.kind === 'length' ? how.replace(/^of /, '') : how}.`;
 }
 export { criterion, FUNCTIONS };

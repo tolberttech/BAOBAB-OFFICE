@@ -2,9 +2,9 @@
  * Draws the part of a sheet that is in view, and turns pointing into choices. Only visible cells exist on the page, so a sheet with
  * a hundred thousand rows scrolls like a small one. Rows and columns that stay in view are separate panes over the same drawing.
  */
-import { ListFilter } from 'lucide-react';
+import { ExternalLink, ListFilter } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as Pointer, type ReactNode } from 'react';
-import { address, colName, inside, isError, meets, rangeName, type Book, type Drawn, type Note, type Rect, type SheetView, type Style } from '@baobab/sheets';
+import { address, colName, inside, isError, linkAt, meets, rangeName, type Book, type Drawn, type Note, type Rect, type SheetView, type Spark, type Style } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import type { Desk, Spot } from './desk.ts';
 import { family, fitCol, fontOf, LINE, PAD, widthOf } from './measure.ts';
@@ -112,6 +112,7 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
     e.preventDefault();
     const { spot, head } = cellAt(e.clientX, e.clientY);
     if (e.button === 2) { if (!typing && (head === 'rows' ? !(desk.wholeRows && spot.r >= q.r1 && spot.r <= q.r2) : head === 'cols' ? !(desk.wholeCols && spot.c >= q.c1 && spot.c <= q.c2) : !inside(q, spot.r, spot.c))) choose(e, false); return; }
+    if (e.button === 0 && (e.ctrlKey || e.metaKey) && !head && !typing) { const to = linkAt(book, s, spot.r, spot.c); if (to) { desk.select(spot.r, spot.c); desk.openLink(to); return; } }
     if (e.button === 0) choose(e, true);
   };
   const tap = (e: React.MouseEvent) => {
@@ -151,6 +152,7 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
   const drawn = !s.filteredOut.has(active.r) && panes.some((p) => active.r >= p.r1 && active.r <= p.r2 && active.c >= p.c1 && active.c <= p.c2);
   const list = desk.editable && !typing && book.listAt(s, sel.r, sel.c), single = rangeName(q) === rangeName(activeBox);
 
+  const link = typing || desk.chart ? null : linkAt(book, s, sel.r, sel.c), hint = typing || !desk.editable ? null : book.entryAt(s, sel.r, sel.c)?.hint;
   const source = typing ? null : book.filledFrom(s, sel.r, sel.c), spilled = typing ? null : source?.q ?? book.fills(s, sel.r, sel.c);
   const noteAt = (x: Spot | null) => { const l = x ? book.notesAt(s, x.r, x.c) : []; return l.length && !l[0]!.done ? x : null; }, note = typing ? null : noteAt(hovered) ?? noteAt(sel);
 
@@ -187,6 +189,7 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
                 {s.filter && desk.editable && Array.from({ length: s.filter.q.c2 - s.filter.q.c1 + 1 }, (_, i) => i + s.filter!.q.c1).filter((c) => inside(p, s.filter!.q.r1, c) && s.lefts[c + 1]! > s.lefts[c]!).map((c) => <button key={c} data-own type="button" className={s.filter!.keep.has(c) ? 'cell-button on' : 'cell-button'} style={{ left: s.lefts[c + 1]! - 21, top: s.tops[s.filter!.q.r1 + 1]! - 21 }} aria-label={t('Filter {name}', { name: book.text(s, s.filter!.q.r1, c) || colName(c) })} onClick={(e) => onFilter?.(c, e.currentTarget.getBoundingClientRect())}><ListFilter /></button>)}
                 {spilled && meets(spilled, p) && <div className="spilled" style={box(s, spilled)} />}
                 {note && inside(p, note.r, note.c) && <NoteCard s={s} at={note} list={book.notesAt(s, note.r, note.c)} />}
+                {(link || hint) && inside(p, sel.r, sel.c) && <div className="cell-card" style={{ left: s.lefts[sel.c]!, top: s.tops[activeBox.r2 + 1]! + 8 }}>{hint && <p>{hint}</p>}{link && <button data-own type="button" onClick={() => desk.openLink(link)}><ExternalLink /><span>{link.replace(/^(?:mailto:|https?:\/\/|#)/i, '').slice(0, 80)}</span></button>}</div>}
                 {list && inside(p, sel.r, sel.c) && <button data-own type="button" className="cell-button list" style={{ left: s.lefts[activeBox.c2 + 1]! + 2, top: s.tops[activeBox.r2 + 1]! - 21 }} aria-label={t('Choose from the list')} onClick={(e) => onList?.(e.currentTarget.getBoundingClientRect())}>▾</button>}
                 {over?.(p)}
               </div>
@@ -233,10 +236,18 @@ export const Cells = memo(function Cells({ book, s, id, low, r1, r2, c1, c2 }: {
   return <div id={`pane-${id}`} role="rowgroup">{rows}</div>;
 });
 
+/** A small chart that fills its cell. The lines keep their thickness whatever the size of the cell. */
+function Sparkline({ spark: { kind, points, color } }: { spark: Spark }) {
+  const n = points.filter((x) => x !== null), up = kind === 'winloss' ? 1 : Math.max(...n, ...(kind === 'column' ? [0] : [])), low = kind === 'winloss' ? -1 : Math.min(...n, ...(kind === 'column' ? [0] : [])), y = (v: number) => (up === low ? 50 : 94 - ((v - low) / (up - low)) * 88), wide = 100 / points.length, x = (i: number) => (points.length < 2 ? 50 : 2 + (i / (points.length - 1)) * 96);
+  if (!n.length) return null;
+  if (kind === 'line') { let d = '', pen = false; points.forEach((v, i) => { if (v === null) pen = false; else { d += `${pen ? 'L' : 'M'}${x(i).toFixed(2)} ${y(v).toFixed(2)}${pen ? '' : 'h0.01'}`; pen = true; } }); return <svg className="spark" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={d} fill="none" stroke={color} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg>; }
+  return <svg className="spark" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">{points.map((p, i) => { if (!p) return null; const v = kind === 'winloss' ? Math.sign(p) : p, a = y(v), b = y(0); return <rect key={i} x={i * wide + wide * 0.12} width={wide * 0.76} y={Math.min(a, b)} height={Math.max(1, Math.abs(a - b))} fill={v < 0 ? '#c0392b' : color} />; })}</svg>;
+}
+
 /** The bar or the sign that a colour rule draws behind or beside a number. Each sign has a shape of its own, not only a colour. */
 export function Drawing({ d }: { d: Drawn }) {
-  const { bar, icon } = d, color = icon && ['#c0392b', '#d99400', '#1d7a46'][icon.level];
-  return <>{bar && <i className="data-bar"><u style={{ left: `${bar.from * 100}%`, width: `${(bar.to - bar.from) * 100}%`, background: bar.color }} /></i>}
+  const { bar, icon, spark } = d, color = icon && ['#c0392b', '#d99400', '#1d7a46'][icon.level];
+  return <>{spark && <Sparkline spark={spark} />}{bar && <i className="data-bar"><u style={{ left: `${bar.from * 100}%`, width: `${(bar.to - bar.from) * 100}%`, background: bar.color }} /></i>}
     {icon && <svg className="data-sign" viewBox="0 0 16 16" aria-hidden="true" fill={color}>{icon.set === 'arrows' ? <path d="M8 1.5 14 8h-3.6v6.5H5.6V8H2z" transform={`rotate(${[180, 90, 0][icon.level]} 8 8)`} /> : icon.set === 'flags' ? <path d={['M3 1h1.6v14H3zM5 2l9 3.8L5 9.6z', 'M3 1h1.6v14H3zM5 2h9v7H5z', 'M3 1h1.6v14H3zM5 2h9l-2.6 3.5L14 9H5z'][icon.level]} />
       : icon.set === 'signs' ? <path d={['M3.4 1.8 8 6.4l4.6-4.6 1.6 1.6L9.6 8l4.6 4.6-1.6 1.6L8 9.6l-4.6 4.6-1.6-1.6L6.4 8 1.8 3.4z', 'M6.8 1.5h2.4L8.9 10H7.1zM6.7 11.8h2.6v2.6H6.7z', 'M6 13.4.9 8.3l1.7-1.7L6 10l7.4-7.4 1.7 1.7z'][icon.level]} /> : icon.level === 0 ? <path d="M5 1.5h6L14.5 5v6L11 14.5H5L1.5 11V5z" /> : icon.level === 1 ? <path d="M8 1.5 15 14.2H1z" /> : <circle cx="8" cy="8" r="6.5" />}</svg>}</>;
 }
@@ -262,11 +273,12 @@ function cell(book: Book, s: SheetView, r: number, c: number, m: Rect | undefine
     }
   }
   const drawn = full && height ? book.drawnIn(s, r, c) : null, notes = book.notesAt(s, r, c), open = notes.length > 0 && !notes[0]!.done;
+  const link = full && text ? linkAt(book, s, r, c) : null; if (link && !own.color) color = '#0b57a4';
   const css: CSSProperties = { left, width, ...(m ? { height, zIndex: 1 } : {}), ...(st.fill ? { background: st.fill } : {}), ...(covered.has(c) ? { borderRightColor: 'transparent' } : {}) };
-  const words: CSSProperties = full ? { ...(drawn?.icon ? { paddingLeft: 21 } : {}), font: fontOf(st), fontFamily: family(st), lineHeight: LINE, justifyContent: H[h ?? 'left'], alignItems: V[st.v ?? 'bottom'], textAlign: h, left: -shift, width: room + shift - 1, ...(color ? { color } : {}), ...(st.indent ? { [h === 'right' ? 'paddingRight' : 'paddingLeft']: PAD + st.indent * 9 } : {}), ...(st.wrap ? { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } : {}), ...(st.u || st.s ? { textDecoration: `${st.u ? 'underline ' : ''}${st.s ? 'line-through' : ''}` } : {}) } : {};
+  const words: CSSProperties = full ? { ...(drawn?.icon ? { paddingLeft: 21 } : {}), font: fontOf(st), fontFamily: family(st), lineHeight: LINE, justifyContent: H[h ?? 'left'], alignItems: V[st.v ?? 'bottom'], textAlign: h, left: -shift, width: room + shift - 1, ...(color ? { color } : {}), ...(st.indent ? { [h === 'right' ? 'paddingRight' : 'paddingLeft']: PAD + st.indent * 9 } : {}), ...(st.wrap ? { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } : {}), ...(st.u || st.s || link ? { textDecoration: `${st.u || link ? 'underline ' : ''}${st.s ? 'line-through' : ''}` } : {}) } : {};
   const why = full ? book.explain(s, r, c) : null;
   return (
-    <div key={s.cols[c]} {...(here ? { id: `cell-${r}-${c}` } : {})} role="gridcell" aria-colindex={c + 1} aria-label={`${address(r, c)}${text ? ` ${text.startsWith('#') && !why ? book.text(s, r, c) : text}` : ''}${why ? `. ${why}` : book.isFormula(s, r, c) ? `, ${t('formula')}` : ''}${open ? `, ${t('has a comment')}` : ''}`} className="cell" style={css}>
+    <div key={s.cols[c]} {...(here ? { id: `cell-${r}-${c}` } : {})} role="gridcell" aria-colindex={c + 1} aria-label={`${address(r, c)}${text ? ` ${text.startsWith('#') && !why ? book.text(s, r, c) : text}` : ''}${why ? `. ${why}` : book.isFormula(s, r, c) ? `, ${t('formula')}` : ''}${link ? `, ${t('link')}` : ''}${drawn?.spark ? `, ${t('small chart')}` : ''}${open ? `, ${t('has a comment')}` : ''}`} className="cell" style={css}>
       {drawn && <Drawing d={drawn} />}
       {full && <span className="words" style={words}><span>{text}</span></span>}
       {(own.bt || own.bl || own.br || own.bb) && <i style={{ ...(own.bt ? { borderTop: lineCss(own.bt) } : {}), ...(own.bl ? { borderLeft: lineCss(own.bl) } : {}), ...(own.br ? { borderRight: lineCss(own.br) } : {}), ...(own.bb ? { borderBottom: lineCss(own.bb) } : {}) }} />}

@@ -4,8 +4,9 @@ import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baob
 import '../arrays.ts';
 import { FUNCTIONS } from '../functions.ts';
 import { encode, parse, plainPlaces, shift, tokens, visit } from '../formula.ts';
-import { address, cleanStyle, COL_WIDTH, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, type BorderKind, type Cell, type Chart, type ChartKind, type IconSet, type Line, type Rect, type Rule, type RuleKind, type Scalar, type Sheet, type Style, type Workbook } from '../model.ts';
-import { ERROR_CODES, isDateFormat } from '../values.ts';
+import { address, cleanStyle, COL_WIDTH, colName, quoteSheet, type EntryKind, type EntryTest, type ListRule, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, type BorderKind, type Cell, type Chart, type ChartKind, type IconSet, type Line, type Rect, type Rule, type RuleKind, type Scalar, type Sheet, type Style, type Workbook } from '../model.ts';
+import { ERROR_CODES, isDateFormat, show } from '../values.ts';
+import { safeLink } from '../tools.ts';
 
 export class XlsxError extends Error {}
 /** Takes away the marks Excel puts before newer functions and the names inside LET, and writes A1# and @ the way people type them. */
@@ -25,12 +26,12 @@ const WARNINGS = {
   pivot: 'Pivot tables became plain cells.',
   tables: 'Tables became plain cells. Their colours were left out.',
   rich: 'Cells with several styles of text now have one style.',
-  validation: 'Some rules about what may be typed were left out. Lists of choices were kept.',
+  validation: 'Some rules about what may be typed were left out.',
   conditional: 'Some conditional formats were left out.',
   filter: 'Some filter conditions were left out. The rows they hid are still hidden.',
   protection: 'Protection was removed. Share the file as “can read” to stop people from changing it.',
   macros: 'Macros were left out.',
-  links: 'Links in cells became plain text.',
+  links: 'Some links could not be kept. The cells they were on keep their text.',
   outline: 'Groups of rows and columns were left open.',
   large: 'Colours and lines beyond row 100 000 or column 1000 were left out. There was nothing written there.',
 } as const;
@@ -67,9 +68,9 @@ class Reader {
   constructor(files: Record<string, Uint8Array>) { this.files = files; }
   private warn(c: Code) { this.warnings.add(c); }
   private part(path: string): El | undefined { const f = this.files[path] ?? this.files[Object.keys(this.files).find((k) => k.toLowerCase() === path.toLowerCase()) ?? '']; return f && parseXml(strFromU8(f)); }
-  private links(path: string): { id: string; type: string; target: string }[] {
+  private links(path: string): { id: string; type: string; target: string; outside?: string }[] {
     const cut = path.lastIndexOf('/') + 1, rels = this.part(`${path.slice(0, cut)}_rels/${path.slice(cut)}.rels`);
-    return all(rels, 'Relationship').map((r) => ({ id: r.attrs.Id ?? '', type: (r.attrs.Type ?? '').split('/').pop()!, target: r.attrs.TargetMode === 'External' ? '' : resolve(path, r.attrs.Target ?? '') }));
+    return all(rels, 'Relationship').map((r) => ({ id: r.attrs.Id ?? '', type: (r.attrs.Type ?? '').split('/').pop()!, target: r.attrs.TargetMode === 'External' ? '' : resolve(path, r.attrs.Target ?? ''), ...(r.attrs.TargetMode === 'External' ? { outside: r.attrs.Target ?? '' } : {}) }));
   }
 
   read(title: string): { workbook: Workbook; warnings: SheetWarning[] } {
@@ -204,7 +205,7 @@ class Reader {
     const pane = find(child(root, 'sheetViews'), 'pane'); if (pane && /^frozen/.test(pane.attrs.state ?? '')) sheet.frozen = { rows: Math.min(50, Math.round(Number(pane.attrs.ySplit ?? 0))), cols: Math.min(20, Math.round(Number(pane.attrs.xSplit ?? 0))) };
     const tab = this.color(child(child(root, 'sheetPr'), 'tabColor')); if (tab) sheet.color = tab;
     if (child(root, 'sheetProtection')) this.warn('protection');
-    if (find(child(root, 'hyperlinks'), 'hyperlink')) this.warn('links');
+    this.hyperlinks(root, sheet, links); this.sparks(root, sheet);
     for (const l of links) { if (l.type === 'comments' && !links.some((x) => x.type === 'threadedComment')) this.comments(l.target, sheet); if (l.type === 'threadedComment') this.threads(l.target, sheet); if (l.type === 'table') this.warn('tables'); if (l.type === 'pivotTable') this.warn('pivot'); if (l.type === 'drawing') this.drawing(l.target, sheet, !!wide && width(wide) === COL_WIDTH); }
     this.conditions(root, sheet); this.validation(root, sheet); this.filter(child(root, 'autoFilter') ?? child(this.part(links.find((l) => l.type === 'table')?.target ?? ''), 'autoFilter'), sheet);
     for (const c of sheet.charts) { const q = parseRange(c.range); if (q && !c.sheet) { rows = Math.max(rows, q.r2 + 1); cols = Math.max(cols, q.c2 + 1); } }
@@ -274,10 +275,38 @@ class Reader {
   }
   private validation(root: El, sheet: Sheet) {
     for (const v of all(child(root, 'dataValidations'), 'dataValidation')) {
-      if (v.attrs.type !== 'list') { if (v.attrs.type && v.attrs.type !== 'none') this.warn('validation'); continue; }
-      const f = child(v, 'formula1'), text = f ? textOf(f) : '', plain = /^"(.*)"$/.exec(text);
-      if (!plain && !/^(?:(?:'[^']+'|[\p{L}\p{N}_.]+)!)?\$?[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+$/u.test(text)) { this.warn('validation'); continue; }
-      for (const range of (v.attrs.sqref ?? '').split(/\s+/)) { const q = parseRange(range); if (q && q.c2 < MAX_COLS) { q.r2 = Math.min(q.r2, Math.max(q.r1, DEFAULT_ROWS - 1)); sheet.lists.push({ range: rangeName(q), list: plain ? plain[1]!.replaceAll('""', '"') : `=${text}` }); } }
+      const type = v.attrs.type ?? 'none'; if (type === 'none' && !v.attrs.prompt) continue;
+      const part = (n: string) => { const f = child(v, n); return f ? textOf(f).trim() : ''; }, text = part('formula1'), plain = /^"(.*)"$/.exec(text), kind = ({ whole: 'whole', decimal: 'number', date: 'date', time: 'date', textLength: 'length', custom: 'formula' } as Record<string, EntryKind>)[type];
+      const test = ({ between: 'between', notBetween: 'notBetween', equal: 'equal', notEqual: 'notEqual', greaterThan: 'greater', lessThan: 'less', greaterThanOrEqual: 'atLeast', lessThanOrEqual: 'atMost' } as Record<string, EntryTest>)[v.attrs.operator ?? 'between'];
+      const more = { ...(v.attrs.error ? { message: unescape(v.attrs.error).slice(0, 255) } : {}), ...(v.attrs.prompt ? { hint: unescape(v.attrs.prompt).slice(0, 255) } : {}), ...(/^(warning|information)$/.test(v.attrs.errorStyle ?? '') ? { soft: 1 as const } : {}) };
+      const limit = (x: string) => { const n = Number(x); return x !== '' && Number.isFinite(n) ? (type === 'date' && n >= 1 ? show(n + (this.base1904 ? 1462 : 0), n % 1 ? 'yyyy-mm-dd hh:mm' : 'yyyy-mm-dd').text : type === 'time' && n < 1 ? show(n, 'hh:mm:ss').text : x) : `=${x}`; };
+      let rule: Omit<ListRule, 'range'>;
+      if (type === 'list') { if (!text || (!plain && this.readable(text) !== 'yes')) { this.warn('validation'); continue; } rule = { list: plain ? plain[1]!.replaceAll('""', '"') : `=${text}`, ...more }; }
+      else {
+        if (!kind || !text || !test || [text, part('formula2')].some((x) => x && !Number.isFinite(Number(x)) && this.readable(x) !== 'yes')) { this.warn('validation'); continue; }
+        const b = part('formula2'); rule = { list: '', kind, ...(kind === 'formula' ? { a: `=${text}` } : { test, a: limit(text), ...(b && /etween/.test(test) ? { b: limit(b) } : {}) }), ...more };
+      }
+      for (const range of (v.attrs.sqref ?? '').split(/\s+/)) { const q = parseRange(range); if (q && q.c2 < MAX_COLS) { q.r2 = Math.min(q.r2, Math.max(q.r1, DEFAULT_ROWS - 1)); sheet.lists.push({ range: rangeName(q), ...rule }); } }
+    }
+  }
+  /** Links Excel keeps beside a cell become part of it, as HYPERLINK. */
+  private hyperlinks(root: El, sheet: Sheet, links: { id: string; type: string; target: string; outside?: string }[]) {
+    for (const h of all(child(root, 'hyperlinks'), 'hyperlink')) {
+      const q = parseRange(h.attrs.ref ?? ''), to = links.find((l) => l.id === h.attrs.id)?.outside, spot = h.attrs.location, address = to ? `${to}${spot ? `#${spot}` : ''}` : spot ? `#${spot}` : ''; if (!q) continue;
+      const name = `${colName(q.c1)}${q.r1 + 1}`, cell = sheet.cells[name], safe = safeLink(address);
+      if (!safe || address.length > 255 || cell?.f !== undefined || cell?.v === undefined || typeof cell.v === 'boolean' || String(cell.v).length > 255) { if (cell?.v !== undefined || cell?.f !== undefined) if (!/^HYPERLINK\(/i.test(cell.f ?? '')) this.warn('links'); continue; }
+      const { v, ...rest } = cell; if (safeLink(String(v)) === safe) continue;
+      sheet.cells[name] = { ...rest, f: `HYPERLINK("${safe.replaceAll('"', '""')}",${typeof v === 'number' ? v : `"${v.replaceAll('"', '""')}"`})` };
+    }
+  }
+  private sparks(root: El, sheet: Sheet) {
+    for (const g of all(find(child(root, 'extLst'), 'sparklineGroups'), 'sparklineGroup')) {
+      const kind = g.attrs.type === 'column' ? 'column' : g.attrs.type === 'stacked' ? 'winloss' : 'line', color = this.color(child(g, 'colorSeries')) ?? '#1b63d1';
+      for (const x of all(child(g, 'sparklines'), 'sparkline')) {
+        const f = child(x, 'f'), at = child(x, 'sqref'), q = at && parseRange(textOf(at).trim()), from = f ? textOf(f).trim() : ''; if (!q || !from || this.readable(from) !== 'yes') continue;
+        const a = `${colName(q.c1)}${q.r1 + 1}`, own = from.startsWith(`${quoteSheet(sheet.name)}!`) ? from.slice(quoteSheet(sheet.name).length + 1) : from, cell = sheet.cells[a]; if (cell?.v !== undefined || cell?.f !== undefined) continue;
+        sheet.cells[a] = { ...cell, f: `SPARKLINE(${own},"${kind}","${color}")` };
+      }
     }
   }
   private filter(f: El | undefined, sheet: Sheet) {
