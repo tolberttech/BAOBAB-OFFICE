@@ -24,7 +24,8 @@ export function Merge({ editor, file, user, content, list, onList, person, onPer
   const fromDevice = async () => { const f = await pickFile('.xlsx,.xlsm,.csv,.tsv'); if (f) await work(async () => { const { bookOf, readCsv } = await import('@baobab/sheets'); if (/\.[ct]sv$/i.test(f.name)) take(f.name, readCsv(await f.text())); else { const { importXlsx } = await import('@baobab/sheets/xlsx'), book = bookOf((await importXlsx(new Uint8Array(await f.arrayBuffer()), f.name)).workbook); take(f.name, readCsv(book.csv(book.shown[0]!), ',')); } }); };
   const choose = () => work(async () => { setSheets((await api<{ files: FileInfo[] }>('GET', '/files?view=recent')).files.filter((f) => f.kind === 'spreadsheet')); });
   const fromBaobab = (f: FileInfo) => work(async () => { setSheets(null); const { readCsv } = await import('@baobab/sheets'); take(f.title, readCsv(await (await request('GET', `/files/${f.id}/export?format=csv`)).text(), ',')); });
-  const insert = (name: string) => editor.chain().focus().insertContent([{ type: 'field', attrs: { name } }]).run();
+  // The text gets the keyboard at once. Left to the editor it would come a moment later, and lose a quick first letter.
+  const insert = (name: string) => { editor.chain().focus().insertContent([{ type: 'field', attrs: { name } }]).run(); editor.view.focus(); };
   const together = () => work(async () => {
     const c = content(), assets = new Map<string, Uint8Array>(), { assetsOf } = await import('@baobab/docs'); for (const a of assetsOf(c.doc)) { const b = await assetBytes(file, a); if (b) assets.set(a, b); }
     go(`/d/${await createDocument({ doc: merge(c.doc, people), meta: { ...c.meta, tracking: false, title: t('{title} for {n} people', { title: c.meta.title, n: people.length }).slice(0, 200) } }, { assets, owner: user.name })}`);

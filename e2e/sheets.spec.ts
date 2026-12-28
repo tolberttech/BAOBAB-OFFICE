@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { unzipSync } from 'fflate';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { bookOf, emptySheet, emptyWorkbook, type Workbook } from '../packages/sheets/src/index.ts';
 import { exportXlsx, importXlsx } from '../packages/sheets/src/xlsx/index.ts';
@@ -230,4 +231,28 @@ test('a large sheet opens and answers quickly', async ({ page }) => {
   await expect(cell(page, 'A2')).toHaveText('1', { timeout: 20_000 }); await enter(page, 'E1', '=SUMIF(B2:B10001,"Shop 3",C2:C10001)');
   let sum = 0; for (let i = 0; i < n; i++) if (i % 7 === 3) sum += (i * 37) % 1000; await expect(cell(page, 'E1')).toHaveText(String(sum));
   await go(page, 'A10001'); await expect(cell(page, 'A10001')).toHaveText(String(n)); expect(await page.locator('.cell').count()).toBeLessThan(1200);
+});
+
+const DOT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+test('pictures: added, moved, described, and carried through an Excel file', async ({ page }) => {
+  await register(page); await start(page); await go(page, 'B3');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('toolbar').getByRole('button', { name: 'Picture', exact: true }).click()]); await chooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: DOT });
+  const box = page.locator('.on-sheet'), seen = box.locator('img'); await expect(seen).toBeVisible(); const at = (await box.boundingBox())!, home = (await cell(page, 'B3').boundingBox())!; expect(Math.abs(at.x - home.x) + Math.abs(at.y - home.y)).toBeLessThan(4);
+  await page.getByLabel('What the picture shows').fill('A dot'); await page.getByLabel('Width', { exact: true }).fill('120'); await page.keyboard.press('Enter'); await expect(seen).toHaveAttribute('alt', 'A dot'); await expect.poll(async () => { const b = (await box.boundingBox())!; return [Math.round(b.width), Math.round(b.height)]; }).toEqual([120, 120]);
+  // Pulled with the pointer, then a step with the keyboard.
+  const b = (await box.boundingBox())!; await page.mouse.move(b.x + 40, b.y + 60); await page.mouse.down(); await page.mouse.move(b.x + 140, b.y + 110, { steps: 4 }); await page.mouse.up(); await page.keyboard.press('ArrowRight'); await expect.poll(async () => Math.round((await box.boundingBox())!.x - b.x)).toBe(110);
+  // It goes along when a row is put in above it.
+  await go(page, 'A1'); const y = (await box.boundingBox())!.y; await page.keyboard.press('Shift+F10'); await page.getByRole('menuitem', { name: 'Insert a row above' }).click(); await expect.poll(async () => (await box.boundingBox())!.y).toBeGreaterThan(y + 10); await saved(page);
+  await page.getByRole('button', { name: 'Download' }).click(); const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /Excel/ }).click()]), bytes = await readFile((await file.path())!); expect(Object.keys(unzipSync(new Uint8Array(bytes)))).toContain('xl/media/image1.png');
+  await page.goto('/'); const [open] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open an Office file' }).click()]); await open.setFiles({ name: 'again.xlsx', mimeType: XLSX, buffer: bytes }); await expect(page.getByRole('img', { name: 'A dot' })).toBeVisible();
+  await page.getByRole('button', { name: 'Change the picture A dot' }).focus(); await page.keyboard.press('Enter'); await page.getByRole('button', { name: 'Delete picture' }).click(); await expect(box).toHaveCount(0);
+});
+
+test('a locked sheet can only be filled in where that is meant', async ({ page }) => {
+  await register(page); await start(page); await enter(page, 'A1', 'Name', 'Town'); await go(page, 'B1:B2');
+  await page.getByRole('button', { name: 'This sheet' }).click(); const lock = page.getByRole('menuitem', { name: 'Lock this sheet' }); await expect(lock).toBeInViewport({ ratio: 1 }); await lock.click();
+  const field = page.getByLabel('Cells that may still be filled in'); await expect(field).toBeFocused(); await expect(field).toHaveValue('B1:B2'); await field.fill('nonsense!'); await page.getByRole('button', { name: 'Lock', exact: true }).click(); await expect(page.getByRole('dialog')).toContainText('Write places such as'); await field.fill('B1:B2'); await page.keyboard.press('Enter'); await expect(page.getByRole('dialog')).toHaveCount(0);
+  await go(page, 'A1'); await page.keyboard.type('x'); await expect(page.getByText('This part of the sheet is locked.')).toBeVisible(); await page.keyboard.press('Delete'); await expect(cell(page, 'A1')).toHaveText('Name'); await enter(page, 'B1', 'Ama', 'Accra'); await expect(cell(page, 'B2')).toHaveText('Accra');
+  await saved(page); await page.reload(); await go(page, 'A2'); await page.keyboard.press('Delete'); await expect(cell(page, 'A2')).toHaveText('Town');
+  await page.getByRole('button', { name: 'This sheet' }).click(); await page.getByRole('menuitem', { name: 'Unlock, or change what is locked' }).click(); await page.getByRole('button', { name: 'Unlock' }).click(); await go(page, 'A2'); await page.keyboard.press('Delete'); await expect(cell(page, 'A2')).toHaveText('');
 });

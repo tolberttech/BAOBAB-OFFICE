@@ -1,9 +1,10 @@
 /** Writes Excel files, with the results of formulas, so that programs which do not calculate can show them too. */
 import { strToU8, zipSync } from 'fflate';
+import { imageType } from '@baobab/docs';
 import { type Book, type SheetView } from '../book.ts';
 import { CHART_COLORS, chartData } from '../chart.ts';
 import { tablesAs, tableText, tokens } from '../formula.ts';
-import { address, cleanStyle, COL_WIDTH, colName, parseAddress, parseRange, quoteSheet, rangeName, ROW_HEIGHT, styleText, TABLE_LOOKS, type Filter, type Table, type TableLook, type Chart, type Rect, type Rule, type Scalar, type Sheet, type Style, type ListRule } from '../model.ts';
+import { address, inside, cleanStyle, COL_WIDTH, colName, parseAddress, parseRange, quoteSheet, rangeName, ROW_HEIGHT, styleText, TABLE_LOOKS, type Filter, type Picture, type Table, type TableLook, type Chart, type Rect, type Rule, type Scalar, type Sheet, type Style, type ListRule } from '../model.ts';
 import { ERROR_CODES, isError, readInput, valueText } from '../values.ts';
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', PKG = 'http://schemas.openxmlformats.org/package/2006';
@@ -23,12 +24,13 @@ class Looks {
   private place(list: string[], x: string) { const i = list.indexOf(x); return i >= 0 ? i : list.push(x) - 1; }
   private font(s: Style, usual: boolean) { return `<font>${s.b ? '<b/>' : ''}${s.i ? '<i/>' : ''}${s.s ? '<strike/>' : ''}${s.u ? '<u/>' : ''}${usual ? `<sz val="${s.size ?? 11}"/>` : ''}${s.color ? `<color rgb="FF${s.color.slice(1).toUpperCase()}"/>` : ''}${usual ? `<name val="${esc(s.font ?? 'Calibri')}"/><family val="2"/>` : ''}</font>`; }
   private border(s: Style) { const side = (n: string, v?: string) => { if (!v) return `<${n}/>`; const [kind, c] = v.split(' ') as [string, string]; return `<${n} style="${kind}"><color rgb="FF${c.slice(1).toUpperCase()}"/></${n}>`; }; return `<border>${side('left', s.bl)}${side('right', s.br)}${side('top', s.bt)}${side('bottom', s.bb)}<diagonal/></border>`; }
-  id(raw: Style | undefined): number {
-    const s = cleanStyle(raw), k = styleText(s); if (k === '{}') return 0;
+  /** `open` is for cells that may be filled in on a locked sheet. */
+  id(raw: Style | undefined, open = false): number {
+    const s = cleanStyle(raw), k = styleText(s) + (open ? '!' : ''); if (k === '{}') return 0;
     const before = this.ids.get(k); if (before !== undefined) return before;
     const font = this.place(this.fonts, this.font(s, true)), fill = s.fill ? this.place(this.fills, `<fill><patternFill patternType="solid"><fgColor rgb="FF${s.fill.slice(1).toUpperCase()}"/><bgColor indexed="64"/></patternFill></fill>`) : 0, border = this.place(this.borders, this.border(s)), nf = s.nf ? 164 + this.place(this.formats, s.nf) : 0;
     const align = s.h || s.v || s.wrap || s.indent ? `<alignment${s.h ? ` horizontal="${s.h}"` : s.indent ? ' horizontal="left"' : ''}${s.v && s.v !== 'bottom' ? ` vertical="${s.v === 'middle' ? 'center' : 'top'}"` : ''}${s.wrap ? ' wrapText="1"' : ''}${s.indent ? ` indent="${s.indent}"` : ''}/>` : '';
-    const id = this.xfs.push(`<xf numFmtId="${nf}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0"${nf ? ' applyNumberFormat="1"' : ''}${font ? ' applyFont="1"' : ''}${fill ? ' applyFill="1"' : ''}${border ? ' applyBorder="1"' : ''}${align ? ` applyAlignment="1">${align}</xf>` : '/>'}`) - 1;
+    const id = this.xfs.push(`<xf numFmtId="${nf}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0"${nf ? ' applyNumberFormat="1"' : ''}${font ? ' applyFont="1"' : ''}${fill ? ' applyFill="1"' : ''}${border ? ' applyBorder="1"' : ''}${align ? ' applyAlignment="1"' : ''}${open ? ' applyProtection="1"' : ''}${align || open ? `>${align}${open ? '<protection locked="0"/>' : ''}</xf>` : '/>'}`) - 1;
     this.ids.set(k, id); return id;
   }
   /** The looks of tables, which Excel keeps by name. */
@@ -59,11 +61,13 @@ function operators(f: string, names: Map<string, 'name' | 'table'>): string {
 const ARRAY_META = `${HEAD}<metadata xmlns="${NS}" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes><futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>`;
 
 /** `values` writes what is seen instead of the formulas, for programs that lack some of the functions. `results: false` leaves out what formulas work out to, so that the program opening the file has to calculate. */
-export function exportXlsx(book: Book, { results = true, values = false }: { results?: boolean; values?: boolean } = {}): Uint8Array {
+export function exportXlsx(book: Book, { results = true, values = false, assets }: { results?: boolean; values?: boolean; /** The bytes of the pictures, by the name of each. */ assets?: Map<string, Uint8Array> } = {}): Uint8Array {
   const w = book.toWorkbook(results), known = new Map<string, 'name' | 'table'>([...Object.keys(w.names).map((n) => [n.toUpperCase(), 'name'] as const), ...book.tables.map((t) => [t.name.toUpperCase(), 'table'] as const)]), looks = new Looks(), files: Record<string, Uint8Array> = {}, types: string[] = [], put = (path: string, xml: string, type?: string) => { files[path] = strToU8(xml); if (type) types.push(`<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.${type}+xml"/>`); };
   const strings = new Map<string, number>(); let uses = 0, charts = 0, arrays = false, tabled = 0;
   const str = (s: string) => { uses++; let i = strings.get(s); if (i === undefined) strings.set(s, i = strings.size); return i; };
+  const media = new Map<string, string>(), mediaOf = (id: string) => { let path = media.get(id); const bytes = assets?.get(id), type = bytes && imageType(bytes); if (path === undefined && bytes && type) { media.set(id, path = `media/image${media.size + 1}.${type.slice(6)}`); files[`xl/${path}`] = bytes; } return path; };
   w.sheets.forEach((s, n) => {
+    const pictures = (s.pictures ?? []).flatMap((p) => { const path = mediaOf(p.asset); return path ? [{ p, path }] : []; }), drawn = s.charts.length + pictures.length > 0;
     const view = book.order[n]!, tables = (s.tables ?? []).map((t) => ({ t, q: parseRange(t.range)!, no: ++tabled }));
     // Excel refuses a file in which a heading differs from the name of its column.
     for (const { t, q } of tables) book.places.table!({ id: t.id })?.cols.forEach((c, i) => { const a = address(q.r1, q.c1 + i), { f: _f, c: _c, ...cell } = s.cells[a] ?? {}; s.cells[a] = { ...cell, v: c.name }; });
@@ -78,16 +82,16 @@ export function exportXlsx(book: Book, { results = true, values = false }: { res
     }
     for (const [a, cell] of Object.entries(s.cells)) if (cell.f !== undefined) { const p = parseAddress(a)!, q = book.fills(view, p.r, p.c), plain = values || /\bPIVOT\(/i.test(cell.f); if (plain) { delete cell.f; if (cell.c !== undefined) { cell.v = cell.c; delete cell.c; } } if (q) { if (!plain) { own.set(a, rangeName(q)); arrays = true; } if (results || plain) for (let r = q.r1; r <= q.r2; r++) for (let c = q.c1; c <= q.c2; c++) { const k = address(r, c), v = book.value(view, r, c), st = book.style(view, r, c); if (k === a) { if (Object.keys(st).length) cell.s = st; if (plain) { if (v === null) delete cell.v; else cell.v = isError(v) ? v.code : v; } } else s.cells[k] = { ...(v !== null ? { v: isError(v) ? v.code : v } : {}), ...(Object.keys(st).length ? { s: st } : {}) }; } } else if (plain && cell.v === undefined) { const v = book.value(view, p.r, p.c); if (v !== null) cell.v = isError(v) ? v.code : v; } }
     for (const x of s.notes ?? []) { const p = parseAddress(x.cell)!, was = notes.get(x.cell); notes.set(x.cell, { ...p, who: was?.who ?? x.name, text: `${was ? `${was.text}\n` : ''}${x.name ? `${x.name}:\n` : ''}${x.text}` }); }
-    const drawing = `${s.charts.length ? '<drawing r:id="rId1"/>' : ''}${notes.size ? `<legacyDrawing r:id="rId${s.charts.length ? 3 : 2}"/>` : ''}${tables.length ? `<tableParts count="${tables.length}">${tables.map((_, i) => `<tablePart r:id="rId${(s.charts.length ? 1 : 0) + (notes.size ? 2 : 0) + i + 1}"/>`).join('')}</tableParts>` : ''}`;
+    const drawing = `${drawn ? '<drawing r:id="rId1"/>' : ''}${notes.size ? `<legacyDrawing r:id="rId${drawn ? 3 : 2}"/>` : ''}${tables.length ? `<tableParts count="${tables.length}">${tables.map((_, i) => `<tablePart r:id="rId${(drawn ? 1 : 0) + (notes.size ? 2 : 0) + i + 1}"/>`).join('')}</tableParts>` : ''}`;
     if (notes.size) { put(`xl/comments${n + 1}.xml`, commentsXml([...notes.values()]), 'spreadsheetml.comments'); files[`xl/drawings/vmlDrawing${n + 1}.vml`] = strToU8(boxes([...notes.values()], n + 1)); }
     put(`xl/worksheets/sheet${n + 1}.xml`, sheetXml(s, view, looks, str, drawing, own, known, n === w.sheets.findIndex((x) => !x.hidden), sparks), 'spreadsheetml.worksheet');
-    const links = [...(s.charts.length ? [['drawing', `../drawings/drawing${n + 1}.xml`]] : []), ...(notes.size ? [['comments', `../comments${n + 1}.xml`], ['vmlDrawing', `../drawings/vmlDrawing${n + 1}.vml`]] : []), ...tables.map((x) => ['table', `../tables/table${x.no}.xml`])];
+    const links = [...(drawn ? [['drawing', `../drawings/drawing${n + 1}.xml`]] : []), ...(notes.size ? [['comments', `../comments${n + 1}.xml`], ['vmlDrawing', `../drawings/vmlDrawing${n + 1}.vml`]] : []), ...tables.map((x) => ['table', `../tables/table${x.no}.xml`])];
     for (const { t, q, no } of tables) { looks.tables.add(t.look); put(`xl/tables/table${no}.xml`, tableXml(book, s, t, q, no, known), 'spreadsheetml.table'); }
     if (links.length) put(at, rels(links));
-    if (!s.charts.length) return;
+    if (!drawn) return;
     const live = book.charts(view).filter((c) => c.q), first = charts;
-    put(`xl/drawings/drawing${n + 1}.xml`, `${HEAD}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${live.map((c, i) => anchor(c, view, i + 1)).join('')}</xdr:wsDr>`, 'drawing');
-    put(`xl/drawings/_rels/drawing${n + 1}.xml.rels`, rels(live.map((_, i) => ['chart', `../charts/chart${first + i + 1}.xml`])));
+    put(`xl/drawings/drawing${n + 1}.xml`, `${HEAD}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${live.map((c, i) => anchor(c, view, i + 1)).join('')}${pictures.map(({ p }, i) => pictureXml(p, view, live.length + i + 1)).join('')}</xdr:wsDr>`, 'drawing');
+    put(`xl/drawings/_rels/drawing${n + 1}.xml.rels`, rels([...live.map((_, i) => ['chart', `../charts/chart${first + i + 1}.xml`]), ...pictures.map((x) => ['image', `../${x.path}`])]));
     for (const c of live) put(`xl/charts/chart${++charts}.xml`, chartXml(book, c.on, c.q!, c), 'drawingml.chart');
   });
   const names = [...Object.entries(w.names).map(([n, f]) => `<definedName name="${esc(n)}">${esc(excelFormula(operators(f, known)))}</definedName>`), ...w.sheets.flatMap((s, i) => { const q = s.filter && !ofTable(s) && parseRange(s.filter.range); return q ? [`<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${esc(`${quoteSheet(s.name)}!${fixed(q)}`)}</definedName>`] : []; })];
@@ -98,7 +102,7 @@ export function exportXlsx(book: Book, { results = true, values = false }: { res
   put('xl/sharedStrings.xml', `${HEAD}<sst xmlns="${NS}" count="${uses}" uniqueCount="${strings.size}">${[...strings.keys()].map((s) => `<si><t xml:space="preserve">${cellText(s)}</t></si>`).join('')}</sst>`, 'spreadsheetml.sharedStrings');
   files['docProps/core.xml'] = strToU8(`${HEAD}<cp:coreProperties xmlns:cp="${PKG}/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${esc(w.meta.title)}</dc:title></cp:coreProperties>`);
   files['_rels/.rels'] = strToU8(`${HEAD}<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="${PKG}/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`);
-  files['[Content_Types].xml'] = strToU8(`${HEAD}<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${types.join('')}</Types>`);
+  files['[Content_Types].xml'] = strToU8(`${HEAD}<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/><Default Extension="xml" ContentType="application/xml"/>${[...new Set([...media.values()].map((x) => x.split('.').pop()!))].map((x) => `<Default Extension="${x}" ContentType="image/${x}"/>`).join('')}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${types.join('')}</Types>`);
   return zipSync(files, { level: 6, mtime: new Date('2000-01-01T12:00:00') });
 }
 const rels = (list: [string, string][] | string[][]) => `${HEAD}<Relationships xmlns="${PKG}/relationships">${list.map(([type, target], i) => `<Relationship Id="rId${i + 1}" Type="${REL}/${type}" Target="${target}"/>`).join('')}</Relationships>`;
@@ -106,10 +110,13 @@ const fixed = (q: Rect) => { const p = (r: number, c: number) => `$${colName(c)}
 
 function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => number, drawing: string, own: Map<string, string>, known: Map<string, 'name' | 'table'>, active: boolean, sparks: SparkLine[]): string {
   const rows = new Map<number, string[]>(); let right = 0;
+  // Cells that may be filled in on a locked sheet say so themselves, also the empty ones.
+  const open = (r: number, c: number) => !!view.protect?.some((q) => inside(q, r, c)), whole = (c: number) => !!view.protect?.some((q) => q.c1 <= c && q.c2 >= c && q.r1 === 0 && q.r2 >= s.rows - 1); let left = 50_000;
+  for (const q of view.protect ?? []) if (q.r1 > 0 || q.r2 < s.rows - 1) for (let r = q.r1; r <= q.r2 && left > 0; r++) for (let c = q.c1; c <= q.c2; c++, left--) s.cells[address(r, c)] ??= {}; else for (let c = q.c1; c <= q.c2; c++) s.colInfo[c] ??= {};
   const value = (v: Scalar) => (typeof v === 'number' ? ['', String(v)] : typeof v === 'boolean' ? [' t="b"', v ? '1' : '0'] : null);
   // Excel wants the cells of a row from left to right.
   for (const { a, r, c, cell } of Object.entries(s.cells).map(([a, cell]) => ({ a, cell, ...parseAddress(a)! })).sort((x, y) => x.r - y.r || x.c - y.c)) {
-    const style = cell.s ? looks.id(cell.s) : 0, st = style ? ` s="${style}"` : ''; right = Math.max(right, c);
+    const style = cell.s || view.protect ? looks.id(cell.s, open(r, c)) : 0, st = style ? ` s="${style}"` : ''; right = Math.max(right, c);
     let x: string;
     if (cell.f !== undefined) {
       const v = cell.c, plain = v === undefined ? null : value(v), bad = typeof v === 'string' && /^#[A-Z/0-9]+[!?]?$/.test(v) && (ERROR_CODES as string[]).concat('#CYCLE!', '#SPILL!').includes(v);
@@ -121,12 +128,12 @@ function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => n
   }
   const numbers = new Set([...rows.keys(), ...Object.keys(s.rowInfo).map(Number), ...view.filteredOut]);
   const data = [...numbers].sort((a, b) => a - b).map((r) => { const l = s.rowInfo[r], look = l?.s ? looks.id(l.s) : 0, hidden = l?.hidden || view.filteredOut.has(r); return `<row r="${r + 1}"${look ? ` s="${look}" customFormat="1"` : ''}${l?.size !== undefined ? ` ht="${(l.size * 0.75).toFixed(2)}" customHeight="1"` : ''}${hidden ? ' hidden="1"' : ''}>${rows.get(r)?.join('') ?? ''}</row>`; }).join('');
-  const cols = Object.entries(s.colInfo).map(([i, l]) => `<col min="${Number(i) + 1}" max="${Number(i) + 1}" width="${((l.size ?? COL_WIDTH) / 7).toFixed(6)}" customWidth="1"${l.s ? ` style="${looks.id(l.s)}"` : ''}${l.hidden ? ' hidden="1"' : ''}/>`).join('');
+  const cols = Object.entries(s.colInfo).map(([i, l]) => `<col min="${Number(i) + 1}" max="${Number(i) + 1}" width="${((l.size ?? COL_WIDTH) / 7).toFixed(6)}" customWidth="1"${l.s || whole(Number(i)) ? ` style="${looks.id(l.s, whole(Number(i)))}"` : ''}${l.hidden ? ' hidden="1"' : ''}/>`).join('');
   const { rows: fr, cols: fc } = s.frozen, corner = address(fr, fc), pane = fr && fc ? 'bottomRight' : fr ? 'bottomLeft' : 'topRight';
   const q = s.filter && !ofTable(s) && parseRange(s.filter.range), filter = q ? filterXml(s.filter!) : '';
   const total = view.lefts[Math.min(right + 1, view.cols.length)] ?? 0;
   return `${HEAD}<worksheet xmlns="${NS}" xmlns:r="${REL}"><sheetPr>${s.color ? `<tabColor rgb="FF${s.color.slice(1).toUpperCase()}"/>` : ''}<pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView${active ? ' tabSelected="1"' : ''} workbookViewId="0">${fr || fc ? `<pane${fc ? ` xSplit="${fc}"` : ''}${fr ? ` ySplit="${fr}"` : ''} topLeftCell="${corner}" activePane="${pane}" state="frozen"/><selection pane="${pane}"/>` : ''}</sheetView></sheetViews>`
-    + `<sheetFormatPr defaultColWidth="${(COL_WIDTH / 7).toFixed(6)}" defaultRowHeight="${ROW_HEIGHT * 0.75}"/>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${data}</sheetData>${filter}${s.merges.length ? `<mergeCells count="${s.merges.length}">${s.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}${s.rules.map((r, i) => ruleXml(r, i + 1, looks)).join('')}`
+    + `<sheetFormatPr defaultColWidth="${(COL_WIDTH / 7).toFixed(6)}" defaultRowHeight="${ROW_HEIGHT * 0.75}"/>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${data}</sheetData>${view.protect ? '<sheetProtection sheet="1" objects="1" scenarios="1"/>' : ''}${filter}${s.merges.length ? `<mergeCells count="${s.merges.length}">${s.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}${s.rules.map((r, i) => ruleXml(r, i + 1, looks)).join('')}`
     + `${s.lists.length ? `<dataValidations count="${s.lists.length}">${s.lists.map(entryXml).join('')}</dataValidations>` : ''}`
     + `<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${total > 760 ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/>${drawing}${sparksXml(sparks)}</worksheet>`;
 }
@@ -176,10 +183,13 @@ function ruleXml(r: Rule, n: number, looks: Looks): string {
   }
 }
 
-function anchor(c: Chart, view: SheetView, n: number): string {
+/** Puts something over the cells, tied to those under its corners. */
+function placed(c: { x: number; y: number; w: number; h: number }, view: SheetView, inner: string): string {
   const at = (edges: Float64Array, x: number) => { let i = 0; while (i < edges.length - 2 && edges[i + 1]! <= x) i++; return [i, Math.round((x - edges[i]!) * 9525)] as const; }, [col, dx] = at(view.lefts, c.x), [row, dy] = at(view.tops, c.y), [col2, dx2] = at(view.lefts, c.x + c.w), [row2, dy2] = at(view.tops, c.y + c.h);
-  return `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>${col}</xdr:col><xdr:colOff>${dx}</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>${dy}</xdr:rowOff></xdr:from><xdr:to><xdr:col>${col2}</xdr:col><xdr:colOff>${dx2}</xdr:colOff><xdr:row>${row2}</xdr:row><xdr:rowOff>${dy2}</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${n + 1}" name="Chart ${n}" descr="${esc(c.title)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${REL}" r:id="rId${n}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`;
+  return `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>${col}</xdr:col><xdr:colOff>${dx}</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>${dy}</xdr:rowOff></xdr:from><xdr:to><xdr:col>${col2}</xdr:col><xdr:colOff>${dx2}</xdr:colOff><xdr:row>${row2}</xdr:row><xdr:rowOff>${dy2}</xdr:rowOff></xdr:to>${inner}<xdr:clientData/></xdr:twoCellAnchor>`;
 }
+const anchor = (c: Chart, view: SheetView, n: number) => placed(c, view, `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${n + 1}" name="Chart ${n}" descr="${esc(c.title)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${REL}" r:id="rId${n}"/></a:graphicData></a:graphic></xdr:graphicFrame>`);
+const pictureXml = (p: Picture, view: SheetView, n: number) => placed(p, view, `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n + 1}" name="Picture ${n}" descr="${esc(p.alt)}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="${REL}" r:embed="rId${n}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${Math.round(p.w * 9525)}" cy="${Math.round(p.h * 9525)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>`);
 
 /** A chart as Office files keep it. `more` is for charts outside a spreadsheet: their own background, and the workbook that holds the numbers. */
 export function chartXml(book: Book, s: SheetView, q: Rect, c: Chart, more: { back?: string; workbook?: string } = {}): string {

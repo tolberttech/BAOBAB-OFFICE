@@ -1,12 +1,12 @@
 /** The dialogs for rules about typing, links, small charts, and help with lists and numbers. */
 import { useMemo, useState, type ReactNode } from 'react';
-import { address, ENTRY_TESTS, FormulaSyntax, goalSeek, linkAt, linkFormula, parseAddress, partsOf, quoteSheet, rangeName, removeDuplicates, safeLink, SheetError, SPARKS, splitText, type EntryKind, type EntryTest, type Spark } from '@baobab/sheets';
+import { address, ENTRY_TESTS, FormulaSyntax, goalSeek, linkAt, linkFormula, parseAddress, parseRange, partsOf, quoteSheet, rangeName, removeDuplicates, safeLink, SheetError, SPARKS, splitText, type EntryKind, type EntryTest, type Rect, type Spark } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { Button, Dialog, Field, toast } from '../ui/kit.tsx';
 import { Drawing } from './Grid.tsx';
 import type { Desk } from './desk.ts';
 
-export type Tool = 'entry' | 'link' | 'spark' | 'duplicates' | 'split' | 'seek' | 'table';
+export type Tool = 'entry' | 'link' | 'spark' | 'duplicates' | 'split' | 'seek' | 'table' | 'lock';
 interface Props { desk: Desk; onClose: () => void }
 /** Runs something that may be refused, and gives the reason in words. */
 const reason = (work: () => void): string => { try { work(); return ''; } catch (e) { if (!(e instanceof SheetError || e instanceof FormulaSyntax)) throw e; return t(e.message); } };
@@ -105,5 +105,19 @@ export function SeekDialog({ desk, onClose }: Props) {
   return <Form title={t('Find the right number')} onClose={onClose} onSave={save} action={t('Find')} wrong={wrong}>
     <p className="hint">{t('For example: how large may a loan be, if the payment is to be 250 a month?')}</p>
     <Field label={t('The cell with this formula')} autoFocus={!formula} required value={target} onChange={(e) => setTarget(e.target.value)} /><Field label={t('Should give')} autoFocus={formula} required value={want} inputMode="decimal" onChange={(e) => setWant(e.target.value)} /><Field label={t('By changing this cell')} required value={by} onChange={(e) => setBy(e.target.value)} />
+  </Form>;
+}
+
+/** Locks a sheet, except for the cells people are meant to fill in. */
+export function LockDialog({ desk, onClose }: Props) {
+  const s = desk.s!, { book, q } = desk, [open, setOpen] = useState(() => (s.protect ?? (q.r1 === q.r2 && q.c1 === q.c2 ? [] : [q])).map(rangeName).join(', ')), [wrong, setWrong] = useState('');
+  const save = () => {
+    const parts = open.split(/[,;]/).map((x) => x.trim()).filter(Boolean), places = parts.map((x) => { const col = /^([A-Z]{1,3})(?::([A-Z]{1,3}))?$/i.exec(x); return parseRange((col ? `${col[1]}1:${col[2] ?? col[1]}${s.rows.length}` : x).replaceAll('$', '').toUpperCase()); });
+    if (places.some((p) => !p)) { setWrong(t('Write places such as B2:B10, with commas between them.')); return; }
+    if (desk.run(() => book.protect(s, places as Rect[]))) { toast(t('The sheet is locked.')); onClose(); }
+  };
+  return <Form title={t('Lock {name}', { name: s.name })} onClose={onClose} onSave={save} action={s.protect ? t('Save') : t('Lock')} wrong={wrong} {...(s.protect ? { extra: <Button onClick={() => { desk.run(() => book.protect(s, null)); toast(t('The sheet is unlocked.')); onClose(); }}>{t('Unlock')}</Button> } : {})}>
+    <p className="hint">{t('A lock guards against mistakes. Everyone who may change this file can also unlock it. To keep people from changing anything, share the file as “can read”.')}</p>
+    <Field label={t('Cells that may still be filled in')} autoFocus value={open} placeholder="B2:B10, D4" hint={t('Leave this empty to lock everything')} onChange={(e) => { setOpen(e.target.value); setWrong(''); }} />
   </Form>;
 }

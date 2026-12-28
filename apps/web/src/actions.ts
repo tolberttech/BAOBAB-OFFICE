@@ -51,7 +51,7 @@ export async function importFile(user: User, file: File, folder = here) {
       return done(id, `/d/${id}`, warnings);
     }
     if (type.startsWith('xls')) {
-      const { importXlsx } = await import('@baobab/sheets/xlsx'), { workbook, warnings } = await importXlsx(bytes, file.name), id = await createSpreadsheet(workbook, { original: file, owner: user.name, folder });
+      const { importXlsx } = await import('@baobab/sheets/xlsx'), { workbook, warnings, assets } = await importXlsx(bytes, file.name), id = await createSpreadsheet(workbook, { assets, original: file, owner: user.name, folder });
       return done(id, `/s/${id}`, warnings);
     }
     if (type.startsWith('p')) {

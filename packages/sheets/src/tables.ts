@@ -16,6 +16,7 @@ const taken = (book: Book, name: string, but?: string) => { const n = name.toUpp
 export function makeTable(book: Book, s: SheetView, q: Rect, { header = true, look = 'blue' as TableLook, name = '' } = {}): string {
   // Whole rows and columns are cut to what is in them.
   if (q.r2 === s.rows.length - 1 || q.c2 === s.cols.length - 1) q = book.trim(s, q);
+  book.allow(s);
   if (book.tables.some((t) => t.sheet === s && meets(t.q, q))) throw new SheetError('Some of these cells are in a table already.');
   if (s.merges.some((m) => meets(m, q))) throw new SheetError('Separate the merged cells first. A table cannot have them.');
   if (count(q.r2 - q.r1 + 1).some((r) => count(q.c2 - q.c1 + 1).some((c) => book.filledFrom(s, q.r1 + r, q.c1 + c) || book.fills(s, q.r1 + r, q.c1 + c)))) throw new SheetError('A formula here fills several cells. A table cannot have one inside.');
@@ -32,7 +33,7 @@ export function makeTable(book: Book, s: SheetView, q: Rect, { header = true, lo
   });
 }
 export function changeTable(book: Book, t: LiveTable, part: { name?: string; look?: TableLook; bands?: boolean }) {
-  const { id: _i, sheet: _s, q: _q, ...now } = t, saved = book.tableMap.get(t.id); if (!saved) return;
+  book.allow(t.sheet); const { id: _i, sheet: _s, q: _q, ...now } = t, saved = book.tableMap.get(t.id); if (!saved) return;
   let name = now.name;
   if (part.name !== undefined) { name = part.name.trim(); if (!validName(name)) throw new SheetError('A name starts with a letter and has no spaces, and it cannot look like a cell such as A1.'); if (taken(book, name, t.id)) throw new SheetError('This name is already used.'); }
   const bands = part.bands ?? !!t.bands, { bands: _b, ...rest } = saved;
@@ -40,6 +41,7 @@ export function changeTable(book: Book, t: LiveTable, part: { name?: string; loo
 }
 /** Makes plain cells of a table. They keep its colours, and formulas get ordinary addresses. */
 export function dropTable(book: Book, t: LiveTable) {
+  book.allow(t.sheet);
   const s = t.sheet, edits: Edit[] = [], texts: { on: SheetView; e: Edit }[] = [];
   for (let r = t.q.r1; r <= t.q.r2; r++) for (let c = t.q.c1; c <= t.q.c2; c++) { const style = { ...tableLook(t, r, c, book.style(s, r, c)), ...book.style(s, r, c) }; if (Object.keys(style).length) edits.push({ r, c, style }); }
   // The formulas are read while the table is still there.
@@ -91,6 +93,7 @@ export function completing(book: Book, { t, q }: { t: LiveTable; q: Rect }, edit
 /** A formula typed into a column with nothing else in it is meant for the whole column. */
 export function wholeColumn(book: Book, t: LiveTable, r: number, c: number, e: Edit): Edit[] {
   const s = t.sheet, d = dataOf(t); if (!isFormula(e.raw ?? undefined) || !inside(d, r, c)) return [];
+  if (s.protect) return [];
   for (let i = d.r1; i <= d.r2; i++) if (i !== r && s.raw.has(s.key(i, c))) return [];
   const text = book.plainRaw(s, e.raw); return count(d.r2 - d.r1 + 1).filter((i) => d.r1 + i !== r).map((i) => ({ r: d.r1 + i, c, raw: book.moved(s, text, d.r1 + i - r, 0), ...(e.style ? { style: e.style } : {}) }));
 }
@@ -106,6 +109,7 @@ export function inserted(book: Book, s: SheetView, axis: 'rows' | 'cols', at: nu
 }
 /** Adds a row at the end, above the totals. What lies under the table moves down when it has to. */
 export function addRow(book: Book, t: LiveTable) {
+  book.allow(t.sheet);
   const s = t.sheet, { q } = t, at = t.totals ? q.r2 : q.r2 + 1; let free = !t.totals; if (free) for (let c = q.c1; c <= q.c2; c++) if (book.has(s, at, c)) free = false;
   book.change(() => { if (free) book.ensure(s, at, q.c2); else book.insert(s, 'rows', at, 1); book.flush(); const d = { ...t, q: { ...q, r2: at - 1 }, totals: undefined } as unknown as LiveTable; if (!t.totals) resizeTable(book, t, { ...q, r2: at }); else { const end = (x: Rect): Rect | null => (x.r2 === at - 1 && x.r1 >= q.r1 && x.r1 <= q.r1 + 1 && x.c1 >= q.c1 && x.c2 <= q.c2 ? { ...x, r2: at } : null); book.stretch(s, end); } book.edit(s, completing(book, { t: d, q: { ...q, r2: at } }, [])); });
 }
@@ -114,6 +118,7 @@ export const TOTALS = { sum: 109, average: 101, count: 103, largest: 104, smalle
 export type Total = keyof typeof TOTALS;
 /** The last row shows totals, which leave out the rows a filter hides. */
 export function setTotals(book: Book, t: LiveTable, on: boolean) {
+  book.allow(t.sheet);
   const s = t.sheet, { q } = t; if (on === !!t.totals) return;
   book.change(() => {
     if (!on) {

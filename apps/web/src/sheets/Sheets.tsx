@@ -1,4 +1,4 @@
-import { Sheet as SheetIcon, ExternalLink, Link, MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
+import { Lock, LockOpen, Image as ImageIcon, Sheet as SheetIcon, ExternalLink, Link, MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Book, colName, fillDoc, inside, linkAt, parseRange, placesIn, rangeName, show, type SheetView, type Workbook } from '@baobab/sheets';
@@ -18,16 +18,17 @@ import { NamesPanel } from './Names.tsx';
 import { NotesPanel } from './Notes.tsx';
 import { makePivot, pivotHere, PivotPanel } from './Pivot.tsx';
 import { Toolbar } from './Toolbar.tsx';
+import { choosePicture, pictureBytes, PicturePanel, PictureView, putPicture } from './Pictures.tsx';
 import { TableDialog, TablePanel } from './Tables.tsx';
-import { DuplicatesDialog, EntryDialog, LinkDialog, SeekDialog, SparkDialog, SplitDialog, type Tool } from './Tools.tsx';
+import { DuplicatesDialog, EntryDialog, LinkDialog, LockDialog, SeekDialog, SparkDialog, SplitDialog, type Tool } from './Tools.tsx';
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 /** For the places a formula names, in the order they appear. */
 const PLACES = ['#1b63d1', '#b3321f', '#1d7a46', '#8a4fc4', '#a86500', '#0f7a87', '#c2307c'];
 
 async function rescue(session: DocSession, title: string, user: User) {
-  const book = new Book(session.doc, { still: true }), content = book.toWorkbook();
-  book.destroy(); return `/s/${await createSpreadsheet({ ...content, meta: { title } }, { owner: user.name })}`;
+  const book = new Book(session.doc, { still: true }), content = book.toWorkbook(), assets = await pictureBytes(book, session.file);
+  book.destroy(); return `/s/${await createSpreadsheet({ ...content, meta: { title } }, { assets, owner: user.name })}`;
 }
 export default function Sheets({ file, user }: { file: string; user: User }) {
   return <OpenFile file={file} rescue={(s, title) => rescue(s, title, user)}>{(session, state) => <Loaded session={session} state={state} user={user} />}</OpenFile>;
@@ -45,7 +46,7 @@ function Loaded({ session, state, user }: { session: DocSession; state: SessionS
   return desk ? <Workspace desk={desk} session={session} state={state} user={user} /> : <Splash />;
 }
 
-type Panel = 'chart' | 'rules' | 'functions' | 'versions' | 'pivot' | 'notes' | 'names' | 'table' | null;
+type Panel = 'chart' | 'rules' | 'functions' | 'versions' | 'pivot' | 'notes' | 'names' | 'table' | 'picture' | null;
 interface Spot { x: number; y: number }
 
 function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSession; state: SessionState; user: User }) {
@@ -77,7 +78,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   };
   const makeXlsx = async () => {
     setMaking(true);
-    try { const { exportXlsx } = await import('@baobab/sheets/xlsx'); download(new Blob([exportXlsx(book, { results: true }) as Uint8Array<ArrayBuffer>], { type: XLSX }), `${meta.title}.xlsx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
+    try { const { exportXlsx } = await import('@baobab/sheets/xlsx'); download(new Blob([exportXlsx(book, { results: true, assets: await pictureBytes(book, file) }) as Uint8Array<ArrayBuffer>], { type: XLSX }), `${meta.title}.xlsx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
   };
   const makeCsv = () => download(new Blob([book.csv(s)], { type: 'text/csv;charset=utf-8' }), book.shown.length > 1 ? `${meta.title} – ${s.name}.csv` : `${meta.title}.csv`);
   const makePdf = async () => {
@@ -93,10 +94,14 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     let id = ''; const at = Math.min(s.cols.length, q.c2 + 2);
     if (desk.run(() => { id = book.setChart(s, { kind: 'column', title: '', q, x: s.lefts[at]!, y: s.tops[Math.max(0, q.r1)]!, w: 480, h: 300 }); })) {
       desk.pickChart(id); setPanel('chart');
-      // The panel takes room from the sheet, so bring the whole chart into what is left.
-      setTimeout(() => { const el = document.querySelector('.on-sheet.on')?.getBoundingClientRect(), g = document.querySelector('.sheet-area .grid'), b = g?.getBoundingClientRect(); if (el && b) g!.scrollBy(Math.max(0, Math.min(el.right + 24 - b.right, el.left - b.left - 60)), Math.max(0, Math.min(el.bottom + 24 - b.bottom, el.top - b.top - 40))); }, 60);
+      reveal();
     }
   };
+  // The panel takes room from the sheet, so bring the whole chart or picture into what is left.
+  const reveal = () => {
+      setTimeout(() => { const el = document.querySelector('.on-sheet.on')?.getBoundingClientRect(), g = document.querySelector('.sheet-area .grid'), b = g?.getBoundingClientRect(); if (el && b) g!.scrollBy(Math.max(0, Math.min(el.right + 24 - b.right, el.left - b.left - 60)), Math.max(0, Math.min(el.bottom + 24 - b.bottom, el.top - b.top - 40))); }, 60);
+  };
+  const picture = async (blob?: Blob) => { const id = blob ? await putPicture(desk, file, blob) : await choosePicture(desk, file); if (id) { setPanel('picture'); reveal(); } };
   const comment = () => { setWriting(true); setPanel('notes'); };
   const pivot = () => { if (pivotHere(desk) || makePivot(desk)) setPanel('pivot'); };
   const key = (e: KeyboardEvent) => {
@@ -105,10 +110,11 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     if (k !== 'Tab') leaving.current = false;
     const arrow = ({ ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] } as Record<string, [number, number]>)[k];
     if (desk.chart) {
-      const c = book.charts(s).find((x) => x.id === desk.chart);
-      if (k === 'Delete' || k === 'Backspace') { take(() => { desk.run(() => book.removeChart(s, desk.chart!)); desk.pickChart(null); }); return; }
+      const c = book.charts(s).find((x) => x.id === desk.chart) ?? book.picturesOf(s).find((x) => x.id === desk.chart), seen = c && 'asset' in c;
+      if (k === 'Delete' || k === 'Backspace') { if (!editable) return; take(() => { desk.run(() => (seen ? book.removePicture(desk.chart!) : book.removeChart(s, desk.chart!))); desk.pickChart(null); }); return; }
       if (k === 'Escape') { leaving.current = true; take(() => desk.pickChart(null)); return; }
-      if (c && arrow && !ctrl) { take(() => desk.run(() => book.updateChart(s, c.id, e.shiftKey ? { w: Math.max(160, c.w + arrow[1] * 10), h: Math.max(120, c.h + arrow[0] * 10) } : { x: Math.max(0, c.x + arrow[1] * 10), y: Math.max(0, c.y + arrow[0] * 10) }))); return; }
+      if (c && seen && arrow && !ctrl && editable) { take(() => desk.run(() => book.updatePicture(c.id, e.shiftKey ? scaled(c, c.w + (arrow[1] || arrow[0]) * 10) : { x: Math.max(0, c.x + arrow[1] * 10), y: Math.max(0, c.y + arrow[0] * 10) }))); return; }
+      if (c && arrow && !ctrl && editable) { take(() => desk.run(() => book.updateChart(s, c.id, e.shiftKey ? { w: Math.max(160, c.w + arrow[1] * 10), h: Math.max(120, c.h + arrow[0] * 10) } : { x: Math.max(0, c.x + arrow[1] * 10), y: Math.max(0, c.y + arrow[0] * 10) }))); return; }
     }
     if (arrow && !e.altKey) return take(() => desk.move(arrow[0], arrow[1], { extend: e.shiftKey, jump: ctrl }));
     if (k === 'Enter') return take(() => desk.advance(e.shiftKey ? -1 : 1, 0));
@@ -153,9 +159,10 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   }
   const cut = desk.marked; if (cut?.sheet === s.id) marks.push({ q: cut.q, color: '#1d7a46', dashed: true });
   const cells = <CellMenu desk={desk} s={s} onCopy={(c) => void copy(c)} onPaste={(o) => void paste(o)} onSize={setDialog} onComment={comment} />, y = desk.typing, toggle = (p: Panel) => setPanel(panel === p ? null : p);
-  const Asked = dialog && dialog !== 'rows' && dialog !== 'cols' ? { entry: EntryDialog, link: LinkDialog, spark: SparkDialog, duplicates: DuplicatesDialog, split: SplitDialog, seek: SeekDialog, table: TableDialog }[dialog] : null;
+  const Asked = dialog && dialog !== 'rows' && dialog !== 'cols' ? { entry: EntryDialog, link: LinkDialog, spark: SparkDialog, duplicates: DuplicatesDialog, split: SplitDialog, seek: SeekDialog, table: TableDialog, lock: LockDialog }[dialog] : null;
   const over = (p: Pane) => <>
-    {book.charts(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} s={s} chart={c} zoom={zoom} onOpen={() => setPanel('chart')} onFocusBack={back} />)}
+    {book.charts(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={t('Change the chart {name}', { name: c.title || t(KIND_NAMES[c.kind]) })} least={[160, 120]} zoom={zoom} onOpen={() => setPanel('chart')} onChange={(x) => book.updateChart(s, c.id, x)} onFocusBack={back}>{(w, h) => <ChartView book={book} on={c.on} q={c.q} chart={c} w={w} h={h} />}</OnSheet>)}
+    {book.picturesOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={c.alt ? t('Change the picture {name}', { name: c.alt }) : t('Change the picture')} ratio zoom={zoom} onOpen={() => setPanel('picture')} onChange={(x) => book.updatePicture(c.id, x)} onFocusBack={back}>{() => <PictureView file={file} p={c} />}</OnSheet>)}
     {y && y.where === 'cell' && y.sheet === s.id && inside(p, y.r, y.c) && <TextBox desk={desk} where="cell" style={editorBox(desk, s, y.r, y.c, p)} />}
   </>;
   return (
@@ -163,23 +170,23 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       <FileBar session={session} state={state} user={user} usual="Untitled spreadsheet" making={making} downloads={<>
         <MenuItem icon={<FileSpreadsheet />} onClick={makeXlsx}>{t('Excel spreadsheet (.xlsx)')}</MenuItem><MenuItem icon={<Download />} onClick={makePdf}>{t('PDF')}</MenuItem><MenuItem icon={<FileText />} onClick={makeCsv}>{t('This sheet as text (.csv)')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print this sheet')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
-      {editable ? <Toolbar desk={desk} onChart={addChart} onTable={() => (book.tableAt(s, sel.r, sel.c) ? setPanel('table') : setDialog('table'))} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={setDialog} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
+      {editable ? <Toolbar desk={desk} onPicture={() => void picture()} onChart={addChart} onTable={() => (book.tableAt(s, sel.r, sel.c) ? setPanel('table') : setDialog('table'))} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={setDialog} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} />
       <div className="formula-bar"><NameBox desk={desk} onDone={back} /><SquareFunction aria-hidden="true" /><TextBox desk={desk} where="bar" shown={book.input(s, sel.r, sel.c)} /></div>
       <div className="desk">
-        <div className="sheet-area">
+        <div className="sheet-area" onDragOver={(e) => { if (editable && e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/')); if (!f || !editable) return; e.preventDefault(); e.stopPropagation(); void picture(f); }}>
           {find && <FindBar desk={desk} onClose={() => { setFind(false); back(); }} />}
           <Grid desk={desk} book={book} s={s} zoom={zoom} marks={marks} focus={focus} over={over} label={t('{name}, cells. Press Escape and then Tab to leave.', { name: s.name })} onKey={key} onMenu={(mx, my) => setMenu({ x: mx, y: my })} onFilter={(c, b) => setFilter({ c, at: { x: b.left, y: b.bottom } })} onList={(b) => setList({ x: b.left - 100, y: b.bottom })}
-            onCopy={(e, c) => { const o = desk.copy(c); if (!o) return; e.preventDefault(); e.clipboardData.setData('text/plain', o.text); e.clipboardData.setData('text/html', o.html); }} onPaste={(e) => { e.preventDefault(); desk.paste(e.clipboardData.getData('text/plain'), e.clipboardData.getData('text/html'), asValues.current ? 'values' : 'all'); asValues.current = false; }} />
-          <Tabs desk={desk} s={s} />
+            onCopy={(e, c) => { const o = desk.copy(c); if (!o) return; e.preventDefault(); e.clipboardData.setData('text/plain', o.text); e.clipboardData.setData('text/html', o.html); }} onPaste={(e) => { e.preventDefault(); const seen = [...e.clipboardData.files].find((f) => f.type.startsWith('image/')); if (seen && editable && !e.clipboardData.getData('text/plain')) { void picture(seen); return; } desk.paste(e.clipboardData.getData('text/plain'), e.clipboardData.getData('text/html'), asValues.current ? 'values' : 'all'); asValues.current = false; }} />
+          <Tabs desk={desk} s={s} onLock={() => setDialog('lock')} />
         </div>
-        {panel && <aside className="panel-side"><header><h2>{{ chart: t('Chart'), rules: t('Colour rules'), functions: t('Functions'), versions: t('Versions'), pivot: t('Pivot table'), notes: t('Comments'), names: t('Names'), table: t('Table') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
-          {panel === 'chart' && <ChartPanel desk={desk} />}{panel === 'rules' && <RulesPanel desk={desk} />}{panel === 'functions' && <FunctionsPanel desk={desk} />}
+        {panel && <aside className="panel-side"><header><h2>{{ chart: t('Chart'), rules: t('Colour rules'), functions: t('Functions'), versions: t('Versions'), pivot: t('Pivot table'), notes: t('Comments'), names: t('Names'), table: t('Table'), picture: t('Picture') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
+          {panel === 'chart' && <ChartPanel desk={desk} />}{panel === 'picture' && <PicturePanel desk={desk} file={file} />}{panel === 'rules' && <RulesPanel desk={desk} />}{panel === 'functions' && <FunctionsPanel desk={desk} />}
           {panel === 'pivot' && <PivotPanel desk={desk} />}{panel === 'table' && <TablePanel desk={desk} onMake={() => setDialog('table')} />}{panel === 'names' && <NamesPanel desk={desk} />}{panel === 'notes' && <NotesPanel desk={desk} user={user} owner={role === 'owner'} writing={writing} onWriting={setWriting} />}
           {panel === 'versions' && <Versions<Workbook> session={session} editable={editable} connected={state.connected} preview={(c) => <Preview content={c} />} restore={(c) => fillDoc(session.doc, c)} />}
         </aside>}
         <nav className="rail" aria-label={t('Panels')}>
-          <IconButton label={t('Chart')} active={panel === 'chart'} onClick={() => toggle('chart')}><ChartColumn /></IconButton><IconButton label={t('Tables')} active={panel === 'table'} onClick={() => toggle('table')}><SheetIcon /></IconButton><IconButton label={t('Pivot table')} active={panel === 'pivot'} onClick={() => toggle('pivot')}><Table2 /></IconButton><IconButton label={t('Comments')} active={panel === 'notes'} onClick={() => toggle('notes')}><MessageSquareText /></IconButton><IconButton label={t('Colour rules')} active={panel === 'rules'} onClick={() => toggle('rules')}><Palette /></IconButton>
+          <IconButton label={t('Chart')} active={panel === 'chart'} onClick={() => toggle('chart')}><ChartColumn /></IconButton><IconButton label={t('Pictures')} active={panel === 'picture'} onClick={() => toggle('picture')}><ImageIcon /></IconButton><IconButton label={t('Tables')} active={panel === 'table'} onClick={() => toggle('table')}><SheetIcon /></IconButton><IconButton label={t('Pivot table')} active={panel === 'pivot'} onClick={() => toggle('pivot')}><Table2 /></IconButton><IconButton label={t('Comments')} active={panel === 'notes'} onClick={() => toggle('notes')}><MessageSquareText /></IconButton><IconButton label={t('Colour rules')} active={panel === 'rules'} onClick={() => toggle('rules')}><Palette /></IconButton>
           <IconButton label={t('Functions')} active={panel === 'functions'} onClick={() => toggle('functions')}><SquareFunction /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>
         </nav>
       </div>
@@ -188,7 +195,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       {filter && <Floating at={filter.at} label={t('Filter')} onClose={() => { setFilter(null); back(); }}><FilterMenu desk={desk} c={filter.c} onClose={() => { setFilter(null); back(); }} /></Floating>}
       {list && <Floating at={list} label={t('Choices')} menu onClose={() => { setList(null); back(); }}>{(book.listAt(s, sel.r, sel.c) ?? []).map((x) => <MenuItem key={x} onClick={() => desk.run(() => book.type(s, sel.r, sel.c, x))}>{x}</MenuItem>)}</Floating>}
       {Asked && <Asked desk={desk} onClose={() => { setDialog(null); back(); }} />}{(dialog === 'rows' || dialog === 'cols') && <SizeDialog desk={desk} axis={dialog} onClose={() => { setDialog(null); back(); }} />}
-      {printing && <div className="print-area"><PrintSheet book={book} s={s} />{book.charts(s).map((c) => <ChartView key={c.id} book={book} on={c.on} q={c.q} chart={c} w={Math.min(c.w, 680)} h={c.h} />)}</div>}
+      {printing && <div className="print-area"><PrintSheet book={book} s={s} />{book.charts(s).map((c) => <ChartView key={c.id} book={book} on={c.on} q={c.q} chart={c} w={Math.min(c.w, 680)} h={c.h} />)}{book.picturesOf(s).map((p) => <div key={p.id} className="print-picture" style={{ width: Math.min(p.w, 680) }}><PictureView file={file} p={p} /></div>)}</div>}
     </div>
   );
 }
@@ -200,21 +207,25 @@ function editorBox(desk: Desk, s: SheetView, r: number, c: number, p: Pane): CSS
   return { left: b.left, top: b.top, minWidth: b.width + 1, minHeight: b.height + 1, maxWidth: Math.max(b.width + 1, Math.min(640, p.dx + p.x + p.w - b.left)), maxHeight: Math.max(b.height + 1, p.dy + p.y + p.h - b.top), fontSize: `${st.size ?? 11}pt`, fontWeight: st.b ? 700 : 400 };
 }
 
-function OnSheet({ desk, s, chart: c, zoom, onOpen, onFocusBack }: { desk: Desk; s: SheetView; chart: ReturnType<Book['charts']>[number]; zoom: number; onOpen: () => void; onFocusBack: () => void }) {
+interface Box { x: number; y: number; w: number; h: number }
+/** Another size for a picture, which keeps its shape. */
+const scaled = (b: Box, w: number) => { const f = Math.max(16 / Math.min(b.w, b.h), Math.min(4000 / Math.max(b.w, b.h), w / b.w)); return { w: Math.round(b.w * f), h: Math.round(b.h * f) }; };
+/** A chart or a picture over the cells, which can be moved and made larger. */
+function OnSheet({ desk, item: c, name, ratio, least = [16, 16], zoom, onOpen, onChange, onFocusBack, children }: { desk: Desk; item: Box & { id: string }; name: string; ratio?: boolean; least?: [number, number]; zoom: number; onOpen: () => void; onChange: (x: Partial<Box>) => void; onFocusBack: () => void; children: (w: number, h: number) => ReactNode }) {
   const [live, setLive] = useState<Partial<Record<'x' | 'y' | 'w' | 'h', number>> | null>(null), on = desk.chart === c.id, at = { x: c.x, y: c.y, w: c.w, h: c.h, ...live };
   const drag = (e: React.PointerEvent, size: boolean) => {
     if (e.button !== 0) return;
     e.stopPropagation(); if (desk.typing && !desk.finish()) return;
     desk.pickChart(c.id); if (!desk.editable) return;
     const from = { x: e.clientX, y: e.clientY }; let next: Partial<Record<'x' | 'y' | 'w' | 'h', number>> | null = null;
-    const go = (m: globalThis.PointerEvent) => { if (m.pointerId !== e.pointerId) return; const dx = (m.clientX - from.x) / zoom, dy = (m.clientY - from.y) / zoom; if (!next && Math.abs(dx) + Math.abs(dy) < 4) return; next = size ? { w: Math.max(160, Math.round(c.w + dx)), h: Math.max(120, Math.round(c.h + dy)) } : { x: Math.max(0, Math.round(c.x + dx)), y: Math.max(0, Math.round(c.y + dy)) }; setLive(next); };
-    const end = (m: globalThis.PointerEvent) => { if (m.pointerId !== e.pointerId) return; removeEventListener('pointermove', go); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); setLive(null); if (next && m.type === 'pointerup') desk.run(() => desk.book.updateChart(s, c.id, next!)); onFocusBack(); };
+    const go = (m: globalThis.PointerEvent) => { if (m.pointerId !== e.pointerId) return; const dx = (m.clientX - from.x) / zoom, dy = (m.clientY - from.y) / zoom; if (!next && Math.abs(dx) + Math.abs(dy) < 4) return; next = size ? (ratio ? scaled(c, Math.max(c.w + dx, ((c.h + dy) * c.w) / c.h)) : { w: Math.max(least[0], Math.round(c.w + dx)), h: Math.max(least[1], Math.round(c.h + dy)) }) : { x: Math.max(0, Math.round(c.x + dx)), y: Math.max(0, Math.round(c.y + dy)) }; setLive(next); };
+    const end = (m: globalThis.PointerEvent) => { if (m.pointerId !== e.pointerId) return; removeEventListener('pointermove', go); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); setLive(null); if (next && m.type === 'pointerup') desk.run(() => onChange(next!)); onFocusBack(); };
     addEventListener('pointermove', go); addEventListener('pointerup', end); addEventListener('pointercancel', end);
   };
   return (
-    <div data-own className={on ? 'on-sheet on' : 'on-sheet'} style={{ left: at.x, top: at.y, width: at.w, height: at.h }} onPointerDown={(e) => drag(e, false)} onDoubleClick={onOpen}>
-      <ChartView book={desk.book} on={c.on} q={c.q} chart={c} w={at.w} h={at.h} />
-      <button type="button" className="chart-open" onPointerDown={(e) => e.stopPropagation()} onClick={() => { desk.pickChart(c.id); onOpen(); }} aria-label={t('Change the chart {name}', { name: c.title || t(KIND_NAMES[c.kind]) })}><Pencil /></button>
+    <div data-own className={`on-sheet${on ? ' on' : ''}${ratio ? ' bare' : ''}`} style={{ left: at.x, top: at.y, width: at.w, height: at.h }} onPointerDown={(e) => drag(e, false)} onDoubleClick={onOpen}>
+      {children(at.w, at.h)}
+      <button type="button" className="chart-open" onPointerDown={(e) => e.stopPropagation()} onClick={() => { desk.pickChart(c.id); onOpen(); }} aria-label={name}><Pencil /></button>
       {on && desk.editable && <span className="grip" style={{ left: at.w, top: at.h }} onPointerDown={(e) => drag(e, true)} />}
     </div>
   );
@@ -267,19 +278,20 @@ function Floating({ at, label, menu, onClose, children }: { at: Spot; label: str
   }}>{children}</div>;
 }
 
-function Tabs({ desk, s }: { desk: Desk; s: SheetView }) {
+function Tabs({ desk, s, onLock }: { desk: Desk; s: SheetView; onLock: () => void }) {
   const { book } = desk, [naming, setNaming] = useState<string | null>(null), hidden = book.order.filter((x) => x.hiddenSheet), i = book.shown.indexOf(s), done = (name: string) => { const x = book.sheet(naming); setNaming(null); if (x && name.trim() !== x.name) desk.run(() => book.rename(x, name)); };
   const step = (by: -1 | 1) => { const target = book.shown[i + by]; while (target && Math.sign(book.order.indexOf(target) - book.order.indexOf(s)) === by) book.moveSheet(s, by); };
   return (
     <div className="tab-bar">
       <div className="tabs" role="tablist" aria-label={t('Sheets')} onKeyDown={(e) => { const by = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0, next = book.shown[i + by]; if (by && next && !naming) { e.preventDefault(); desk.show(next.id); requestAnimationFrame(() => document.getElementById(`tab-${next.id}`)?.focus()); } }}>
-        {book.shown.map((x) => <button key={x.id} id={`tab-${x.id}`} type="button" role="tab" aria-selected={x === s} tabIndex={x === s ? 0 : -1} style={x.color ? { boxShadow: `inset 0 -3px ${x.color}` } : undefined} onPointerDown={(e) => { if (desk.typing) e.preventDefault(); }} onClick={() => desk.show(x.id)} onDoubleClick={() => { if (desk.editable) setNaming(x.id); }}>{x.name}</button>)}
+        {book.shown.map((x) => <button key={x.id} id={`tab-${x.id}`} type="button" role="tab" aria-selected={x === s} tabIndex={x === s ? 0 : -1} style={x.color ? { boxShadow: `inset 0 -3px ${x.color}` } : undefined} onPointerDown={(e) => { if (desk.typing) e.preventDefault(); }} onClick={() => desk.show(x.id)} onDoubleClick={() => { if (desk.editable) setNaming(x.id); }}>{x.protect && <Lock className="tab-lock" role="img" aria-hidden={false} aria-label={t('Locked')} />}{x.name}</button>)}
       </div>
       {naming && <input className="sheet-name" autoFocus defaultValue={book.sheet(naming)?.name} maxLength={31} aria-label={t('Name of the sheet')} onFocus={(e) => e.target.select()} onBlur={(e) => done(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setNaming(null); }} />}
       {desk.editable && <><IconButton label={t('Add a sheet')} onClick={() => desk.run(() => desk.show(book.addSheet()))}><Plus /></IconButton>
         <Popover menu label={t('This sheet')} button={<ChevronUp />}>{() => <>
           <MenuItem icon={<Pencil />} onClick={() => setNaming(s.id)}>{t('Rename')}</MenuItem><MenuItem icon={<Copy />} onClick={() => desk.run(() => desk.show(book.copySheet(s)))}>{t('Make a copy')}</MenuItem>
           <MenuItem icon={<ArrowLeft />} disabled={i <= 0} onClick={() => desk.run(() => step(-1))}>{t('Move left')}</MenuItem><MenuItem icon={<ArrowRight />} disabled={i >= book.shown.length - 1} onClick={() => desk.run(() => step(1))}>{t('Move right')}</MenuItem>
+          <MenuItem icon={s.protect ? <LockOpen /> : <Lock />} onClick={onLock}>{s.protect ? t('Unlock, or change what is locked') : t('Lock this sheet')}</MenuItem>
           <MenuItem icon={<EyeOff />} disabled={book.shown.length < 2} onClick={() => desk.run(() => book.hideSheet(s, true))}>{t('Hide')}</MenuItem>{hidden.map((x) => <MenuItem key={x.id} icon={<Eye />} onClick={() => desk.run(() => { book.hideSheet(x, false); desk.show(x.id); })}>{t('Show {name}', { name: x.name })}</MenuItem>)}
           <MenuItem icon={<Trash2 />} disabled={book.shown.length < 2} onClick={() => { const { name } = s; if (desk.run(() => book.dropSheet(s))) toast(t('“{name}” was deleted.', { name }), { action: { label: t('Undo'), run: () => desk.undo() } }); }}>{t('Delete')}</MenuItem></>}</Popover></>}
     </div>

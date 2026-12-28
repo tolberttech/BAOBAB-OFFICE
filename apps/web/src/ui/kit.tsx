@@ -14,7 +14,7 @@ export function IconButton({ label, active, children, ...rest }: ButtonHTMLAttri
 
 export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();
-  useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
+  useEffect(() => { const d = ref.current; if (!d || d.open) return; const first = d.contains(document.activeElement) ? document.activeElement as HTMLElement : null; d.showModal(); (first ?? d.querySelector<HTMLElement>('.dialog-body > :not(header) :is(input, select, textarea):not(:disabled)'))?.focus(); }, []);
   return (
     <dialog ref={ref} aria-labelledby={id} className={wide ? 'wide' : ''} onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => { if (e.target === ref.current) onClose(); }}>
       <div className="dialog-body">
@@ -27,13 +27,15 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
 
 /** A button that opens a panel under itself. `menu` panels hold a list of actions and close after one is chosen. */
 export function Popover({ button, label, children, menu, className = '', align = 'left', disabled }: { button: ReactNode; label: string; children: (close: () => void) => ReactNode; menu?: boolean; className?: string; align?: 'left' | 'right'; disabled?: boolean }) {
-  const [open, setOpen] = useState(false), [place, setPlace] = useState({ left: 0, top: 0, maxHeight: 0 }), trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false), [place, setPlace] = useState({ left: 0, top: 0, maxHeight: 0 } as { left: number; top?: number; bottom?: number; maxHeight: number }), trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
   useEffect(() => {
     if (!open) return;
     // Placed on the page itself, so a scrolling toolbar cannot cut it off.
     const b = trigger.current!.getBoundingClientRect(), w = panel.current!.offsetWidth;
-    setPlace({ left: Math.max(8, Math.min(align === 'right' ? b.right - w : b.left, innerWidth - w - 8)), top: b.bottom + 4, maxHeight: innerHeight - b.bottom - 16 });
+    const left = Math.max(8, Math.min(align === 'right' ? b.right - w : b.left, innerWidth - w - 8)), below = innerHeight - b.bottom - 16, above = b.top - 16;
+    // Upwards when there is too little room below and more above.
+    setPlace(panel.current!.scrollHeight > below && above > below ? { left, bottom: innerHeight - b.top + 4, maxHeight: above } : { left, top: b.bottom + 4, maxHeight: below });
     if (menu) panel.current!.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
     const outside = (e: PointerEvent) => { if (!panel.current?.contains(e.target as globalThis.Node) && !trigger.current?.contains(e.target as globalThis.Node)) close(); };
     const key = (e: KeyboardEvent) => {

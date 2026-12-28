@@ -125,9 +125,10 @@ export async function createApp(config: Config, db: Db) {
   app.get('/api/me/activity', async (r) => accounts.activity((await me(r)).user.id));
 
   const docx = async (file: string, doc: Y.Doc, author: string) => exportDocx(readDocument(doc), { asset: async (h) => (await files.asset(file, h))?.data ?? null, author });
+  const picture = (file: string) => async (h: string) => (await files.asset(file, h))?.data ?? null;
   /** Any file in the form Microsoft Office reads. */
   const office = async (f: { id: string; kind: Made }, doc: Y.Doc, author: string): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array }> => {
-    if (f.kind === 'spreadsheet') return { type: 'xlsx', data: await sheets.write(doc, 'xlsx') };
+    if (f.kind === 'spreadsheet') return { type: 'xlsx', data: await sheets.write(doc, 'xlsx', { asset: picture(f.id) }) };
     if (f.kind === 'presentation') return { type: 'pptx', data: await exportPptx(readDeck(doc), { asset: async (h) => (await files.asset(f.id, h))?.data ?? null, author }) };
     return { type: 'docx', data: await docx(f.id, doc, author) };
   };
@@ -226,7 +227,7 @@ export async function createApp(config: Config, db: Db) {
     const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'), { format, sheet } = z.object({ format: z.enum(['docx', 'xlsx', 'pptx', 'csv', 'pdf']), sheet: z.string().max(64).optional() }).parse(r.query);
     if (!FORMATS[f.kind].includes(format)) throw new UserError(400, 'wrong_format', 'This kind of file cannot be saved in that format.');
     limiter.hit(`${format === 'pdf' ? 'pdf' : 'export-file'}:${user.id}`, format === 'pdf' ? 60 : 300, 3600);
-    const doc = await live.current(f.id), made = format === 'csv' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'csv', sheet) } : format === 'pdf' && f.kind === 'spreadsheet' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'pdf') } : await office({ id: f.id, kind: f.kind as Made }, doc, user.name);
+    const doc = await live.current(f.id), made = format === 'csv' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'csv', { sheet }) } : format === 'pdf' && f.kind === 'spreadsheet' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'pdf', { asset: picture(f.id) }) } : await office({ id: f.id, kind: f.kind as Made }, doc, user.name);
     const data = format === 'pdf' ? await pdf.make(made.data, made.type) : made.data;
     await record(db, 'exported', { user: user.id, file: f.id, ip: r.ip, detail: { format } });
     return download(reply, `${f.title}.${format}`, TYPES[format], data);

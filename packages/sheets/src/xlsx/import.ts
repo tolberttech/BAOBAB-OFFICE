@@ -1,5 +1,6 @@
 /** Opens Excel files. Everything that cannot be kept is reported, never dropped in silence. */
 import { strFromU8, unzipSync } from 'fflate';
+import { imageType, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
 import '../arrays.ts';
 import { FUNCTIONS } from '../functions.ts';
@@ -23,14 +24,15 @@ const WARNINGS = {
   formulas: 'Some formulas use tables, other files or places Baobab Sheets does not know. Their last results were kept as plain values.',
   charts: 'Some charts are of a kind Baobab Sheets cannot draw. They were left out.',
   chartStyle: 'Charts keep their data and kind, but not their colours and fonts.',
-  pictures: 'Pictures and shapes were left out.',
+  pictures: 'Shapes, text boxes and some pictures were left out.',
+  crop: 'A picture that was cut to a part of it shows whole.',
   pivot: 'Pivot tables became plain cells.',
   tables: 'A table without a heading row became plain cells.',
   rich: 'Cells with several styles of text now have one style.',
   validation: 'Some rules about what may be typed were left out.',
   conditional: 'Some conditional formats were left out.',
   filter: 'Some filter conditions were left out. The rows they hid are still hidden.',
-  protection: 'Protection was removed. Share the file as “can read” to stop people from changing it.',
+  protection: 'The password of a locked sheet or file was left out. Locked sheets stay locked, but anyone who may change the file can unlock them.',
   macros: 'Macros were left out.',
   links: 'Some links could not be kept. The cells they were on keep their text.',
   outline: 'Groups of rows and columns were left open.',
@@ -44,17 +46,17 @@ const LIMIT_BYTES = 400 * 1024 * 1024, LIMIT_ENTRIES = 5000;
 const FORMATS: Record<number, string> = { 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 5: '"$"#,##0;-"$"#,##0', 6: '"$"#,##0;[Red]-"$"#,##0', 7: '"$"#,##0.00;-"$"#,##0.00', 8: '"$"#,##0.00;[Red]-"$"#,##0.00', 9: '0%', 10: '0.00%', 11: '0.00E+00', 12: '# ?/?', 13: '# ??/??', 14: 'dd/mm/yyyy', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 18: 'h:mm AM/PM', 19: 'h:mm:ss AM/PM', 20: 'h:mm', 21: 'h:mm:ss', 22: 'dd/mm/yyyy h:mm', 37: '#,##0;(#,##0)', 38: '#,##0;[Red](#,##0)', 39: '#,##0.00;(#,##0.00)', 40: '#,##0.00;[Red](#,##0.00)', 41: '#,##0;(#,##0);"-"', 42: '"$"#,##0;("$"#,##0);"-"', 43: '#,##0.00;(#,##0.00);"-"', 44: '"$"#,##0.00;("$"#,##0.00);"-"', 45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mm:ss.0', 48: '##0.0E+0', 49: '@' };
 const INDEXED = '000000 ffffff ff0000 00ff00 0000ff ffff00 ff00ff 00ffff 000000 ffffff ff0000 00ff00 0000ff ffff00 ff00ff 00ffff 800000 008000 000080 808000 800080 008080 c0c0c0 808080 9999ff 993366 ffffcc ccffff 660066 ff8080 0066cc ccccff 000080 ff00ff ffff00 00ffff 800080 800000 008080 0000ff 00ccff ccffff ccffcc ffff99 99ccff ff99cc cc99ff ffcc99 3366ff 33cccc 99cc00 ffcc00 ff9900 ff6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333'.split(' ');
 
-export async function importXlsx(bytes: Uint8Array, fileName = 'spreadsheet.xlsx'): Promise<{ workbook: Workbook; warnings: SheetWarning[] }> {
+export async function importXlsx(bytes: Uint8Array, fileName = 'spreadsheet.xlsx'): Promise<{ workbook: Workbook; warnings: SheetWarning[]; assets: Map<string, Uint8Array> }> {
   let files: Record<string, Uint8Array>;
   try {
     let total = 0, entries = 0;
-    files = unzipSync(bytes, { filter: (f) => { total += f.originalSize; if (++entries > LIMIT_ENTRIES || total > LIMIT_BYTES) throw new XlsxError('This file is too large to open safely.'); return !/\.(bin|emf|wmf|png|jpe?g|gif|vml)$/i.test(f.name) || /vbaProject/.test(f.name); } });
+    files = unzipSync(bytes, { filter: (f) => { total += f.originalSize; if (++entries > LIMIT_ENTRIES || total > LIMIT_BYTES) throw new XlsxError('This file is too large to open safely.'); return !/\.(bin|emf|wmf|vml)$/i.test(f.name) || /vbaProject/.test(f.name); } });
   } catch (error) {
     if (error instanceof XlsxError) throw error;
     if (bytes[0] === 0xd0 && bytes[1] === 0xcf) throw new XlsxError('This is an older .xls file, or it is protected with a password. Open it in the program that made it, save it as .xlsx without a password, and try again.');
     throw new XlsxError('This is not an Excel spreadsheet, or it is damaged.');
   }
-  try { return new Reader(files).read(fileName.replace(/\.[^.]+$/, '').slice(0, 200) || 'Untitled spreadsheet'); } catch (error) {
+  try { const reader = new Reader(files), out = reader.read(fileName.replace(/\.[^.]+$/, '').slice(0, 200) || 'Untitled spreadsheet'), assets = new Map<string, Uint8Array>(), ids = new Map<string, string>(); for (const p of out.workbook.sheets.flatMap((s) => s.pictures ?? [])) { let id = ids.get(p.asset); if (!id) { const b = files[p.asset]!; ids.set(p.asset, id = await sha256Hex(b)); assets.set(id, b); } p.asset = id; } return { ...out, assets }; } catch (error) {
     if (error instanceof XlsxError) throw error;
     throw new XlsxError('This spreadsheet could not be read. It may be damaged.', { cause: error });
   }
@@ -143,8 +145,10 @@ class Reader {
     const keep: Style = { font: 'Calibri', size: 11 };
     this.digit = usual.size > 11 ? (usual.size / 11) * 7 : 7;
     this.looks = all(child(root, 'cellXfs'), 'xf').map((x) => { const nf = formats[Number(x.attrs.numFmtId ?? 0)]; return cleanStyle({ ...this.font(fonts[Number(x.attrs.fontId ?? 0)], keep), ...this.fill(fills[Number(x.attrs.fillId ?? 0)]), ...this.border(borders[Number(x.attrs.borderId ?? 0)]), ...this.align(child(x, 'alignment')), ...(nf ? { nf } : {}) }); });
+    all(child(root, 'cellXfs'), 'xf').forEach((x, i) => { const p = child(x, 'protection'); if (p && !on(p.attrs.locked, true)) this.open.add(i); });
     this.diffs = all(child(root, 'dxfs'), 'dxf').map((d) => { const n = child(d, 'numFmt')?.attrs.formatCode, { size: _s, font: _f, ...font } = this.font(child(d, 'font')); return cleanStyle({ ...font, ...this.fill(child(d, 'fill'), true), ...this.border(child(d, 'border')), ...(n ? { nf: simple(n) } : {}) }); });
   }
+  private open = new Set<number>();
   private readShared(path: string | undefined) {
     for (const si of all(path ? this.part(path) : undefined, 'si')) this.shared.push(this.rich(si));
   }
@@ -181,7 +185,7 @@ class Reader {
     const root = this.part(path), sheet = emptySheet(name, id);
     if (!root) return sheet;
     const links = this.links(path), shared = new Map<string, { f: string; r: number; c: number }>(), format = child(root, 'sheetFormatPr');
-    let rows = 0, cols = 0, filled = 0; const spread: Rect[] = [];
+    let rows = 0, cols = 0, filled = 0; const spread: Rect[] = [], open: { r: number; c: number }[] = [];
     const tall = Number(format?.attrs.defaultRowHeight) || 0, wide = Number(format?.attrs.defaultColWidth) || 0;
     const width = (chars: number) => Math.max(1, Math.trunc(((256 * chars + Math.trunc(128 / this.digit)) / 256) * this.digit));
     // Rows of Excel's usual height get Baobab's, which leaves a little more air.
@@ -194,7 +198,7 @@ class Reader {
       let next = 0;
       for (const c of all(row, 'c')) {
         const p = c.attrs.r ? parseAddress(c.attrs.r) : { r, c: next }; if (!p) continue;
-        next = p.c + 1;
+        next = p.c + 1; if (this.open.has(Number(c.attrs.s ?? 0)) && p.r < MAX_ROWS && p.c < MAX_COLS) open.push(p);
         const cell = this.cell(c, p, shared, spread);
         // What a formula elsewhere fills is worked out again, so only its look is kept.
         if (cell.v !== undefined && spread.some((q) => inside(q, p.r, p.c) && (q.r1 !== p.r || q.c1 !== p.c))) delete cell.v;
@@ -217,7 +221,16 @@ class Reader {
     for (const m of all(child(root, 'mergeCells'), 'mergeCell')) { const q = parseRange(m.attrs.ref ?? ''); if (q && q.r2 < MAX_ROWS && q.c2 < MAX_COLS) { sheet.merges.push(rangeName(q)); rows = Math.max(rows, q.r2 + 1); cols = Math.max(cols, q.c2 + 1); } }
     const pane = find(child(root, 'sheetViews'), 'pane'); if (pane && /^frozen/.test(pane.attrs.state ?? '')) sheet.frozen = { rows: Math.min(50, Math.round(Number(pane.attrs.ySplit ?? 0))), cols: Math.min(20, Math.round(Number(pane.attrs.xSplit ?? 0))) };
     const tab = this.color(child(child(root, 'sheetPr'), 'tabColor')); if (tab) sheet.color = tab;
-    if (child(root, 'sheetProtection')) this.warn('protection');
+    const lock = child(root, 'sheetProtection');
+    if (lock && on(lock.attrs.sheet)) {
+      if (lock.attrs.password || lock.attrs.hashValue) this.warn('protection');
+      // Runs of open cells in a column, joined with the same runs beside them.
+      const list: Rect[] = [], by = new Map<number, number[]>(); for (const p of open) { const l = by.get(p.c); if (l) l.push(p.r); else by.set(p.c, [p.r]); }
+      for (const x of all(child(root, 'cols'), 'col')) if (this.open.has(Number(x.attrs.style ?? -1))) for (let c = Number(x.attrs.min) - 1; c < Math.min(Number(x.attrs.max), cols, MAX_COLS); c++) { by.delete(c); list.push({ r1: 0, c1: c, r2: Math.min(MAX_ROWS, Math.max(DEFAULT_ROWS, rows + 50)) - 1, c2: c }); }
+      const columns = list.length;
+      for (const [c, all] of [...by].sort(([a], [b]) => a - b)) { all.sort((a, b) => a - b); let from = all[0]!; all.forEach((r, i) => { if (all[i + 1] === r + 1) return; const beside = list.find((q) => q.c2 === c - 1 && q.r1 === from && q.r2 === r); if (beside) beside.c2 = c; else list.push({ r1: from, c1: c, r2: r, c2: c }); from = all[i + 1] ?? 0; }); }
+      for (const q of list.slice(columns)) { rows = Math.max(rows, Math.min(q.r2 + 1, rows + 50)); cols = Math.max(cols, q.c2 + 1); } sheet.protect = { open: list.slice(0, 2000).map(rangeName) };
+    }
     this.hyperlinks(root, sheet, links); this.sparks(root, sheet);
     for (const l of links) { if (l.type === 'comments' && !links.some((x) => x.type === 'threadedComment')) this.comments(l.target, sheet); if (l.type === 'threadedComment') this.threads(l.target, sheet); if (l.type === 'table') { const x = this.tableOf.get(l.target); if (x) (sheet.tables ??= []).push(x); } if (l.type === 'pivotTable') this.warn('pivot'); if (l.type === 'drawing') this.drawing(l.target, sheet, !!wide && width(wide) === COL_WIDTH); }
     this.conditions(root, sheet); this.validation(root, sheet); this.filter(child(root, 'autoFilter') ?? child(this.part(links.find((l) => l.type === 'table')?.target ?? ''), 'autoFilter'), sheet);
@@ -340,9 +353,11 @@ class Reader {
     for (const a of root?.children ?? []) {
       if (!/Anchor$/.test(a.name)) continue;
       const ref = find(a, 'chart')?.attrs.id, chart = ref && links.find((l) => l.id === ref);
-      if (!chart) { this.warn('pictures'); continue; }
+      const pic = child(a, 'pic'), blip = find(pic, 'blip')?.attrs.embed, image = blip ? links.find((l) => l.id === blip)?.target : undefined, bytes = image ? this.files[image] : undefined;
+      if (!chart && (!image || !bytes || !imageType(bytes) || bytes.length > 10 * 1024 * 1024)) { this.warn('pictures'); continue; }
       const from = child(a, 'from'), to = child(a, 'to'), ext = child(a, 'ext'), pos = child(a, 'pos'), x = from ? left(num(from, 'col')) + px(num(from, 'colOff')) : px(Number(pos?.attrs.x ?? 0)), y = from ? top(num(from, 'row')) + px(num(from, 'rowOff')) : px(Number(pos?.attrs.y ?? 0));
       const w = to && from ? left(num(to, 'col'), wide) + px(num(to, 'colOff')) - left(num(from, 'col'), wide) - px(num(from, 'colOff')) : px(Number(ext?.attrs.cx ?? 0)), h = to && from ? top(num(to, 'row'), tall) + px(num(to, 'rowOff')) - top(num(from, 'row'), tall) - px(num(from, 'rowOff')) : px(Number(ext?.attrs.cy ?? 0));
+      if (!chart) { if (Object.values(find(pic, 'srcRect')?.attrs ?? {}).some((v) => Number(v))) this.warn('crop'); (sheet.pictures ??= []).push({ id: `p${sheet.pictures.length + 1}`, asset: image!, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(8, w || 200), h: Math.max(8, h || 200), alt: find(pic, 'cNvPr')?.attrs.descr ?? '' }); continue; }
       const made = this.chart(chart.target, sheet.name); if (!made) { this.warn('charts'); continue; }
       this.warn('chartStyle');
       sheet.charts.push({ ...made, id: `c${sheet.charts.length + 1}`, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(200, w || 460), h: Math.max(140, h || 280) });

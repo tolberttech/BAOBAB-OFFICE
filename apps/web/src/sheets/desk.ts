@@ -106,6 +106,8 @@ export class Desk {
   }
   /** Typed into the name box: a place such as B12, A1:C9 or Sheet2!B3. */
   goTo(text: string, make = true): boolean {
+    // What was being typed is kept, as when another cell is clicked.
+    if (this.typing && !this.finish()) return false;
     const named = this.book.namesOf().find((n) => n.name.toLowerCase() === text.toLowerCase());
     if (named?.at) { this.show(named.at.sheet.id); this.selectRange(named.at.q); return true; }
     const table = !named?.at && this.book.tables.find((x) => x.name.toLowerCase() === text.toLowerCase()); if (table) { this.show(table.sheet.id); this.selectRange({ ...table.q, r1: table.q.r1 + 1, r2: dataOf(table).r2 }); return true; }
@@ -148,7 +150,7 @@ export class Desk {
     const { q, sel } = this, m = this.book.mergeAt(s, sel.r, sel.c), one = q.r1 === q.r2 && q.c1 === q.c2 || (m && rangeName(m) === rangeName(q));
     if (one) {
       // Tab in the last cell of a table begins a new row, unless the last one is still empty.
-      const x = dc > 0 && this.editable ? this.book.tableAt(s, sel.r, sel.c) : undefined, last = x && dataOf(x);
+      const x = dc > 0 && this.editable && !s.protect ? this.book.tableAt(s, sel.r, sel.c) : undefined, last = x && dataOf(x);
       if (x && last && sel.r === last.r2 && sel.c === last.c2 && Array.from({ length: last.c2 - last.c1 + 1 }, (_, i) => s.raw.get(s.key(sel.r, last.c1 + i))).some((v) => v !== undefined && typeof v !== 'object')) { if (this.run(() => addRow(this.book, x))) { this.select(sel.r + 1, last.c1); this.tabFrom = null; return; } }
       const home = this.tabFrom, was = sel.c;
       if (dr && home !== null) { this.select(this.next('r', sel.r, dr), home); return; }
@@ -171,6 +173,7 @@ export class Desk {
 
   begin(text?: string, where: 'cell' | 'bar' = 'cell') {
     const s = this.s; if (!s || !this.editable || this.typing) return;
+    if (this.book.locked(s, this.sel.r, this.sel.c)) { this.run(() => this.book.allow(s)); return; }
     const { r, c } = this.sel, value = text ?? this.book.input(s, r, c);
     this.typing = { sheet: s.id, r, c, text: value, caret: value.length, quick: text !== undefined, where, error: null, pick: null };
     this.caret++; this.reveal++; this.tell();
@@ -204,6 +207,7 @@ export class Desk {
   /** Ctrl+Enter: the same entry in every chosen cell. */
   private typeAll(s: SheetView, q: Rect, y: Spot, text: string) {
     if ((q.r2 - q.r1 + 1) * (q.c2 - q.c1 + 1) > MANY) throw new SheetError('Choose fewer cells: at most 200 000 can be filled at once.');
+    this.book.allow(s, q);
     this.book.change(() => {
       const what = this.book.plainRaw(s, this.book.read(s, y.r, y.c, text).raw);
       this.book.type(s, y.r, y.c, text);
