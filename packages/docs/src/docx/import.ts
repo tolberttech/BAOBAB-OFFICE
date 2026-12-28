@@ -5,7 +5,7 @@
  * The caller keeps the original file, so nothing is ever truly lost.
  */
 import { unzipSync, strFromU8 } from 'fflate';
-import { cleanFont, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
+import { cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
 import { readOmml } from './omml.ts';
 import { mathSource } from '../math.ts';
@@ -33,7 +33,7 @@ const WARNINGS = {
   tabs: 'Custom tab stops were replaced by standard ones.',
   headerFooter: 'Headers and footers keep their text, but not pictures, tables or formatting.',
   headerVariants: 'Different headers for first or even pages were left out.',
-  form: 'Form fields became plain text.',
+  form: 'Some form fields became plain text.',
   embedded: 'Embedded files were left out.',
 } as const;
 type WarningCode = keyof typeof WARNINGS;
@@ -108,7 +108,7 @@ class Importer {
   /** Suggested changes around the place that is being read. */
   private changes: Mark[] = [];
   private commentIds = new Map<string, string>();
-  private fields: { instr: string; showing: boolean }[] = [];
+  private fields: { instr: string; showing: boolean; form?: El; list?: Node[]; at?: number }[] = [];
   private meta: Meta = { ...DEFAULT_META };
   private relations = new Map<string, Map<string, { type: string; target: string; external: boolean }>>();
 
@@ -143,6 +143,7 @@ class Importer {
     this.loadNotes('footnotes', 'footnote'); this.loadNotes('endnotes', 'endnote');
     const comments = this.loadComments();
     this.loadPage(body, fileName);
+    const guard = child(this.related('settings'), 'documentProtection'); this.meta.fillOnly = guard?.attrs.edit === 'forms' && ['1', 'true', 'on'].includes(guard.attrs.enforcement ?? '');
     this.meta.tracking = !!on(child(this.related('settings'), 'trackRevisions'));
 
     const content = this.blocks(body.children, this.main);
@@ -320,7 +321,11 @@ class Importer {
         else if (e.name === 'sdt') {
           const gallery = find(child(e, 'sdtPr'), 'docPartGallery')?.attrs.val;
           if (gallery === 'Table of Contents') flat.push({ node: { type: 'tableOfContents' } });
-          else visit(child(e, 'sdtContent')?.children ?? []);
+          else {
+            // A field that is a whole paragraph stands around that paragraph; here it goes inside it.
+            const inside = child(e, 'sdtContent')?.children ?? [], p = inside[0], pr = child(e, 'sdtPr');
+            if (inside.length === 1 && p?.name === 'p' && ['checkbox', 'dropDownList', 'comboBox', 'date', 'text'].some((n) => child(pr, n))) { const own = p.children.filter((c) => c.name === 'pPr'); visit([{ ...p, children: [...own, { ...e, children: [pr!, { name: 'sdtContent', attrs: {}, text: '', children: p.children.filter((c) => c.name !== 'pPr') }] }] }]); } else visit(inside);
+          }
         } else if (['ins', 'moveTo', 'del', 'moveFrom'].includes(e.name)) this.changed(e, () => visit(e.children)); else if (e.name === 'customXml') visit(e.children);
         else if (e.name === 'AlternateContent') visit((child(e, 'Choice') ?? child(e, 'Fallback'))?.children ?? []);
         else if (e.name === 'commentRangeStart') this.openComments.add(e.attrs.id ?? '');
@@ -419,8 +424,7 @@ class Importer {
         break;
       case 'ins': case 'moveTo': case 'del': case 'moveFrom': this.changed(e, () => this.inlines(e.children, ctx)); break;
       case 'sdt':
-        if (['checkbox', 'dropDownList', 'comboBox', 'date'].some((n) => child(child(e, 'sdtPr'), n))) this.warn('form');
-        this.inlines(child(e, 'sdtContent')?.children ?? [], ctx); break;
+        { const inline: Node[] = [], inside = child(e, 'sdtContent')?.children ?? []; this.inlines(inside, { ...ctx, inline }); const one = this.entry(child(e, 'sdtPr')!, inline); ctx.inline.push(...(one ? [one] : inline)); } break;
       case 'smartTag': case 'customXml': case 'dir': case 'bdo': this.inlines(e.children, ctx); break;
       case 'commentRangeStart': this.openComments.add(e.attrs.id ?? ''); break;
       case 'commentRangeEnd': this.openComments.delete(e.attrs.id ?? ''); break;
@@ -431,6 +435,24 @@ class Importer {
       }
       case 'AlternateContent': this.inlines((child(e, 'Choice') ?? child(e, 'Fallback'))?.children ?? [], ctx); break;
     }
+  }
+
+  /** A form field from what it holds now, or null when that is more than plain words. */
+  private entry(pr: El, held: Node[]): Node | null {
+    const box = child(pr, 'checkbox'), list = child(pr, 'dropDownList') ?? child(pr, 'comboBox'), date = child(pr, 'date'), kind = box ? 'check' : list ? 'choice' : date ? 'date' : child(pr, 'text') ? 'text' : null;
+    if (!kind || !held.every((n) => n.type === 'text' || n.type === 'hardBreak')) return null;
+    const words = held.map((n) => n.text ?? '\n').join(''), empty = on(child(pr, 'showingPlcHdr')) ?? false, day = (date?.attrs.fullDate ?? '').slice(0, 10), name = val(pr, 'alias') ?? (empty && !/^(Click|Choose|Enter|Type)\b/i.test(words) ? words : '');
+    // A date that Word only knows as words stays as words.
+    if (kind === 'date' && !empty && words.trim() && !isDay(day)) return this.made({ kind: 'text', label: name, value: words }, held);
+    return this.made({ kind, label: name, value: kind === 'check' ? (on(child(box, 'checked')) ? 'yes' : '') : empty ? '' : kind === 'date' ? day : words, options: all(list, 'listItem').filter((i) => i.attrs.value).map((i) => i.attrs.displayText || i.attrs.value) }, empty || box ? held.map((n) => ({ ...n, marks: n.marks?.filter((m) => m.type !== 'textStyle') ?? [] })) : held);
+  }
+  private made(raw: Record<string, unknown>, held: Node[]): Node { const marks = held[0]?.marks ?? this.changes; return { type: 'entry', attrs: { ...cleanEntry(raw) }, ...(marks.length ? { marks } : {}) }; }
+  /** The form fields of older Word files. */
+  private oldEntry(f: { form?: El; list?: Node[]; at?: number }, list: Node[]) {
+    const { form, at } = f; if (!form || at === undefined) return; const held = f.list === list ? list.slice(at) : [], given = val(form, 'name') ?? '', label = val(form, 'helpText') ?? val(form, 'statusText') ?? (/^(text|check|dropdown)\d*$/i.test(given) ? '' : given), box = child(form, 'checkBox'), choice = child(form, 'ddList');
+    if (f.list !== list || !held.every((n) => n.type === 'text' || n.type === 'hardBreak')) { this.warn('form'); return; }
+    const options = all(choice, 'listEntry').map((o) => o.attrs.val ?? ''), words = held.map((n) => n.text ?? '\n').join('');
+    list.splice(at, held.length, this.made(box ? { kind: 'check', label, value: on(child(box, 'checked') ?? child(box, 'default')) ? 'yes' : '' } : choice ? { kind: 'choice', label, options, value: options[Number(val(choice, 'result') ?? val(choice, 'default') ?? 0)] } : { kind: 'text', label, value: words.trim() ? words : '' }, held));
   }
 
   private textRun(r: El, ctx: Parameters<Importer['inlines']>[1]) {
@@ -446,9 +468,9 @@ class Importer {
       for (const c of children) {
         if (c.name === 'fldChar') {
           const type = c.attrs.fldCharType;
-          if (type === 'begin') { if (child(c, 'ffData')) this.warn('form'); this.fields.push({ instr: '', showing: false }); } else if (type === 'separate' && this.fields.at(-1)) {
+          if (type === 'begin') { this.fields.push({ instr: '', showing: false, form: child(c, 'ffData'), list: ctx.inline, at: ctx.inline.length }); } else if (type === 'separate' && this.fields.at(-1)) {
             this.fields.at(-1)!.showing = true;
-          } else if (type === 'end') { const f = this.fields.pop(); if (f && /^\s*TOC\b/.test(f.instr)) ctx.onToc(); const name = f && mergeName(f.instr); if (name) push({ type: 'field', attrs: { name }, ...(marks.length ? { marks } : {}) }); }
+          } else if (type === 'end') { const f = this.fields.pop(); if (f && /^\s*TOC\b/.test(f.instr)) ctx.onToc(); if (f) this.oldEntry(f, ctx.inline); const name = f && mergeName(f.instr); if (name) push({ type: 'field', attrs: { name }, ...(marks.length ? { marks } : {}) }); }
           continue;
         }
         if (c.name === 'instrText') { if (this.fields.at(-1)) this.fields.at(-1)!.instr += textOf(c); continue; }

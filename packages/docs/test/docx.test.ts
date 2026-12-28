@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { deflateSync } from 'node:zlib';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { cleanMeta, DEFAULT_META, plainText, sha256Hex, walk, type Comment, type DocumentContent, type Node } from '../src/index.ts';
+import { cleanEntry, cleanMeta, type Mark, DEFAULT_META, plainText, sha256Hex, walk, type Comment, type DocumentContent, type Node } from '../src/index.ts';
 import { exportDocx, importDocx } from '../src/docx/index.ts';
 
 const fixture = (name: string) => readFile(new URL(`./fixtures/${name}`, import.meta.url));
@@ -230,4 +230,17 @@ test('equations stay equations in a Word file, in the line and on their own, als
   const bytes = await exportDocx({ doc, meta: cleanMeta({ title: 'Maths' }), comments: [] } as never, { asset: async () => null }), xml = strFromU8(unzipSync(bytes)['word/document.xml']!);
   assert.match(xml, /<m:oMathPara[^>]*><m:oMath><m:r>/); assert.match(xml, /<w:ins [^>]*><m:oMath/); assert.match(xml, /a<\/m:t>.*&lt;<\/m:t>/);
   const back = await importDocx(bytes, 'x.docx'); assert.deepEqual(back.warnings, []); const found = back.doc.content!.flatMap((p) => p.content ?? []).filter((n) => n.type === 'equation'); assert.deepEqual(found.map((n) => n.attrs), [{ source: 'E = mc^2', display: false }, { source: 'a < b', display: false }, { source: 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}', display: true }]); assert.equal(found[1]!.marks?.[0]?.type, 'insertion');
+});
+
+test('form fields go to Word and back, also those of older files and those around a whole paragraph', async () => {
+  const entry = (attrs: object, ...marks: Mark[]): Node => ({ type: 'entry', attrs: { ...cleanEntry(attrs as Record<string, unknown>) }, ...(marks.length ? { marks } : {}) }), at = '2026-01-02T03:04:00.000Z';
+  const all = [entry({ kind: 'text', label: 'Your name & "title"', value: 'Ama <Mensah>\nAccra' }), entry({ kind: 'text', label: 'Phone' }), entry({ kind: 'text' }), entry({ kind: 'check', label: 'I agree', value: 'yes' }), entry({ kind: 'check' }), entry({ kind: 'choice', label: 'Country', options: ['Ghana', 'Kenya'], value: 'Kenya' }), entry({ kind: 'choice', options: ['Yes', 'No'] }), entry({ kind: 'date', label: 'Born', value: '1990-02-28' }), entry({ kind: 'date' }), entry({ kind: 'text', value: 'bold' }, { type: 'bold' }), entry({ kind: 'text', value: 'out' }, { type: 'deletion', attrs: { author: 'Ama', authorId: null, at } })];
+  const doc: Node = { type: 'doc', content: all.map((e) => ({ type: 'paragraph', content: [{ type: 'text', text: 'Field: ' }, e] })) }, bytes = await exportDocx({ doc, meta: { ...DEFAULT_META, fillOnly: true }, comments: [] }, { asset: async () => null }), back = await importDocx(bytes, 'form.docx');
+  assert.deepEqual(back.warnings, []); assert.equal(back.meta.fillOnly, true); assert.deepEqual([...walk(back.doc)].filter((n) => n.type === 'entry'), all);
+  assert.match(plainText(back.doc), /Field: ☒\nField: ☐\nField: Kenya\nField:\s*\nField: 28 February 1990/);
+
+  const parts = unzipSync(bytes), body = (inside: string) => { parts['word/document.xml'] = strToU8(strFromU8(parts['word/document.xml']!).replace(/<w:body>[\s\S]*<\/w:body>/, `<w:body>${inside}</w:body>`)); return importDocx(zipSync(parts), 'old.docx'); };
+  const old = (data: string, instr: string, shown = '') => `<w:r><w:fldChar w:fldCharType="begin"><w:ffData>${data}</w:ffData></w:fldChar></w:r><w:r><w:instrText> ${instr} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${shown && `<w:r><w:t>${shown}</w:t></w:r>`}<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+  const got = await body(`<w:p><w:r><w:t xml:space="preserve">Old: </w:t></w:r>${old('<w:name w:val="Village"/><w:textInput/>', 'FORMTEXT', 'Kumasi')}${old('<w:name w:val="Check1"/><w:checkBox><w:default w:val="0"/><w:checked/></w:checkBox>', 'FORMCHECKBOX')}${old('<w:name w:val="Dropdown1"/><w:ddList><w:result w:val="1"/><w:listEntry w:val="A"/><w:listEntry w:val="B"/></w:ddList>', 'FORMDROPDOWN')}${old('<w:name w:val="Text2"/><w:textInput/>', 'FORMTEXT', '     ')}</w:p><w:sdt><w:sdtPr><w:alias w:val="Title"/><w:text/></w:sdtPr><w:sdtContent><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Whole</w:t></w:r></w:p></w:sdtContent></w:sdt>`);
+  assert.deepEqual([...walk(got.doc)].filter((n) => n.type === 'entry').map((n) => [n.attrs!.kind, n.attrs!.label, n.attrs!.value]), [['text', 'Village', 'Kumasi'], ['check', '', 'yes'], ['choice', '', 'B'], ['text', '', ''], ['text', 'Title', 'Whole']]); assert.equal(got.doc.content![1]!.type, 'heading'); assert.deepEqual(got.warnings, []);
 });

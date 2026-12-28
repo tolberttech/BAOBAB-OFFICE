@@ -4,7 +4,8 @@ import {
   LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, Paragraph, ShadingType, Tab, Table, TableCell, TableLayoutType, TableOfContents, TableRow, TextRun,
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ParagraphChild,
 } from 'docx';
-import { cited, HEADINGS, imageSize, imageType, PAGE_MM, PARAGRAPH, outline, parseMath, safeLink, type DocumentContent, type Node } from '../index.ts';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { cleanEntry, hintOf, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, PARAGRAPH, outline, parseMath, safeLink, type DocumentContent, type Node } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
@@ -22,6 +23,20 @@ class Tracked extends XmlComponent {
 }
 class FieldAttributes extends XmlAttributeComponent<{ instr: string }> { protected override readonly xmlKeys = { instr: 'w:instr' }; }
 class MergeField extends XmlComponent { constructor(name: string, run: XmlComponent) { super('w:fldSimple'); this.root.push(new FieldAttributes({ instr: ` MERGEFIELD "${name.replace(/"/g, '')}" ` }), run); } }
+class FieldContent extends XmlComponent { constructor(run: XmlComponent) { super('w:sdtContent'); this.root.push(run); } }
+/** A form field, which Word calls a content control. */
+class FormField extends XmlComponent { constructor(about: XmlComponent, run: XmlComponent) { super('w:sdt'); this.root.push(about, new FieldContent(run)); } }
+const quoted = (s: string) => printable(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+function aboutField(e: Entry, id: number): XmlComponent {
+  const box = (name: string, code: string) => `<w14:${name} w14:val="${code}" w14:font="MS Gothic"/>`;
+  const kind = { text: '<w:text w:multiLine="1"/>', check: `<w14:checkbox><w14:checked w14:val="${e.value ? 1 : 0}"/>${box('checkedState', '2612')}${box('uncheckedState', '2610')}</w14:checkbox>`,
+    choice: `<w:dropDownList>${e.options.map((o) => `<w:listItem w:displayText="${quoted(o)}" w:value="${quoted(o)}"/>`).join('')}</w:dropDownList>`,
+    date: `<w:date${e.value ? ` w:fullDate="${e.value}T00:00:00Z"` : ''}><w:dateFormat w:val="d MMMM yyyy"/><w:lid w:val="en-GB"/><w:storeMappedDataAs w:val="dateTime"/><w:calendar w:val="gregorian"/></w:date>` }[e.kind];
+  const made = ImportedXmlComponent.fromXmlString(`<w:sdtPr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">${e.label ? `<w:alias w:val="${quoted(e.label)}"/>` : ''}<w:id w:val="${id}"/>${e.value || e.kind === 'check' ? '' : '<w:showingPlcHdr/>'}${kind}</w:sdtPr>`);
+  return (made as unknown as { root: XmlComponent[] }).root.at(-1)!;
+}
+const PROMPTS: Record<EntryKind, string> = { text: 'Enter text', check: '', choice: 'Choose', date: 'Enter a date' };
+
 /** Word keeps the letters of deleted text under another name. */
 function asDeleted(run: XmlComponent): XmlComponent { for (const c of (run as unknown as { root: { rootKey?: string }[] }).root) if (c?.rootKey === 'w:t') c.rootKey = 'w:delText'; return run; }
 
@@ -74,6 +89,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
   };
 
   let changes = 10_000; const sources = cited(doc, meta.citationStyle);
+  let fields = 0;
   const tracked = (n: Node, run: XmlComponent): ParagraphChild => {
     for (const [type, kind] of [['deletion', 'del'], ['insertion', 'ins']] as const) {
       const m = n.marks?.find((x) => x.type === type); if (!m) continue; const date = new Date(m.attrs?.at);
@@ -83,6 +99,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
   };
 
   const inline = async (nodes: Node[] | undefined, around: Around): Promise<ParagraphChild[]> => {
+    const before = (nodes ?? []).map((n) => n.text ?? '').join('');
     const out: ParagraphChild[] = [];
     for (const n of nodes ?? []) {
       const ids = (n.marks ?? []).filter((m) => m.type === 'comment' && number.has(m.attrs?.id)).map((m) => m.attrs!.id as string);
@@ -94,6 +111,12 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         out.push(href ? new ExternalHyperlink({ link: href, children: [run] }) : run);
       } else if (n.type === 'hardBreak') out.push(tracked(n, new TextRun({ break: 1 })));
       else if (n.type === 'field') { const name = printable(String(n.attrs?.name ?? '')); out.push(new MergeField(name, tracked(n, new TextRun({ ...runOptions(n, around), text: `«${name}»` })) as unknown as XmlComponent) as unknown as ParagraphChild); }
+      else if (n.type === 'entry') {
+        const e = cleanEntry(n.attrs), empty = !e.value && e.kind !== 'check', words = empty ? (options.pdf ? '\u2002'.repeat({ text: 38, date: 18, choice: 18, check: 0 }[e.kind]) : hintOf(e, before) || PROMPTS[e.kind]) : entryText(e), gone = n.marks?.some((m) => m.type === 'deletion');
+        const run = new TextRun({ ...runOptions(n, around), ...(empty && !options.pdf ? { color: '767676' } : {}), ...(empty && options.pdf ? { underline: {} } : {}), ...(e.kind === 'check' ? { font: 'MS Gothic' } : {}), children: words.split('\n').flatMap((l, i) => [...(i ? [new TextRun({ break: 1 })] : []), ...withTabs(l)]) as string[] });
+        // Fields in a PDF have fonts without letters such as ọ or ŋ, so an answer that was given is ordinary text there.
+        out.push(tracked(n, options.pdf && e.kind !== 'check' && !empty ? (gone ? asDeleted(run) : run) : new FormField(aboutField(e, ++fields), gone ? asDeleted(run) : run)));
+      }
       else if (n.type === 'citation') { const text = sources.mark(String(n.attrs?.source?.id ?? ''), String(n.attrs?.page ?? '')); if (text) out.push(tracked(n, new TextRun({ ...runOptions(n, around), text: printable(text) }))); }
       else if (n.type === 'equation') { const part = ImportedXmlComponent.fromXmlString(ommlPart(parseMath(String(n.attrs?.source ?? '')).tree, n.attrs?.display === true, options.pdf)) as unknown as { root: XmlComponent[] } & XmlComponent; out.push(tracked(n, part.root.at(-1) as XmlComponent)); }
       else if (n.type === 'footnote') {
@@ -247,5 +270,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       children,
     }],
   });
-  return new Uint8Array(await Packer.toArrayBuffer(file));
+  const bytes = new Uint8Array(await Packer.toArrayBuffer(file)); if (!meta.fillOnly || options.pdf) return bytes;
+  // The library has no way to say that only the form may be filled in.
+  const parts = unzipSync(bytes), at = 'word/settings.xml'; parts[at] = strToU8(strFromU8(parts[at]!).replace('<w:defaultTabStop', '<w:documentProtection w:edit="forms" w:enforcement="1"/><w:defaultTabStop')); return zipSync(parts, { level: 6 });
 }

@@ -10,6 +10,8 @@ const h = (level: number, s: string, attrs = {}): Node => ({ type: 'heading', at
 const list = (type: 'bulletList' | 'orderedList', ...items: string[]): Node => ({ type, content: items.map((i) => ({ type: 'listItem', content: [p(i)] })) });
 const table = (widths: number[], ...rows: string[][]): Node => ({ type: 'table', attrs: { borders: true }, content: rows.map((r, i) => ({ type: 'tableRow', content: r.map((c, j) => ({ type: i ? 'tableCell' : 'tableHeader', attrs: { colspan: 1, rowspan: 1, colwidth: [widths[j]], ...(i ? {} : { background: '#e6f4ec' }) }, content: [p(c, { spaceAfter: 0 })] })) })) });
 const doc = (...content: Node[]): Node => ({ type: 'doc', content });
+/** A line of a form: its words and the field behind them. */
+const ask = (label: string, kind = 'text', options: string[] = []): Node => ({ type: 'paragraph', content: [...(kind === 'check' ? [] : inline(`**${label}:** `)), { type: 'entry', attrs: { kind, label, value: '', options } }, ...(kind === 'check' ? inline(` ${label}`) : [])] });
 const center = { textAlign: 'center' }, tight = { spaceAfter: 0 };
 
 export const TEMPLATES: Template[] = [
@@ -40,5 +42,8 @@ export const TEMPLATES: Template[] = [
     h(1, 'Progress report'), p('**Project:** [Name and grant number]', tight), p('**Organisation:** [Name]', tight), p('**Period:** [From] to [to]', { spaceAfter: 14 }), h(2, 'Summary'), p('[The most important results of this period, in one paragraph.]'),
     h(2, 'Progress against targets'), table([270, 110, 110, 110], ['Result', 'Target', 'This period', 'To date'], ['[Result]', '', '', ''], ['[Result]', '', '', '']), p(), h(2, 'Money'), table([270, 110, 110, 110], ['Budget line', 'Budget', 'Spent', 'Left'], ['[Line]', '', '', ''], ['**Total**', '', '', '']),
     p(), h(2, 'Problems and what was done'), p('[Be open: say what went wrong, what you changed, and what help you need.]'), h(2, 'Plan for the next period'), list('bulletList', '[Activity and date]')) },
+  { id: 'form', name: 'Registration form', about: 'Fields to fill in, for any event or course', meta: { title: 'Registration form' }, doc: doc(
+    h(1, 'Registration: [name of the event or course]'), p('Fill in this form and send it back before [date].', { spaceAfter: 14 }), h(2, 'About you'), ask('Full name'), ask('Date of birth', 'date'), ask('Phone'), ask('Email'), ask('Town and country'), ask('Language you prefer', 'choice', ['English', 'French', 'Arabic', 'Portuguese', 'Swahili']),
+    h(2, 'About the event'), ask('How you will take part', 'choice', ['In person', 'Online']), ask('What you hope to learn'), ask('Anything we should know, such as food or access'), h(2, 'Agreement'), ask('The information above is correct.', 'check'), ask('[Organisation] may contact me about this event.', 'check'), ask('Date', 'date')) },
 ];
 export const templateContent = (t: Template): Partial<DocumentContent> => ({ doc: t.doc, meta: t.meta as Meta });

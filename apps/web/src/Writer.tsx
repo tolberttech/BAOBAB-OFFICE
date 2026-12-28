@@ -15,6 +15,8 @@ import { documentExtensions } from './editor/extensions.ts';
 import { showFields } from './editor/fields.ts';
 import { FindBar } from './editor/FindBar.tsx';
 import { Equations } from './editor/Equation.tsx';
+import { openFields } from './editor/entries.ts';
+import { FormBar, FormFields } from './editor/Forms.tsx';
 import { Merge, type MergeList } from './editor/Merge.tsx';
 import { Sources } from './editor/Sources.tsx';
 import { Comments, Outline, PageSetup, VersionPreview } from './editor/Panels.tsx';
@@ -37,7 +39,7 @@ export default function Writer({ file, user }: { file: string; user: User }) {
 type Panel = 'comments' | 'changes' | 'outline' | 'versions' | 'page' | 'merge' | 'sources' | null;
 
 function Document({ session, state, user }: { session: DocSession; state: SessionState; user: User }) {
-  const { file } = session, { meta, role, info } = state, editable = role !== 'viewer';
+  const { file } = session, { meta, role, info } = state, writer = role !== 'viewer', locked = writer && meta.fillOnly, editable = writer && !locked;
   const [panel, setPanel] = useState<Panel>(null), [find, setFind] = useState(false), [zoom, setZoom] = useState(1), [draft, setDraft] = useState<string | null>(null), [making, setMaking] = useState(false);
   const [list, setList] = useState<MergeList | null>(null), [person, setPerson] = useState<number | null>(null), [view, setView] = useState<View>('all'), live = useRef({ editable, tracking: meta.tracking }); live.current = { editable, tracking: meta.tracking };
 
@@ -61,6 +63,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
     editorProps: { attributes: { 'aria-label': t('Document text'), role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true', class: 'text' } },
   }, [session]);
   useEffect(() => { const can = editable && view !== 'original'; if (editor.isEditable !== can) editor.setEditable(can, false); }, [editor, editable, view]);
+  useEffect(() => openFields(editor, locked), [editor, locked, editable]);
   useEffect(() => showFields(editor, { style: meta.citationStyle, person: person === null ? null : list?.people[person] ?? null }), [editor, meta.citationStyle, person, list]);
   // Without a caret to move, the keyboard can only reach the far side of a wide table if the table itself takes focus.
   useEffect(() => {
@@ -129,8 +132,8 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       <FileBar session={session} state={state} user={user} usual={DEFAULT_META.title} making={making} downloads={<>
         <MenuItem icon={<FileText />} onClick={saveDocx}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
-      {editable && <Equations editor={editor} />}
-      {editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => setFind(true)} onPanel={setPanel} /> : <ReadingNotice info={info} />}
+      {editable && <><Equations editor={editor} /><FormFields editor={editor} /></>}
+      {locked ? <FormBar editor={editor} onUnlock={() => session.setMeta({ fillOnly: false })} /> : editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => setFind(true)} onPanel={setPanel} onLock={() => session.setMeta({ fillOnly: true })} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} />
       <div className="desk">
         <div className="scroll">
@@ -143,13 +146,13 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
           </article>
         </div>
         {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), changes: t('Changes'), outline: t('Outline'), versions: t('Versions'), page: t('Page setup'), merge: t('Mail merge'), sources: t('Sources') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
-          {panel === 'comments' && <Comments session={session} editor={editor} user={user} comments={comments} editable={editable} draft={draft} onDraft={setDraft} />}
+          {panel === 'comments' && <Comments session={session} editor={editor} user={user} comments={comments} editable={writer} draft={draft} onDraft={setDraft} />}
           {panel === 'changes' && <Changes editor={editor} editable={editable} tracking={meta.tracking} onTracking={(tracking) => session.setMeta({ tracking })} view={view} onView={setView} onCompare={() => void compareWith()} />}
           {panel === 'outline' && <Outline editor={editor} />}
-          {panel === 'versions' && <Versions<DocumentContent> session={session} editable={editable} connected={state.connected} preview={(c) => <VersionPreview file={file} content={c} now={editor.getJSON() as Node} author={t('Since then')} />} restore={(c) => { session.setMeta(c.meta); editor.chain().setMeta('settled', true).setContent(c.doc).run(); }} />}
+          {panel === 'versions' && <Versions<DocumentContent> session={session} editable={writer} connected={state.connected} preview={(c) => <VersionPreview file={file} content={c} now={editor.getJSON() as Node} author={t('Since then')} />} restore={(c) => { session.setMeta(c.meta); editor.chain().setMeta('settled', true).setContent(c.doc).run(); }} />}
           {panel === 'merge' && editable && <Merge editor={editor} file={file} user={user} content={content} list={list} onList={setList} person={person} onPerson={setPerson} />}
           {panel === 'sources' && <Sources editor={editor} editable={editable} style={meta.citationStyle} onStyle={(citationStyle) => session.setMeta({ citationStyle })} />}
-          {panel === 'page' && <PageSetup meta={meta} editable={editable} onChange={(m) => session.setMeta(m)} />}
+          {panel === 'page' && <PageSetup meta={meta} editable={writer} onChange={(m) => session.setMeta(m)} />}
         </aside>}
         <nav className="rail" aria-label={t('Panels')}>
           <IconButton label={open ? t('Comments: {n}', { n: open }) : t('Comments')} active={panel === 'comments'} onClick={() => toggle('comments')}><MessageSquare />{open > 0 && <span className="count">{open}</span>}</IconButton>

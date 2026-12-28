@@ -3,9 +3,11 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
-import { plainText, sha256Hex } from '@baobab/docs';
-import { importDocx } from '@baobab/docs/docx';
+import { DEFAULT_META, plainText, sha256Hex } from '@baobab/docs';
+import { exportDocx, importDocx } from '@baobab/docs/docx';
+import { PDFDocument } from 'pdf-lib';
 import * as Y from 'yjs';
+import { PdfMaker } from '../src/pdf.ts';
 import { connect, start, until } from './helpers.ts';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -146,6 +148,14 @@ test('export to PDF', { skip: !existsSync('/usr/bin/soffice') && 'LibreOffice is
   const pdf = await ama.call('GET', `/api/files/${file}/export?format=pdf`);
   assert.equal(pdf.headers.get('content-type'), 'application/pdf');
   assert.equal(pdf.bytes.subarray(0, 5).toString(), '%PDF-');
+});
+
+test('a form becomes a PDF that can be filled in, with the answers given so far as words', { skip: !existsSync('/usr/bin/soffice') && 'LibreOffice is not installed' }, async () => {
+  const ask = (kind: string, label: string, value = '', options: string[] = []) => ({ type: 'paragraph', content: [{ type: 'text', text: `${label}: ` }, { type: 'entry', attrs: { kind, label, value, options } }] });
+  const docx = await exportDocx({ doc: { type: 'doc', content: [ask('text', 'Name', 'Ọlá Ñame'), ask('text', 'Town'), ask('text', 'Town'), ask('date', 'Born'), ask('choice', 'Language', '', ['Twi', 'Hausa']), ask('check', 'Agreed', 'yes'), ask('check', 'News')] }, meta: DEFAULT_META, comments: [] }, { asset: async () => null, pdf: true });
+  const form = (await PDFDocument.load(await new PdfMaker('/usr/bin/soffice').make(docx, 'docx'))).getForm();
+  assert.deepEqual(form.getFields().map((f) => f.getName()), ['Town', 'Town 2', 'Born', 'Language', 'Agreed', 'News']); assert.equal(form.getTextField('Town').getText() ?? '', ''); assert.deepEqual(form.getDropdown('Language').getOptions(), ['Twi', 'Hausa']);
+  assert.equal(form.getCheckBox('Agreed').isChecked(), true); assert.equal(form.getCheckBox('News').isChecked(), false);
 });
 
 test('broken messages close only the connection that sent them', async (t) => {

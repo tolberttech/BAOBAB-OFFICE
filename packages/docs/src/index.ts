@@ -2,6 +2,8 @@
 
 import { equationText } from './math.ts';
 export * from './math.ts';
+import { cleanEntry, entryText } from './entries.ts';
+export * from './entries.ts';
 import { CITE_STYLES, type CiteStyle } from './cite.ts';
 
 export interface Mark { type: string; attrs?: Record<string, any> }
@@ -22,6 +24,8 @@ export interface Meta {
   pageNumbers: PageNumbers;
   /** New changes are recorded as suggestions until someone accepts them. */
   tracking: boolean;
+  /** The text is finished: only its form fields can be filled in. */
+  fillOnly: boolean;
   /** Newspaper columns. */
   columns: number;
   citationStyle: CiteStyle;
@@ -33,7 +37,7 @@ export interface Meta {
 export const DEFAULT_META: Meta = {
   title: 'Untitled document', pageSize: 'A4', landscape: false,
   marginTop: 25.4, marginRight: 25.4, marginBottom: 25.4, marginLeft: 25.4,
-  header: '', footer: '', pageNumbers: 'none', tracking: false, columns: 1, citationStyle: 'apa', font: 'Calibri', fontSize: 11,
+  header: '', footer: '', pageNumbers: 'none', tracking: false, fillOnly: false, columns: 1, citationStyle: 'apa', font: 'Calibri', fontSize: 11,
 };
 
 /** A comment, or a reply when `parent` is set. The commented text carries a `comment` mark with the same id. */
@@ -75,7 +79,7 @@ export function cleanMeta(raw: Record<string, unknown>): Meta {
     marginBottom: num(raw.marginBottom, 0, 100, d.marginBottom), marginLeft: num(raw.marginLeft, 0, 80, d.marginLeft),
     header: str(raw.header, 500, ''), footer: str(raw.footer, 500, ''),
     pageNumbers: (['none', 'left', 'center', 'right'] as const).find((p) => p === raw.pageNumbers) ?? 'none',
-    tracking: raw.tracking === true, columns: Math.round(num(raw.columns, 1, 3, 1)), citationStyle: CITE_STYLES.find((s) => s === raw.citationStyle) ?? 'apa',
+    tracking: raw.tracking === true, fillOnly: raw.fillOnly === true, columns: Math.round(num(raw.columns, 1, 3, 1)), citationStyle: CITE_STYLES.find((s) => s === raw.citationStyle) ?? 'apa',
     font: cleanFont(raw.font) ?? d.font,
     fontSize: num(raw.fontSize, 6, 72, d.fontSize),
   };
@@ -97,6 +101,7 @@ export function plainText(node: Node): string {
     if (n.marks?.some((m) => m.type === 'deletion')) return;
     if (n.text) out += n.text;
     else if (n.type === 'equation') out += equationText(n.attrs?.source);
+    else if (n.type === 'entry') out += entryText(cleanEntry(n.attrs));
     else if (n.type === 'field') out += `«${String(n.attrs?.name ?? '')}»`;
     else if (n.type === 'hardBreak') out += '\n';
     n.content?.forEach(visit);

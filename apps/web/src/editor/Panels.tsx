@@ -64,6 +64,7 @@ export function PageSetup({ meta, editable, onChange }: { meta: Meta; editable: 
       <label className="field">{t('Page numbers')}<select value={meta.pageNumbers} onChange={(e) => onChange({ pageNumbers: e.target.value as Meta['pageNumbers'] })}><option value="none">{t('None')}</option><option value="left">{t('Bottom left')}</option><option value="center">{t('Bottom centre')}</option><option value="right">{t('Bottom right')}</option></select></label>
       <label className="field">{t('Document font')}<select value={meta.font} onChange={(e) => onChange({ font: e.target.value })}>{[...new Set([...FONTS, meta.font])].map((f) => <option key={f}>{f}</option>)}</select></label>
       <label className="field">{t('Text size')}<input type="number" min={6} max={72} step={0.5} value={meta.fontSize} onChange={(e) => { const n = e.target.valueAsNumber; if (n >= 6 && n <= 72) onChange({ fontSize: n }); }} /></label>
+      <label className="check"><input type="checkbox" checked={meta.fillOnly} onChange={(e) => onChange({ fillOnly: e.target.checked })} />{t('Only the form fields can be filled in')}</label>
       <p className="hint">{t('Text is shown as one long page while you write. Pages are divided exactly in PDF, Word and print.')}</p>
     </fieldset>
   );
