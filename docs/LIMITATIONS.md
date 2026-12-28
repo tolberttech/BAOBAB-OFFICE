@@ -8,16 +8,19 @@ Not built: Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations
 
 - Tracked changes cover words, pictures and footnotes. Changes to formatting, new and joined paragraphs, and table rows and columns are made right away. Accepting or rejecting removes a paragraph that loses all its words.
 - Comparing works with a Word file and with earlier versions. An empty line that was added or removed is not marked.
-- No mail merge, bibliography, columns, form fields, document protection or grammar help. Spelling uses the browser's own checker.
+- No form fields, document protection, equations or grammar help. Spelling uses the browser's own checker.
 - The page on screen is one continuous sheet. Page breaks fall where they really fall only in PDF, Word and print.
 - The table of contents has page numbers in Word after "Update field", but not in the PDF.
 - Footnotes are plain text. Browser printing puts them at the end; Word and PDF put them at the foot of the page.
+- Columns hold for the whole document, title included. On screen they run the length of the document; in PDF, Word and print they run page by page.
+- Mail merge takes up to 2000 people, or 300 for separate files. The list is read from the first sheet and is not stored in the document. It does not send email. There are no labels, envelopes or conditions.
+- Citations follow five styles for books, articles, web pages and reports; check them against your school's own rules. In Word files they are ordinary text, not Word's own citations.
 - One header, one footer and one page size for the whole document.
 
 ## Word files
 
 - Opens `.docx` only, not `.doc` or `.odt`.
-- These are changed or left out on opening, and the person is told each time: tracked formatting, text boxes, charts, equations, sections, columns, custom numbering, tab stops, form fields, embedded files, pictures in EMF or WMF, and headers that differ by page. The original file can always be downloaded again.
+- These are changed or left out on opening, and the person is told each time: tracked formatting, text boxes, charts, equations, sections, columns that differ by part, custom numbering, tab stops, form fields, embedded files, pictures in EMF or WMF, and headers that differ by page. The original file can always be downloaded again.
 - Tested with a file built on Word's template, a LibreOffice file, files made for the tests, and exports opened in LibreOffice. **Not tested in Microsoft Word itself**, which was not available. Try it with your own files before relying on it.
 
 ## Sheets

@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import { unzipSync } from 'fflate';
 import { plainText, walk } from '../packages/docs/src/index.ts';
 import { importDocx } from '../packages/docs/src/docx/index.ts';
 
@@ -284,4 +285,24 @@ test('typing with an input method works while changes are tracked', async ({ pag
   // A phone's keyboard, and those for many languages, send words like this.
   for (const s of ['n', 'ni', 'nin', 'ninh']) await cdp.send('Input.imeSetComposition', { text: s, selectionStart: s.length, selectionEnd: s.length }); await cdp.send('Input.insertText', { text: 'ninhao' }); await page.keyboard.type(' ok');
   await expect(text(page)).toHaveText('Hello ninhao ok'); await expect(text(page).locator('ins')).toHaveText('ninhao ok');
+});
+
+test('mail merge: a list of people becomes a letter for each', async ({ page }) => {
+  await register(page); await blank(page); await title(page, 'Invitation'); await text(page).click(); await page.keyboard.type('Dear ');
+  await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: 'Mail merge…' }).click(); const panel = page.locator('.merge');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), panel.getByRole('button', { name: 'From this device…' }).click()]); await chooser.setFiles({ name: 'guests.csv', mimeType: 'text/csv', buffer: Buffer.from('Name,Table\nAma,4\nKofi,7\nEsi,9\n') }); await expect(panel.getByText('3 rows')).toBeVisible();
+  await panel.getByRole('button', { name: 'Name', exact: true }).click(); await page.keyboard.type(', you sit at table '); await panel.getByRole('button', { name: 'Table', exact: true }).click(); await expect(text(page)).toHaveText('Dear «Name», you sit at table «Table»');
+  await panel.getByLabel('Show the text for one person').check(); await panel.getByRole('button', { name: 'Next person' }).click(); await expect(text(page)).toHaveText('Dear Kofi, you sit at table 7');
+  const [zip] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'Download a Word file for each' }).click()]), files = unzipSync(new Uint8Array(await readFile((await zip.path())!))); expect(Object.keys(files)).toEqual(['001 Ama.docx', '002 Kofi.docx', '003 Esi.docx']); expect(plainText((await importDocx(files['003 Esi.docx']!)).doc)).toBe('Dear Esi, you sit at table 9');
+  await panel.getByRole('button', { name: 'Make one document with all' }).click(); await expect(page.getByLabel('Name of the file')).toHaveValue('Invitation for 3 people'); await expect(text(page)).toContainText('Dear Ama, you sit at table 4'); await expect(text(page)).toContainText('Dear Esi'); await expect(text(page).locator('.page-break')).toHaveCount(2);
+});
+
+test('sources are cited, listed and restyled; columns and symbols', async ({ page }) => {
+  await register(page); await blank(page); await page.keyboard.type('Trade grew '); await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: 'Source or bibliography…' }).click(); const panel = page.locator('.sources');
+  await panel.getByRole('button', { name: 'New source' }).click(); const form = page.getByRole('dialog'); await form.getByLabel('Authors').fill('Mensah, Ama'); await form.getByLabel('Title').fill('Markets of Accra'); await form.getByLabel('Year').fill('2021'); await form.getByRole('button', { name: 'Save' }).click();
+  await panel.getByLabel('Page, for the next citation').fill('12'); await panel.getByRole('button', { name: 'Cite' }).click(); await expect(text(page)).toContainText('Trade grew (Mensah, 2021, p. 12)'); await panel.getByRole('button', { name: 'Add the list at the end' }).click(); await expect(text(page).locator('.bibliography')).toHaveText('Mensah, A. (2021). Markets of Accra.');
+  await panel.getByRole('button', { name: 'Change' }).click(); await form.getByLabel('Year').fill('2022'); await form.getByRole('button', { name: 'Save' }).click(); await expect(text(page)).toContainText('(Mensah, 2022, p. 12)'); await panel.getByLabel('Style').selectOption('ieee'); await expect(text(page)).toContainText('Trade grew [1, p. 12]'); await saved(page);
+  await page.getByRole('button', { name: 'Page setup' }).click(); await page.getByLabel('Columns').selectOption('2'); await expect(text(page)).toHaveCSS('column-count', '2'); await text(page).getByText('Trade grew').click(); await page.keyboard.press('Home');
+  await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: 'Symbol…' }).click(); await page.getByRole('button', { name: '₦', exact: true }).click(); await page.getByRole('button', { name: 'Done' }).click(); await expect(text(page)).toContainText('₦Trade grew'); await saved(page);
+  await page.reload(); await expect(text(page)).toContainText('₦Trade grew [1, p. 12]'); await expect(text(page).locator('.bibliography')).toContainText('[1] A. Mensah');
 });

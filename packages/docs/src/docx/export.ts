@@ -4,7 +4,7 @@ import {
   LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, Paragraph, ShadingType, Tab, Table, TableCell, TableLayoutType, TableOfContents, TableRow, TextRun,
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ParagraphChild,
 } from 'docx';
-import { HEADINGS, imageSize, imageType, PAGE_MM, PARAGRAPH, outline, safeLink, type DocumentContent, type Node } from '../index.ts';
+import { cited, HEADINGS, imageSize, imageType, PAGE_MM, PARAGRAPH, outline, safeLink, type DocumentContent, type Node } from '../index.ts';
 
 export interface ExportOptions {
   /** Finds a picture's bytes by its id. */
@@ -17,6 +17,8 @@ class ChangeAttributes extends XmlAttributeComponent<{ id: number; author: strin
 class Tracked extends XmlComponent {
   constructor(kind: 'ins' | 'del', id: number, author: string, date: string, child: XmlComponent) { super(`w:${kind}`); this.root.push(new ChangeAttributes({ id, author, date }), child); }
 }
+class FieldAttributes extends XmlAttributeComponent<{ instr: string }> { protected override readonly xmlKeys = { instr: 'w:instr' }; }
+class MergeField extends XmlComponent { constructor(name: string, run: XmlComponent) { super('w:fldSimple'); this.root.push(new FieldAttributes({ instr: ` MERGEFIELD "${name.replace(/"/g, '')}" ` }), run); } }
 /** Word keeps the letters of deleted text under another name. */
 function asDeleted(run: XmlComponent): XmlComponent { for (const c of (run as unknown as { root: { rootKey?: string }[] }).root) if (c?.rootKey === 'w:t') c.rootKey = 'w:delText'; return run; }
 
@@ -52,7 +54,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
 
   const [shortSide, longSide] = PAGE_MM[meta.pageSize];
   const pageWidth = meta.landscape ? longSide : shortSide;
-  const textWidth = ((pageWidth - meta.marginLeft - meta.marginRight) / 25.4) * 96;
+  const textWidth = (((pageWidth - meta.marginLeft - meta.marginRight) / 25.4) * 96 - (meta.columns - 1) * 48) / meta.columns;
 
   const runOptions = (n: Node, around: Around): Omit<IRunOptions, 'children'> & Record<string, unknown> => {
     const has = (t: string) => n.marks?.find((m) => m.type === t);
@@ -68,7 +70,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     };
   };
 
-  let changes = 10_000;
+  let changes = 10_000; const sources = cited(doc, meta.citationStyle);
   const tracked = (n: Node, run: XmlComponent): ParagraphChild => {
     for (const [type, kind] of [['deletion', 'del'], ['insertion', 'ins']] as const) {
       const m = n.marks?.find((x) => x.type === type); if (!m) continue; const date = new Date(m.attrs?.at);
@@ -88,6 +90,8 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         const href = safeLink(n.marks?.find((m) => m.type === 'link')?.attrs?.href);
         out.push(href ? new ExternalHyperlink({ link: href, children: [run] }) : run);
       } else if (n.type === 'hardBreak') out.push(tracked(n, new TextRun({ break: 1 })));
+      else if (n.type === 'field') { const name = printable(String(n.attrs?.name ?? '')); out.push(new MergeField(name, tracked(n, new TextRun({ ...runOptions(n, around), text: `«${name}»` })) as unknown as XmlComponent) as unknown as ParagraphChild); }
+      else if (n.type === 'citation') { const text = sources.mark(String(n.attrs?.source?.id ?? ''), String(n.attrs?.page ?? '')); if (text) out.push(tracked(n, new TextRun({ ...runOptions(n, around), text: printable(text) }))); }
       else if (n.type === 'footnote') {
         const id = Object.keys(footnotes).length + 1;
         footnotes[id] = { children: String(n.attrs?.text ?? '').split('\n').map((t) => new Paragraph({ children: [new TextRun({ text: ` ${printable(t)}`, size: '9pt' })] })) };
@@ -136,6 +140,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         out.push(new Paragraph({ style: 'TOCHeading', children: [new TextRun('Contents')] }));
         out.push(new TableOfContents('Contents', { hyperlink: true, headingStyleRange: '1-3', cachedEntries: outline(doc).filter((h) => h.level <= 3).map((h) => ({ title: printable(h.text), level: h.level })) }));
         break;
+      case 'bibliography': for (const e of sources.entries) out.push(new Paragraph({ indent: { left: 480, hanging: 480 }, children: e.runs.map((r) => new TextRun({ text: printable(r.text), italics: r.italic })) })); break;
       case 'bulletList': case 'orderedList': {
         const level = around.list ? around.list.level + 1 : 0, depth = Math.min(level, 8);
         const reference = `list${numbering.length + 1}`;
@@ -232,7 +237,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         // The library swaps width and height itself for landscape pages.
         size: { width: mm(shortSide), height: mm(longSide), orientation: meta.landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
         margin: { top: mm(meta.marginTop), right: mm(meta.marginRight), bottom: mm(meta.marginBottom), left: mm(meta.marginLeft), header: mm(Math.min(12.5, meta.marginTop / 2)), footer: mm(Math.min(12.5, meta.marginBottom / 2)) },
-      } },
+      }, ...(meta.columns > 1 ? { column: { count: meta.columns, space: 720, equalWidth: true } } : {}) },
       ...(meta.header ? { headers: { default: new Header({ children: [small(meta.header)] }) } } : {}),
       ...(footer.length ? { footers: { default: new Footer({ children: footer }) } } : {}),
       children,

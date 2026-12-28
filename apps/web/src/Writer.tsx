@@ -12,7 +12,10 @@ import { createDocument } from './documents.ts';
 import { Changes, type View } from './editor/Changes.tsx';
 import { changesOf, TrackChanges } from './editor/changes.ts';
 import { documentExtensions } from './editor/extensions.ts';
+import { showFields } from './editor/fields.ts';
 import { FindBar } from './editor/FindBar.tsx';
+import { Merge, type MergeList } from './editor/Merge.tsx';
+import { Sources } from './editor/Sources.tsx';
 import { Comments, Outline, PageSetup, VersionPreview } from './editor/Panels.tsx';
 import { Toolbar } from './editor/Toolbar.tsx';
 import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Versions } from './Frame.tsx';
@@ -30,12 +33,12 @@ export default function Writer({ file, user }: { file: string; user: User }) {
   return <OpenFile file={file} rescue={(s, title) => rescue(s, title, user)}>{(session, state) => <Document session={session} state={state} user={user} />}</OpenFile>;
 }
 
-type Panel = 'comments' | 'changes' | 'outline' | 'versions' | 'page' | null;
+type Panel = 'comments' | 'changes' | 'outline' | 'versions' | 'page' | 'merge' | 'sources' | null;
 
 function Document({ session, state, user }: { session: DocSession; state: SessionState; user: User }) {
   const { file } = session, { meta, role, info } = state, editable = role !== 'viewer';
   const [panel, setPanel] = useState<Panel>(null), [find, setFind] = useState(false), [zoom, setZoom] = useState(1), [draft, setDraft] = useState<string | null>(null), [making, setMaking] = useState(false);
-  const [view, setView] = useState<View>('all'), live = useRef({ editable, tracking: meta.tracking }); live.current = { editable, tracking: meta.tracking };
+  const [list, setList] = useState<MergeList | null>(null), [person, setPerson] = useState<number | null>(null), [view, setView] = useState<View>('all'), live = useRef({ editable, tracking: meta.tracking }); live.current = { editable, tracking: meta.tracking };
 
   const addPictures = useCallback(async (files: File[], editor: Editor, at?: number) => {
     for (const f of files) {
@@ -57,6 +60,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
     editorProps: { attributes: { 'aria-label': t('Document text'), role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true', class: 'text' } },
   }, [session]);
   useEffect(() => { const can = editable && view !== 'original'; if (editor.isEditable !== can) editor.setEditable(can, false); }, [editor, editable, view]);
+  useEffect(() => showFields(editor, { style: meta.citationStyle, person: person === null ? null : list?.people[person] ?? null }), [editor, meta.citationStyle, person, list]);
   // Without a caret to move, the keyboard can only reach the far side of a wide table if the table itself takes focus.
   useEffect(() => {
     const reach = () => { for (const w of editor.view.dom.querySelectorAll<HTMLElement>('.tableWrapper')) if (editable) w.removeAttribute('tabindex'); else w.tabIndex = 0; };
@@ -124,7 +128,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       <FileBar session={session} state={state} user={user} usual={DEFAULT_META.title} making={making} downloads={<>
         <MenuItem icon={<FileText />} onClick={saveDocx}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
-      {editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => setFind(true)} /> : <ReadingNotice info={info} />}
+      {editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => setFind(true)} onPanel={setPanel} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} />
       <div className="desk">
         <div className="scroll">
@@ -136,11 +140,13 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
             <div className={`page-foot ${meta.pageNumbers}`}><span>{meta.footer}</span>{meta.pageNumbers !== 'none' && <span title={t('Real page numbers appear in PDF and print')}>1</span>}</div>
           </article>
         </div>
-        {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), changes: t('Changes'), outline: t('Outline'), versions: t('Versions'), page: t('Page setup') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
+        {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), changes: t('Changes'), outline: t('Outline'), versions: t('Versions'), page: t('Page setup'), merge: t('Mail merge'), sources: t('Sources') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
           {panel === 'comments' && <Comments session={session} editor={editor} user={user} comments={comments} editable={editable} draft={draft} onDraft={setDraft} />}
           {panel === 'changes' && <Changes editor={editor} editable={editable} tracking={meta.tracking} onTracking={(tracking) => session.setMeta({ tracking })} view={view} onView={setView} onCompare={() => void compareWith()} />}
           {panel === 'outline' && <Outline editor={editor} />}
           {panel === 'versions' && <Versions<DocumentContent> session={session} editable={editable} connected={state.connected} preview={(c) => <VersionPreview file={file} content={c} now={editor.getJSON() as Node} author={t('Since then')} />} restore={(c) => { session.setMeta(c.meta); editor.chain().setMeta('settled', true).setContent(c.doc).run(); }} />}
+          {panel === 'merge' && editable && <Merge editor={editor} file={file} user={user} content={content} list={list} onList={setList} person={person} onPerson={setPerson} />}
+          {panel === 'sources' && <Sources editor={editor} editable={editable} style={meta.citationStyle} onStyle={(citationStyle) => session.setMeta({ citationStyle })} />}
           {panel === 'page' && <PageSetup meta={meta} editable={editable} onChange={(m) => session.setMeta(m)} />}
         </aside>}
         <nav className="rail" aria-label={t('Panels')}>
@@ -177,6 +183,7 @@ function PaperStyle({ meta, resolved }: { meta: Meta; resolved: string[] }) {
 .text,.version-text .tiptap{font-family:${font};font-size:${meta.fontSize}pt;line-height:${PARAGRAPH.line}}
 .text p,.version-text p{margin:0 0 ${PARAGRAPH.after}pt}
 ${HEADINGS.map((x, i) => `.tiptap h${i + 1}{font-size:${x.size}pt;color:${x.color};margin:${x.before}pt 0 ${x.after}pt${x.italic ? ';font-style:italic' : ''}}`).join('\n')}
+${meta.columns > 1 ? `.text,.version-text .tiptap{column-count:${meta.columns};column-gap:12.7mm}.text .page-break{column-span:all}` : ''}
 ${resolved.filter((r) => /^[\w-]+$/.test(r)).map((r) => `.commented[data-comment="${r}"]{background:none;border:0}`).join('')}
 @page{size:${w}mm ${h}mm;margin:${meta.marginTop}mm ${meta.marginRight}mm ${meta.marginBottom}mm ${meta.marginLeft}mm;
 ${meta.header ? `@top-left{content:${quote(meta.header)};font:9pt ${font};color:#4a5568}` : ''}${meta.footer ? `@bottom-${where === 'left' ? 'right' : 'left'}{content:${quote(meta.footer)};font:9pt ${font};color:#4a5568}` : ''}${where !== 'none' ? `@bottom-${where}{content:counter(page);font:9pt ${font}}` : ''}}`;

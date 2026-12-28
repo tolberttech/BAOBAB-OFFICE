@@ -12,6 +12,7 @@ export interface ImportWarning { code: string; message: string; count: number }
 export interface ImportResult extends DocumentContent { assets: Map<string, Uint8Array>; warnings: ImportWarning[] }
 export class DocxError extends Error {}
 
+const mergeName = (instr: string) => { const m = /^\s*MERGEFIELD\s+(?:"([^"]+)"|(\S+))/i.exec(instr); return m ? (m[1] ?? m[2]!).slice(0, 100) : null; };
 const LIMIT_BYTES = 200 * 1024 * 1024, LIMIT_ENTRIES = 5000;
 
 const WARNINGS = {
@@ -22,7 +23,7 @@ const WARNINGS = {
   floating: 'Pictures that floated beside text now sit in line with it.',
   equation: 'Equations were changed to plain text.',
   sections: 'Several sections were joined into one. Page settings and headers come from the last section.',
-  columns: 'Newspaper-style columns became a single column.',
+  columns: 'Newspaper-style columns were simplified: the whole document has as many as its last part, three at most.',
   endnote: 'Endnotes became footnotes.',
   noteStyle: 'Formatting inside footnotes was removed.',
   numbering: 'Custom list numbering was simplified.',
@@ -245,7 +246,7 @@ class Importer {
     meta.title = fileName.replace(/\.docx$/i, '') || (title && textOf(title).trim()) || meta.title;
     const sections = findAll(body, 'sectPr'), last = child(body, 'sectPr') ?? sections.at(-1);
     if (sections.length > 1) this.warn('sections');
-    if (sections.some((s) => Number(child(s, 'cols')?.attrs.num ?? 1) > 1)) this.warn('columns');
+    const cols = sections.map((s) => Number(child(s, 'cols')?.attrs.num ?? 1)), now = Number(child(last, 'cols')?.attrs.num ?? 1); meta.columns = now; if (now > 3 || cols.some((n) => n !== now)) this.warn('columns');
     const size = child(last, 'pgSz')?.attrs, mar = child(last, 'pgMar')?.attrs;
     const w = points(size?.w) ?? 595, h = points(size?.h) ?? 842;
     meta.landscape = w > h;
@@ -412,7 +413,7 @@ class Importer {
         break;
       }
       case 'fldSimple':
-        if (/^\s*TOC\b/.test(e.attrs.instr ?? '')) ctx.onToc(); else this.inlines(e.children, ctx);
+        if (/^\s*TOC\b/.test(e.attrs.instr ?? '')) ctx.onToc(); else { const name = mergeName(e.attrs.instr ?? ''), inline: Node[] = []; if (!name) { this.inlines(e.children, ctx); break; } this.inlines(e.children, { ...ctx, inline }); ctx.inline.push({ type: 'field', attrs: { name }, ...(inline[0]?.marks ? { marks: inline[0].marks } : {}) }); }
         break;
       case 'ins': case 'moveTo': case 'del': case 'moveFrom': this.changed(e, () => this.inlines(e.children, ctx)); break;
       case 'sdt':
@@ -445,11 +446,12 @@ class Importer {
           const type = c.attrs.fldCharType;
           if (type === 'begin') { if (child(c, 'ffData')) this.warn('form'); this.fields.push({ instr: '', showing: false }); } else if (type === 'separate' && this.fields.at(-1)) {
             this.fields.at(-1)!.showing = true;
-          } else if (type === 'end') { const f = this.fields.pop(); if (f && /^\s*TOC\b/.test(f.instr)) ctx.onToc(); }
+          } else if (type === 'end') { const f = this.fields.pop(); if (f && /^\s*TOC\b/.test(f.instr)) ctx.onToc(); const name = f && mergeName(f.instr); if (name) push({ type: 'field', attrs: { name }, ...(marks.length ? { marks } : {}) }); }
           continue;
         }
         if (c.name === 'instrText') { if (this.fields.at(-1)) this.fields.at(-1)!.instr += textOf(c); continue; }
-        if (this.fields.some((f) => !f.showing)) continue;
+        // What a merge field shows is only its own name, or the last person's.
+        if (this.fields.some((f) => !f.showing || mergeName(f.instr))) continue;
         switch (c.name) {
           case 't': case 'delText': text(textOf(c)); break;
           case 'tab': case 'ptab': text('\t'); break;

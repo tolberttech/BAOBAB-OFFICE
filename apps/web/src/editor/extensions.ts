@@ -5,11 +5,12 @@ import { Superscript } from '@tiptap/extension-superscript';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { TextAlign } from '@tiptap/extension-text-align';
 import { TextStyleKit } from '@tiptap/extension-text-style';
-import { Plugin } from '@tiptap/pm/state';
+import { Plugin, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import { outline, safeLink, type Node as DocNode } from '@baobab/docs';
 import { t } from '../i18n.ts';
 import { Deletion, Insertion } from './changes.ts';
+import { Bibliography, Citation, Field } from './fields.ts';
 import { Find } from './find.ts';
 
 declare module '@tiptap/core' {
@@ -25,6 +26,16 @@ declare module '@tiptap/core' {
 
 /** Reads a CSS length in points or pixels as points. */
 const pt = (v: string): number | null => { const m = /^(-?[\d.]+)(pt|px)$/.exec(v); return m ? Math.round(Number(m[1]) * (m[2] === 'px' ? 0.75 : 1) * 100) / 100 : null; };
+
+/** The browser's Home key stops at footnotes, fields and pictures. On lines that hold one, the start is looked up instead. */
+function lineStart(editor: Editor, extend: boolean): boolean {
+  const { view, state } = editor, { $head, $anchor } = state.selection, block = $head.parent; if (!block.isTextblock) return false;
+  let odd = false; block.forEach((n) => { if (!n.isText && n.type.name !== 'hardBreak') odd = true; }); if (!odd) return false;
+  const at = view.coordsAtPos($head.pos), y = (at.top + at.bottom) / 2, dom = view.nodeDOM($head.before()); if (!(dom instanceof HTMLElement)) return false;
+  // In columns a paragraph has one box for each column it runs through.
+  const box = [...dom.getClientRects()].find((r) => at.left >= r.left - 2 && at.left <= r.right + 2 && y >= r.top && y <= r.bottom) ?? dom.getBoundingClientRect(), found = view.posAtCoords({ left: box.left + 1, top: y }); if (!found) return false;
+  const pos = Math.min($head.pos, Math.max($head.start(), found.pos)); view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, extend ? $anchor.pos : pos, pos)).scrollIntoView()); return true;
+}
 
 const ParagraphFormat = Extension.create({
   name: 'paragraphFormat',
@@ -55,6 +66,7 @@ const ParagraphFormat = Extension.create({
         return editor.isActive('listItem') ? editor.commands.sinkListItem('listItem') : editor.commands.insertContent('\t');
       },
       'Shift-Tab': ({ editor }) => (editor.isActive('table') ? editor.commands.goToPreviousCell() : editor.commands.changeIndent(-36)),
+      Home: ({ editor }) => lineStart(editor, false), 'Shift-Home': ({ editor }) => lineStart(editor, true),
       'Mod-Enter': ({ editor }) => editor.commands.insertPageBreak(),
     };
   },
@@ -167,5 +179,5 @@ export const documentExtensions = (picture: Partial<PictureOptions> = {}): AnyEx
   Table.extend({ addAttributes() { return { ...this.parent?.(), borders: { default: true, parseHTML: (e: HTMLElement) => e.getAttribute('data-borders') !== 'none', renderHTML: (a: Record<string, unknown>) => (a.borders === false ? { 'data-borders': 'none', class: 'no-borders' } : {}) } }; } }).configure({ resizable: true, cellMinWidth: 40 }),
   TableRow,
   TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }), TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }),
-  ParagraphFormat, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Find,
+  ParagraphFormat, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Field, Citation, Bibliography, Find,
 ];

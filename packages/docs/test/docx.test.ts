@@ -169,6 +169,11 @@ test('suggested changes survive a trip through Word files, with author and time'
   assert.equal(plainText(back.doc), 'Pay 200 by here\nend', 'words that are to go no longer count');
 });
 
+test('merge fields as Word writes them', async () => {
+  const f = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`, { doc } = await importDocx(word(`<w:p><w:r><w:t xml:space="preserve">Dear </w:t></w:r>${f('begin')}<w:r><w:instrText xml:space="preserve"> MERGEFIELD "First name" \\* MERGEFORMAT </w:instrText></w:r>${f('separate')}<w:r><w:rPr><w:b/></w:rPr><w:t>«First name»</w:t></w:r>${f('end')}<w:r><w:t>,</w:t></w:r></w:p>`));
+  assert.deepEqual(doc.content![0]!.content!.map((n) => n.text ?? n.attrs!.name), ['Dear ', 'First name', ',']);
+});
+
 test('reads fields, legal numbering, continued lists and inherited styles', async () => {
   const li = (x: string, num = 1, lvl = 0) => `<w:p><w:pPr><w:numPr><w:ilvl w:val="${lvl}"/><w:numId w:val="${num}"/></w:numPr></w:pPr><w:r><w:t>${x}</w:t></w:r></w:p>`;
   const f = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;

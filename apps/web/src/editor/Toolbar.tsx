@@ -1,11 +1,12 @@
 import type { Editor } from '@tiptap/core';
 import { useEditorState } from '@tiptap/react';
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, ChevronDown, Code, Highlighter, Image, IndentDecrease, IndentIncrease, Italic, Link, List, ListOrdered, ListTree, MessageSquarePlus, Minus, Plus, Quote, Redo2, RemoveFormatting, Rows3, Search, SeparatorHorizontal, Strikethrough, Subscript, Superscript, Table, Underline, Undo2 } from 'lucide-react';
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, ChevronDown, Code, Highlighter, Image, IndentDecrease, IndentIncrease, Italic, Link, List, ListOrdered, ListTree, MessageSquarePlus, Minus, Plus, Quote, Redo2, RemoveFormatting, Rows3, Search, SeparatorHorizontal, Strikethrough, Subscript, Superscript, Table, Underline, Undo2, BookMarked, CalendarDays, Omega, Users } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { HEADINGS, PARAGRAPH, safeLink, type Meta } from '@baobab/docs';
 import { pickFile } from '../actions.ts';
 import { FONTS } from '../fonts.ts';
 import { t } from '../i18n.ts';
+import { Symbols } from './Symbols.tsx';
 import { Button, Field, IconButton, MenuItem, Popover } from '../ui/kit.tsx';
 
 export const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
@@ -17,7 +18,7 @@ export const Swatches = ({ colors, none, onPick }: { colors: string[]; none: str
   <div className="swatches"><button type="button" className="none" onClick={() => onPick(null)}>{none}</button>{colors.map((c) => <button type="button" key={c} aria-label={c} title={c} style={{ background: c }} onClick={() => onPick(c)} />)}<label title={t('Another colour')}><input type="color" aria-label={t('Another colour')} onChange={(e) => onPick(e.target.value)} /></label></div>
 );
 
-export function Toolbar({ editor, meta, onPictures, onComment, onFind }: { editor: Editor; meta: Meta; onPictures: (f: File[]) => void; onComment: () => void; onFind: () => void }) {
+export function Toolbar({ editor, meta, onPictures, onComment, onFind, onPanel }: { editor: Editor; meta: Meta; onPictures: (f: File[]) => void; onComment: () => void; onFind: () => void; onPanel: (p: 'merge' | 'sources') => void }) {
   const s = useEditorState({ editor, selector: ({ editor: e }) => {
     const style = e.getAttributes('textStyle'), level = e.isActive('heading') ? Number(e.getAttributes('heading').level) : 0, block = level ? e.getAttributes('heading') : e.getAttributes('paragraph');
     return {
@@ -26,6 +27,7 @@ export function Toolbar({ editor, meta, onPictures, onComment, onFind }: { edito
       align: (block.textAlign as string) || 'left', line: (block.lineHeight as number) ?? PARAGRAPH.line, after: block.spaceAfter as number | null, bullet: e.isActive('bulletList'), ordered: e.isActive('orderedList'), table: e.isActive('table'), undo: e.can().undo(), redo: e.can().redo(),
     };
   } });
+  const [symbols, setSymbols] = useState(false);
   const c = () => editor.chain().focus();
   const setStyle = (v: string) => {
     let x = c();
@@ -60,7 +62,9 @@ export function Toolbar({ editor, meta, onPictures, onComment, onFind }: { edito
         <IconButton label={t('Comment')} onMouseDown={(e) => e.preventDefault()} onClick={onComment}><MessageSquarePlus /></IconButton>
         <Popover menu label={t('Insert')} className="wide-button" button={<><Plus />{t('Insert')}</>}>{() => <>
           <MenuItem icon={<Table />} onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>{t('Table')}</MenuItem><MenuItem icon={<SeparatorHorizontal />} hint="Ctrl ↵" onClick={() => c().insertPageBreak().run()}>{t('Page break')}</MenuItem><MenuItem icon={<Superscript />} onClick={() => { c().insertContent({ type: 'footnote', attrs: { text: '' } }).run(); setTimeout(() => { const all = document.querySelectorAll<HTMLInputElement>('.notes input'); [...all].find((i) => !i.value)?.focus(); }, 50); }}>{t('Footnote')}</MenuItem>
-          <MenuItem icon={<ListTree />} onClick={() => c().insertContents().run()}>{t('Table of contents')}</MenuItem><MenuItem icon={<Minus />} onClick={() => c().setHorizontalRule().run()}>{t('Line')}</MenuItem><MenuItem icon={<Quote />} onClick={() => setStyle('quote')}>{t('Quote')}</MenuItem></>}</Popover>
+          <MenuItem icon={<ListTree />} onClick={() => c().insertContents().run()}>{t('Table of contents')}</MenuItem><MenuItem icon={<Minus />} onClick={() => c().setHorizontalRule().run()}>{t('Line')}</MenuItem><MenuItem icon={<Quote />} onClick={() => setStyle('quote')}>{t('Quote')}</MenuItem><hr />
+          <MenuItem icon={<Omega />} onClick={() => setSymbols(true)}>{t('Symbol…')}</MenuItem><MenuItem icon={<CalendarDays />} onClick={() => c().insertContent({ type: 'text', text: new Date().toLocaleDateString(undefined, { dateStyle: 'long' }) }).run()}>{t('Today’s date')}</MenuItem><MenuItem icon={<BookMarked />} onClick={() => onPanel('sources')}>{t('Source or bibliography…')}</MenuItem><MenuItem icon={<Users />} onClick={() => onPanel('merge')}>{t('Mail merge…')}</MenuItem></>}</Popover>
+        {symbols && <Symbols editor={editor} onClose={() => { setSymbols(false); editor.commands.focus(); }} />}
         <IconButton label={t('Find and replace')} onClick={onFind}><Search /></IconButton>
       </span>
       {s.table && <span className="group"><Popover menu label={t('Table')} className="wide-button on" button={<><Table />{t('Table')}</>}>{() => <>

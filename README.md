@@ -14,6 +14,7 @@ What works today:
 - Slides: six themes, eight layouts, shapes, pictures, tables, charts, animations and changes between slides, speaker notes, four templates. Presenting works on a full screen with a pen, a pointer and a second window for the speaker.
 - PowerPoint files: open `.pptx`, change them, download `.pptx` or PDF, print slides, notes or handouts.
 - Track changes in Writer: every change marked with its author, accepted or rejected one by one, to and from Word. Compare with a Word file or an earlier version.
+- Mail merge from Excel, CSV or a Baobab spreadsheet; citations and bibliography in five styles, with BibTeX; columns; symbols and African letters.
 - Drive: folders, any kind of file, uploads that continue after a broken connection, previews, moving and downloading many at once, versions, a trash that gives everything back.
 - Links that open a file or folder for people without an account, with a password and a last day if you want.
 - PDF tools on the device: sign, write, draw, mark, add notes, fill in forms, turn, reorder, take out and add pages, join PDFs and photos into one.

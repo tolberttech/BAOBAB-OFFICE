@@ -1,0 +1,55 @@
+import type { Editor } from '@tiptap/core';
+import { ChevronLeft, ChevronRight, FileSpreadsheet, FileStack, FolderArchive, Table2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { fieldsOf, letterFor, merge, peopleOf, valueOf, type DocumentContent, type Person } from '@baobab/docs';
+import { pickFile } from '../actions.ts';
+import { api, messageOf, request, type FileInfo, type User } from '../api.ts';
+import { assetBytes } from '../assets.ts';
+import { createDocument } from '../documents.ts';
+import { t } from '../i18n.ts';
+import { go } from '../router.ts';
+import { Button, Dialog, download, IconButton, toast } from '../ui/kit.tsx';
+import { useDocument } from '../Writer.tsx';
+
+export interface MergeList { name: string; columns: string[]; people: Person[] }
+const MOST = 2000, FILES = 300;
+
+/** Mail merge. The list of people stays in this window's memory: it is not stored in the document, because others may be able to open that. */
+export function Merge({ editor, file, user, content, list, onList, person, onPerson }: { editor: Editor; file: string; user: User; content: () => DocumentContent; list: MergeList | null; onList: (l: MergeList) => void; person: number | null; onPerson: (n: number | null) => void }) {
+  const used = useDocument(editor, fieldsOf), [sheets, setSheets] = useState<FileInfo[] | null>(null), [busy, setBusy] = useState(false), [own, setOwn] = useState('');
+  const people = list?.people ?? [], unknown = list ? used.filter((f) => valueOf(Object.fromEntries(list.columns.map((c) => [c, ''])), f) === undefined) : [];
+  useEffect(() => () => onPerson(null), []);
+  const take = (name: string, rows: string[][]) => { const l = peopleOf(rows); if (!l.people.length) throw new Error(t('This list has no rows. The first row must hold the names of the columns, with one person in each row below.')); if (l.people.length > MOST) throw new Error(t('This list has more than {n} rows. Divide it into parts.', { n: MOST })); onList({ name, ...l }); onPerson(null); };
+  const work = async (f: () => Promise<void>) => { setBusy(true); try { await f(); } catch (e) { toast(messageOf(e), { error: true }); } finally { setBusy(false); } };
+  const fromDevice = async () => { const f = await pickFile('.xlsx,.xlsm,.csv,.tsv'); if (f) await work(async () => { const { bookOf, readCsv } = await import('@baobab/sheets'); if (/\.[ct]sv$/i.test(f.name)) take(f.name, readCsv(await f.text())); else { const { importXlsx } = await import('@baobab/sheets/xlsx'), book = bookOf((await importXlsx(new Uint8Array(await f.arrayBuffer()), f.name)).workbook); take(f.name, readCsv(book.csv(book.shown[0]!), ',')); } }); };
+  const choose = () => work(async () => { setSheets((await api<{ files: FileInfo[] }>('GET', '/files?view=recent')).files.filter((f) => f.kind === 'spreadsheet')); });
+  const fromBaobab = (f: FileInfo) => work(async () => { setSheets(null); const { readCsv } = await import('@baobab/sheets'); take(f.title, readCsv(await (await request('GET', `/files/${f.id}/export?format=csv`)).text(), ',')); });
+  const insert = (name: string) => editor.chain().focus().insertContent([{ type: 'field', attrs: { name } }]).run();
+  const together = () => work(async () => {
+    const c = content(), assets = new Map<string, Uint8Array>(), { assetsOf } = await import('@baobab/docs'); for (const a of assetsOf(c.doc)) { const b = await assetBytes(file, a); if (b) assets.set(a, b); }
+    go(`/d/${await createDocument({ doc: merge(c.doc, people), meta: { ...c.meta, tracking: false, title: t('{title} for {n} people', { title: c.meta.title, n: people.length }).slice(0, 200) } }, { assets, owner: user.name })}`);
+  });
+  const apart = () => work(async () => {
+    if (people.length > FILES) throw new Error(t('At most {n} separate files can be made at once.', { n: FILES })); const c = content(), { exportDocx } = await import('@baobab/docs/docx'), { zipSync } = await import('fflate'), out: Record<string, Uint8Array> = {};
+    for (const [i, p] of people.entries()) { const name = `${String(i + 1).padStart(3, '0')} ${(p[list!.columns[0]!] ?? '').replace(/[\\/:*?"<>|\p{Cc}]/gu, ' ').trim().slice(0, 80)}`.trim(); out[`${name}.docx`] = await exportDocx({ ...c, doc: letterFor(c.doc, p), comments: [] }, { asset: (h) => assetBytes(file, h), author: user.name }); if (i % 10 === 9) await new Promise((r) => setTimeout(r)); }
+    download(new Blob([zipSync(out, { level: 0 }) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${c.meta.title}.zip`);
+  });
+  const now = person === null ? null : people[person];
+  return (
+    <div className="merge">
+      <section><h3>{t('1. The list of people')}</h3>
+        {list ? <p><b>{list.name}</b><br />{t('{n} rows', { n: people.length })}</p> : <p className="hint">{t('A table with a row for each person and the names of the columns on top.')}</p>}
+        <div className="row"><Button icon={<FileSpreadsheet />} disabled={busy} onClick={fromDevice}>{t('From this device…')}</Button><Button icon={<Table2 />} disabled={busy} onClick={choose}>{t('From Baobab…')}</Button></div></section>
+      <section><h3>{t('2. Put fields in the text')}</h3>
+        {list ? <div className="chips">{list.columns.map((c) => <button type="button" key={c} onMouseDown={(e) => e.preventDefault()} onClick={() => insert(c)}>{c}</button>)}</div>
+          : <form className="row" onSubmit={(e) => { e.preventDefault(); if (own.trim()) { insert(own.trim()); setOwn(''); } }}><input aria-label={t('Name of a field')} placeholder={t('First name')} value={own} maxLength={100} onChange={(e) => setOwn(e.target.value)} /><Button type="submit">{t('Add field')}</Button></form>}
+        {unknown.length > 0 && <p className="notice">{t('Not in the list, so left empty: {names}', { names: unknown.join(', ') })}</p>}</section>
+      {list && <section><h3>{t('3. Look and finish')}</h3>
+        <label className="check"><input type="checkbox" checked={now !== null} onChange={(e) => onPerson(e.target.checked ? 0 : null)} />{t('Show the text for one person')}</label>
+        {now && <div className="row"><IconButton label={t('Previous person')} disabled={!person} onClick={() => onPerson(person! - 1)}><ChevronLeft /></IconButton><span>{t('{n} of {all}', { n: person! + 1, all: people.length })}: <b>{now[list.columns[0]!]}</b></span><IconButton label={t('Next person')} disabled={person === people.length - 1} onClick={() => onPerson(person! + 1)}><ChevronRight /></IconButton></div>}
+        <Button look="primary" icon={<FileStack />} disabled={busy || !used.length} onClick={together}>{t('Make one document with all')}</Button><Button icon={<FolderArchive />} disabled={busy || !used.length} onClick={apart}>{t('Download a Word file for each')}</Button>
+        {!used.length && <p className="hint">{t('Put at least one field in the text first.')}</p>}</section>}
+      {sheets && <Dialog title={t('Choose a spreadsheet')} onClose={() => setSheets(null)}>{sheets.length ? <ul className="pick">{sheets.map((f) => <li key={f.id}><button type="button" onClick={() => fromBaobab(f)}><Table2 />{f.title}</button></li>)}</ul> : <p>{t('You have no spreadsheets in Baobab yet.')}</p>}<p className="hint">{t('The first sheet is used.')}</p></Dialog>}
+    </div>
+  );
+}

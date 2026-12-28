@@ -6,7 +6,7 @@ The order is that of the brief. A phase is done when its software works, is docu
 | --- | --- | --- |
 | 0 | Audit, architecture, licensing | **Done** |
 | 1 | Accounts, Home, settings, database, deployment | **Done** for single people. Organisations move to Phase 11. Email is missing: see below. |
-| 2 | Writer | **First release done.** Track changes and comparison were added later. Mail merge, bibliography, columns and form fields remain. |
+| 2 | Writer | **First release done.** Track changes, comparison, mail merge, bibliography and columns were added later. Equations, form fields and sections remain. |
 | 3 | Sheets | **First release done.** Pivot tables, comments on cells, results that spread over cells, pictures and named ranges remain. |
 | 4 | Slides | **First release done.** Sound and video, comments, own master slides, connected lines and joined table cells remain. |
 | 5 | Grandpa AI across the apps | Needs an API key and allowance |
@@ -21,7 +21,7 @@ The order is that of the brief. A phase is done when its software works, is docu
 
 Phase 5, Grandpa AI, needs a key with an allowance, so it waits. Until then the apps come closer to Word, Excel and PowerPoint, from the lists of what remains above, most used first:
 
-1. **Writer**: columns, mail merge, bibliography. Done: track changes, comparing documents.
+1. **Writer**: done, apart from equations, form fields and sections.
 2. **Sheets**: pivot tables, comments on cells, results that spread, named ranges, pictures.
 3. **Slides**: comments, joined cells, connected lines, gradients and shadows, sound and video.
 
