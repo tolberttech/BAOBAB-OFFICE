@@ -1,0 +1,63 @@
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { api, ApiError, whenSignedOut, type User } from './api.ts';
+import { AuthScreen } from './AuthScreen.tsx';
+import { CommandPalette } from './CommandPalette.tsx';
+import { Home } from './Home.tsx';
+import { t } from './i18n.ts';
+import { pendingCount, useOwner, wipe } from './local.ts';
+import { sendAll, startOutbox } from './outbox.ts';
+import { go, usePath } from './router.ts';
+import { Settings } from './Settings.tsx';
+import { Button, Dialog, Toasts } from './ui/kit.tsx';
+
+const Writer = lazy(() => import('./Writer.tsx'));
+const remembered = (): User | null => { try { return JSON.parse(localStorage.getItem('baobab-user') ?? 'null'); } catch { return null; } };
+
+export function App() {
+  const path = usePath();
+  // Someone who signed in here before can go on working without a connection.
+  const [user, setUserState] = useState<User | null>(remembered), [checked, setChecked] = useState(user !== null), [leaving, setLeaving] = useState(0), [palette, setPalette] = useState(false);
+  const setUser = useCallback((u: User | null) => { if (u) localStorage.setItem('baobab-user', JSON.stringify(u)); else localStorage.removeItem('baobab-user'); setUserState(u); }, []);
+  if (user) useOwner(user.id);
+
+  useEffect(() => {
+    whenSignedOut(() => setUser(null));
+    api<{ user: User }>('GET', '/me').then((r) => setUser(r.user)).catch((e) => { if (!(e instanceof ApiError) || !e.offline) setUser(null); }).finally(() => setChecked(true));
+  }, [setUser]);
+  const id = user?.id;
+  useEffect(() => { if (id) { startOutbox(); void sendAll(); } }, [id]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
+    addEventListener('keydown', key);
+    return () => removeEventListener('keydown', key);
+  }, []);
+
+  const leave = async () => {
+    await api('POST', '/logout').catch(() => {});
+    setUser(null);
+    await wipe();
+    go('/');
+    // A clean start: nothing of this person stays in memory.
+    location.reload();
+  };
+  const signOut = async () => { await sendAll(); const n = await pendingCount().catch(() => 0); if (n) setLeaving(n); else await leave(); };
+
+  if (!checked) return <div className="splash" aria-busy="true"><img src="/icon.svg" alt="Baobab Office" width="72" /></div>;
+  if (!user) return <><AuthScreen onUser={setUser} /><Toasts /></>;
+  const doc = /^\/d\/([0-9a-f-]{36})$/.exec(path)?.[1];
+  return (
+    <>
+      <Suspense fallback={<div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>}>
+        {doc ? <Writer key={doc} file={doc} user={user} /> : path === '/settings' ? <Settings user={user} onUser={setUser} onSignOut={signOut} onDeleted={leave} /> : <Home user={user} view={path.slice(1)} onSignOut={signOut} onSearch={() => setPalette(true)} />}
+      </Suspense>
+      {palette && <CommandPalette user={user} onClose={() => setPalette(false)} onSignOut={signOut} />}
+      {leaving > 0 && (
+        <Dialog title={t('Some work is only on this device')} onClose={() => setLeaving(0)}>
+          <p>{t('{n} files have changes that have not reached the server yet. Signing out deletes them from this device.', { n: leaving })}</p>
+          <footer><Button onClick={() => setLeaving(0)}>{t('Stay signed in')}</Button><Button look="danger" onClick={leave}>{t('Sign out and lose the changes')}</Button></footer>
+        </Dialog>
+      )}
+      <Toasts />
+    </>
+  );
+}

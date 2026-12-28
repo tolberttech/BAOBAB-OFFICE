@@ -1,0 +1,95 @@
+import { X } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { t } from '../i18n.ts';
+
+type Look = 'plain' | 'primary' | 'gold' | 'danger' | 'quiet';
+export function Button({ look = 'plain', icon, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { look?: Look; icon?: ReactNode }) {
+  return <button type="button" {...rest} className={`button ${look} ${rest.className ?? ''}`}>{icon}{children}</button>;
+}
+/** A button that shows only a picture. Its label is read aloud and shown on hover. */
+export function IconButton({ label, active, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; active?: boolean }) {
+  return <button type="button" title={label} aria-label={label} {...(active === undefined ? {} : { 'aria-pressed': active })} {...rest} className={`icon-button ${rest.className ?? ''}`}>{children}</button>;
+}
+
+export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null), id = useId();
+  useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
+  return (
+    <dialog ref={ref} aria-labelledby={id} className={wide ? 'wide' : ''} onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => { if (e.target === ref.current) onClose(); }}>
+      <div className="dialog-body">
+        <header><h2 id={id}>{title}</h2><IconButton label={t('Close')} onClick={onClose}><X /></IconButton></header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+/** A button that opens a panel under itself. `menu` panels hold a list of actions and close after one is chosen. */
+export function Popover({ button, label, children, menu, className = '', align = 'left', disabled }: { button: ReactNode; label: string; children: (close: () => void) => ReactNode; menu?: boolean; className?: string; align?: 'left' | 'right'; disabled?: boolean }) {
+  const [open, setOpen] = useState(false), [place, setPlace] = useState({ left: 0, top: 0, maxHeight: 0 }), trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  useEffect(() => {
+    if (!open) return;
+    // Placed on the page itself, so a scrolling toolbar cannot cut it off.
+    const b = trigger.current!.getBoundingClientRect(), w = panel.current!.offsetWidth;
+    setPlace({ left: Math.max(8, Math.min(align === 'right' ? b.right - w : b.left, innerWidth - w - 8)), top: b.bottom + 4, maxHeight: innerHeight - b.bottom - 16 });
+    if (menu) panel.current!.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
+    const outside = (e: PointerEvent) => { if (!panel.current?.contains(e.target as globalThis.Node) && !trigger.current?.contains(e.target as globalThis.Node)) close(); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); trigger.current?.focus(); }
+      if (menu && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
+        e.preventDefault();
+        const items = [...panel.current!.querySelectorAll<HTMLElement>('button:not(:disabled)')], i = items.indexOf(document.activeElement as HTMLElement);
+        items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+      }
+    };
+    addEventListener('pointerdown', outside, true); addEventListener('keydown', key, true); addEventListener('resize', close);
+    return () => { removeEventListener('pointerdown', outside, true); removeEventListener('keydown', key, true); removeEventListener('resize', close); };
+  }, [open, align, menu, close]);
+  return (
+    <>
+      <button ref={trigger} type="button" disabled={disabled} title={label} aria-label={label} aria-expanded={open} aria-haspopup={menu ? 'menu' : 'dialog'} className={`popover-button ${className}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(!open)}>{button}</button>
+      {open && <div ref={panel} className={menu ? 'panel menu' : 'panel'} role={menu ? 'menu' : 'dialog'} aria-label={label} style={{ ...place, visibility: place.maxHeight ? 'visible' : 'hidden' }} onClick={menu ? close : undefined}>{children(close)}</div>}
+    </>
+  );
+}
+export function MenuItem({ icon, children, hint, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { icon?: ReactNode; hint?: string }) {
+  return <button type="button" role="menuitem" onMouseDown={(e) => e.preventDefault()} {...rest}>{icon ?? <span className="no-icon" />}<span>{children}</span>{hint && <kbd>{hint}</kbd>}</button>;
+}
+
+export function Field({ label, hint, error, ...rest }: React.InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: string; error?: string }) {
+  const id = useId();
+  return <div className="field"><label htmlFor={id}>{label}</label><input id={id} aria-describedby={hint || error ? `${id}-hint` : undefined} aria-invalid={!!error} {...rest} />{(error || hint) && <small id={`${id}-hint`} className={error ? 'error' : ''}>{error ?? hint}</small>}</div>;
+}
+
+// ---- Short messages at the bottom of the screen ---------------------------------------------------------------------
+interface Toast { id: number; text: string; error?: boolean; action?: { label: string; run: () => void } }
+let toasts: Toast[] = [], nextToast = 1;
+const watchers = new Set<() => void>();
+const show = (list: Toast[]) => { toasts = list; watchers.forEach((f) => f()); };
+export function toast(text: string, options: { error?: boolean; action?: Toast['action']; stay?: boolean } = {}) {
+  const id = nextToast++;
+  show([...toasts.filter((x) => x.text !== text), { id, text, ...options }].slice(-3));
+  if (!options.stay) setTimeout(() => show(toasts.filter((x) => x.id !== id)), options.error || options.action ? 9000 : 4000);
+}
+export function Toasts() {
+  const list = useSyncExternalStore((f) => { watchers.add(f); return () => { watchers.delete(f); }; }, () => toasts);
+  return <div className="toasts" role="status" aria-live="polite">{list.map((x) => (
+    <div key={x.id} className={x.error ? 'toast error' : 'toast'}><span>{x.text}</span>{x.action && <button type="button" onClick={() => { x.action!.run(); show(toasts.filter((y) => y.id !== x.id)); }}>{x.action.label}</button>}<IconButton label={t('Close')} onClick={() => show(toasts.filter((y) => y.id !== x.id))}><X /></IconButton></div>
+  ))}</div>;
+}
+
+export function Avatar({ name, color }: { name: string; color?: string }) {
+  return <span className="avatar" title={name} style={{ background: color ?? colorOf(name) }} aria-label={name}>{name.trim().split(/\s+/).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase()}</span>;
+}
+const COLORS = ['#1d6b3f', '#1f4d8f', '#8a4b08', '#7a2e6b', '#0f6674', '#9b2c2c', '#4a5a1c', '#5b3fa0'];
+export const colorOf = (s: string) => COLORS[[...s].reduce((n, c) => (n * 31 + c.codePointAt(0)!) >>> 0, 7) % COLORS.length]!;
+
+export const Logo = () => <span className="logo"><img src="/icon.svg" alt="" width="30" height="30" /><span><b>Baobab</b> Office</span></span>;
+
+export function download(blob: Blob, name: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name.replace(/[\\/:*?"<>|]/g, ' ').trim() || 'document';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}

@@ -1,0 +1,173 @@
+/**
+ * One open document on this device: its shared state, its copy in IndexedDB and its live connection.
+ * Typing never waits for the network. "Saved" is shown only after the server confirms it has stored everything up to this point.
+ */
+import * as decoding from 'lib0/decoding';
+import * as encoding from 'lib0/encoding';
+import * as awareness from 'y-protocols/awareness';
+import * as sync from 'y-protocols/sync';
+import * as Y from 'yjs';
+import { yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap';
+import { cleanMeta, plainText, type Meta, type Node } from '@baobab/docs';
+import { api, ApiError, type FileInfo, type Role } from './api.ts';
+import { LocalCopy } from './copy.ts';
+import { docStore, keepInfo, local } from './local.ts';
+import { sendCreates } from './outbox.ts';
+
+export type Phase = 'loading' | 'ready' | 'unavailable' | 'denied' | 'deleted';
+export interface SessionState { phase: Phase; connected: boolean; saved: boolean; /** Everything is written to this device's disk. */ kept: boolean; /** This device refuses to store more. */ full: boolean; role: Role; info: FileInfo | null; meta: Meta }
+
+export const openSessions = new Map<string, number>();
+
+export class DocSession {
+  readonly doc = new Y.Doc(); readonly awareness = new awareness.Awareness(this.doc);
+  readonly file: string;
+  state: SessionState = { phase: 'loading', connected: false, saved: true, kept: true, full: false, role: 'viewer', info: null, meta: cleanMeta({}) };
+  private store: LocalCopy; private ws: WebSocket | null = null; private listeners = new Set<() => void>(); private timer = 0; private attempt = 0; private ended = false;
+  private stored = new Map<number, number>(); private marked = false; private listTimer = 0; private gotServer = false;
+
+  constructor(file: string) {
+    this.file = file;
+    openSessions.set(file, (openSessions.get(file) ?? 0) + 1);
+    this.store = new LocalCopy(docStore(file), this.doc, () => this.set({ kept: this.store.kept, full: this.store.failed }));
+    this.doc.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin !== this && origin !== this.store) {
+        this.send((e) => { encoding.writeVarUint(e, 0); sync.writeUpdate(e, update); });
+        if (!this.marked) { this.marked = true; void local().then((d) => d.put('unsent', { id: file })); }
+      }
+      if (origin !== this.store) { clearTimeout(this.listTimer); this.listTimer = window.setTimeout(() => void this.updateList(), 400); }
+      if (this.state.kept && !this.store.kept) this.set({ kept: false });
+      this.checkSaved();
+    });
+    this.doc.getMap('meta').observe(() => this.set({ meta: this.readMeta() }));
+    this.awareness.on('update', ({ added, updated, removed }: Record<'added' | 'updated' | 'removed', number[]>, origin: unknown) => {
+      if (origin !== this) this.send((e) => { encoding.writeVarUint(e, 1); encoding.writeVarUint8Array(e, awareness.encodeAwarenessUpdate(this.awareness, [...added, ...updated, ...removed])); });
+    });
+    addEventListener('online', this.wake);
+    addEventListener('offline', this.sleep);
+    void this.begin();
+  }
+
+  subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
+  snapshot = () => this.state;
+  private set(part: Partial<SessionState>) { this.state = { ...this.state, ...part }; for (const f of this.listeners) f(); }
+  private readMeta = () => cleanMeta(this.doc.getMap('meta').toJSON());
+  setMeta(part: Partial<Meta>) { this.doc.transact(() => { for (const [k, v] of Object.entries(part)) this.doc.getMap('meta').set(k, v); }); }
+
+  private async begin() {
+    const d = await local(), known = await d.get('files', this.file);
+    await this.store.loaded.catch(() => { /* a private window may refuse storage: work goes on with the server alone */ });
+    if (this.ended) return;
+    this.marked = !!(await d.get('unsent', this.file));
+    const here = this.doc.store.clients.size > 0;
+    if (known) this.set({ info: known, role: known.trashedAt ? 'viewer' : known.role });
+    if (here && known) this.set({ phase: 'ready', saved: !this.marked });
+    this.connect();
+  }
+
+  /** Keeps the name and first words in this device's file list right, so Home shows them without asking the server. */
+  private async updateList() {
+    this.listTimer = 0;
+    const title = this.readMeta().title, preview = plainText(yXmlFragmentToProsemirrorJSON(this.doc.getXmlFragment('body')) as Node).slice(0, 200), changed = this.marked;
+    const tx = (await local()).transaction('files', 'readwrite'), info = await tx.store.get(this.file);
+    if (info) await tx.store.put({ ...info, title, preview, ...(changed ? { updatedAt: new Date().toISOString() } : {}) });
+    await tx.done;
+  }
+
+  private wake = () => { this.attempt = 0; if (!this.ws) this.connect(); };
+  private sleep = () => { this.ws?.close(); };
+
+  private async connect() {
+    clearTimeout(this.timer);
+    if (this.ended || this.ws) return;
+    try {
+      // A document made offline has to exist on the server before anyone can connect to it.
+      await sendCreates();
+      const [info] = await keepInfo([await api<FileInfo>('GET', `/files/${this.file}`)]) as [FileInfo];
+      if (this.ended || this.ws) return;
+      this.set({ info, role: info.trashedAt ? 'viewer' : info.role });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) { this.set({ phase: 'denied', connected: false }); return; }
+      if (error instanceof ApiError && error.status === 401) return;
+      if (this.state.phase === 'loading') this.set({ phase: 'unavailable' });
+      this.retry();
+      return;
+    }
+    const ws = new WebSocket(`${location.origin.replace('http', 'ws')}/api/files/${this.file}/live`);
+    ws.binaryType = 'arraybuffer';
+    this.ws = ws;
+    ws.onopen = () => {
+      this.attempt = 0; this.stored.clear();
+      this.send((e) => { encoding.writeVarUint(e, 0); sync.writeSyncStep1(e, this.doc); });
+      if (this.awareness.getLocalState()) this.send((e) => { encoding.writeVarUint(e, 1); encoding.writeVarUint8Array(e, awareness.encodeAwarenessUpdate(this.awareness, [this.doc.clientID])); });
+      this.set({ connected: true });
+    };
+    ws.onmessage = (event) => this.receive(new Uint8Array(event.data as ArrayBuffer));
+    ws.onclose = ({ code }) => {
+      if (this.ws === ws) this.ws = null;
+      if (this.ended) return;
+      this.gotServer = false;
+      awareness.removeAwarenessStates(this.awareness, [...this.awareness.getStates().keys()].filter((c) => c !== this.doc.clientID), this);
+      this.set({ connected: false });
+      this.checkSaved();
+      if (code === 4404) { this.set({ phase: 'deleted' }); return; }
+      // Access changed: ask again at once, because it may only be a different role.
+      if (code === 4403) { void this.connect(); return; }
+      this.retry();
+    };
+  }
+  private retry() {
+    clearTimeout(this.timer);
+    // Spread out, so that a whole school does not reconnect in the same second when the power returns.
+    this.timer = window.setTimeout(() => void this.connect(), Math.min(30_000, 1000 * 2 ** this.attempt++) * (0.5 + Math.random() / 2));
+  }
+  private send(write: (e: encoding.Encoder) => void) {
+    if (this.ws?.readyState !== 1) return;
+    const e = encoding.createEncoder(); write(e); this.ws.send(encoding.toUint8Array(e) as Uint8Array<ArrayBuffer>);
+  }
+
+  private receive(data: Uint8Array) {
+    const d = decoding.createDecoder(data), kind = decoding.readVarUint(d);
+    if (kind === 0) {
+      const e = encoding.createEncoder();
+      encoding.writeVarUint(e, 0);
+      const step = sync.readSyncMessage(d, e, this.doc, this);
+      // The answer to the server's question carries everything it is missing.
+      if (encoding.length(e) > 1) this.ws?.send(encoding.toUint8Array(e) as Uint8Array<ArrayBuffer>);
+      if (step === sync.messageYjsSyncStep2) { this.gotServer = true; if (this.state.phase !== 'ready') this.set({ phase: 'ready', meta: this.readMeta() }); this.checkSaved(); }
+    } else if (kind === 1) awareness.applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(d), this);
+    else if (kind === 2) { this.stored = Y.decodeStateVector(decoding.readVarUint8Array(d)); this.checkSaved(); }
+  }
+
+  private checkSaved() {
+    if (this.state.role === 'viewer') return;
+    let saved = this.gotServer;
+    if (saved) for (const [client, clock] of Y.decodeStateVector(Y.encodeStateVector(this.doc))) if ((this.stored.get(client) ?? 0) < clock) { saved = false; break; }
+    // Without a connection, a document whose every change was confirmed earlier is still saved.
+    if (!saved && !this.marked) saved = !this.gotServer;
+    if (saved && this.marked) { this.marked = false; void local().then((d) => d.delete('unsent', this.file)); }
+    if (saved !== this.state.saved) this.set({ saved });
+  }
+  /** Resolves to true once the server has everything, or false after `ms`. */
+  whenSaved(ms: number): Promise<boolean> {
+    const done = () => this.state.saved && this.gotServer;
+    if (done()) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const stop = this.subscribe(() => { if (done()) { clearTimeout(timer); stop(); resolve(true); } });
+      const timer = setTimeout(() => { stop(); resolve(false); }, ms);
+    });
+  }
+
+  destroy() {
+    this.ended = true;
+    clearTimeout(this.timer);
+    if (this.listTimer) { clearTimeout(this.listTimer); void this.updateList(); }
+    removeEventListener('online', this.wake); removeEventListener('offline', this.sleep);
+    const n = (openSessions.get(this.file) ?? 1) - 1;
+    if (n) openSessions.set(this.file, n); else openSessions.delete(this.file);
+    awareness.removeAwarenessStates(this.awareness, [this.doc.clientID], 'closing');
+    this.ws?.close();
+    this.awareness.destroy();
+    void this.store.close().then(() => this.doc.destroy());
+  }
+}

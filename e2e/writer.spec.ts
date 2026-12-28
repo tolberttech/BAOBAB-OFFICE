@@ -1,0 +1,244 @@
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Browser, type Page } from '@playwright/test';
+import { plainText, walk } from '../packages/docs/src/index.ts';
+import { importDocx } from '../packages/docs/src/docx/index.ts';
+
+const PASSWORD = 'a long password 1';
+const newEmail = (name: string) => `${name.toLowerCase()}-${crypto.randomUUID().slice(0, 8)}@example.org`;
+
+async function register(page: Page, name = 'Ama Mensah', email = newEmail('ama')) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Create an account' }).click();
+  await page.getByLabel('Your name').fill(name);
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.getByRole('heading', { name: 'Recent' })).toBeVisible();
+  return email;
+}
+async function person(browser: Browser, name: string) { const context = await browser.newContext(), page = await context.newPage(); return { context, page, email: await register(page, name, newEmail(name.split(' ')[0]!)) }; }
+const text = (page: Page) => page.getByRole('textbox', { name: 'Document text' });
+const saved = (page: Page) => expect(page.locator('.saved')).toHaveText('Saved');
+async function blank(page: Page) { await page.getByRole('button', { name: 'Blank document' }).click(); await expect(text(page)).toBeVisible(); await text(page).click(); }
+const title = async (page: Page, name: string) => { await page.getByLabel('Name of the document').fill(name); await page.keyboard.press('Enter'); };
+
+// A mistake in the page's own code fails the test, whatever the test was looking at.
+test.beforeEach(({ page }) => { page.on('pageerror', (e) => { throw e; }); });
+
+test('write, format, reopen: nothing is lost', async ({ page }) => {
+  await register(page);
+  await blank(page);
+  await title(page, 'Harvest report');
+  await text(page).click();
+  await page.getByLabel('Style').selectOption('Heading 1');
+  await page.keyboard.type('Results');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Rice grew ');
+  await page.keyboard.press('Control+b'); await page.keyboard.type('twelve percent'); await page.keyboard.press('Control+b');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Bulleted list' }).click();
+  await page.keyboard.type('Lofa'); await page.keyboard.press('Enter'); await page.keyboard.type('Bong');
+  await page.getByRole('button', { name: 'Page setup' }).click();
+  await page.getByLabel('Header').fill('Ministry');
+  await saved(page);
+  const before = await text(page).innerHTML();
+  await page.reload();
+  await expect(page.getByLabel('Name of the document')).toHaveValue('Harvest report');
+  await expect(text(page).locator('h1')).toHaveText('Results');
+  await expect(text(page).locator('strong')).toHaveText('twelve percent');
+  await expect(text(page).locator('li')).toHaveCount(2);
+  await expect(page.locator('.page-head')).toHaveText('Ministry');
+  expect(await text(page).innerHTML()).toBe(before);
+  await page.getByRole('button', { name: 'Home' }).click();
+  await expect(page.getByRole('link', { name: /Harvest report/ })).toContainText('Rice grew');
+});
+
+test('offline: open the app, write, make a new document, and send it all on return', async ({ page, context, browser }) => {
+  const email = await register(page);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await blank(page);
+  await title(page, 'Started online'); await text(page).click();
+  await page.keyboard.type('Before the power cut.');
+  await saved(page);
+  await context.setOffline(true);
+  await expect(page.locator('.saved')).toHaveText('Offline');
+  await page.keyboard.type(' Written with no internet.');
+  await expect(page.locator('.saved')).toHaveText('Offline. Saved on this device');
+  await page.reload();
+  await expect(text(page)).toContainText('Written with no internet.');
+  await page.getByRole('button', { name: 'Home' }).click();
+  await expect(page.getByText('You are offline.')).toBeVisible();
+  await blank(page);
+  await title(page, 'Born offline'); await text(page).click();
+  await page.keyboard.type('New work');
+  await page.getByRole('button', { name: 'Home' }).click();
+  await expect(page.getByRole('link', { name: /Born offline/ })).toContainText('Not sent yet');
+  await context.setOffline(false);
+  await expect(page.getByText('Not sent yet')).toHaveCount(0, { timeout: 30_000 });
+
+  const other = await (await browser.newContext()).newPage();
+  await other.goto('/');
+  await other.getByLabel('Email').fill(email); await other.getByLabel('Password').fill(PASSWORD);
+  await other.getByRole('button', { name: 'Sign in' }).click();
+  await other.getByRole('link', { name: /Started online/ }).click();
+  await expect(text(other)).toContainText('Before the power cut. Written with no internet.');
+  await other.getByRole('button', { name: 'Home' }).click();
+  await other.getByRole('link', { name: /Born offline/ }).click();
+  await expect(text(other)).toContainText('New work');
+});
+
+test('two people share a document, write together and discuss it', async ({ browser }) => {
+  const ama = await person(browser, 'Ama Mensah'), kofi = await person(browser, 'Kofi Boateng');
+  await blank(ama.page);
+  await title(ama.page, 'Joint plan'); await text(ama.page).click();
+  await ama.page.keyboard.type('Budget is 5000.');
+  await ama.page.getByRole('button', { name: 'Share' }).click();
+  await ama.page.getByLabel('Email of a Baobab user').fill('nobody@example.org');
+  await ama.page.getByRole('dialog').getByRole('button', { name: 'Share', exact: true }).click();
+  await expect(ama.page.getByRole('alert')).toContainText('Nobody has a Baobab account');
+  await ama.page.getByLabel('Email of a Baobab user').fill(kofi.email);
+  await ama.page.getByRole('dialog').getByRole('button', { name: 'Share', exact: true }).click();
+  await expect(ama.page.getByRole('dialog')).toContainText('Kofi Boateng');
+  await ama.page.getByRole('button', { name: 'Done' }).click();
+
+  await kofi.page.goto('/shared');
+  await kofi.page.getByRole('link', { name: /Joint plan/ }).click();
+  await text(kofi.page).click(); await kofi.page.keyboard.press('Control+End');
+  await kofi.page.keyboard.type(' Agreed.');
+  await expect(text(ama.page)).toContainText('Budget is 5000. Agreed.');
+  await expect(ama.page.locator('.people')).toContainText('KB');
+
+  await text(kofi.page).click(); await kofi.page.keyboard.press('Control+a');
+  await kofi.page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await kofi.page.getByLabel('Your comment').fill('Per month or per year?');
+  await kofi.page.locator('.draft').getByRole('button', { name: 'Comment' }).click();
+  await ama.page.getByRole('button', { name: /^Comments/ }).click();
+  await expect(ama.page.locator('.comment')).toContainText('Per month or per year?');
+  await ama.page.getByLabel('Reply').fill('Per year'); await ama.page.keyboard.press('Enter');
+  await expect(kofi.page.locator('.comment')).toContainText('Per year');
+
+  await ama.page.getByRole('button', { name: 'Share' }).click();
+  await ama.page.getByLabel('What Kofi Boateng can do').selectOption('viewer');
+  await expect(kofi.page.getByText('You can read this document.')).toBeVisible();
+  await expect(kofi.page.getByRole('toolbar')).toHaveCount(0);
+  await ama.page.getByRole('button', { name: 'Stop sharing with Kofi Boateng' }).click();
+  await expect(kofi.page.getByText('This document is not available')).toBeVisible();
+});
+
+test('open a Word file, change it, and download Word and PDF', async ({ page }) => {
+  await register(page);
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open Word file' }).click();
+  await (await chooser).setFiles('packages/docs/test/fixtures/word-template.docx');
+  await expect(text(page).locator('h1')).toHaveText('Farm report 2026');
+  await expect(text(page).locator('td').first()).toContainText('R1C1');
+  await expect(text(page).locator('.picture img')).toHaveJSProperty('naturalWidth', 120);
+  const later = page.getByRole('button', { name: 'Continue' });
+  if (await later.isVisible()) await later.click();
+  await text(page).locator('h1').click(); await page.keyboard.press('End'); await page.keyboard.type(' revised');
+  await saved(page);
+  const get = async (item: string) => { const wait = page.waitForEvent('download'); await page.getByRole('button', { name: 'Download' }).click(); await page.getByRole('menuitem', { name: item }).click(); const d = await wait; return { name: d.suggestedFilename(), bytes: await readFile(await d.path()) }; };
+  const word = await get('Word document'), back = await importDocx(word.bytes);
+  expect(word.name).toBe('word-template.docx');
+  expect(plainText(back.doc)).toContain('Farm report 2026 revised');
+  expect(back.meta.header).toBe('Ministry of Agriculture');
+  expect([...walk(back.doc)].filter((n) => n.type === 'image')).toHaveLength(1);
+  expect((await get('The file it was imported from')).bytes.equals(await readFile('packages/docs/test/fixtures/word-template.docx'))).toBe(true);
+  if ((await (await page.request.get('/api/info')).json()).pdf) expect((await get('PDF')).bytes.subarray(0, 5).toString()).toBe('%PDF-');
+});
+
+test('go back to an earlier version', async ({ page }) => {
+  await register(page);
+  await blank(page);
+  await page.keyboard.type('Good text.'); await saved(page);
+  await page.getByRole('button', { name: 'Versions' }).click();
+  await page.getByLabel('Name this version').fill('Approved'); await page.getByRole('button', { name: 'Save version' }).click();
+  await expect(page.getByRole('button', { name: /Approved/ })).toBeVisible();
+  await text(page).click(); await page.keyboard.press('Control+a'); await page.keyboard.type('Ruined.'); await saved(page);
+  await page.getByRole('button', { name: /Approved/ }).click();
+  await expect(page.locator('.version-text')).toHaveText('Good text.');
+  await page.getByRole('button', { name: 'Go back to this version' }).click();
+  await expect(text(page)).toHaveText('Good text.');
+  await expect(page.getByRole('button', { name: /Before going back/ })).toBeVisible();
+  await saved(page); await page.reload();
+  await expect(text(page)).toHaveText('Good text.');
+});
+
+test('find and replace, tables, footnotes and undo', async ({ page }) => {
+  await register(page);
+  await blank(page);
+  await page.keyboard.type('Cat cat catalogue');
+  await page.keyboard.press('Control+f');
+  await page.getByLabel('Find', { exact: true }).fill('cat');
+  await expect(page.locator('.found-count')).toHaveText('1 of 3');
+  await page.getByLabel('Replace with').fill('cat dog');
+  await page.getByRole('button', { name: 'Replace', exact: true }).click();
+  await expect(text(page)).toHaveText('cat dog cat catalogue');
+  await page.getByLabel('Match capitals').click();
+  await page.getByLabel('Replace with').fill('x');
+  await page.getByRole('button', { name: 'Replace all' }).click();
+  await expect(text(page)).toHaveText('x dog x xalogue');
+  await page.keyboard.press('Escape');
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.press('Control+z');
+  await expect(text(page)).toHaveText('cat dog cat catalogue');
+  await page.keyboard.press('Control+End');
+  await page.getByRole('button', { name: 'Insert' }).click(); await page.getByRole('menuitem', { name: 'Footnote' }).click();
+  await page.getByLabel('Footnote 1').fill('Source: census');
+  await text(page).click(); await page.keyboard.press('Control+End'); await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Insert' }).click(); await page.getByRole('menuitem', { name: 'Table', exact: true }).click();
+  await expect(text(page).locator('tr')).toHaveCount(3);
+  await page.keyboard.type('Crop'); await page.keyboard.press('Tab'); await page.keyboard.type('Tons');
+  await expect(text(page).locator('th').nth(1)).toHaveText('Tons');
+  await page.getByRole('toolbar').getByRole('button', { name: 'Table', exact: true }).click(); await page.getByRole('menuitem', { name: 'Row below' }).click();
+  await expect(text(page).locator('tr')).toHaveCount(4);
+});
+
+test('pictures are kept, uploaded and shown to others after reload', async ({ page }) => {
+  await register(page);
+  await blank(page);
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Picture' }).click();
+  await (await chooser).setFiles({ name: 'big.png', mimeType: 'image/png', buffer: Buffer.from(await page.evaluate(async () => { const c = document.createElement('canvas'); c.width = 3000; c.height = 1500; const g = c.getContext('2d')!; const noise = g.createImageData(3000, 1500); for (let i = 0; i < noise.data.length; i++) noise.data[i] = i % 4 === 3 ? 255 : Math.random() * 256; g.putImageData(noise, 0, 0); return c.toDataURL('image/png').split(',')[1]!; }), 'base64') });
+  await expect(text(page).locator('.picture img')).toHaveJSProperty('naturalWidth', 1800);
+  await saved(page);
+  const asset = await text(page).locator('.picture img').evaluate(async () => { const all = (await indexedDB.databases()).map((d) => d.name!).find((n) => /^baobab-[0-9a-f-]{36}$/.test(n))!; return new Promise<string>((done) => { const r = indexedDB.open(all); r.onsuccess = () => { const q = r.result.transaction('blobs').objectStore('blobs').getAllKeys(); q.onsuccess = () => done(String(q.result[0])); }; }); });
+  await expect.poll(async () => (await page.request.get(`/api/files/${page.url().split('/d/')[1]}/assets/${asset}`)).status()).toBe(200);
+});
+
+test('signing out removes everything from the device', async ({ page }) => {
+  await register(page);
+  await blank(page);
+  await page.keyboard.type('Private'); await saved(page);
+  await page.getByRole('button', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Account' }).click(); await page.getByRole('menuitem', { name: 'Sign out' }).click();
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => (await indexedDB.databases()).filter((d) => d.name!.startsWith('baobab-')).length)).toBe(0);
+  expect(await page.evaluate(() => localStorage.getItem('baobab-user'))).toBeNull();
+});
+
+test('the keyboard command window finds words inside documents', async ({ page }) => {
+  await register(page);
+  await page.getByRole('button', { name: 'Project proposal' }).click();
+  await expect(text(page)).toContainText('Budget'); await saved(page);
+  await page.getByRole('button', { name: 'Home' }).click();
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('timetable');
+  await expect(page.getByRole('option', { name: 'Project proposal', exact: true })).toBeVisible();
+  await page.getByRole('option', { name: 'Project proposal', exact: true }).click();
+  await expect(text(page)).toContainText('timetable');
+});
+
+test('a phone-sized screen has no sideways scrolling and every control can be reached', async ({ browser }) => {
+  const page = await (await browser.newContext({ viewport: { width: 360, height: 640 }, hasTouch: true })).newPage();
+  await register(page);
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  expect(await fits()).toBe(true);
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('button', { name: 'New document' }).click();
+  await text(page).click(); await page.keyboard.type('Typed on a small phone');
+  await saved(page);
+  expect(await fits()).toBe(true);
+  await page.getByRole('button', { name: 'Page setup' }).click();
+  await expect(page.getByLabel('Paper')).toBeVisible();
+});

@@ -1,0 +1,62 @@
+/**
+ * What this device keeps: the file list, pictures, and work the server does not have yet. Each person has a separate database,
+ * so people sharing a computer do not see each other's files, and signing out deletes theirs.
+ */
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { FileInfo } from './api.ts';
+
+export interface Upload { key: string; file: string; kind: 'asset' | 'original'; hash: string; name: string }
+interface Schema extends DBSchema {
+  files: { key: string; value: FileInfo };
+  /** Files made on this device that the server has not been told about. */
+  creates: { key: string; value: { id: string; title: string } };
+  uploads: { key: string; value: Upload };
+  blobs: { key: string; value: { hash: string; blob: Blob } };
+  /** Documents with changes the server has not confirmed. */
+  unsent: { key: string; value: { id: string } };
+}
+
+let db: Promise<IDBPDatabase<Schema>> | null = null, owner = '';
+const prefix = () => `baobab-${owner}`;
+export const docStore = (file: string) => `${prefix()}-doc-${file}`;
+
+export function useOwner(user: string) {
+  if (owner === user) return;
+  owner = user;
+  void db?.then((d) => d.close());
+  db = openDB<Schema>(prefix(), 1, { upgrade(d) { for (const [name, key] of [['files', 'id'], ['creates', 'id'], ['uploads', 'key'], ['blobs', 'hash'], ['unsent', 'id']] as const) d.createObjectStore(name, { keyPath: key }); } });
+}
+export const local = () => { if (!db) throw new Error('Nobody is signed in.'); return db; };
+
+/** Keeps what the server says about files, except what this device knows better because it has not finished sending it. */
+export async function keepInfo(files: FileInfo[]): Promise<FileInfo[]> {
+  const tx = (await local()).transaction(['files', 'unsent'], 'readwrite'), store = tx.objectStore('files');
+  const merged = await Promise.all(files.map(async (f) => {
+    const [mine, unsent] = await Promise.all([store.get(f.id), tx.objectStore('unsent').getKey(f.id)]);
+    const next = { ...f, original: f.original ?? mine?.original ?? null, ...(mine && unsent ? { title: mine.title, preview: mine.preview, updatedAt: mine.updatedAt } : {}) };
+    void store.put(next);
+    return next;
+  }));
+  await tx.done;
+  return merged;
+}
+
+export async function pendingCount(): Promise<number> {
+  const d = await local();
+  return new Set([...(await d.getAllKeys('unsent')), ...(await d.getAllKeys('creates')), ...(await d.getAll('uploads')).map((u) => u.file)]).size;
+}
+/** Forgets one file on this device. */
+export async function forget(file: string) {
+  const d = await local();
+  await Promise.all([d.delete('files', file), d.delete('creates', file), d.delete('unsent', file)]);
+  for (const u of await d.getAll('uploads')) if (u.file === file) await d.delete('uploads', u.key);
+  indexedDB.deleteDatabase(docStore(file));
+}
+export async function wipe() {
+  if (!db) return;
+  const known = (await (await db).getAllKeys('files')).map(docStore), start = `${prefix()}-doc-`;
+  const found = await indexedDB.databases?.().then((all) => all.map((x) => x.name ?? '').filter((n) => n.startsWith(start))).catch(() => []) ?? [];
+  (await db).close();
+  await Promise.all([...new Set([...known, ...found, prefix()])].map((name) => new Promise<void>((done) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => done(); })));
+  db = null; owner = '';
+}

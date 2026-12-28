@@ -1,0 +1,2 @@
+{ "name": "Baobab Office", "short_name": "Baobab", "description": "Create. Collaborate. Accomplish.", "start_url": "/", "display": "standalone", "background_color": "#0b1a33", "theme_color": "#0b1a33",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }] }

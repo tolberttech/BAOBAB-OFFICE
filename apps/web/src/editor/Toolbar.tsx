@@ -1,0 +1,88 @@
+import type { Editor } from '@tiptap/core';
+import { useEditorState } from '@tiptap/react';
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, ChevronDown, Code, Highlighter, Image, IndentDecrease, IndentIncrease, Italic, Link, List, ListOrdered, ListTree, MessageSquarePlus, Minus, Plus, Quote, Redo2, RemoveFormatting, Rows3, Search, SeparatorHorizontal, Strikethrough, Subscript, Superscript, Table, Underline, Undo2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { HEADINGS, PARAGRAPH, safeLink, type Meta } from '@baobab/docs';
+import { pickFile } from '../actions.ts';
+import { t } from '../i18n.ts';
+import { Button, Field, IconButton, MenuItem, Popover } from '../ui/kit.tsx';
+
+export const FONTS = ['Calibri', 'Cambria', 'Arial', 'Times New Roman', 'Georgia', 'Verdana', 'Courier New'];
+const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
+const COLORS = ['#000000', '#4a5568', '#b3321f', '#c05621', '#8a6d00', '#1d6b3f', '#0f6674', '#1f4d8f', '#5b3fa0', '#97266d'];
+const TINTS = ['#fff3a3', '#d5f5e3', '#d6e9ff', '#fde2d2', '#f8d7e8', '#e9defc', '#e2e8f0'];
+const STYLES = [['p', 'Normal text'], ['1', 'Heading 1'], ['2', 'Heading 2'], ['3', 'Heading 3'], ['4', 'Heading 4'], ['quote', 'Quote'], ['code', 'Code']] as const;
+
+const Swatches = ({ colors, none, onPick }: { colors: string[]; none: string; onPick: (c: string | null) => void }) => (
+  <div className="swatches"><button type="button" className="none" onClick={() => onPick(null)}>{none}</button>{colors.map((c) => <button type="button" key={c} aria-label={c} title={c} style={{ background: c }} onClick={() => onPick(c)} />)}<label title={t('Another colour')}><input type="color" aria-label={t('Another colour')} onChange={(e) => onPick(e.target.value)} /></label></div>
+);
+
+export function Toolbar({ editor, meta, onPictures, onComment, onFind }: { editor: Editor; meta: Meta; onPictures: (f: File[]) => void; onComment: () => void; onFind: () => void }) {
+  const s = useEditorState({ editor, selector: ({ editor: e }) => {
+    const style = e.getAttributes('textStyle'), level = e.isActive('heading') ? Number(e.getAttributes('heading').level) : 0, block = level ? e.getAttributes('heading') : e.getAttributes('paragraph');
+    return {
+      style: level ? String(level) : e.isActive('codeBlock') ? 'code' : e.isActive('blockquote') ? 'quote' : 'p', font: String(style.fontFamily ?? '').split(',')[0]!.replace(/["']/g, '') || meta.font, size: parseFloat(style.fontSize ?? '') || (HEADINGS[level - 1]?.size ?? meta.fontSize), color: (style.color as string) ?? '',
+      bold: e.isActive('bold'), italic: e.isActive('italic'), underline: e.isActive('underline'), strike: e.isActive('strike'), sub: e.isActive('subscript'), sup: e.isActive('superscript'), link: e.isActive('link'), href: String(e.getAttributes('link').href ?? ''),
+      align: (block.textAlign as string) || 'left', line: (block.lineHeight as number) ?? PARAGRAPH.line, after: block.spaceAfter as number | null, bullet: e.isActive('bulletList'), ordered: e.isActive('orderedList'), table: e.isActive('table'), undo: e.can().undo(), redo: e.can().redo(),
+    };
+  } });
+  const c = () => editor.chain().focus();
+  const setStyle = (v: string) => {
+    let x = c();
+    if (s.style === 'quote' && v !== 'quote') x = x.lift('blockquote');
+    if (v === 'p') x.setParagraph().run(); else if (v === 'quote') x.setParagraph().setBlockquote().run(); else if (v === 'code') x.toggleCodeBlock().run(); else x.setHeading({ level: Number(v) as 1 }).run();
+  };
+  const toggle = (label: string, active: boolean, icon: ReactNode, run: () => void) => <IconButton label={label} active={active} onMouseDown={(e) => e.preventDefault()} onClick={run}>{icon}</IconButton>;
+  const picture = async () => { const f = await pickFile('image/png,image/jpeg,image/gif,image/webp'); if (f) onPictures([f]); };
+  return (
+    <div className="toolbar" role="toolbar" aria-label={t('Formatting')}>
+      <span className="group"><IconButton label={t('Undo')} disabled={!s.undo} onClick={() => c().undo().run()}><Undo2 /></IconButton><IconButton label={t('Redo')} disabled={!s.redo} onClick={() => c().redo().run()}><Redo2 /></IconButton></span>
+      <span className="group">
+        <select aria-label={t('Style')} value={s.style} onChange={(e) => setStyle(e.target.value)}>{STYLES.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>)}{['5', '6'].includes(s.style) && <option value={s.style}>{t('Heading {n}', { n: s.style })}</option>}</select>
+        <select aria-label={t('Font')} className="font" value={s.font} onChange={(e) => (e.target.value === meta.font ? c().unsetFontFamily().run() : c().setFontFamily(e.target.value).run())}>{[...new Set([...FONTS, meta.font, s.font])].map((f) => <option key={f} style={{ fontFamily: f }}>{f}</option>)}</select>
+        <select aria-label={t('Text size')} value={s.size} onChange={(e) => c().setFontSize(`${e.target.value}pt`).run()}>{[...new Set([...SIZES, s.size])].sort((a, b) => a - b).map((n) => <option key={n}>{n}</option>)}</select>
+      </span>
+      <span className="group">
+        {toggle(t('Bold'), s.bold, <Bold />, () => c().toggleBold().run())}{toggle(t('Italic'), s.italic, <Italic />, () => c().toggleItalic().run())}{toggle(t('Underline'), s.underline, <Underline />, () => c().toggleUnderline().run())}
+        <Popover label={t('Text colour')} button={<span className="color-icon" style={{ '--c': s.color || 'currentColor' } as React.CSSProperties}><Baseline /></span>}>{(close) => <Swatches colors={COLORS} none={t('Automatic')} onPick={(v) => { if (v) c().setColor(v).run(); else c().unsetColor().run(); close(); }} />}</Popover>
+        <Popover label={t('Highlight')} button={<Highlighter />}>{(close) => <Swatches colors={TINTS} none={t('None')} onPick={(v) => { if (v) c().setHighlight({ color: v }).run(); else c().unsetHighlight().run(); close(); }} />}</Popover>
+        <Popover menu label={t('More text formatting')} button={<ChevronDown />}>{() => <><MenuItem icon={<Strikethrough />} onClick={() => c().toggleStrike().run()}>{t('Strikethrough')}</MenuItem><MenuItem icon={<Subscript />} onClick={() => c().unsetSuperscript().toggleSubscript().run()}>{t('Subscript')}</MenuItem><MenuItem icon={<Superscript />} onClick={() => c().unsetSubscript().toggleSuperscript().run()}>{t('Superscript')}</MenuItem><MenuItem icon={<Code />} onClick={() => c().toggleCode().run()}>{t('Code')}</MenuItem><MenuItem icon={<RemoveFormatting />} onClick={() => { let x = c(); for (const m of ['bold', 'italic', 'underline', 'strike', 'subscript', 'superscript', 'code', 'textStyle', 'highlight']) x = x.unsetMark(m); x.run(); }}>{t('Clear formatting')}</MenuItem></>}</Popover>
+      </span>
+      <span className="group">
+        <Popover menu label={t('Alignment')} button={{ left: <AlignLeft />, center: <AlignCenter />, right: <AlignRight />, justify: <AlignJustify /> }[s.align] ?? <AlignLeft />}>{() => <>{([['left', 'Left', AlignLeft], ['center', 'Centre', AlignCenter], ['right', 'Right', AlignRight], ['justify', 'Justify', AlignJustify]] as const).map(([v, l, I]) => <MenuItem key={v} icon={<I />} onClick={() => c().setTextAlign(v).run()}>{t(l)}</MenuItem>)}</>}</Popover>
+        {toggle(t('Bulleted list'), s.bullet, <List />, () => c().toggleBulletList().run())}{toggle(t('Numbered list'), s.ordered, <ListOrdered />, () => c().toggleOrderedList().run())}
+        <IconButton label={t('Less indent')} onClick={() => c().changeIndent(-36).run()}><IndentDecrease /></IconButton><IconButton label={t('More indent')} onClick={() => c().changeIndent(36).run()}><IndentIncrease /></IconButton>
+        <Popover menu label={t('Line and paragraph spacing')} button={<Rows3 />}>{() => <>{[1, 1.15, 1.5, 2].map((n) => <MenuItem key={n} aria-checked={s.line === n} onClick={() => c().setParagraphFormat({ lineHeight: n === PARAGRAPH.line ? null : n }).run()}>{t('Lines: {n}', { n })}{s.line === n ? ' ✓' : ''}</MenuItem>)}<MenuItem onClick={() => c().setParagraphFormat({ spaceAfter: s.after === 0 ? null : 0 }).run()}>{s.after === 0 ? t('Add space after paragraph') : t('Remove space after paragraph')}</MenuItem></>}</Popover>
+      </span>
+      <span className="group">
+        <LinkButton key={`${s.href}${s.link}`} editor={editor} active={s.link} href={s.href} />
+        <IconButton label={t('Picture')} onClick={picture}><Image /></IconButton>
+        <IconButton label={t('Comment')} onMouseDown={(e) => e.preventDefault()} onClick={onComment}><MessageSquarePlus /></IconButton>
+        <Popover menu label={t('Insert')} className="wide-button" button={<><Plus />{t('Insert')}</>}>{() => <>
+          <MenuItem icon={<Table />} onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>{t('Table')}</MenuItem><MenuItem icon={<SeparatorHorizontal />} hint="Ctrl ↵" onClick={() => c().insertPageBreak().run()}>{t('Page break')}</MenuItem><MenuItem icon={<Superscript />} onClick={() => { c().insertContent({ type: 'footnote', attrs: { text: '' } }).run(); setTimeout(() => { const all = document.querySelectorAll<HTMLInputElement>('.notes input'); [...all].find((i) => !i.value)?.focus(); }, 50); }}>{t('Footnote')}</MenuItem>
+          <MenuItem icon={<ListTree />} onClick={() => c().insertContents().run()}>{t('Table of contents')}</MenuItem><MenuItem icon={<Minus />} onClick={() => c().setHorizontalRule().run()}>{t('Line')}</MenuItem><MenuItem icon={<Quote />} onClick={() => setStyle('quote')}>{t('Quote')}</MenuItem></>}</Popover>
+        <IconButton label={t('Find and replace')} onClick={onFind}><Search /></IconButton>
+      </span>
+      {s.table && <span className="group"><Popover menu label={t('Table')} className="wide-button on" button={<><Table />{t('Table')}</>}>{() => <>
+        <MenuItem onClick={() => c().addRowBefore().run()}>{t('Row above')}</MenuItem><MenuItem onClick={() => c().addRowAfter().run()}>{t('Row below')}</MenuItem><MenuItem onClick={() => c().addColumnBefore().run()}>{t('Column before')}</MenuItem><MenuItem onClick={() => c().addColumnAfter().run()}>{t('Column after')}</MenuItem><hr />
+        <MenuItem disabled={!editor.can().mergeCells()} onClick={() => c().mergeCells().run()}>{t('Merge cells')}</MenuItem><MenuItem disabled={!editor.can().splitCell()} onClick={() => c().splitCell().run()}>{t('Split cell')}</MenuItem><MenuItem onClick={() => c().toggleHeaderRow().run()}>{t('Header row on or off')}</MenuItem><MenuItem onClick={() => c().updateAttributes('table', { borders: editor.getAttributes('table').borders === false }).run()}>{t('Borders on or off')}</MenuItem><hr />
+        <MenuItem onClick={() => c().deleteRow().run()}>{t('Delete row')}</MenuItem><MenuItem onClick={() => c().deleteColumn().run()}>{t('Delete column')}</MenuItem><MenuItem onClick={() => c().deleteTable().run()}>{t('Delete table')}</MenuItem></>}</Popover>
+        <Popover label={t('Cell colour')} button={<span className="cell-icon" />}>{(close) => <Swatches colors={TINTS} none={t('None')} onPick={(v) => { c().setCellAttribute('background', v).run(); close(); }} />}</Popover></span>}
+    </div>
+  );
+}
+
+function LinkButton({ editor, active, href }: { editor: Editor; active: boolean; href: string }) {
+  const [error, setError] = useState('');
+  return <Popover label={t('Link')} className={active ? 'on' : ''} button={<Link />}>{(close) => (
+    <form className="link-form" onSubmit={(e) => {
+      e.preventDefault();
+      const raw = String(new FormData(e.currentTarget).get('href')).trim(), url = safeLink(raw) ?? (/^[^\s@]+@[^\s@]+\.\w+$/.test(raw) ? `mailto:${raw}` : /^[\w-]+(\.[\w-]+)+/.test(raw) ? `https://${raw}` : null);
+      if (!url) { setError(t('Enter a web address, such as example.org.')); return; }
+      if (editor.state.selection.empty && !active) editor.chain().focus().insertContent({ type: 'text', text: raw, marks: [{ type: 'link', attrs: { href: url } }] }).run();
+      else editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
+      close();
+    }}><Field label={t('Web address or email')} name="href" defaultValue={href} autoFocus error={error || undefined} />
+      <footer>{active && <><Button onClick={() => { const u = safeLink(href); if (u) window.open(u, '_blank', 'noopener,noreferrer'); }}>{t('Open')}</Button><Button onClick={() => { editor.chain().focus().extendMarkRange('link').unsetLink().run(); close(); }}>{t('Remove')}</Button></>}<Button type="submit" look="primary">{t('Apply')}</Button></footer></form>
+  )}</Popover>;
+}

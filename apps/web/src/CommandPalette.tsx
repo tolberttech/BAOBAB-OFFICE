@@ -1,0 +1,52 @@
+import { FilePlus2, FileText, House, LogOut, Moon, Settings, Upload } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { TEMPLATES } from '@baobab/docs/templates';
+import { importPicked, newDocument } from './actions.ts';
+import { api, type FileInfo, type User } from './api.ts';
+import { t } from './i18n.ts';
+import { local } from './local.ts';
+import { go } from './router.ts';
+import { applyTheme } from './theme.ts';
+
+interface Item { id: string; icon: ReactNode; label: string; note?: string; run: () => void }
+
+/** Ctrl+K from anywhere: find a file by any word in it, or start something. */
+export function CommandPalette({ user, onClose, onSignOut }: { user: User; onClose: () => void; onSignOut: () => void }) {
+  const [query, setQuery] = useState(''), [files, setFiles] = useState<FileInfo[]>([]), [at, setAt] = useState(0), dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (!dialog.current!.open) dialog.current!.showModal(); }, []);
+  useEffect(() => {
+    let current = true;
+    const run = async () => {
+      const q = query.trim().toLowerCase();
+      const here = (await (await local()).getAll('files')).filter((f) => !f.trashedAt && f.title.toLowerCase().includes(q)).sort((a, b) => (b.openedAt ?? b.updatedAt).localeCompare(a.openedAt ?? a.updatedAt));
+      if (current) setFiles(here.slice(0, 6));
+      if (!q) return;
+      const found = await api<{ files: FileInfo[] }>('GET', `/files?q=${encodeURIComponent(q)}`).catch(() => null);
+      if (current && found) setFiles([...here.slice(0, 4), ...found.files.filter((f) => !here.slice(0, 4).some((h) => h.id === f.id))].slice(0, 8));
+    };
+    const timer = setTimeout(run, query ? 180 : 0);
+    return () => { current = false; clearTimeout(timer); };
+  }, [query]);
+  const commands: Item[] = [
+    { id: 'new', icon: <FilePlus2 />, label: t('New blank document'), run: () => newDocument(user) },
+    { id: 'import', icon: <Upload />, label: t('Open a Word document from this device'), run: () => importPicked(user) },
+    ...TEMPLATES.map((x) => ({ id: x.id, icon: <FilePlus2 />, label: t('New: {name}', { name: t(x.name) }), run: () => newDocument(user, x.id) })),
+    { id: 'home', icon: <House />, label: t('Go to Home'), run: () => go('/') }, { id: 'settings', icon: <Settings />, label: t('Settings'), run: () => go('/settings') },
+    { id: 'theme', icon: <Moon />, label: t('Switch between light and dark'), run: () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark') },
+    { id: 'out', icon: <LogOut />, label: t('Sign out'), run: onSignOut },
+  ];
+  const q = query.trim().toLowerCase(), shown = commands.filter((c) => c.label.toLowerCase().includes(q));
+  const items: Item[] = [...files.map((f) => ({ id: f.id, icon: <FileText />, label: f.title, note: f.role === 'owner' ? '' : f.owner, run: () => go(`/d/${f.id}`) })), ...(q ? shown : shown.slice(0, 5))];
+  const chosen = Math.min(at, Math.max(0, items.length - 1));
+  const choose = (i: Item | undefined) => { if (i) { onClose(); i.run(); } };
+  return (
+    <dialog ref={dialog} className="palette" aria-label={t('Search and commands')} onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => { if (e.target === dialog.current) onClose(); }}>
+      <input autoFocus role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={items[chosen] && `palette-${items[chosen].id}`} placeholder={t('Find a file, or type what you want to do')} value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }}
+        onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setAt((chosen + 1) % items.length); } else if (e.key === 'ArrowUp') { e.preventDefault(); setAt((chosen - 1 + items.length) % items.length); } else if (e.key === 'Enter') { e.preventDefault(); choose(items[chosen]); } }} />
+      <ul id="palette-list" role="listbox">
+        {items.map((i, n) => <li key={i.id} id={`palette-${i.id}`} role="option" aria-selected={n === chosen} onMouseMove={() => setAt(n)} onClick={() => choose(i)}>{i.icon}<span>{i.label}</span>{i.note && <small>{i.note}</small>}</li>)}
+        {!items.length && <li className="none">{t('Nothing found.')}</li>}
+      </ul>
+    </dialog>
+  );
+}

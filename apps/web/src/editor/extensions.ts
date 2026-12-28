@@ -1,0 +1,170 @@
+import { Extension, Mark, mergeAttributes, Node, type AnyExtension, type Editor } from '@tiptap/core';
+import { Highlight } from '@tiptap/extension-highlight';
+import { Subscript } from '@tiptap/extension-subscript';
+import { Superscript } from '@tiptap/extension-superscript';
+import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
+import { TextAlign } from '@tiptap/extension-text-align';
+import { TextStyleKit } from '@tiptap/extension-text-style';
+import { Plugin } from '@tiptap/pm/state';
+import StarterKit from '@tiptap/starter-kit';
+import { outline, safeLink, type Node as DocNode } from '@baobab/docs';
+import { t } from '../i18n.ts';
+import { Find } from './find.ts';
+
+declare module '@tiptap/core' {
+  interface Commands<ReturnType> {
+    baobab: {
+      setParagraphFormat: (attrs: Record<string, number | null>) => ReturnType;
+      changeIndent: (by: number) => ReturnType;
+      insertPageBreak: () => ReturnType;
+      insertContents: () => ReturnType;
+    };
+  }
+}
+
+/** Reads a CSS length in points or pixels as points. */
+const pt = (v: string): number | null => { const m = /^(-?[\d.]+)(pt|px)$/.exec(v); return m ? Math.round(Number(m[1]) * (m[2] === 'px' ? 0.75 : 1) * 100) / 100 : null; };
+
+const ParagraphFormat = Extension.create({
+  name: 'paragraphFormat',
+  addGlobalAttributes() {
+    const length = (name: string, css: string) => ({ [name]: { default: null, parseHTML: (e: HTMLElement) => pt(e.style.getPropertyValue(css)), renderHTML: (a: Record<string, unknown>) => (typeof a[name] === 'number' ? { style: `${css}: ${a[name]}pt` } : {}) } });
+    return [{ types: ['paragraph', 'heading'], attributes: {
+      ...length('indent', 'margin-left'), ...length('firstLine', 'text-indent'), ...length('spaceBefore', 'margin-top'), ...length('spaceAfter', 'margin-bottom'),
+      lineHeight: { default: null, parseHTML: (e) => { const n = Number(e.style.lineHeight); return n > 0 ? n : null; }, renderHTML: (a) => (typeof a.lineHeight === 'number' ? { style: `line-height: ${a.lineHeight}` } : {}) },
+    } }];
+  },
+  addCommands() {
+    return {
+      setParagraphFormat: (attrs) => ({ commands }) => ['paragraph', 'heading'].map((n) => commands.updateAttributes(n, attrs)).some(Boolean),
+      changeIndent: (by) => ({ state, tr, dispatch, commands }) => {
+        if (this.editor.isActive('listItem')) return by > 0 ? commands.sinkListItem('listItem') : commands.liftListItem('listItem');
+        state.doc.nodesBetween(state.selection.from, state.selection.to, (node, pos) => {
+          if (['paragraph', 'heading'].includes(node.type.name)) tr.setNodeAttribute(pos, 'indent', Math.max(0, (Number(node.attrs.indent) || 0) + by) || null);
+        });
+        dispatch?.(tr);
+        return true;
+      },
+    };
+  },
+  addKeyboardShortcuts() {
+    return {
+      Tab: ({ editor }) => {
+        if (editor.isActive('table')) return editor.commands.goToNextCell() || editor.chain().addRowAfter().goToNextCell().run();
+        return editor.isActive('listItem') ? editor.commands.sinkListItem('listItem') : editor.commands.insertContent('\t');
+      },
+      'Shift-Tab': ({ editor }) => (editor.isActive('table') ? editor.commands.goToPreviousCell() : editor.commands.changeIndent(-36)),
+      'Mod-Enter': ({ editor }) => editor.commands.insertPageBreak(),
+    };
+  },
+});
+
+const PageBreak = Node.create({
+  name: 'pageBreak', group: 'block', atom: true, selectable: true,
+  parseHTML: () => [{ tag: 'div[data-page-break]' }],
+  renderHTML: () => ['div', { 'data-page-break': '', class: 'page-break' }, ['span', {}, t('Page break')]],
+  addCommands() { return { insertPageBreak: () => ({ chain }) => chain().insertContent([{ type: 'pageBreak' }, { type: 'paragraph' }]).run() }; },
+});
+
+export const Footnote = Node.create({
+  name: 'footnote', group: 'inline', inline: true, atom: true, selectable: true,
+  addAttributes: () => ({ text: { default: '', parseHTML: (e) => e.getAttribute('data-footnote') ?? '', renderHTML: (a) => ({ 'data-footnote': a.text, title: a.text }) } }),
+  parseHTML: () => [{ tag: 'sup[data-footnote]' }],
+  renderHTML: ({ HTMLAttributes }) => ['sup', mergeAttributes(HTMLAttributes, { class: 'footnote' })],
+});
+
+const Contents = Node.create({
+  name: 'tableOfContents', group: 'block', atom: true, selectable: true,
+  parseHTML: () => [{ tag: 'div[data-contents]' }],
+  renderHTML: () => ['div', { 'data-contents': '' }],
+  addCommands() { return { insertContents: () => ({ chain }) => chain().insertContent([{ type: 'tableOfContents' }, { type: 'paragraph' }]).run() }; },
+  addNodeView() {
+    return ({ editor }) => {
+      const dom = document.createElement('div');
+      dom.className = 'contents'; dom.contentEditable = 'false';
+      let shown = '';
+      const draw = () => {
+        const items = outline(editor.getJSON() as DocNode).filter((h) => h.level <= 3), key = JSON.stringify(items);
+        if (key === shown) return;
+        shown = key;
+        dom.replaceChildren(Object.assign(document.createElement('strong'), { textContent: t('Contents') }), ...(items.length ? items.map((h) => { const p = document.createElement('p'); p.textContent = h.text; p.dataset.level = String(h.level); return p; }) : [Object.assign(document.createElement('p'), { textContent: t('Headings you add will be listed here.') })]));
+      };
+      draw();
+      editor.on('update', draw);
+      return { dom, ignoreMutation: () => true, destroy: () => { editor.off('update', draw); } };
+    };
+  },
+});
+
+export interface PictureOptions { load: (asset: string) => Promise<string | null>; add: (files: File[], editor: Editor, at?: number) => void; claim: (asset: string) => void }
+const Picture = Node.create<PictureOptions>({
+  name: 'image', group: 'inline', inline: true, draggable: true, selectable: true,
+  addOptions: () => ({ load: async () => null, add: () => {}, claim: () => {} }),
+  addAttributes: () => ({
+    asset: { default: null, parseHTML: (e) => e.getAttribute('data-asset'), renderHTML: (a) => ({ 'data-asset': a.asset }) },
+    alt: { default: '' }, width: { default: null, parseHTML: (e) => Number(e.getAttribute('width')) || null },
+  }),
+  // Only pictures Baobab holds. A picture linked from another website would tell that site who opened the document.
+  parseHTML: () => [{ tag: 'img[data-asset]' }],
+  renderHTML: ({ HTMLAttributes }) => ['img', HTMLAttributes],
+  addNodeView() {
+    return ({ node, editor, getPos }) => {
+      const dom = document.createElement('span'), img = document.createElement('img'), grip = document.createElement('span');
+      dom.className = 'picture'; grip.className = 'picture-grip'; dom.append(img, grip);
+      let asset = '', stopped = false, tries = 0;
+      const load = async () => {
+        const url = await this.options.load(asset);
+        if (stopped) return;
+        if (url) { img.src = url; dom.classList.remove('missing'); } else { dom.classList.add('missing'); if (tries++ < 8) setTimeout(load, 1500 * tries); }
+      };
+      const draw = (n: typeof node) => { img.alt = n.attrs.alt ?? ''; img.style.width = n.attrs.width ? `${n.attrs.width}px` : ''; if (n.attrs.asset !== asset) { asset = n.attrs.asset; void load(); } };
+      draw(node);
+      grip.addEventListener('pointerdown', (e) => {
+        if (!editor.isEditable) return;
+        e.preventDefault(); grip.setPointerCapture(e.pointerId);
+        const from = e.clientX, start = img.getBoundingClientRect().width, zoom = start / (img.offsetWidth || 1);
+        const width = (x: number) => Math.round(Math.max(24, (start + x - from) / zoom));
+        grip.onpointermove = (m) => { img.style.width = `${width(m.clientX)}px`; };
+        grip.onpointerup = (u) => { grip.onpointermove = grip.onpointerup = null; const pos = getPos(); if (typeof pos === 'number') editor.view.dispatch(editor.state.tr.setNodeAttribute(pos, 'width', width(u.clientX))); };
+      });
+      return { dom, update: (n) => { if (n.type !== node.type) return false; draw(n as typeof node); return true; }, ignoreMutation: () => true, destroy: () => { stopped = true; } };
+    };
+  },
+  addProseMirrorPlugins() {
+    const { add, claim } = this.options, editor = this.editor;
+    const pictures = (list: FileList | undefined) => [...(list ?? [])].filter((f) => f.type.startsWith('image/'));
+    return [new Plugin({ props: {
+      handlePaste: (_v, event, slice) => {
+        slice.content.descendants((n) => { if (n.type.name === 'image') claim(n.attrs.asset); });
+        // Word puts a picture of the text on the clipboard as well; the text is what was meant.
+        const files = pictures(event.clipboardData?.files);
+        if (!files.length || event.clipboardData?.getData('text/plain')) return false;
+        add(files, editor); return true;
+      },
+      handleDrop: (view, event) => {
+        const files = pictures(event.dataTransfer?.files);
+        if (!files.length) return false;
+        event.preventDefault(); add(files, editor, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos); return true;
+      },
+    } })];
+  },
+});
+
+const CommentMark = Mark.create({
+  name: 'comment', inclusive: false, excludes: '',
+  addAttributes: () => ({ id: { default: null, parseHTML: (e) => e.getAttribute('data-comment'), renderHTML: (a) => ({ 'data-comment': a.id }) } }),
+  parseHTML: () => [{ tag: 'span[data-comment]' }],
+  renderHTML: ({ HTMLAttributes }) => ['span', mergeAttributes(HTMLAttributes, { class: 'commented' }), 0],
+});
+
+const background = { background: { default: null, parseHTML: (e: HTMLElement) => e.getAttribute('data-background'), renderHTML: (a: Record<string, unknown>) => (typeof a.background === 'string' && /^#[0-9a-f]{6}$/i.test(a.background) ? { 'data-background': a.background, style: `background-color: ${a.background}` } : {}) } };
+
+/** The parts that decide what a document can contain. Also used without an editor, to build documents from templates and imports. */
+export const documentExtensions = (picture: Partial<PictureOptions> = {}): AnyExtension[] => [
+  StarterKit.configure({ undoRedo: false, link: { openOnClick: false, autolink: true, defaultProtocol: 'https', HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' }, isAllowedUri: (url) => safeLink(/^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`) !== null } }),
+  TextStyleKit.configure({ lineHeight: false }), TextAlign.configure({ types: ['paragraph', 'heading'] }), Highlight.configure({ multicolor: true }), Subscript, Superscript,
+  Table.extend({ addAttributes() { return { ...this.parent?.(), borders: { default: true, parseHTML: (e: HTMLElement) => e.getAttribute('data-borders') !== 'none', renderHTML: (a: Record<string, unknown>) => (a.borders === false ? { 'data-borders': 'none', class: 'no-borders' } : {}) } }; } }).configure({ resizable: true, cellMinWidth: 40 }),
+  TableRow,
+  TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }), TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }),
+  ParagraphFormat, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Find,
+];

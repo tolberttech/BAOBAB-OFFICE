@@ -152,6 +152,9 @@ export async function createApp(config: Config, db: Db) {
   app.post('/api/files/:id/people', async (r) => {
     const { user } = await me(r), file = fileId(r), b = z.object({ email, role: z.enum(['viewer', 'editor']) }).parse(r.body);
     limiter.hit(`share:${user.id}`, 100, 3600);
+    // The new person should see the name and text as they are now.
+    await files.access(user.id, file, 'owner');
+    await live.flush(file);
     await live.kick(file, await files.share(user.id, file, b.email, b.role));
     return files.people(user.id, file);
   });

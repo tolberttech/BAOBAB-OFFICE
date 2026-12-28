@@ -1,0 +1,65 @@
+import { ArrowLeft, Download } from 'lucide-react';
+import qrcode from 'qrcode-generator';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { api, messageOf, request, type User } from './api.ts';
+import { t, when } from './i18n.ts';
+import { go } from './router.ts';
+import { applyTheme, theme, type Theme } from './theme.ts';
+import { Button, Dialog, download, Field, IconButton, toast } from './ui/kit.tsx';
+
+interface Device { id: string; createdAt: string; seenAt: string; agent: string; ip: string }
+interface Event { at: string; action: string; detail: Record<string, unknown>; ip: string; title: string | null }
+const ACTIONS: Record<string, string> = {
+  registered: 'Account created', signed_in: 'Signed in', signed_out: 'Signed out', login_failed: 'Failed attempt to sign in', password_changed: 'Password changed', mfa_on: 'Two-step sign-in turned on', mfa_off: 'Two-step sign-in turned off',
+  password_reset_by_operator: 'Password reset by the server’s operator', mfa_reset_by_operator: 'Two-step sign-in reset by the server’s operator', file_created: 'Made a document', file_imported: 'Imported a document', file_trashed: 'Moved a document to the trash', file_restored: 'Restored a document',
+  file_deleted: 'Deleted a document for ever', shared: 'Shared a document', unshared: 'Stopped sharing a document', version_saved: 'Saved a version', exported: 'Downloaded a document', data_exported: 'Downloaded all data',
+};
+const device = (a: string) => { const b = /Edg\//.test(a) ? 'Edge' : /Firefox\//.test(a) ? 'Firefox' : /OPR\//.test(a) ? 'Opera' : /Chrome\//.test(a) ? 'Chrome' : /Safari\//.test(a) ? 'Safari' : t('Browser'), o = /Android/.test(a) ? 'Android' : /iPhone|iPad/.test(a) ? 'iOS' : /Windows/.test(a) ? 'Windows' : /Mac OS/.test(a) ? 'macOS' : /Linux/.test(a) ? 'Linux' : ''; return o ? t('{browser} on {system}', { browser: b, system: o }) : b; };
+const values = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>; };
+
+export function Settings({ user, onUser, onSignOut, onDeleted }: { user: User; onUser: (u: User) => void; onSignOut: () => void; onDeleted: () => void }) {
+  const [devices, setDevices] = useState<{ current: string; sessions: Device[] } | null>(null), [events, setEvents] = useState<Event[]>([]), [look, setLook] = useState<Theme>(theme), [mfa, setMfa] = useState<'on' | 'off' | null>(null), [deleting, setDeleting] = useState(false), [busy, setBusy] = useState(false);
+  const load = useCallback(() => { api<typeof devices>('GET', '/me/sessions').then(setDevices).catch(() => {}); api<Event[]>('GET', '/me/activity').then(setEvents).catch(() => {}); }, []);
+  useEffect(() => { document.title = `${t('Settings')} · Baobab Office`; load(); }, [load]);
+  const act = async (work: () => Promise<unknown>, done: string) => { setBusy(true); try { await work(); toast(done); load(); return true; } catch (e) { toast(messageOf(e), { error: true }); return false; } finally { setBusy(false); } };
+  const code = user.mfa && <Field label={t('Code from your authenticator app')} name="code" required autoComplete="one-time-code" />;
+  return (
+    <div className="settings">
+      <header><IconButton label={t('Back')} onClick={() => go('/')}><ArrowLeft /></IconButton><h1>{t('Settings')}</h1><Button onClick={onSignOut}>{t('Sign out')}</Button></header>
+      <section><h2>{t('You')}</h2>
+        <form onSubmit={(e) => { const { name } = values(e); void act(async () => onUser((await api<{ user: User }>('PATCH', '/me', { name })).user), t('Saved.')); }}><Field label={t('Name')} name="name" defaultValue={user.name} required maxLength={100} hint={user.email} /><Button type="submit" disabled={busy}>{t('Save name')}</Button></form>
+        <fieldset className="choices"><legend>{t('Appearance')}</legend>{([['system', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']] as const).map(([id, label]) => <label key={id}><input type="radio" name="look" checked={look === id} onChange={() => { applyTheme(id); setLook(id); }} />{t(label)}</label>)}</fieldset>
+      </section>
+      <section><h2>{t('Two-step sign-in')}</h2><p>{user.mfa ? t('On. Signing in needs your password and a code from your phone.') : t('Off. Turn it on so that a stolen password is not enough to get in.')}</p><Button look={user.mfa ? 'plain' : 'primary'} onClick={() => setMfa(user.mfa ? 'off' : 'on')}>{user.mfa ? t('Turn off') : t('Turn on')}</Button></section>
+      <section><h2>{t('Password')}</h2>
+        <form onSubmit={(e) => { const form = e.currentTarget, v = values(e); void act(() => api('POST', '/me/password', { password: v.password, next: v.next, code: v.code }), t('Password changed. Other devices were signed out.')).then((ok) => { if (ok) form.reset(); }); }}>
+          <Field label={t('Password now')} name="password" type="password" required autoComplete="current-password" /><Field label={t('New password')} name="next" type="password" required minLength={10} autoComplete="new-password" hint={t('At least 10 characters.')} />{code}<Button type="submit" disabled={busy}>{t('Change password')}</Button>
+        </form></section>
+      <section><h2>{t('Where you are signed in')}</h2>
+        <ul className="rows">{devices?.sessions.map((d) => <li key={d.id}><span><b>{device(d.agent)}</b><small>{d.ip} · {when(d.seenAt)}</small></span>{d.id === devices.current ? <em>{t('This device')}</em> : <Button onClick={() => act(() => api('DELETE', `/me/sessions/${d.id}`), t('Signed out there.'))}>{t('Sign out')}</Button>}</li>)}</ul></section>
+      <section><h2>{t('Your data')}</h2><p>{t('Download every document you own as Word files and as open JSON, with the files you imported and your activity.')}</p>
+        <Button icon={<Download />} disabled={busy} onClick={() => act(async () => { download(await (await request('GET', '/me/export')).blob(), 'Baobab Office export.zip'); }, t('Your data was downloaded.'))}>{t('Download my data')}</Button></section>
+      <section><h2>{t('Activity')}</h2><ul className="rows activity">{events.map((e, i) => <li key={i}><span>{t(ACTIONS[e.action] ?? e.action)}{(e.title ?? e.detail.title) ? <b> {String(e.title ?? e.detail.title)}</b> : null}</span><small>{when(e.at)}</small></li>)}</ul></section>
+      <section className="danger-zone"><h2>{t('Delete account')}</h2><p>{t('Deletes your account and every document you own, for everyone. Download your data first.')}</p><Button look="danger" onClick={() => setDeleting(true)}>{t('Delete my account')}</Button></section>
+      {mfa === 'on' && <MfaSetup onClose={() => setMfa(null)} onDone={() => { onUser({ ...user, mfa: true }); load(); }} />}
+      {mfa === 'off' && <Dialog title={t('Turn off two-step sign-in')} onClose={() => setMfa(null)}><form onSubmit={(e) => { const v = values(e); void act(() => api('POST', '/me/mfa/off', v), t('Two-step sign-in is off.')).then((ok) => { if (ok) { setMfa(null); onUser({ ...user, mfa: false }); } }); }}><Field label={t('Password')} name="password" type="password" required autoComplete="current-password" />{code}<footer><Button type="submit" look="danger" disabled={busy}>{t('Turn off')}</Button></footer></form></Dialog>}
+      {deleting && <Dialog title={t('Delete your account?')} onClose={() => setDeleting(false)}><form onSubmit={(e) => { const v = values(e); void act(() => api('POST', '/me/delete', v), t('Your account was deleted.')).then((ok) => { if (ok) onDeleted(); }); }}><p>{t('This cannot be undone. Enter your password to go ahead.')}</p><Field label={t('Password')} name="password" type="password" required autoComplete="current-password" />{code}<footer><Button onClick={() => setDeleting(false)}>{t('Keep my account')}</Button><Button type="submit" look="danger" disabled={busy}>{t('Delete everything')}</Button></footer></form></Dialog>}
+    </div>
+  );
+}
+
+function MfaSetup({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [setup, setSetup] = useState<{ secret: string; url: string } | null>(null), [codes, setCodes] = useState<string[] | null>(null), [error, setError] = useState('');
+  const run = async (work: () => Promise<void>) => { setError(''); try { await work(); } catch (e) { setError(messageOf(e)); } };
+  const qr = (url: string) => { const q = qrcode(0, 'M'); q.addData(url); q.make(); return q.createDataURL(5, 12); };
+  return (
+    <Dialog title={t('Turn on two-step sign-in')} onClose={onClose}>
+      {codes ? <><p>{t('It is on. Keep these recovery codes somewhere safe, away from your phone. Each one works once if you lose your phone.')}</p><ul className="codes">{codes.map((c) => <li key={c}><code>{c}</code></li>)}</ul>
+        <footer><Button icon={<Download />} onClick={() => download(new Blob([codes.join('\r\n')], { type: 'text/plain' }), 'Baobab recovery codes.txt')}>{t('Download')}</Button><Button look="primary" onClick={onClose}>{t('I have kept them')}</Button></footer></>
+        : setup ? <form onSubmit={(e) => { const v = values(e); void run(async () => { setCodes((await api<{ codes: string[] }>('POST', '/me/mfa/confirm', v)).codes); onDone(); }); }}>
+          <p>{t('Scan this with an authenticator app, such as Google Authenticator or Aegis.')}</p><img className="qr" src={qr(setup.url)} alt={t('Code to scan')} /><p><small>{t('Cannot scan? Type this key:')} <code>{setup.secret.match(/.{4}/g)!.join(' ')}</code></small></p>
+          <Field label={t('6-digit code from the app')} name="code" required inputMode="numeric" autoComplete="one-time-code" autoFocus error={error || undefined} /><footer><Button type="submit" look="primary">{t('Turn on')}</Button></footer></form>
+          : <form onSubmit={(e) => { const v = values(e); void run(async () => setSetup(await api('POST', '/me/mfa', v))); }}><Field label={t('Your password')} name="password" type="password" required autoComplete="current-password" autoFocus error={error || undefined} /><footer><Button type="submit" look="primary">{t('Continue')}</Button></footer></form>}
+    </Dialog>
+  );
+}
