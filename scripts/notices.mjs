@@ -13,10 +13,12 @@ for (const dir of new Set(list.trim().split('\n'))) {
   if (p.name.startsWith('@baobab/')) continue;
   const licence = typeof p.license === 'string' ? p.license : p.licenses?.map((l) => l.type).join(' OR ') ?? 'UNKNOWN';
   const text = readdirSync(dir).filter((f) => /^(licen[cs]e|copying|notice)/i.test(f)).map((f) => readFileSync(join(dir, f), 'utf8').trim()).join('\n\n');
-  seen.set(`${p.name}@${p.version}`, { licence, text });
+  // Builds of one package for one kind of computer: which of them is installed differs, so they are checked here but listed only under the package itself.
+  seen.set(`${p.name}@${p.version}`, { licence, text, build: !!(p.os || p.cpu) });
 }
 const refused = [...seen].filter(([, { licence }]) => !ALLOWED.has(licence));
 if (refused.length) { console.error('These licences have not been approved for a product that is sold. Check them before shipping:\n' + refused.map(([n, { licence }]) => `  ${n}: ${licence}`).join('\n')); process.exit(1); }
-const out = [...seen].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, { licence, text }]) => `${'='.repeat(80)}\n${name}  (${licence})\n\n${text || 'The package contains no licence file; its package.json names the licence above.'}\n`).join('\n');
-writeFileSync('THIRD_PARTY_NOTICES.txt', `Baobab Office contains the following open-source software. Made by: npm run notices\n\n${out}`);
-console.log(`${seen.size} packages`);
+const listed = [...seen].filter(([, { build }]) => !build);
+const out = listed.sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, { licence, text }]) => `${'='.repeat(80)}\n${name}  (${licence})\n\n${text || 'The package contains no licence file; its package.json names the licence above.'}\n`).join('\n');
+writeFileSync('THIRD_PARTY_NOTICES.txt', `Baobab Office contains the following open-source software. Made by: npm run notices\nBuilds of a package for one kind of computer carry the licence of that package.\n\n${out}`);
+console.log(`${listed.length} packages`);
