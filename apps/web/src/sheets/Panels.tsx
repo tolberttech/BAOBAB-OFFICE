@@ -1,11 +1,11 @@
 import { ChevronDown, ChevronUp, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { bookOf, CHART_KINDS, FormulaSyntax, FUNCTIONS, parseRange, rangeName, SheetError, type RuleKind, type Style, type Workbook } from '@baobab/sheets';
+import { bookOf, CHART_KINDS, FormulaSyntax, FUNCTIONS, parseRange, rangeName, SheetError, type IconSet, type RuleKind, type Style, type Workbook } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { Button, Dialog, Field, IconButton } from '../ui/kit.tsx';
 import { KIND_NAMES } from './Chart.tsx';
 import { Desk, type Found } from './desk.ts';
-import { Grid } from './Grid.tsx';
+import { Drawing, Grid } from './Grid.tsx';
 
 export function ChartPanel({ desk }: { desk: Desk }) {
   const s = desk.s!, c = desk.book.charts(s).find((x) => x.id === desk.chart), [range, setRange] = useState(''), [wrong, setWrong] = useState(false);
@@ -25,21 +25,22 @@ export function ChartPanel({ desk }: { desk: Desk }) {
 }
 function ChartTitle({ value, onChange }: { value: string; onChange: (s: string) => void }) { const [text, setText] = useState(value); useEffect(() => setText(value), [value]); return <Field label={t('Title')} value={text} maxLength={200} onChange={(e) => setText(e.target.value)} onBlur={() => { if (text !== value) onChange(text); }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />; }
 
-const RULES: [RuleKind, string][] = [['greater', 'Greater than'], ['less', 'Less than'], ['between', 'Between'], ['equal', 'Equal to'], ['notEqual', 'Not equal to'], ['contains', 'Text contains'], ['duplicate', 'Appears more than once'], ['blank', 'Is empty'], ['notBlank', 'Is not empty'], ['formula', 'A formula is true'], ['scale', 'Colour scale']];
+const RULES: [RuleKind, string][] = [['greater', 'Greater than'], ['less', 'Less than'], ['between', 'Between'], ['equal', 'Equal to'], ['notEqual', 'Not equal to'], ['contains', 'Text contains'], ['duplicate', 'Appears more than once'], ['blank', 'Is empty'], ['notBlank', 'Is not empty'], ['formula', 'A formula is true'], ['top', 'Among the highest'], ['bottom', 'Among the lowest'], ['above', 'Above average'], ['below', 'Below average'], ['scale', 'Colour scale'], ['bar', 'Bars in the cells'], ['icons', 'Signs in the cells']];
 const LOOKS: [string, Style][] = [['Green', { fill: '#d5f5e3', color: '#14532d' }], ['Yellow', { fill: '#fff3a3', color: '#5c4400' }], ['Red', { fill: '#fde2e0', color: '#8f1d17' }], ['Blue', { fill: '#d6e9ff', color: '#123a6d' }], ['Bold', { b: 1 }]];
 const SCALES: [string, string[]][] = [['White to green', ['#ffffff', '#5fbf85']], ['Red, yellow, green', ['#f4a9a3', '#fff3a3', '#8fd3a8']], ['Green, yellow, red', ['#8fd3a8', '#fff3a3', '#f4a9a3']], ['White to blue', ['#ffffff', '#7db4ff']]];
+const BARS: [string, string][] = [['Blue', '#7db4ff'], ['Green', '#6fcf97'], ['Yellow', '#f6cf5c'], ['Purple', '#b79cf2']], SIGNS: [string, IconSet][] = [['Arrows', 'arrows'], ['Traffic lights', 'lights'], ['Tick, warning, cross', 'signs'], ['Flags', 'flags']];
 export function RulesPanel({ desk }: { desk: Desk }) {
-  const s = desk.s!, { book, q } = desk, rules = book.rulesOf(s), [kind, setKind] = useState<RuleKind>('greater'), [a, setA] = useState(''), [b, setB] = useState(''), [look, setLook] = useState(0), [wrong, setWrong] = useState(''), wants = ['greater', 'less', 'between', 'equal', 'notEqual', 'contains', 'formula'].includes(kind);
-  const add = () => { try { book.addRule(s, q, { kind, ...(wants ? { a: kind === 'formula' && !a.startsWith('=') ? `=${a}` : a } : {}), ...(kind === 'between' ? { b } : {}), ...(kind === 'scale' ? { colors: SCALES[look]![1] } : { style: LOOKS[look]![1] }) }); setA(''); setB(''); setWrong(''); } catch (e) { if (!(e instanceof SheetError || e instanceof FormulaSyntax)) throw e; setWrong(t(e.message)); } };
+  const s = desk.s!, { book, q } = desk, rules = book.rulesOf(s), [kind, setKind] = useState<RuleKind>('greater'), [a, setA] = useState(''), [b, setB] = useState(''), [look, setLook] = useState(0), [wrong, setWrong] = useState(''), wants = ['greater', 'less', 'between', 'equal', 'notEqual', 'contains', 'formula', 'top', 'bottom'].includes(kind), count = kind === 'top' || kind === 'bottom', choices: [string, unknown][] = kind === 'scale' ? SCALES : kind === 'bar' ? BARS : kind === 'icons' ? SIGNS : LOOKS;
+  const add = () => { try { book.addRule(s, q, { kind, ...(wants ? { a: kind === 'formula' && !a.startsWith('=') ? `=${a}` : a } : {}), ...(kind === 'between' ? { b } : {}), ...(kind === 'scale' ? { colors: SCALES[look]![1] } : kind === 'bar' ? { colors: [BARS[look]![1]] } : kind === 'icons' ? { icons: SIGNS[look]![1] } : { style: LOOKS[look]![1] }) }); setA(''); setB(''); setWrong(''); } catch (e) { if (!(e instanceof SheetError || e instanceof FormulaSyntax)) throw e; setWrong(t(e.message)); } };
   return (
     <div className="versions">
       {desk.editable && <form onSubmit={(e) => { e.preventDefault(); add(); }}>
         <p className="hint">{t('Colours the cells {place} by what is in them.', { place: rangeName(q) })}</p>
-        <label className="field">{t('When the value')}<select value={kind} onChange={(e) => { setKind(e.target.value as RuleKind); setLook(0); }}>{RULES.map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}</select></label>
-        {wants && <Field label={kind === 'formula' ? t('Formula') : t('Value')} value={a} required error={wrong || undefined} hint={kind === 'formula' ? t('Written for the first cell, for example =B2>C2') : undefined} onChange={(e) => setA(e.target.value)} />}{kind === 'between' && <Field label={t('and')} value={b} required onChange={(e) => setB(e.target.value)} />}
-        <label className="field">{t('Colour')}<select value={look} onChange={(e) => setLook(Number(e.target.value))}>{(kind === 'scale' ? SCALES : LOOKS).map(([l], i) => <option key={l} value={i}>{t(l)}</option>)}</select></label>
+        <label className="field">{t('When the value')}<select value={kind} onChange={(e) => { const k = e.target.value as RuleKind; setKind(k); setLook(0); setA(k === 'top' || k === 'bottom' ? '10' : ''); }}>{RULES.map(([k, l]) => <option key={k} value={k}>{t(l)}</option>)}</select></label>
+        {wants && <Field label={kind === 'formula' ? t('Formula') : count ? t('How many') : t('Value')} {...(count ? { type: 'number', min: 1, max: 1000 } : {})} value={a} required error={wrong || undefined} hint={kind === 'formula' ? t('Written for the first cell, for example =B2>C2') : undefined} onChange={(e) => setA(e.target.value)} />}{kind === 'between' && <Field label={t('and')} value={b} required onChange={(e) => setB(e.target.value)} />}
+        <label className="field">{kind === 'icons' ? t('Signs') : t('Colour')}<select value={look} onChange={(e) => setLook(Number(e.target.value))}>{choices.map(([l], i) => <option key={l} value={i}>{t(l)}</option>)}</select></label>
         <Button type="submit" look="primary">{t('Add rule')}</Button></form>}
-      <ul className="rules">{rules.map((r) => <li key={r.id}><i style={{ background: r.kind === 'scale' ? `linear-gradient(90deg, ${(r.colors ?? []).filter((c) => /^#[0-9a-f]{6}$/i.test(c)).join(', ')})` : r.style?.fill ?? '#fff', color: r.style?.color, fontWeight: r.style?.b ? 700 : 400 }}>123</i><span><b>{t(RULES.find(([k]) => k === r.kind)?.[1] ?? 'Rule')} {r.a ?? ''}{r.b ? ` – ${r.b}` : ''}</b><small>{rangeName(r.q)}</small></span>{desk.editable && <IconButton label={t('Delete rule for {place}', { place: rangeName(r.q) })} onClick={() => desk.run(() => book.removeRule(s, r.id))}><Trash2 /></IconButton>}</li>)}</ul>
+      <ul className="rules">{rules.map((r) => <li key={r.id}><i className={r.kind === 'bar' || r.kind === 'icons' ? 'shows' : undefined} style={{ background: r.kind === 'scale' ? `linear-gradient(90deg, ${(r.colors ?? []).filter((c) => /^#[0-9a-f]{6}$/i.test(c)).join(', ')})` : r.style?.fill ?? '#fff', color: r.style?.color, fontWeight: r.style?.b ? 700 : 400 }}>{r.kind === 'icons' ? <Drawing d={{ icon: { set: r.icons ?? 'arrows', level: 2 } }} /> : <>{r.kind === 'bar' && <Drawing d={{ bar: { from: 0, to: 0.7, color: r.colors?.[0] ?? '#7db4ff' } }} />}<em>123</em></>}</i><span><b>{t(RULES.find(([k]) => k === r.kind)?.[1] ?? 'Rule')} {r.a ?? ''}{r.b ? ` – ${r.b}` : ''}</b><small>{rangeName(r.q)}</small></span>{desk.editable && <IconButton label={t('Delete rule for {place}', { place: rangeName(r.q) })} onClick={() => desk.run(() => book.removeRule(s, r.id))}><Trash2 /></IconButton>}</li>)}</ul>
       {!rules.length && <p className="hint">{t('This sheet has no colour rules yet.')}</p>}
     </div>
   );

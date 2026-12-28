@@ -27,7 +27,7 @@ test('typing: refused entries stay open and say why', () => {
   go('F1'); assert.equal(type('=1+*2'), false); assert.match(d.typing!.error!, /cannot stand here/); d.cancel(); assert.equal(text('F1'), '');
   go('E1'); assert.equal(type('Maybe'), false); assert.match(d.typing!.error!, /Paid, Late/); d.cancel(); assert.ok(type('paid')); assert.equal(text('E1'), 'Paid');
   go('F1:F3'); d.begin('=B2'); d.finish(0, 0, { fill: true }); assert.deepEqual(['F1', 'F2', 'F3'].map((a) => text(a)), ['25', '10', '30']);
-  assert.equal(go('nowhere'), false); assert.match(said.at(-1)!, /no place/);
+  assert.equal(go('not a place'), false); assert.match(said.at(-1)!, /no place/); go('B2:B4'); assert.ok(go('Amounts'), 'a new name is given to the chosen cells'); go('A1'); assert.ok(go('amounts')); assert.deepEqual(d.q, { r1: 1, c1: 1, r2: 3, c2: 1 });
   d.editable = false; go('A1'); d.begin('x'); assert.equal(d.typing, null); d.clear(); assert.equal(text('A1'), 'Item');
 });
 
@@ -43,6 +43,7 @@ test('pointing at cells while typing a formula, also on another sheet', () => {
 test('copying moves addresses, cutting keeps them, and both can go to another workbook', () => {
   const one = desk(table()), two = desk(sheet('Other', [[1]]));
   one.go('D2'); const c = one.d.copy()!; assert.equal(c.text, '60'); one.go('E3'); one.d.paste(c.text, c.html); assert.equal(one.input('E3'), '=C3*D3');
+  one.go('H1'); one.type('=UNIQUE(B2:B4)'); one.go('H2'); const f = one.d.copy()!; one.go('J1'); one.d.paste(f.text, f.html); assert.equal(one.input('J1'), f.text, 'a filled cell without its formula is copied as a value');
   one.go('D2'); const v = one.d.copy()!; one.go('F2:F4'); one.d.paste(v.text, v.html, 'values'); assert.deepEqual(['F2', 'F3', 'F4'].map((a) => one.input(a)), ['60', '60', '60'], 'one cell fills the selection');
   one.go('B2:B4'); const x = one.d.copy(true)!; one.go('H2'); one.d.paste(x.text, x.html); assert.equal(one.input('D2'), '=H2*C2'); assert.equal(one.text('D5'), '170'); assert.equal(one.text('B2'), ''); one.d.undo(); assert.equal(one.input('D2'), '=B2*C2'); assert.equal(one.text('B2'), '20');
   one.go('A1:D5'); const all = one.d.copy()!; two.go('B2'); two.d.paste(all.text, all.html); assert.equal(two.input('E6'), '=SUM(E3:E5)'); assert.equal(two.text('E6'), '170');

@@ -115,6 +115,59 @@ test('sort, filter, colour rules, lists of choices and frozen rows', async ({ pa
   await go(page, 'B2'); await tool('More tools', 'Keep rows above and columns left in view'); await go(page, 'A150'); await expect(cell(page, 'A150')).toBeVisible(); await expect(cell(page, 'A1')).toBeInViewport(); await expect(cell(page, 'A2')).toHaveCount(0);
 });
 
+/** Pastes a table of sales: regions, products and amounts that are easy to add up. */
+async function sales(page: Page) {
+  const rows = [['Region', 'Product', 'Date', 'Sales'], ['Lagos', 'Tea', '2026-01-10', '100'], ['Accra', 'Tea', '2026-01-20', '50'], ['Lagos', 'Coffee', '2026-02-05', '30'], ['Accra', 'Coffee', '2026-02-15', '20']];
+  await page.locator('.grid-focus').evaluate((el, text) => { const d = new DataTransfer(); d.setData('text/plain', text); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, rows.map((r) => r.join('\t')).join('\n'));
+  await expect(cell(page, 'D5')).toHaveText('20');
+}
+
+test('a pivot table is made from a list, changed in its panel, and follows the numbers', async ({ page }) => {
+  await register(page); await start(page); await sales(page); await go(page, 'A2'); await page.getByRole('toolbar').getByRole('button', { name: 'Pivot table' }).click();
+  await expect(page.getByRole('tab', { name: 'Pivot table' })).toHaveAttribute('aria-selected', 'true'); await expect(cell(page, 'B4')).toHaveText('200'); await expect(cell(page, 'A2')).toHaveText('Accra');
+  const panel = page.getByRole('complementary'); await panel.getByLabel('Add to Columns').selectOption('Product'); await expect(cell(page, 'B1')).toHaveText('Coffee'); await expect(cell(page, 'D3')).toHaveText('130');
+  await panel.getByLabel('How to work out Sales').selectOption('Count'); await expect(cell(page, 'D3')).toHaveText('2'); await panel.getByLabel('How to work out Sales').selectOption('Sum');
+  await panel.getByLabel('Add to Only count').selectOption('Region'); await panel.locator('.sieve summary').click(); await panel.getByRole('checkbox', { name: 'Accra' }).uncheck(); await expect(cell(page, 'D3')).toHaveText('130'); await expect(cell(page, 'A2')).toHaveText('Lagos');
+  await panel.getByRole('button', { name: 'Remove Region' }).last().click(); await panel.getByRole('button', { name: 'Remove Region' }).click(); await panel.getByLabel('Add to Rows').selectOption('Date (month)'); await expect(cell(page, 'A2')).toHaveText('Jan 2026'); await expect(cell(page, 'D2')).toHaveText('150');
+  // A new number, and a new row, are counted without pressing anything.
+  await page.getByRole('tab', { name: 'Sheet1' }).click(); await enter(page, 'D2', '1100'); await enter(page, 'A6', 'Lagos'); await enter(page, 'B6', 'Tea'); await enter(page, 'C6', '2026-01-30'); await enter(page, 'D6', '7'); await page.getByRole('tab', { name: 'Pivot table' }).click(); await expect(cell(page, 'D2')).toHaveText('1157');
+  // The cells belong to the formula: typing in one is explained, and Undo brings the table back.
+  await enter(page, 'B2', 'x'); await go(page, 'A1'); await expect(cell(page, 'A1')).toHaveText('#SPILL!'); await expect(page.locator('.status')).toContainText('B2'); await page.keyboard.press('Control+z'); await expect(cell(page, 'D2')).toHaveText('1157');
+  await go(page, 'B2'); await expect(page.locator('.status')).toContainText('Filled in by the formula in A1');
+  await saved(page); await page.reload(); await page.getByRole('tab', { name: 'Pivot table' }).click(); await expect(cell(page, 'D2')).toHaveText('1157');
+});
+
+test('names, results that spread, bars, signs and the highest numbers', async ({ page }) => {
+  await register(page); await start(page); await sales(page);
+  await go(page, 'D2:D5'); await go(page, 'Income'); await enter(page, 'F1', '=SUM(Income)'); await expect(cell(page, 'F1')).toHaveText('200'); await go(page, 'A1'); await go(page, 'income'); await expect(page.getByLabel('Place. Type one to go there')).toHaveValue('D2:D5');
+  await go(page, 'F2'); await page.keyboard.type('=MAX(inc'); await expect(page.getByRole('option', { name: /^Income/ })).toBeVisible(); await page.keyboard.press('Tab'); await expect(bar(page)).toHaveValue('=MAX(Income'); await page.keyboard.press('Enter'); await expect(cell(page, 'F2')).toHaveText('100');
+  await enter(page, 'G1', '=SORT(UNIQUE(A2:A5))'); await expect(cell(page, 'G2')).toHaveText('Lagos'); await enter(page, 'H1', '=COUNTA(G1#)'); await expect(cell(page, 'H1')).toHaveText('2');
+  // Copying a filled cell without its formula copies the value.
+  const tools = async (item: string) => { await page.getByRole('button', { name: 'More tools' }).click(); await page.getByRole('menuitem', { name: item }).click(); }, panel = page.getByRole('complementary');
+  await tools('Names for cells'); await panel.getByRole('button', { name: 'Change the name Income' }).click(); await panel.getByLabel('Name', { exact: true }).fill('Takings'); await panel.getByRole('button', { name: 'Save' }).click(); await go(page, 'F1'); await expect(bar(page)).toHaveValue('=SUM(Takings)'); await expect(cell(page, 'F1')).toHaveText('200');
+  await panel.getByLabel('Name', { exact: true }).fill('A1'); await panel.getByRole('button', { name: 'Add name' }).click(); await expect(panel.locator('.error')).toBeVisible();
+  await go(page, 'D2:D5'); await tools('Colour rules'); const kind = panel.getByLabel('When the value'), add = panel.getByRole('button', { name: 'Add rule' });
+  await kind.selectOption('bar'); await add.click(); await expect(cell(page, 'D2').locator('.data-bar u')).toHaveAttribute('style', /width: 100%/);
+  await kind.selectOption('icons'); await panel.getByRole('combobox', { name: /^Signs/ }).selectOption('Traffic lights'); await add.click(); await expect(cell(page, 'D5').locator('.data-sign')).toBeVisible();
+  await kind.selectOption('top'); await panel.getByLabel('How many').fill('1'); await add.click(); await expect(cell(page, 'D2')).toHaveCSS('background-color', 'rgb(213, 245, 227)'); await expect(cell(page, 'D3')).not.toHaveCSS('background-color', 'rgb(213, 245, 227)');
+});
+
+test('comments on cells: two people talk, the comment follows its cell, and it goes to Excel', async ({ browser }) => {
+  const [a, b] = await Promise.all([person(browser, 'Ama Mensah'), person(browser, 'Kofi Boateng')]);
+  await start(a.page); await enter(a.page, 'B2', '500'); await go(a.page, 'B2'); await a.page.keyboard.press('Shift+F2'); await a.page.getByLabel('Your comment').fill('Is this number right?'); await a.page.getByRole('complementary').getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect(cell(a.page, 'B2').locator('.noted')).toBeVisible(); await saved(a.page);
+  await a.page.getByRole('button', { name: 'Share' }).click(); await a.page.getByLabel('Email of a Baobab user').fill(b.email); await a.page.getByRole('dialog').getByRole('button', { name: 'Share', exact: true }).click(); await expect(a.page.locator('.people-list')).toContainText('Kofi'); await a.page.getByRole('button', { name: 'Done', exact: true }).click();
+  await b.page.goto(a.page.url()); await cell(b.page, 'B2').hover(); await expect(b.page.locator('.note-card')).toContainText('Is this number right?');
+  await b.page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name: 'Comments' }).click(); await b.page.getByLabel('Reply').fill('Yes, I checked.'); await b.page.keyboard.press('Enter'); await expect(a.page.locator('.said')).toHaveCount(2);
+  // Only the writer or the owner may delete, and rows put in above move the comment with its cell.
+  await expect(b.page.getByRole('button', { name: 'Delete comment' })).toHaveCount(1); await expect(a.page.getByRole('button', { name: 'Delete comment' })).toHaveCount(2);
+  await go(a.page, 'A1'); await a.page.keyboard.press('Shift+F10'); await a.page.getByRole('menuitem', { name: 'Insert a row above' }).click(); await expect(cell(b.page, 'B3').locator('.noted')).toBeVisible();
+  await b.page.getByRole('button', { name: 'Mark as done' }).click(); await expect(cell(a.page, 'B3').locator('.noted')).toHaveCount(0); await saved(b.page); await saved(a.page);
+  await a.page.getByRole('button', { name: /Download/ }).first().click(); const [file] = await Promise.all([a.page.waitForEvent('download'), a.page.getByRole('menuitem', { name: /Excel/ }).click()]);
+  const back = await importXlsx(new Uint8Array(await readFile(await file.path()))); expect(back.workbook.sheets[0]!.notes!.map((n) => n.text).join(' ')).toContain('Yes, I checked.');
+  await a.context.close(); await b.context.close();
+});
+
 test('sheets, versions, copy and paste, find and replace', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']); await register(page); await start(page);
   await enter(page, 'A1', '3', '4', '=A1*A2'); await saved(page);

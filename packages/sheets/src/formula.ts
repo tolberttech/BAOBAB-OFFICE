@@ -9,11 +9,11 @@ import { ERROR_CODES, type ErrorCode } from './values.ts';
 export interface Ref { sheet?: string; row: string; col: string; absRow: boolean; absCol: boolean }
 export type Ast =
   | { t: 'value'; v: Scalar | null } | { t: 'error'; code: ErrorCode }
-  | { t: 'ref'; ref: Ref } | { t: 'range'; a: Ref; b: Ref }
+  | { t: 'ref'; ref: Ref } | { t: 'spill'; ref: Ref } | { t: 'range'; a: Ref; b: Ref }
   | { t: 'name'; name: string }
   | { t: 'array'; rows: Ast[][] }
   | { t: 'call'; name: string; args: Ast[] }
-  | { t: 'unary'; op: '-' | '+' | '%'; a: Ast } | { t: 'op'; op: string; a: Ast; b: Ast };
+  | { t: 'unary'; op: '-' | '+' | '%' | '@'; a: Ast } | { t: 'op'; op: string; a: Ast; b: Ast };
 
 export class FormulaSyntax extends Error {}
 
@@ -32,6 +32,8 @@ export function tokens(source: string): Token[] {
     if ((m = /^\s+/.exec(rest))) add('space', m[0]);
     else if ((m = /^"(?:[^"]|"")*"/.exec(rest))) add('text', m[0]);
     else if ((m = /^⟦[^⟧]*⟧/.exec(rest))) add('ref', m[0]);
+    // A1# is everything the formula in A1 fills.
+    else if (rest[0] === '#' && (out.at(-1)?.k === 'a1' || out.at(-1)?.k === 'ref')) add('op', '#');
     else if (rest[0] === '#') { const code = ERROR_CODES.find((e) => rest.toUpperCase().startsWith(e)); if (!code) throw new FormulaSyntax('Unknown error value.'); add('error', rest.slice(0, code.length)); }
     else if ((m = SHEET.exec(rest))) {
       const name = m[1] !== undefined ? m[1].replaceAll("''", "'") : m[2]!, after = rest.slice(m[0].length);
@@ -46,7 +48,7 @@ export function tokens(source: string): Token[] {
     else if ((m = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(rest))) add('num', m[0]);
     else if ((m = /^(?:_xlfn\.|_xlws\.)*([\p{L}_\\][\p{L}\p{N}_.]*)(?=\s*\()/u.exec(rest))) add('call', m[0]);
     else if ((m = /^[\p{L}_\\][\p{L}\p{N}_.]*/u.exec(rest))) add('name', m[0]);
-    else if ((m = /^(?:<=|>=|<>|[-+*/^&=<>%(),;:{}])/.exec(rest))) add('op', m[0]);
+    else if ((m = /^(?:<=|>=|<>|[-+*/^&=<>%(),;:{}@])/.exec(rest))) add('op', m[0]);
     else throw new FormulaSyntax(`“${rest[0]}” cannot be used here.`);
   }
   return out;
@@ -157,7 +159,7 @@ export function parse(stored: string): Ast {
   };
   const prefix = (): Ast => {
     const x = list[i];
-    if (x?.k === 'op' && (x.s === '-' || x.s === '+')) { i++; if (++depth > MAX_DEPTH) throw new FormulaSyntax('This formula is nested too deeply.'); const a = prefix(); depth--; return { t: 'unary', op: x.s, a }; }
+    if (x?.k === 'op' && (x.s === '-' || x.s === '+' || x.s === '@')) { i++; if (++depth > MAX_DEPTH) throw new FormulaSyntax('This formula is nested too deeply.'); const a = prefix(); depth--; return { t: 'unary', op: x.s, a }; }
     let a = atom();
     while (peek() === '%') { i++; a = { t: 'unary', op: '%', a }; }
     return a;
@@ -172,6 +174,7 @@ export function parse(stored: string): Ast {
       case 'ref': {
         const a = parseRef(x.s);
         if (peek() === ':') { i++; const y = list[i++]; if (y?.k === 'error') return { t: 'error', code: '#REF!' }; if (y?.k !== 'ref') throw new FormulaSyntax('A range needs a place on both sides of “:”.'); return { t: 'range', a, b: parseRef(y.s) }; }
+        if (peek() === '#') { i++; return { t: 'spill', ref: a }; }
         return { t: 'ref', ref: a };
       }
       case 'call': {

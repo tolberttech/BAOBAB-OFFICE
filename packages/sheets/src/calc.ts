@@ -4,7 +4,9 @@
  */
 import { FUNCTIONS, attempt, compare, each, grid, isGrid, lookupKey, power, spread, toNumber, toText, type Arg, type Context, type Grid } from './functions.ts';
 import { FormulaSyntax, parse, visit, type Ast, type Ref } from './formula.ts';
-import type { Rect, Scalar } from './model.ts';
+import { givesMany, originOf } from './arrays.ts';
+import './pivot.ts';
+import { inside, meets, type Rect, type Scalar, type Style } from './model.ts';
 import { err, isError, type Value } from './values.ts';
 
 /** A formula as stored: `f` with permanent ids, `c` a result kept from another program. */
@@ -12,7 +14,10 @@ export interface StoredFormula { f: string; c?: Scalar }
 export type Raw = Scalar | StoredFormula;
 export const isFormula = (r: Raw | undefined): r is StoredFormula => typeof r === 'object';
 
-export interface Formula { sheet: SheetData; key: string; ast: Ast | null; problem: string; kept?: Scalar; value: Value; dirty: boolean; volatile: boolean; subtotal: boolean; cyclic: boolean; uses: Set<Formula>[] }
+export interface Formula { sheet: SheetData; key: string; ast: Ast | null; problem: string; kept?: Scalar; value: Value; dirty: boolean; volatile: boolean; subtotal: boolean; cyclic: boolean; uses: Set<Formula>[]; /** It can fill several cells. */ many: boolean; spill: Spill | null; /** Empty cells it read that it could fill itself: the first row in each column. */ looked: Map<number, number> | null }
+/** What a formula fills beside its own cell. `why` says what is in the way, or is undefined until that has been checked. */
+export interface Spill { values: Value[][]; box: Rect; why?: '' | 'full' | 'edge' | 'other' | 'self'; /** A look that comes with the result, and the cell whose number format it takes. */
+  look(r: number, c: number): { style?: Style | undefined; like?: { sheet: string; r: number; c: number } | undefined } }
 interface Range { a: Ref; b: Ref; box: Rect | null | undefined; used: Set<Formula> }
 
 /** One sheet as the calculator sees it. */
@@ -21,15 +26,16 @@ export class SheetData {
   rows: string[] = []; cols: string[] = []; rowAt = new Map<string, number>(); colAt = new Map<string, number>();
   raw = new Map<string, Raw>(); formulas = new Map<string, Formula>();
   ranges = new Map<string, Range>(); users = new Map<string, Set<Formula>>();
+  arrays = new Set<Formula>(); corners: { f: Formula; r: number; c: number }[] | null = null;
   used = { r: -1, c: -1 }; hidden: (r: number) => 'filter' | 'hand' | null = () => null;
   constructor(id: string, name: string) { this.id = id; this.name = name; }
-  empty() { this.raw.clear(); this.formulas.clear(); this.ranges.clear(); this.users.clear(); this.used = { r: -1, c: -1 }; }
+  empty() { this.raw.clear(); this.formulas.clear(); this.ranges.clear(); this.users.clear(); this.arrays.clear(); this.corners = null; this.used = { r: -1, c: -1 }; }
   key(r: number, c: number): string { return `${this.rows[r]}:${this.cols[c]}`; }
   place(key: string): { r: number; c: number } | null { const [a, b] = key.split(':') as [string, string], r = this.rowAt.get(a), c = this.colAt.get(b); return r === undefined || c === undefined ? null : { r, c }; }
   setShape(rows: string[], cols: string[]) {
     this.rows = rows; this.cols = cols; this.rowAt = new Map(rows.map((x, i) => [x, i])); this.colAt = new Map(cols.map((x, i) => [x, i]));
     for (const g of this.ranges.values()) g.box = undefined;
-    this.used = { r: -1, c: -1 };
+    this.corners = null; this.used = { r: -1, c: -1 };
     for (const k of this.raw.keys()) this.grow(k);
   }
   grow(key: string) { const p = this.place(key); if (p) { if (p.r > this.used.r) this.used.r = p.r; if (p.c > this.used.c) this.used.c = p.c; } }
@@ -40,7 +46,7 @@ const DEEP = 400, SEARCH_BUDGET = 3_000_000;
 
 export class Calculator {
   still = false; sheets = new Map<string, SheetData>(); names = new Map<string, Ast>();
-  private active = new Set<Formula>(); private frames = 0; private indexes = new Map<string, Map<string, number>>(); private volatiles = new Set<Formula>();
+  private active = new Set<Formula>(); private frames = 0; private indexes = new Map<string, Map<string, number>>(); private volatiles = new Set<Formula>(); private gone: { sheet: SheetData; r: number; c: number }[] = [];
 
   // ---- Keeping track of what depends on what ----------------------------------------------------------------------
 
@@ -51,16 +57,17 @@ export class Calculator {
     if (isFormula(raw) && !this.still) this.add(sheet, key, raw);
   }
   private add(sheet: SheetData, key: string, raw: StoredFormula) {
-    const f: Formula = { sheet, key, ast: null, problem: '', kept: raw.c, value: null, dirty: true, volatile: false, subtotal: false, cyclic: false, uses: [] };
+    const f: Formula = { sheet, key, ast: null, problem: '', kept: raw.c, value: null, dirty: true, volatile: false, subtotal: false, cyclic: false, uses: [], many: false, spill: null, looked: null };
     sheet.formulas.set(key, f);
     try { f.ast = parse(raw.f); } catch (e) { f.problem = e instanceof FormulaSyntax ? e.message : 'This formula cannot be read.'; }
-    if (f.ast) this.link(f, f.ast, 0);
+    if (f.ast) { this.link(f, f.ast, 0); if (givesMany(f.ast, this.names)) this.spreads(f); }
     if (f.volatile) this.volatiles.add(f);
   }
+  private spreads(f: Formula) { f.many = true; f.sheet.arrays.add(f); f.sheet.corners = null; }
   private link(f: Formula, ast: Ast, depth: number) {
     const use = (set: Set<Formula>) => { set.add(f); f.uses.push(set); };
     for (const x of visit(ast)) {
-      if (x.t === 'ref') { const s = this.sheets.get(x.ref.sheet ?? f.sheet.id); if (s) { const k = `${x.ref.row}:${x.ref.col}`; let u = s.users.get(k); if (!u) s.users.set(k, u = new Set()); use(u); } }
+      if (x.t === 'ref' || x.t === 'spill') { const s = this.sheets.get(x.ref.sheet ?? f.sheet.id); if (s) { const k = `${x.ref.row}:${x.ref.col}`; let u = s.users.get(k); if (!u) s.users.set(k, u = new Set()); use(u); } }
       else if (x.t === 'range') { const s = this.sheets.get(x.a.sheet ?? f.sheet.id); if (s) use(this.rangeOf(s, x.a, x.b).used); }
       else if (x.t === 'name') { const named = this.names.get(x.name); if (named && depth < 20) this.link(f, named, depth + 1); }
       else if (x.t === 'call') { if (FUNCTIONS[x.name]?.volatile) f.volatile = true; if (x.name === 'SUBTOTAL') f.subtotal = true; }
@@ -72,7 +79,7 @@ export class Calculator {
     if (!g) s.ranges.set(k, g = { a, b, box: undefined, used: new Set() });
     return g;
   }
-  private drop(f: Formula) { for (const s of f.uses) s.delete(f); f.sheet.formulas.delete(f.key); this.volatiles.delete(f); }
+  private drop(f: Formula) { for (const s of f.uses) s.delete(f); f.sheet.formulas.delete(f.key); this.volatiles.delete(f); if (f.many) { f.sheet.arrays.delete(f); f.sheet.corners = null; const p = f.sheet.place(f.key); if (p) this.gone.push({ sheet: f.sheet, ...p }); } }
 
   /** Where a range is now, or null when one of its ends is gone. */
   private box(s: SheetData, g: Range): Rect | null {
@@ -83,17 +90,30 @@ export class Calculator {
 
   clear() { this.sheets.clear(); this.names.clear(); this.volatiles.clear(); this.indexes.clear(); }
   /** Everything has to be worked out again, for example after rows moved. */
-  allChanged() { this.indexes.clear(); for (const s of this.sheets.values()) for (const f of s.formulas.values()) f.dirty = true; }
+  allChanged() { this.indexes.clear(); this.gone = []; for (const s of this.sheets.values()) for (const f of s.formulas.values()) f.dirty = true; }
 
   changed(cells: Iterable<{ sheet: SheetData; key: string }>) {
     this.indexes.clear();
     const queue = [...cells], left = new Map<SheetData, Set<Range>>();
     let budget = SEARCH_BUDGET;
+    const done = new Map<SheetData, { r: number; c: number }[]>();
     const reach = (f: Formula) => { if (!f.dirty) { f.dirty = true; queue.push(f); } };
+    /** A formula that fills several cells may now fill others, so whatever reads cells below and to the right of it is worked out again. */
+    const corner = (s: SheetData, r: number, c: number) => {
+      const was = done.get(s) ?? []; if (was.some((x) => x.r <= r && x.c <= c)) return; done.set(s, [...was, { r, c }]);
+      budget -= s.users.size + s.ranges.size;
+      for (const [k, u] of s.users) if (u.size) { const p = s.place(k); if (p && p.r >= r && p.c >= c) for (const f of u) reach(f); }
+      for (const g of s.ranges.values()) if (g.used.size) { const b = this.box(s, g); if (b && b.r2 >= r && b.c2 >= c) for (const f of g.used) reach(f); }
+      for (const f of s.arrays) if (f.spill && f.spill.box.r2 >= r && f.spill.box.c2 >= c) reach(f);
+    };
     for (const f of this.volatiles) { f.dirty = true; queue.push(f); }
+    for (const g of this.gone) corner(g.sheet, g.r, g.c);
+    this.gone = [];
     for (let i = 0; i < queue.length; i++) {
       const { sheet, key } = queue[i]!, own = sheet.formulas.get(key), p = sheet.place(key);
       if (own) own.dirty = true;
+      if (p && own?.many) corner(sheet, p.r, p.c);
+      if (p) for (const f of sheet.arrays) if (f.spill && inside(f.spill.box, p.r, p.c)) reach(f);
       for (const f of sheet.users.get(key) ?? []) reach(f);
       if (!p) continue;
       let ranges = left.get(sheet);
@@ -110,8 +130,31 @@ export class Calculator {
 
   value(s: SheetData, r: number, c: number): Value {
     const key = s.key(r, c), raw = s.raw.get(key);
-    if (raw === undefined) return null;
+    if (raw === undefined) return s.arrays.size ? this.filled(s, r, c)?.v ?? null : null;
     return typeof raw === 'object' ? this.result(s.formulas.get(key)!) : raw;
+  }
+  private cornersOf(s: SheetData) { return s.corners ??= [...s.arrays].flatMap((f) => { const p = s.place(f.key); return p ? [{ f, ...p }] : []; }).sort((a, b) => a.r - b.r || a.c - b.c); }
+  /** The formula elsewhere that fills an empty cell, and what it puts there. */
+  filled(s: SheetData, r: number, c: number): { f: Formula; v: Value; r: number; c: number } | null {
+    for (const x of this.cornersOf(s)) {
+      if (x.r > r) break; if (x.c > c || (x.r === r && x.c === c)) continue;
+      if (this.active.has(x.f)) { const m = x.f.looked ??= new Map(); m.set(c, Math.min(m.get(c) ?? Infinity, r)); continue; }
+      if (x.f.dirty) this.result(x.f);
+      const p = x.f.spill; if (p && p.why === '' && inside(p.box, r, c)) return { f: x.f, v: p.values[r - x.r]![c - x.c]!, r: r - x.r, c: c - x.c };
+    }
+    return null;
+  }
+  /** Works out everything that fills several cells, so that it is known how far the sheet reaches. */
+  settle(s: SheetData, right = Infinity) { for (const x of this.cornersOf(s)) if (x.c <= right && x.f.dirty && !this.active.has(x.f)) this.result(x.f); }
+  private fits(f: Formula, p: Spill): Spill['why'] {
+    const s = f.sheet, { box } = p;
+    for (const [c, r] of f.looked ?? []) if (inside(box, r, c)) return 'self';
+    if (box.r2 >= s.rows.length || box.c2 >= s.cols.length) return 'edge';
+    if ((box.r2 - box.r1 + 1) * (box.c2 - box.c1 + 1) > s.raw.size) { for (const k of s.raw.keys()) if (k !== f.key) { const at = s.place(k); if (at && inside(box, at.r, at.c)) return 'full'; } }
+    else for (let r = box.r1; r <= box.r2; r++) for (let c = box.c1; c <= box.c2; c++) if ((r !== box.r1 || c !== box.c1) && s.raw.has(s.key(r, c))) return 'full';
+    // Where two would fill the same cell, the first from the top left has it, on every computer.
+    for (const x of this.cornersOf(s)) { if (x.f === f) break; if (x.c > box.c2 || this.active.has(x.f)) continue; if (x.f.dirty) this.result(x.f); if (x.f.spill?.why === '' && meets(x.f.spill.box, box)) return 'other'; }
+    return '';
   }
   result(f: Formula): Value {
     if (!f.dirty) return f.value;
@@ -131,11 +174,13 @@ export class Calculator {
   private run(f: Formula): Value {
     if (this.active.has(f)) { f.cyclic = true; return err('#CYCLE!'); }
     if (this.frames > DEEP) throw new Wait(f);
-    this.active.add(f); f.cyclic = false;
+    this.active.add(f); f.cyclic = false; f.spill = null; f.looked = null;
     const before = this.frames;
-    const v = this.finish(f);
+    let v = this.finish(f);
     this.frames = before;
     this.active.delete(f);
+    const p = f.spill as Spill | null;
+    if (p) { p.why = this.fits(f, p); if (p.why) v = err(p.why === 'self' ? '#CYCLE!' : '#SPILL!'); else { f.sheet.used.r = Math.max(f.sheet.used.r, p.box.r2); f.sheet.used.c = Math.max(f.sheet.used.c, p.box.c2); } }
     f.value = f.cyclic ? err('#CYCLE!') : v; f.dirty = false;
     return f.value;
   }
@@ -146,13 +191,20 @@ export class Calculator {
     const p = f.sheet.place(f.key); if (!p) return null;
     const v = attempt(() => this.evaluate(f.ast!, f.sheet, p));
     if (!isGrid(v)) return typeof v === 'number' && !Number.isFinite(v) ? err('#NUM!') : v ?? 0;
-    return v.rows === 1 && v.cols === 1 ? v.at(0, 0) ?? 0 : err('#SPILL!');
+    if (v.rows === 1 && v.cols === 1) return v.at(0, 0) ?? 0;
+    if (v.rows * v.cols > 200_000) return err('#NUM!');
+    if (!f.many) this.spreads(f);
+    const values = Array.from({ length: v.rows }, (_, r) => Array.from({ length: v.cols }, (_x, c) => { const x = attempt(() => v.at(r, c)) as Value; return typeof x === 'number' && !Number.isFinite(x) ? err('#NUM!') : x ?? (v.look ? null : 0); }));
+    f.spill = { values, box: { r1: p.r, c1: p.c, r2: p.r + v.rows - 1, c2: p.c + v.cols - 1 }, look: (r, c) => ({ style: v.look?.(r, c), like: v.look ? v.from?.(r, c) : originOf(v, r, c) }) };
+    return values[0]![0]!;
   }
-  unknown(ast: Ast): string | null { for (const x of visit(ast)) { if (x.t === 'call' && !FUNCTIONS[x.name]) return x.name; } return null; }
+  unknown(ast: Ast): string | null { for (const x of visit(ast)) { if (x.t === 'call' && !FUNCTIONS[x.name] && !this.names.has(x.name)) return x.name; } return null; }
 
   /** The value of a formula that is not in a cell, such as the condition of a colour rule. */
   once(ast: Ast, s: SheetData, at: { r: number; c: number }): Value { const v = attempt(() => { try { return this.evaluate(ast, s, at); } catch (e) { if (e instanceof Wait) { this.active.clear(); this.frames = 0; this.result(e.of); return this.evaluate(ast, s, at); } throw e; } }); return isGrid(v) ? (v.rows * v.cols === 1 ? v.at(0, 0) : err('#SPILL!')) : v; }
 
+  /** The table a formula leads to, for showing what is in it. */
+  table(ast: Ast, s: SheetData): Grid | null { const v = attempt(() => this.evaluate(ast, s, { r: 0, c: 0 })); return isGrid(v) ? v : null; }
   grid(s: SheetData, q: Rect): Grid {
     const g: Grid = { rows: q.r2 - q.r1 + 1, cols: q.c2 - q.c1 + 1, at: (r, c) => this.value(s, q.r1 + r, q.c1 + c), on: { sheet: s.id, q } };
     return g;
@@ -173,11 +225,11 @@ export class Calculator {
     };
   }
 
-  private evaluate(ast: Ast, s: SheetData, p: { r: number; c: number }): Arg {
+  private evaluate(ast: Ast, s: SheetData, p: At): Arg {
     this.frames++;
     try { return this.step(ast, s, p); } finally { this.frames--; }
   }
-  private step(ast: Ast, s: SheetData, p: { r: number; c: number }): Arg {
+  private step(ast: Ast, s: SheetData, p: At): Arg {
     switch (ast.t) {
       case 'value': return ast.v;
       case 'error': return err(ast.code);
@@ -188,13 +240,21 @@ export class Calculator {
       case 'range': {
         const t = ast.a.sheet === undefined ? s : this.sheets.get(ast.a.sheet), b = t && this.box(t, this.rangeOf(t, ast.a, ast.b));
         if (!b) return err('#REF!');
+        if (t.arrays.size && (!ast.a.row || !ast.a.col)) this.settle(t, b.c2);
         // A whole column is read only as far as there is something in it, unless its size matters.
         return this.grid(t, !ast.a.row && t.used.r >= 0 && t.used.r < b.r2 ? { ...b, r2: Math.max(b.r1, t.used.r) } : !ast.a.col && t.used.c >= 0 && t.used.c < b.c2 ? { ...b, c2: Math.max(b.c1, t.used.c) } : b);
       }
-      case 'name': { const named = this.names.get(ast.name); return named ? this.evaluate(named, s, p) : err('#NAME?'); }
+      case 'spill': {
+        const t = ast.ref.sheet === undefined ? s : this.sheets.get(ast.ref.sheet), k = `${ast.ref.row}:${ast.ref.col}`, f = t?.formulas.get(k), at = t?.place(k); if (!t || !f || !at) return err('#REF!');
+        const v = this.result(f), q = f.spill; if (!q) return isError(v) ? v : this.grid(t, { r1: at.r, c1: at.c, r2: at.r, c2: at.c }); if (q.why) return v;
+        return { rows: q.values.length, cols: q.values[0]!.length, at: (r, c) => q.values[r]![c]!, on: { sheet: t.id, q: q.box } };
+      }
+      case 'name': { const own = p.names?.get(ast.name); if (own !== undefined) return own; const named = this.names.get(ast.name); return named ? this.evaluate(named, s, p) : err('#NAME?'); }
       case 'array': return grid(ast.rows.map((row) => row.map((x) => (x.t === 'value' ? x.v : err((x as { code: '#N/A' }).code)))));
       case 'unary': {
         const a = this.evaluate(ast.a, s, p);
+        // @ takes the value beside the formula, as spreadsheets did before results could fill several cells.
+        if (ast.op === '@') { if (!isGrid(a)) return a; const { on } = a, r = a.rows === 1 ? 0 : on ? p.r - on.q.r1 : 0, c = a.cols === 1 ? 0 : on ? p.c - on.q.c1 : 0; return r < 0 || c < 0 || r >= a.rows || c >= a.cols ? err('#VALUE!') : a.at(r, c); }
         return ast.op === '+' ? a : spread([one(a)], (v) => (ast.op === '-' ? -toNumber(v!) : toNumber(v!) / 100));
       }
       case 'op': {
@@ -203,13 +263,44 @@ export class Calculator {
       }
       case 'call': {
         const f = FUNCTIONS[ast.name];
-        if (!f) return err('#NAME?');
+        if (!f) { const own = this.lambda({ t: 'name', name: ast.name }, s, p); return own ? own(ast.args.map((x) => one(this.evaluate(x, s, p)))) : err('#NAME?'); }
         if (ast.args.length < f.min || ast.args.length > f.max) return err('#VALUE!');
+        const made = this.special(ast.name, ast.args, s, p); if (made !== undefined) return made;
         return f.run(ast.args.map((x) => () => one(this.evaluate(x, s, p), ast.name)), this.context(s, p));
       }
     }
   }
+
+  /** LAMBDA, a name that stands for one, or the plain name of a function, ready to be used. */
+  private lambda(ast: Ast | undefined, s: SheetData, p: At): ((args: Arg[]) => Arg) | null {
+    if (ast?.t === 'name') { const named = this.names.get(ast.name); if (named) return this.lambda(named, s, { r: p.r, c: p.c }); const f = FUNCTIONS[ast.name]; return f ? (args) => this.step({ t: 'call', name: ast.name, args: args.map((_, i) => ({ t: 'name', name: `\u0001${i}` })) }, s, { r: p.r, c: p.c, names: new Map(args.map((a, i) => [`\u0001${i}`, a])) }) : null; }
+    if (ast?.t !== 'call' || ast.name !== 'LAMBDA') return null;
+    const names = ast.args.slice(0, -1).map((x) => (x.t === 'name' ? x.name : null)), body = ast.args.at(-1)!;
+    if (names.includes(null)) return null;
+    return (args) => (args.length > names.length ? err('#VALUE!') : this.evaluate(body, s, { r: p.r, c: p.c, names: new Map([...p.names ?? [], ...names.map((n, i) => [n!, args[i] ?? null] as const)]) }));
+  }
+  /** Functions that work out one of their arguments many times. */
+  private special(name: string, args: Ast[], s: SheetData, p: At): Arg | undefined {
+    const value = (x: Ast) => this.evaluate(x, s, p), whole = (a: Arg): Grid => (isGrid(a) ? a : grid([[a]])), single = (a: Arg): Value => (isGrid(a) ? (a.rows * a.cols === 1 ? a.at(0, 0) : err('#VALUE!')) : a), given = () => { const f = this.lambda(args.at(-1), s, p); if (!f) throw err('#VALUE!'); return (...a: Arg[]) => attempt(() => f(a)); };
+    const make = (rows: number, cols: number, f: (r: number, c: number) => Value): Grid => { if (rows * cols > 200_000) throw err('#NUM!'); return grid(Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_x, c) => f(r, c)))); };
+    switch (name) {
+      case 'LET': {
+        if (args.length % 2 === 0) return err('#VALUE!');
+        const names = new Map(p.names); for (let i = 0; i + 1 < args.length; i += 2) { const n = args[i]!; if (n.t !== 'name') return err('#NAME?'); names.set(n.name, attempt(() => this.evaluate(args[i + 1]!, s, { ...p, names }))); }
+        return this.evaluate(args.at(-1)!, s, { ...p, names });
+      }
+      case 'MAP': { const f = given(), g = args.slice(0, -1).map((x) => whole(value(x))), rows = Math.max(...g.map((x) => x.rows)), cols = Math.max(...g.map((x) => x.cols)); return make(rows, cols, (r, c) => single(f(...g.map((x) => (r < x.rows && c < x.cols ? x.at(r, c) : err('#N/A')))))); }
+      case 'REDUCE': { const f = given(); let so = value(args[0]!); for (const v of each(value(args[1]!))) so = f(so, v); return so; }
+      case 'SCAN': { const f = given(), g = whole(value(args[1]!)); let so = value(args[0]!); return make(g.rows, g.cols, (r, c) => single(so = f(so, g.at(r, c)))); }
+      case 'BYROW': { const f = given(), g = whole(value(args[0]!)); return make(g.rows, 1, (r) => single(f({ rows: 1, cols: g.cols, at: (_, c) => g.at(r, c) }))); }
+      case 'BYCOL': { const f = given(), g = whole(value(args[0]!)); return make(1, g.cols, (_, c) => single(f({ rows: g.rows, cols: 1, at: (r: number) => g.at(r, c) }))); }
+      case 'MAKEARRAY': { const f = given(), n = (x: Ast) => Math.trunc(toNumber(single(value(x)))), rows = n(args[0]!), cols = n(args[1]!); if (rows < 1 || cols < 1) throw err('#VALUE!'); return make(rows, cols, (r, c) => single(f(r + 1, c + 1))); }
+      default: return undefined;
+    }
+  }
 }
+/** Where a formula is worked out, and the names LET and LAMBDA gave to values. */
+interface At { r: number; c: number; names?: Map<string, Arg> }
 /** Functions that need to know where a cell is, or whether it is empty. Others get the value of a single cell. */
 const PLACES = new Set(['ROW', 'COLUMN', 'ROWS', 'COLUMNS', 'OFFSET', 'INDEX', 'SUBTOTAL', 'ISFORMULA', 'SUM', 'AVERAGE', 'COUNT', 'COUNTA', 'COUNTBLANK', 'MIN', 'MAX', 'PRODUCT', 'AND', 'OR', 'XOR', 'SUMIF', 'SUMIFS', 'COUNTIF', 'COUNTIFS', 'AVERAGEIF', 'AVERAGEIFS', 'MAXIFS', 'MINIFS', 'MATCH', 'VLOOKUP', 'HLOOKUP', 'LOOKUP', 'XLOOKUP', 'SUMPRODUCT', 'MEDIAN', 'STDEV', 'STDEV.S', 'STDEVP', 'STDEV.P', 'VAR', 'VAR.S', 'VARP', 'VAR.P', 'MODE', 'MODE.SNGL', 'LARGE', 'SMALL', 'RANK', 'RANK.EQ', 'RANK.AVG', 'PERCENTILE', 'PERCENTILE.INC', 'PERCENTILE.EXC', 'QUARTILE', 'QUARTILE.INC', 'QUARTILE.EXC', 'NPV', 'IRR', 'GCD', 'LCM', 'SUMSQ', 'GEOMEAN', 'HARMEAN', 'DEVSQ', 'AVEDEV', 'AVERAGEA', 'MAXA', 'MINA', 'NETWORKDAYS', 'NETWORKDAYS.INTL', 'WORKDAY', 'WORKDAY.INTL', 'CONCAT', 'TEXTJOIN', 'TRANSPOSE', 'CHOOSE', 'IF', 'IFERROR', 'IFNA', 'IFS', 'SWITCH']);
 const one = (a: Arg, name?: string): Arg => (isGrid(a) && a.rows === 1 && a.cols === 1 && !(name && PLACES.has(name)) ? a.at(0, 0) : a);

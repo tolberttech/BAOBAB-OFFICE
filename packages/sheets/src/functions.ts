@@ -1,10 +1,10 @@
 /** The functions formulas can use. Each follows Excel's documented behaviour; test/functions.test.ts compares them with LibreOffice. */
 import SSF from 'ssf';
-import { colName, parseRange, quoteSheet, type Rect } from './model.ts';
+import { colName, parseRange, quoteSheet, type Rect, type Style } from './model.ts';
 import { err, fromSerial, isError, nowSerial, readNumber, serial, valueText, type FormulaError, type Value } from './values.ts';
 
 /** Several values: a range on a sheet (`on` says where) or the result of a calculation. */
-export interface Grid { rows: number; cols: number; at(r: number, c: number): Value; on?: { sheet: string; q: Rect } }
+export interface Grid { rows: number; cols: number; at(r: number, c: number): Value; on?: { sheet: string; q: Rect }; /** The cell a value was read from. */ from?(r: number, c: number): { sheet: string; r: number; c: number } | undefined; /** A look that comes with the result. */ look?(r: number, c: number): Style | undefined }
 export type Arg = Value | Grid;
 export const isGrid = (a: unknown): a is Grid => typeof a === 'object' && a !== null && !isError(a);
 export const grid = (rows: Value[][]): Grid => ({ rows: rows.length, cols: rows[0]?.length ?? 0, at: (r, c) => rows[r]?.[c] ?? null });
@@ -373,7 +373,6 @@ whole('ROW', 'cell', 0, 1, here('r')); whole('COLUMN', 'cell', 0, 1, here('c'));
 each1('ADDRESS', 'row, column, kind, a1, sheet', 2, 5, (r, c, k, a1, s) => { const row = Math.trunc(toNumber(r!)), col = Math.trunc(toNumber(c!)), t = k === undefined || k === null ? 1 : Math.trunc(toNumber(k)); if (row < 1 || col < 1 || col > 16_384 || row > 1_048_576 || (a1 !== undefined && a1 !== null && !toBool(a1))) throw err('#VALUE!'); return `${s !== undefined ? `${quoteSheet(toText(s))}!` : ''}${t === 1 || t === 3 ? '$' : ''}${colName(col - 1)}${t === 1 || t === 2 ? '$' : ''}${row}`; });
 whole('OFFSET', 'cell, rows, columns, height, width', 3, 5, ([a, r, c, h, w], ctx) => { if (!isGrid(a) || !a.on) throw err('#VALUE!'); const { sheet, q } = a.on, r1 = q.r1 + Math.trunc(num(r)), c1 = q.c1 + Math.trunc(num(c)), rows = h === undefined || h === null ? a.rows : Math.trunc(num(h)), cols = w === undefined || w === null ? a.cols : Math.trunc(num(w)), size = ctx.sheetSize(sheet); if (r1 < 0 || c1 < 0 || rows < 1 || cols < 1 || r1 + rows > size.rows || c1 + cols > size.cols) throw err('#REF!'); return ctx.range(sheet, { r1, c1, r2: r1 + rows - 1, c2: c1 + cols - 1 }); }, true);
 whole('INDIRECT', 'text', 1, 2, ([a], ctx) => { const s = toText(single(a!)), m = /^(?:(?:'((?:[^']|'')+)'|([^'!]+))!)?([^!]+)$/.exec(s.trim()), name = m && (m[1]?.replaceAll("''", "'") ?? m[2]), sheet = name ? ctx.sheetId(name) : ctx.sheet, q = m && parseRange(m[3]!); if (!sheet || !q) throw err('#REF!'); const size = ctx.sheetSize(sheet); if (q.r2 >= size.rows || q.c2 >= size.cols) throw err('#REF!'); return ctx.range(sheet, q); }, true);
-whole('TRANSPOSE', 'range', 1, 1, ([a]) => { const g = table(a); return { rows: g.cols, cols: g.rows, at: (r, c) => g.at(c, r) }; });
 whole('HYPERLINK', 'address, text', 1, 2, ([a, t]) => single(t ?? a!));
 
 // ---- Money ----------------------------------------------------------------------------------------------------------------

@@ -9,7 +9,8 @@ import { UserError } from './errors.ts';
 const TIMEOUT = 60_000, AT_ONCE = 2, WAITING = 20;
 export class SheetWorker {
   private running = 0; private waiting: (() => void)[] = [];
-  async write(doc: Y.Doc, format: 'xlsx' | 'csv', sheet?: string): Promise<Uint8Array> {
+  /** `pdf` gives an Excel file with what is seen instead of formulas, for LibreOffice to draw. */
+  async write(doc: Y.Doc, format: 'xlsx' | 'csv' | 'pdf', sheet?: string): Promise<Uint8Array> {
     if (this.waiting.length >= WAITING) throw new UserError(503, 'busy', 'Many people are saving spreadsheets right now. Try again in a minute.');
     if (this.running >= AT_ONCE) await new Promise<void>((go) => this.waiting.push(go)); else this.running++;
     try {

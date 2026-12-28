@@ -9,7 +9,7 @@ What works today:
 - Accounts, with two-step sign-in, a list of signed-in devices, an activity log, data export and account deletion.
 - Writer: styles, fonts, lists, tables, pictures, links, footnotes, comments, table of contents, headers and footers, page setup, find and replace, six templates.
 - Word files: open `.docx`, change them, download `.docx` or PDF. Anything that cannot be kept is listed when the file is opened, and the original file stays available.
-- Sheets: 225 functions, money and date formats, charts, sorting, filters, colour rules, lists of choices, frozen rows and columns, find and replace, four templates.
+- Sheets: 258 functions, live pivot tables, results that spread over cells, names, comments on cells, money and date formats, charts, sorting, filters, colour rules with bars and signs, lists of choices, frozen rows and columns, find and replace, four templates.
 - Excel files: open `.xlsx`, `.xlsm` and `.csv`, change them, download `.xlsx`, `.csv` or PDF, with the same list of what could not be kept.
 - Slides: six themes, eight layouts, shapes, pictures, tables, charts, animations and changes between slides, speaker notes, four templates. Presenting works on a full screen with a pen, a pointer and a second window for the speaker.
 - PowerPoint files: open `.pptx`, change them, download `.pptx` or PDF, print slides, notes or handouts.

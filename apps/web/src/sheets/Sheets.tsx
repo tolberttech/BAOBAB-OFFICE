@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
+import { MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Book, colName, fillDoc, inside, parseRange, placesIn, rangeName, show, type SheetView, type Workbook } from '@baobab/sheets';
@@ -14,6 +14,9 @@ import { box, Grid, PrintSheet, type Mark, type Pane } from './Grid.tsx';
 import { forgetWidths, heightOf } from './measure.ts';
 import { ChartPanel, FilterMenu, FindBar, FunctionsPanel, ListDialog, Preview, RulesPanel, SizeDialog } from './Panels.tsx';
 import { TextBox } from './TextBox.tsx';
+import { NamesPanel } from './Names.tsx';
+import { NotesPanel } from './Notes.tsx';
+import { makePivot, pivotHere, PivotPanel } from './Pivot.tsx';
 import { Toolbar } from './Toolbar.tsx';
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -40,14 +43,14 @@ function Loaded({ session, state, user }: { session: DocSession; state: SessionS
   return desk ? <Workspace desk={desk} session={session} state={state} user={user} /> : <Splash />;
 }
 
-type Panel = 'chart' | 'rules' | 'functions' | 'versions' | null;
+type Panel = 'chart' | 'rules' | 'functions' | 'versions' | 'pivot' | 'notes' | 'names' | null;
 interface Spot { x: number; y: number }
 
 function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSession; state: SessionState; user: User }) {
   const { book } = desk, { file } = session, { meta, role, info } = state, editable = role !== 'viewer';
   useSyncExternalStore(book.subscribe, book.snapshot); useSyncExternalStore(desk.subscribe, desk.snapshot);
   desk.editable = editable;
-  const [panel, setPanel] = useState<Panel>(null), [find, setFind] = useState(false), [zoom, setZoom] = useState(1), [making, setMaking] = useState(false), [menu, setMenu] = useState<Spot | null>(null), [filter, setFilter] = useState<{ c: number; at: Spot } | null>(null), [list, setList] = useState<Spot | null>(null), [dialog, setDialog] = useState<'list' | 'rows' | 'cols' | null>(null), [printing, setPrinting] = useState(false), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), asValues = useRef(false);
+  const [panel, setPanel] = useState<Panel>(null), [writing, setWriting] = useState(false), [find, setFind] = useState(false), [zoom, setZoom] = useState(1), [making, setMaking] = useState(false), [menu, setMenu] = useState<Spot | null>(null), [filter, setFilter] = useState<{ c: number; at: Spot } | null>(null), [list, setList] = useState<Spot | null>(null), [dialog, setDialog] = useState<'list' | 'rows' | 'cols' | null>(null), [printing, setPrinting] = useState(false), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), asValues = useRef(false);
   const s = desk.s, others = useOthers(session, desk, book.version);
   useEffect(() => { document.title = `${meta.title} · Baobab Sheets`; }, [meta.title]);
   const back = useCallback(() => focus.current?.focus({ preventScroll: true }), []);
@@ -91,6 +94,8 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       setTimeout(() => { const el = document.querySelector('.on-sheet.on')?.getBoundingClientRect(), g = document.querySelector('.sheet-area .grid'), b = g?.getBoundingClientRect(); if (el && b) g!.scrollBy(Math.max(0, Math.min(el.right + 24 - b.right, el.left - b.left - 60)), Math.max(0, Math.min(el.bottom + 24 - b.bottom, el.top - b.top - 40))); }, 60);
     }
   };
+  const comment = () => { setWriting(true); setPanel('notes'); };
+  const pivot = () => { if (pivotHere(desk) || makePivot(desk)) setPanel('pivot'); };
   const key = (e: KeyboardEvent) => {
     // Some keyboards write signs such as € or ₦ with AltGr or Option, which browsers also report as Ctrl or Alt.
     const k = e.key, letterKey = k.length === 1 && (e.getModifierState('AltGraph') || (e.altKey && !e.ctrlKey && k > '~')), ctrl = (e.ctrlKey || e.metaKey) && !letterKey, { q } = desk, take = (f: () => void) => { e.preventDefault(); f(); };
@@ -131,6 +136,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     if (!editable) return;
     if (e.altKey && k === '=') return take(() => desk.total());
     if (e.altKey && k === 'ArrowDown' && book.listAt(s, sel.r, sel.c)) return take(() => { const b = document.getElementById(`cell-${sel.r}-${sel.c}`)?.getBoundingClientRect(); if (b) setList({ x: b.left, y: b.bottom }); });
+    if (k === 'F2' && e.shiftKey) return take(comment);
     if (k === 'F2') return take(() => { desk.begin(); desk.settle(); });
     if (k === 'Delete' || k === 'Backspace') return take(() => { if (k === 'Backspace') desk.begin(''); else desk.clear(); });
     // The letter itself is not handled here: the text box opens in time to receive it, which also works for input methods.
@@ -143,7 +149,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     for (const p of placesIn(y.text.slice(1))) { const on = p.sheet === undefined ? y.sheet : book.places.sheetByName(p.sheet), id = `${on}!${p.text}`, color = seen.get(id) ?? PLACES[i++ % PLACES.length]!, q = parseRange(p.text); seen.set(id, color); if (on === s.id && q && q.r1 < s.rows.length && q.c1 < s.cols.length) marks.push({ q: { ...q, r2: Math.min(q.r2, s.rows.length - 1), c2: Math.min(q.c2, s.cols.length - 1) }, color }); }
   }
   const cut = desk.marked; if (cut?.sheet === s.id) marks.push({ q: cut.q, color: '#1d7a46', dashed: true });
-  const cells = <CellMenu desk={desk} s={s} onCopy={(c) => void copy(c)} onPaste={(o) => void paste(o)} onSize={setDialog} />, y = desk.typing, toggle = (p: Panel) => setPanel(panel === p ? null : p);
+  const cells = <CellMenu desk={desk} s={s} onCopy={(c) => void copy(c)} onPaste={(o) => void paste(o)} onSize={setDialog} onComment={comment} />, y = desk.typing, toggle = (p: Panel) => setPanel(panel === p ? null : p);
   const over = (p: Pane) => <>
     {book.charts(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} s={s} chart={c} zoom={zoom} onOpen={() => setPanel('chart')} onFocusBack={back} />)}
     {y && y.where === 'cell' && y.sheet === s.id && inside(p, y.r, y.c) && <TextBox desk={desk} where="cell" style={editorBox(desk, s, y.r, y.c, p)} />}
@@ -153,7 +159,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       <FileBar session={session} state={state} user={user} usual="Untitled spreadsheet" making={making} downloads={<>
         <MenuItem icon={<FileSpreadsheet />} onClick={makeXlsx}>{t('Excel spreadsheet (.xlsx)')}</MenuItem><MenuItem icon={<Download />} onClick={makePdf}>{t('PDF')}</MenuItem><MenuItem icon={<FileText />} onClick={makeCsv}>{t('This sheet as text (.csv)')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print this sheet')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
-      {editable ? <Toolbar desk={desk} onChart={addChart} onRules={() => setPanel('rules')} onList={() => setDialog('list')} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
+      {editable ? <Toolbar desk={desk} onChart={addChart} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onList={() => setDialog('list')} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} />
       <div className="formula-bar"><NameBox desk={desk} onDone={back} /><SquareFunction aria-hidden="true" /><TextBox desk={desk} where="bar" shown={book.input(s, sel.r, sel.c)} /></div>
       <div className="desk">
@@ -163,12 +169,13 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
             onCopy={(e, c) => { const o = desk.copy(c); if (!o) return; e.preventDefault(); e.clipboardData.setData('text/plain', o.text); e.clipboardData.setData('text/html', o.html); }} onPaste={(e) => { e.preventDefault(); desk.paste(e.clipboardData.getData('text/plain'), e.clipboardData.getData('text/html'), asValues.current ? 'values' : 'all'); asValues.current = false; }} />
           <Tabs desk={desk} s={s} />
         </div>
-        {panel && <aside className="panel-side"><header><h2>{{ chart: t('Chart'), rules: t('Colour rules'), functions: t('Functions'), versions: t('Versions') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
+        {panel && <aside className="panel-side"><header><h2>{{ chart: t('Chart'), rules: t('Colour rules'), functions: t('Functions'), versions: t('Versions'), pivot: t('Pivot table'), notes: t('Comments'), names: t('Names') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
           {panel === 'chart' && <ChartPanel desk={desk} />}{panel === 'rules' && <RulesPanel desk={desk} />}{panel === 'functions' && <FunctionsPanel desk={desk} />}
+          {panel === 'pivot' && <PivotPanel desk={desk} />}{panel === 'names' && <NamesPanel desk={desk} />}{panel === 'notes' && <NotesPanel desk={desk} user={user} owner={role === 'owner'} writing={writing} onWriting={setWriting} />}
           {panel === 'versions' && <Versions<Workbook> session={session} editable={editable} connected={state.connected} preview={(c) => <Preview content={c} />} restore={(c) => fillDoc(session.doc, c)} />}
         </aside>}
         <nav className="rail" aria-label={t('Panels')}>
-          <IconButton label={t('Chart')} active={panel === 'chart'} onClick={() => toggle('chart')}><ChartColumn /></IconButton><IconButton label={t('Colour rules')} active={panel === 'rules'} onClick={() => toggle('rules')}><Palette /></IconButton>
+          <IconButton label={t('Chart')} active={panel === 'chart'} onClick={() => toggle('chart')}><ChartColumn /></IconButton><IconButton label={t('Pivot table')} active={panel === 'pivot'} onClick={() => toggle('pivot')}><Table2 /></IconButton><IconButton label={t('Comments')} active={panel === 'notes'} onClick={() => toggle('notes')}><MessageSquareText /></IconButton><IconButton label={t('Colour rules')} active={panel === 'rules'} onClick={() => toggle('rules')}><Palette /></IconButton>
           <IconButton label={t('Functions')} active={panel === 'functions'} onClick={() => toggle('functions')}><SquareFunction /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>
         </nav>
       </div>
@@ -221,10 +228,10 @@ function useOthers(session: DocSession, desk: Desk, version: number): (Mark & { 
 
 function NameBox({ desk, onDone }: { desk: Desk; onDone: () => void }) {
   const { q, sel } = desk, s = desk.s!, m = desk.book.mergeAt(s, sel.r, sel.c), now = m && rangeName(m) === rangeName(q) ? rangeName({ ...m, r2: m.r1, c2: m.c1 }) : desk.wholeCols ? `${colName(q.c1)}:${colName(q.c2)}` : desk.wholeRows ? `${q.r1 + 1}:${q.r2 + 1}` : rangeName(q), [text, setText] = useState<string | null>(null);
-  return <input className="name-box" aria-label={t('Place. Type one to go there')} value={text ?? now} spellCheck={false} onFocus={(e) => { setText(now); const el = e.target; requestAnimationFrame(() => { if (document.activeElement === el) el.select(); }); }} onBlur={() => setText(null)} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (desk.goTo(e.currentTarget.value.trim())) onDone(); } if (e.key === 'Escape') onDone(); }} />;
+  return <><datalist id="sheet-names">{desk.book.namesOf().filter((n) => n.at).map((n) => <option key={n.name} value={n.name} />)}</datalist><input className="name-box" list="sheet-names" aria-label={t('Place. Type one to go there, or a name for the chosen cells')} value={text ?? now} spellCheck={false} onFocus={(e) => { setText(now); const el = e.target; requestAnimationFrame(() => { if (document.activeElement === el) el.select(); }); }} onBlur={() => setText(null)} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (desk.goTo(e.currentTarget.value.trim())) onDone(); } if (e.key === 'Escape') onDone(); }} /></>;
 }
 
-function CellMenu({ desk, s, onCopy, onPaste, onSize }: { desk: Desk; s: SheetView; onCopy: (cut: boolean) => void; onPaste: (only: 'all' | 'values' | 'look') => void; onSize: (axis: 'rows' | 'cols') => void }) {
+function CellMenu({ desk, s, onCopy, onPaste, onSize, onComment }: { desk: Desk; s: SheetView; onComment: () => void; onCopy: (cut: boolean) => void; onPaste: (only: 'all' | 'values' | 'look') => void; onSize: (axis: 'rows' | 'cols') => void }) {
   const { q } = desk, rows = q.r2 - q.r1 + 1, cols = q.c2 - q.c1 + 1, many = (one: string, more: string, n: number) => (n === 1 ? t(one) : t(more, { n }));
   const hidden = (axis: 'rows' | 'cols') => { const [a, b, e] = axis === 'rows' ? [q.r1, q.r2, s.tops] : [q.c1, q.c2, s.lefts]; for (let i = Math.max(0, a - 1); i <= Math.min(e.length - 2, b + 1); i++) if (desk.book.line(s, axis === 'rows' ? 'rowInfo' : 'colInfo', i).hidden) return true; return false; };
   const unhide = (axis: 'rows' | 'cols') => { const [a, b, n] = axis === 'rows' ? [q.r1, q.r2, s.rows.length] : [q.c1, q.c2, s.cols.length]; let i = a, j = b; const is = (k: number) => k >= 0 && k < n && !!desk.book.line(s, axis === 'rows' ? 'rowInfo' : 'colInfo', k).hidden; while (is(i - 1)) i--; while (is(j + 1)) j++; desk.run(() => desk.book.hide(s, axis, i, j, false)); };
@@ -236,6 +243,7 @@ function CellMenu({ desk, s, onCopy, onPaste, onSize }: { desk: Desk; s: SheetVi
     {!desk.wholeCols && <><Item icon={<ArrowUp />} onClick={() => desk.insert('rows')}>{many('Insert a row above', 'Insert {n} rows above', rows)}</Item><Item icon={<ArrowDown />} onClick={() => desk.insert('rows', true)}>{many('Insert a row below', 'Insert {n} rows below', rows)}</Item></>}
     {!desk.wholeRows && <><Item icon={<ArrowLeft />} onClick={() => desk.insert('cols')}>{many('Insert a column left', 'Insert {n} columns left', cols)}</Item><Item icon={<ArrowRight />} onClick={() => desk.insert('cols', true)}>{many('Insert a column right', 'Insert {n} columns right', cols)}</Item></>}<hr />
     {!desk.wholeCols && <Item icon={<Trash2 />} onClick={() => desk.remove('rows')}>{many('Delete the row', 'Delete {n} rows', rows)}</Item>}{!desk.wholeRows && <Item icon={<Trash2 />} onClick={() => desk.remove('cols')}>{many('Delete the column', 'Delete {n} columns', cols)}</Item>}
+    <Item icon={<MessageSquarePlus />} hint="Shift F2" onClick={onComment}>{t('Comment')}</Item>
     <Item hint="Del" onClick={() => desk.clear()}>{t('Clear the contents')}</Item><hr />
     {!desk.wholeCols && <Item icon={<MoveVertical />} onClick={() => onSize('rows')}>{t('Row height…')}</Item>}{!desk.wholeRows && <Item icon={<MoveHorizontal />} onClick={() => onSize('cols')}>{t('Column width…')}</Item>}
     {!desk.wholeCols && <Item icon={<EyeOff />} onClick={() => desk.run(() => desk.book.hide(s, 'rows', q.r1, q.r2, true))}>{many('Hide the row', 'Hide {n} rows', rows)}</Item>}{!desk.wholeRows && <Item icon={<EyeOff />} onClick={() => desk.run(() => desk.book.hide(s, 'cols', q.c1, q.c2, true))}>{many('Hide the column', 'Hide {n} columns', cols)}</Item>}
@@ -274,8 +282,8 @@ function Tabs({ desk, s }: { desk: Desk; s: SheetView }) {
 }
 
 function Status({ desk, s, zoom, onZoom }: { desk: Desk; s: SheetView; zoom: number; onZoom: (z: number) => void }) {
-  const { q } = desk, sums = useMemo(() => desk.sums(), [desk.book.version, s, rangeName(q)]), why = desk.typing ? null : desk.book.explain(s, desk.sel.r, desk.sel.c), out = s.filteredOut.size;
-  return <footer className="status">{why ? <span className="why-text" role="status">{why}</span> : out > 0 && <span>{out === 1 ? t('1 row is hidden by the filter') : t('{n} rows are hidden by the filter', { n: out })}</span>}<span className="space" />
+  const { q } = desk, sums = useMemo(() => desk.sums(), [desk.book.version, s, rangeName(q)]), why = desk.typing ? null : desk.book.explain(s, desk.sel.r, desk.sel.c), from = why || desk.typing ? null : desk.book.filledFrom(s, desk.sel.r, desk.sel.c), out = s.filteredOut.size;
+  return <footer className="status">{why ? <span className="why-text" role="status">{why}</span> : from ? <span role="status">{t('Filled in by the formula in {place}', { place: `${colName(from.c)}${from.r + 1}` })}</span> : out > 0 && <span>{out === 1 ? t('1 row is hidden by the filter') : t('{n} rows are hidden by the filter', { n: out })}</span>}<span className="space" />
     {sums && sums.count > 1 && <>{sums.numbers > 1 && <><span>{t('Sum: {n}', { n: show(sums.sum, sums.nf).text })}</span><span>{t('Average: {n}', { n: show(sums.sum / sums.numbers, sums.nf ?? '#,##0.##########').text.replace(/\.$/, '') })}</span></>}<span>{t('Count: {n}', { n: sums.count })}</span></>}
     <label>{t('Zoom')} <select value={zoom} onChange={(e) => onZoom(Number(e.target.value))}>{[0.5, 0.75, 0.9, 1, 1.25, 1.5, 2].map((z) => <option key={z} value={z}>{Math.round(z * 100)}%</option>)}</select></label></footer>;
 }

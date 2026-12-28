@@ -25,9 +25,13 @@ export const CHART_KINDS: ChartKind[] = ['column', 'bar', 'line', 'area', 'pie',
 /** `range` is a place such as `A1:C9` on `sheet`. Position and size are in pixels on the sheet at 100%. */
 export interface Chart { id: string; kind: ChartKind; title: string; sheet?: string; range: string; /** Series run along rows instead of columns. */ byRow?: 1; stacked?: 1; x: number; y: number; w: number; h: number }
 
-export type RuleKind = 'greater' | 'less' | 'between' | 'equal' | 'notEqual' | 'contains' | 'duplicate' | 'formula' | 'scale' | 'blank' | 'notBlank';
-/** Colours cells by what is in them. `a` and `b` are values or formulas; a scale uses `colors` from low to high. */
-export interface Rule { id: string; range: string; kind: RuleKind; a?: string; b?: string; style?: Style; colors?: string[] }
+export type RuleKind = 'greater' | 'less' | 'between' | 'equal' | 'notEqual' | 'contains' | 'duplicate' | 'formula' | 'scale' | 'blank' | 'notBlank' | 'bar' | 'icons' | 'top' | 'bottom' | 'above' | 'below';
+export type IconSet = 'arrows' | 'lights' | 'signs' | 'flags';
+export const ICONS: IconSet[] = ['arrows', 'lights', 'signs', 'flags'];
+/** Colours cells by what is in them. `a` and `b` are values or formulas; a scale uses `colors` from low to high, and a bar the first of them. */
+export interface Rule { id: string; range: string; kind: RuleKind; a?: string; b?: string; style?: Style; colors?: string[]; icons?: IconSet }
+/** Something a person wrote about a cell. Several on one cell are a conversation, in the order of `at`. */
+export interface Note { id: string; cell: string; /** Who wrote it, when that is a person here. */ by: string; name: string; at: number; text: string; /** The conversation that starts here is finished. */ done?: 1 }
 export interface ListRule { range: string; /** The choices, or a range as "=A1:A9". */ list: string }
 /** Column offset in the range (0 is the first) to the displayed values that stay visible. */
 export interface Filter { range: string; keep: Record<number, string[]> }
@@ -37,7 +41,7 @@ export interface Sheet {
   cells: Record<string, Cell>;
   colInfo: Record<number, Line>; rowInfo: Record<number, Line>;
   merges: string[]; frozen: { rows: number; cols: number };
-  charts: Chart[]; rules: Rule[]; lists: ListRule[]; filter?: Filter; color?: string; hidden?: 1;
+  charts: Chart[]; rules: Rule[]; lists: ListRule[]; filter?: Filter; color?: string; hidden?: 1; notes?: Note[];
 }
 export interface Workbook { meta: { title: string }; sheets: Sheet[]; names: Record<string, string> }
 

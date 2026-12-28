@@ -55,14 +55,14 @@ test('a file as Excel writes it', async () => {
     <row r="1"><c r="A1" s="1" t="s"><v>0</v></c><c r="E1"><v>0.5</v></c></row>
     <row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2" s="3"><v>100</v></c><c r="C2"><f t="shared" ref="C2:C4" si="0">B2*Rate+$B$2</f><v>150</v></c></row>
     <row r="3"><c r="A3" s="2"><v>46023</v></c><c r="B3"><v>200</v></c><c r="C3"><f t="shared" si="0"/><v>200</v></c></row>
-    <row r="4"><c r="B4"><v>300</v></c><c r="C4"><f t="shared" si="0"/><v>250</v></c><c r="D4" t="str"><f>Table1[[#This Row],[a]]</f><v>last</v></c><c r="F4"><f>_xlfn._xlws.FILTER(B2:B4,B2:B4&gt;1)</f><v>7</v></c><c r="G4"><f>[1]Other!A1</f><v>9</v></c></row>
+    <row r="4"><c r="B4"><v>300</v></c><c r="C4"><f t="shared" si="0"/><v>250</v></c><c r="D4" t="str"><f>Table1[[#This Row],[a]]</f><v>last</v></c><c r="F4"><f>CUBEVALUE("x",B2)</f><v>7</v></c><c r="G4"><f>[1]Other!A1</f><v>9</v></c></row>
     </sheetData><sheetProtection sheet="1"/><hyperlinks><hyperlink ref="A1" location="x"/></hyperlinks><legacyDrawing r:id="rId1"/>`, { 'xl/worksheets/_rels/sheet1.xml.rels': `<Relationships xmlns="x"><Relationship Id="rId1" Type="${R}/comments" Target="../comments1.xml"/></Relationships>` }), 'Budget 2026.xlsx');
   const b = bookOf(workbook), s = b.order[0]!;
   assert.equal(workbook.meta.title, 'Budget 2026');
   assert.deepEqual([1, 2, 3].map((r) => [b.input(s, r, 2), b.value(s, r, 2)]), [['=B2*RATE+$B$2', 150], ['=B3*RATE+$B$2', 200], ['=B4*RATE+$B$2', 250]].map(([f, v]) => [(f as string).replace('RATE', 'Rate'), v]));
   assert.deepEqual([b.text(s, 0, 0), b.text(s, 1, 0), b.text(s, 2, 0), b.text(s, 1, 1), b.text(s, 3, 3), b.value(s, 3, 5), b.value(s, 3, 6)], ['Item\na &#10; b', 'Rent (monthly)', '01/01/2026', '100.00', 'last', 7, 9]);
   assert.deepEqual(b.style(s, 0, 0), { b: 1, color: '#ffffff', fill: '#2e75b6' }); assert.equal(workbook.sheets[0]!.colInfo[0]!.size, 180);
-  assert.deepEqual(warnings.map((w) => w.code).sort(), ['comments', 'formulas', 'functions', 'links', 'protection', 'rich']);
+  assert.deepEqual(warnings.map((w) => w.code).sort(), ['formulas', 'functions', 'links', 'protection', 'rich']);
 });
 
 test('files that are not spreadsheets, or are damaged, say so', async () => {

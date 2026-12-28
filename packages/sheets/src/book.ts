@@ -1,19 +1,20 @@
 /**
  * A live workbook: the shared Yjs document, the calculator that follows it, and every change a person can make.
  *
- * Layout of the shared document: `meta`, `sheets` (id to sheet), `styles` (id to look) and `names`. Each sheet keeps its rows and
+ * Layout of the shared document: `meta`, `sheets` (id to sheet), `styles` (id to look), `names` and `notes` (comments on cells). Each sheet keeps its rows and
  * columns as lists of permanent ids, and its cells under "row:column" ids, so that people who changed the same sheet without a
  * connection do not push each other's work into the wrong cells.
  */
 import * as Y from 'yjs';
 import { Calculator, isFormula, SheetData, type Raw, type StoredFormula } from './calc.ts';
-import { attempt, compare, criterion, FUNCTIONS } from './functions.ts';
+import { attempt, compare, criterion, FUNCTIONS, type Grid } from './functions.ts';
 import { decode, encode, FormulaSyntax, parse, parseRef, shift, tokens, type Ast, type Places } from './formula.ts';
 import {
-  CHART_KINDS, cleanScalar, cleanStyle, COL_WIDTH, colName, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, meets, parseAddress, parseRange, rangeName, rect, ROW_HEIGHT, styleText, validSheetName,
-  type Cell, type Chart, type Filter, type Line, type ListRule, type Rect, type Rule, type Scalar, type Sheet, type Style, type Workbook,
+  address, CHART_KINDS, cleanScalar, cleanStyle, COL_WIDTH, colName, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, meets, parseAddress, parseRange, rangeName, rect, ROW_HEIGHT, styleText, validSheetName,
+  type Cell, type Chart, type Filter, type Line, type ListRule, type Note, type Rect, type Rule, type Scalar, type Sheet, type Style, type Workbook, ICONS, type IconSet,
 } from './model.ts';
 import { writeCsv } from './csv.ts';
+import { validName } from './names.ts';
 import { err, isDateFormat, isError, readInput, readNumber, show, valueText, type Shown, type Value } from './values.ts';
 
 /** Changes made here, as opposed to those arriving from others. Only these are undone by Undo. */
@@ -31,6 +32,7 @@ const map = <T>(s: YSheet, k: string) => s.get(k) as Y.Map<T>;
 
 const PARTS = ['cells', 'look', 'rowInfo', 'colInfo', 'merges', 'charts', 'rules', 'lists', 'set'] as const;
 interface SavedLine { size?: number; hidden?: 1; look?: string }
+interface SavedNote { sheet: string; cell: string; by: string; name: string; at: number; text: string; done?: 1 }
 interface SavedFilter { range: string; keep: Record<string, string[]> }
 
 /** A live workbook made from a plain one. */
@@ -76,7 +78,9 @@ export function fillDoc(doc: Y.Doc, w: Workbook) {
     }
     const names = doc.getMap<string>('names');
     for (const n of [...names.keys()]) names.delete(n);
-    for (const [n, f] of Object.entries(w.names)) try { names.set(n.toUpperCase(), encode(f, places, made[0]!.id)); } catch { /* a name Baobab cannot read stays out, and formulas using it say #NAME? */ }
+    for (const [n, f] of Object.entries(w.names)) try { names.set(n, encode(f, places, made[0]!.id)); } catch { /* a name Baobab cannot read stays out, and formulas using it say #NAME? */ }
+    const notes = doc.getMap<SavedNote>('notes'); for (const n of [...notes.keys()]) notes.delete(n);
+    for (const { s, id, rows, cols } of made) for (const n of s.notes ?? []) { const p = parseAddress(n.cell); if (p && rows[p.r] && cols[p.c]) notes.set(n.id || newId(), { sheet: id, cell: `${rows[p.r]}:${cols[p.c]}`, by: n.by, name: n.name, at: n.at, text: n.text, ...(n.done ? { done: 1 as const } : {}) }); }
     doc.getMap('meta').set('title', w.meta.title);
   }, HERE);
 }
@@ -100,17 +104,17 @@ export class Book {
   heightOf: ((s: SheetView, r: number, cols: number[]) => number) | null = null;
   readonly doc: Y.Doc; readonly calc = new Calculator(); readonly undo: Y.UndoManager;
   order: SheetView[] = []; version = 0;
-  private sheets: Y.Map<YSheet>; private styles: Y.Map<Style>; private names: Y.Map<string>; private listeners = new Set<() => void>(); private looks = new Map<string, Style>(); private rules = new Map<string, LiveRule[]>(); 
+  private sheets: Y.Map<YSheet>; private styles: Y.Map<Style>; private names: Y.Map<string>; private notes: Y.Map<SavedNote>; private listeners = new Set<() => void>(); private looks = new Map<string, Style>(); private rules = new Map<string, LiveRule[]>(); 
 
   /** `still` reads the content without preparing to calculate or follow changes, which is much quicker for keeping a version. */
   constructor(doc: Y.Doc, { still = false }: { still?: boolean } = {}) {
     this.calc.still = still;
-    this.doc = doc; this.sheets = doc.getMap('sheets'); this.styles = doc.getMap('styles'); this.names = doc.getMap('names');
+    this.doc = doc; this.sheets = doc.getMap('sheets'); this.styles = doc.getMap('styles'); this.names = doc.getMap('names'); this.notes = doc.getMap('notes');
     this.rebuild();
-    if (!still) { this.sheets.observeDeep(this.follow); this.names.observe(this.follow); this.styles.observe(this.follow); }
-    this.undo = new Y.UndoManager([this.sheets, this.names], { trackedOrigins: new Set([HERE]), captureTimeout: 0 });
+    if (!still) { this.sheets.observeDeep(this.follow); this.names.observe(this.follow); this.notes.observe(this.follow); this.styles.observe(this.follow); }
+    this.undo = new Y.UndoManager([this.sheets, this.names, this.notes], { trackedOrigins: new Set([HERE]), captureTimeout: 0 });
   }
-  destroy() { this.sheets.unobserveDeep(this.follow); this.names.unobserve(this.follow); this.styles.unobserve(this.follow); this.undo.destroy(); }
+  destroy() { this.sheets.unobserveDeep(this.follow); this.names.unobserve(this.follow); this.notes.unobserve(this.follow); this.styles.unobserve(this.follow); this.undo.destroy(); }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   snapshot = () => this.version;
   private tell() { this.version++; for (const f of this.listeners) f(); }
@@ -120,8 +124,9 @@ export class Book {
   private follow = (events: Y.YEvent<any>[] | Y.YEvent<any>) => {
     const list = Array.isArray(events) ? events : [events], changed: { sheet: SheetData; key: string }[] = [];
     let everything = false, shape = false, subtotals = false;
-    this.rules.clear();
+    this.rules.clear(); this.noted = null;
     for (const e of list) {
+      if (e.target === this.notes) continue;
       if (e.target === this.styles) { this.looks.clear(); continue; }
       if (e.target === this.names || e.target === this.sheets) { everything = true; break; }
       const [id, part] = e.path as [string, string], s = this.calc.sheets.get(id) as SheetView | undefined;
@@ -137,6 +142,7 @@ export class Book {
       if (subtotals) this.calc.subtotalsChanged();
       this.order.sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
     }
+    for (const s of this.order) if (s.arrays.size) this.calc.settle(s);
     for (const s of this.order) if (s.filter) this.applyFilter(s);
     for (const s of new Set(changed.filter((c) => (c.sheet as SheetView).tall?.has(c.sheet.place(c.key)?.r ?? -1)).map((c) => c.sheet as SheetView))) this.measure(s);
     this.tell();
@@ -149,7 +155,7 @@ export class Book {
   private rebuild() {
     const before = new Map(this.calc.sheets) as Map<string, SheetView>;
     this.looks.clear(); this.rules.clear(); this.calc.clear();
-    this.order = [];
+    this.order = []; this.noted = null;
     for (const [id, y] of this.sheets) {
       if (!(y instanceof Y.Map) || !(y.get('rows') instanceof Y.Array) || !(y.get('cols') instanceof Y.Array) || PARTS.some((p) => !(y.get(p) instanceof Y.Map))) continue;
       const old = before.get(id); old?.empty();
@@ -158,8 +164,9 @@ export class Book {
       this.calc.sheets.set(id, s); this.order.push(s);
       this.shape(s);
     }
-    for (const [n, f] of this.names) if (typeof f === 'string') try { this.calc.names.set(n, parse(f)); } catch { /* reads #NAME? */ }
+    for (const [n, f] of this.names) if (typeof f === 'string') try { this.calc.names.set(n.toUpperCase(), parse(f)); } catch { /* reads #NAME? */ }
     for (const s of this.order) for (const key of map(s.y, 'cells').keys()) this.calc.set(s, key, this.raw(s.y, key));
+    if (!this.calc.still) for (const s of this.order) if (s.arrays.size) this.calc.settle(s);
     this.order.sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
     // Two people can give sheets the same name while apart. Formulas are safe, because they use ids; people see a number added.
     const seen = new Set<string>(); for (const s of this.order) { let n = s.name, i = 2; while (seen.has(n.toLowerCase())) n = `${s.name.slice(0, 27)} (${i++})`; seen.add(n.toLowerCase()); s.name = n; }
@@ -228,11 +235,25 @@ export class Book {
     const own = map<string>(s.y, 'look').get(s.key(r, c));
     // An empty text means: plain, whatever the row and the column look like.
     if (own === '') return {};
-    return this.look(own) ?? this.look(this.line(s, 'rowInfo', r).look) ?? this.look(this.line(s, 'colInfo', c).look) ?? {};
+    const set = this.look(own) ?? this.look(this.line(s, 'rowInfo', r).look) ?? this.look(this.line(s, 'colInfo', c).look);
+    return s.arrays.size ? this.spillLook(s, r, c, set) : set ?? {};
+  }
+  /** Dates and money keep their format when a formula such as FILTER brings them to another place, and a pivot table has a look of its own. */
+  private spillLook(s: SheetView, r: number, c: number, set: Style | undefined): Style {
+    const own = s.formulas.get(s.key(r, c)), at = own?.many ? { f: own, r: 0, c: 0 } : s.raw.has(s.key(r, c)) ? null : this.calc.filled(s, r, c); if (!at) return set ?? {};
+    if (at.f.dirty) this.calc.result(at.f); const p = at.f.spill; if (!p || p.why) return set ?? {};
+    const { style, like } = p.look(at.r, at.c), from = like && this.sheet(like.sheet), nf = from && !(from === s && like.r === r && like.c === c) ? this.style(from, like.r, like.c).nf : undefined;
+    return { ...(nf ? { nf } : {}), ...style, ...set };
   }
   value(s: SheetView, r: number, c: number): Value { return this.calc.value(s, r, c); }
   show(s: SheetView, r: number, c: number, style = this.style(s, r, c)): Shown { return show(this.value(s, r, c), style.nf); }
-  text(s: SheetView, r: number, c: number): string { const raw = s.raw.get(s.key(r, c)); return raw === undefined ? '' : this.show(s, r, c).text; }
+  text(s: SheetView, r: number, c: number): string { return this.has(s, r, c) ? this.show(s, r, c).text : ''; }
+  /** Whether there is something in a cell: typed there, or filled in by a formula elsewhere. */
+  has(s: SheetView, r: number, c: number): boolean { return s.raw.has(s.key(r, c)) || (s.arrays.size > 0 && r < s.rows.length && c < s.cols.length && r >= 0 && c >= 0 && this.calc.filled(s, r, c) !== null); }
+  /** Where the formula is that fills this cell from elsewhere. */
+  filledFrom(s: SheetView, r: number, c: number): { r: number; c: number; q: Rect } | null { if (!s.arrays.size || s.raw.has(s.key(r, c))) return null; const x = this.calc.filled(s, r, c); return x ? { r: r - x.r, c: c - x.c, q: x.f.spill!.box } : null; }
+  /** The cells a formula fills, when there are several. */
+  fills(s: SheetView, r: number, c: number): Rect | null { const f = s.formulas.get(s.key(r, c)); if (!f?.many) return null; if (f.dirty) this.calc.result(f); return f.spill?.why === '' ? f.spill.box : null; }
   /** What the formula bar shows and what a person edits. */
   input(s: SheetView, r: number, c: number): string {
     const raw = s.raw.get(s.key(r, c));
@@ -253,14 +274,20 @@ export class Book {
     if (f?.ast && f.kept !== undefined) { const n = this.calc.unknown(f.ast); if (n) return `Baobab Sheets does not have the function ${n} yet. This is the result saved in the original file, and it does not change.`; }
     if (!isError(v)) return null;
     if (v.code === '#NAME?') { const n = f?.ast && this.calc.unknown(f.ast); return n ? `There is no function called ${n}.` : f?.problem || 'The formula uses a name that does not exist.'; }
-    return ({ '#DIV/0!': 'This divides by zero or by an empty cell.', '#N/A': 'The value looked for was not found.', '#NULL!': 'The ranges do not meet.', '#NUM!': 'The numbers here have no result, or it is too large.', '#REF!': 'The formula points to a cell that was deleted.', '#VALUE!': 'Something here is text where a number is needed, or an argument is missing.', '#CYCLE!': 'The formula depends on its own result.', '#SPILL!': 'The result has several values, and Baobab Sheets cannot spread them over cells yet.' } as Record<string, string>)[v.code] ?? null;
+    if (v.code === '#SPILL!' && f?.spill) return f.spill.why === 'edge' ? 'The result does not fit on the sheet. Add rows or columns, or move the formula.' : f.spill.why === 'other' ? 'Another formula already fills some of these cells.' : `The result needs the cells ${rangeName(f.spill.box)}, but ${this.inTheWay(s, f.spill.box, r, c)} not empty.`;
+    if (v.code === '#REF!' && f && /^PIVOT\(/i.test(f.kept === undefined ? (s.raw.get(f.key) as StoredFormula).f : '')) return 'A column this pivot table uses is no longer in its data.';
+    return ({ '#DIV/0!': 'This divides by zero or by an empty cell.', '#N/A': 'The value looked for was not found.', '#NULL!': 'The ranges do not meet.', '#NUM!': 'The numbers here have no result, or it is too large.', '#REF!': 'The formula points to a cell that was deleted.', '#VALUE!': 'Something here is text where a number is needed, or an argument is missing.', '#CYCLE!': 'The formula depends on its own result.', '#SPILL!': 'The result has several values, and there is no room for them here.' } as Record<string, string>)[v.code] ?? null;
   }
   mergeAt(s: SheetView, r: number, c: number): Rect | undefined { return s.merges.length ? s.merges.find((m) => inside(m, r, c)) : undefined; }
   /** The part of a selection that has something in it, so that whole columns can be handled quickly. */
   trim(s: SheetView, q: Rect): Rect { return { r1: q.r1, c1: q.c1, r2: Math.max(q.r1, Math.min(q.r2, s.used.r)), c2: Math.max(q.c1, Math.min(q.c2, s.used.c)) }; }
   /** The filled block around a cell, as Excel finds it for sorting, filters and charts. */
+  private inTheWay(s: SheetView, q: Rect, r: number, c: number): string {
+    for (let y = q.r1; y <= Math.min(q.r2, s.used.r); y++) for (let x = q.c1; x <= Math.min(q.c2, s.used.c); x++) if ((y !== r || x !== c) && s.raw.has(s.key(y, x))) return `${address(y, x)} is`;
+    return 'some of them are';
+  }
   region(s: SheetView, r: number, c: number): Rect {
-    const q = rect(r, c), filled = (a: Rect) => { for (let i = Math.max(0, a.r1); i <= Math.min(a.r2, s.rows.length - 1); i++) for (let j = Math.max(0, a.c1); j <= Math.min(a.c2, s.cols.length - 1); j++) if (s.raw.has(s.key(i, j))) return true; return false; };
+    const q = rect(r, c), filled = (a: Rect) => { for (let i = Math.max(0, a.r1); i <= Math.min(a.r2, s.rows.length - 1); i++) for (let j = Math.max(0, a.c1); j <= Math.min(a.c2, s.cols.length - 1); j++) if (this.has(s, i, j)) return true; return false; };
     for (let grew = true; grew;) {
       grew = false;
       if (q.r1 > 0 && filled({ r1: q.r1 - 1, r2: q.r1 - 1, c1: q.c1 - 1, c2: q.c2 + 1 })) { q.r1--; grew = true; } if (q.r2 < s.used.r && filled({ r1: q.r2 + 1, r2: q.r2 + 1, c1: q.c1 - 1, c2: q.c2 + 1 })) { q.r2++; grew = true; }
@@ -278,7 +305,14 @@ export class Book {
 
   // ---- Changing ---------------------------------------------------------------------------------------------------------------
 
-  change<T>(work: () => T): T { return this.doc.transact(work, HERE); }
+  private deep = 0;
+  change<T>(work: () => T): T {
+    this.deep++;
+    try { return this.doc.transact(work, HERE); } finally {
+      // A longer result gets the rows it needs.
+      if (!--this.deep && !this.calc.still) for (const s of this.order) for (const f of s.arrays) if (f.spill?.why === 'edge' && f.spill.box.r2 < MAX_ROWS && f.spill.box.c2 < MAX_COLS) this.ensure(s, f.spill.box.r2, f.spill.box.c2);
+    }
+  }
   private lookFor(style: Style | null | undefined): string | null { const c = cleanStyle(style), text = styleText(c); if (text === '{}') return null; const id = lookId(text); if (!this.styles.has(id)) this.styles.set(id, c); return id; }
 
   /** Turns what a person typed into what is stored. Throws FormulaSyntax with a reason when a formula cannot be read. */
@@ -302,6 +336,10 @@ export class Book {
   private reach(home: SheetView, source: string) {
     for (const x of tokens(source)) if (x.k === 'a1') { const s = x.sheet === undefined ? home : this.sheet(this.places.sheetByName(x.sheet)), p = parseAddress(x.s.slice(x.sheet === undefined ? 0 : x.s.lastIndexOf('!') + 1)); if (s && p) this.ensure(s, p.r, p.c); }
   }
+  /** What a formula such as Sheet1!A1:D90 stands for, when that is a table. */
+  tableOf(s: SheetView, source: string): Grid | null { try { return this.calc.table(parse(this.formula(s, source.trim().replace(/^=/, '')).f), s); } catch (e) { if (e instanceof FormulaSyntax) return null; throw e; } }
+  /** Makes columns wide enough for what a formula put in them. Not a step of its own for Undo. */
+  widen(s: SheetView, list: { c: number; size: number }[]) { const need = list.filter((x) => s.lefts[x.c + 1]! - s.lefts[x.c]! < x.size && !this.line(s, 'colInfo', x.c).hidden); if (need.length) this.doc.transact(() => { for (const x of need) map<SavedLine>(s.y, 'colInfo').set(s.cols[x.c]!, { ...this.line(s, 'colInfo', x.c), size: Math.round(Math.min(400, x.size)) }); }, 'grow'); }
   /** Adds rows and columns at the end until the cell exists. Not a step of its own for Undo. */
   ensure(s: SheetView, r: number, c: number) {
     if (r >= MAX_ROWS || c >= MAX_COLS) return;
@@ -456,6 +494,7 @@ export class Book {
     const merges = s.merges.filter((m) => inside(q, m.r1, m.c1));
     this.change(() => {
       for (const o of this.order) for (const f of [...o.formulas.values()]) { const p = o.place(f.key); if (o === s && p && inside(q, p.r, p.c)) continue; const raw = o.raw.get(f.key) as StoredFormula, next = mend(raw.f, o.id, o.id); if (next !== raw.f) map<Raw>(o.y, 'cells').set(f.key, { ...raw, f: next }); }
+      for (const x of this.notesOf(s)) if (inside(q, x.r, x.c)) for (const n of x.list) this.notes.set(n.id, { ...this.notes.get(n.id)!, sheet: t.id, cell: t.key(x.r + dr, x.c + dc) });
       for (const m of merges) map<string>(s.y, 'merges').delete(s.key(m.r1, m.c1));
       this.edit(s, found.map((x) => ({ r: x.r, c: x.c, raw: null, style: null })));
       this.edit(t, found.map((x) => ({ r: x.r + dr, c: x.c + dc, raw: x.raw, style: x.style })));
@@ -473,7 +512,7 @@ export class Book {
     });
     const edits: Edit[] = [];
     rows.forEach((from, i) => { const to = t.r1 + i; if (from !== to) for (let c = t.c1; c <= t.c2; c++) edits.push({ r: to, c, raw: this.moved(s, this.typed(s, from, c), to - from, 0), style: this.style(s, from, c) }); });
-    if (edits.length) this.edit(s, edits);
+    if (edits.length) this.change(() => { const to = new Map(rows.map((from, i) => [from, t.r1 + i])), talks = this.notesOf(s).filter((x) => inside(t, x.r, x.c)); this.edit(s, edits); for (const x of talks) for (const n of x.list) this.notes.set(n.id, { ...this.notes.get(n.id)!, cell: s.key(to.get(x.r) ?? x.r, x.c) }); });
   }
   /** Fills `to` from the pattern in `from`: numbers and dates count on, other values repeat, formulas move. */
   fill(s: SheetView, from: Rect, to: Rect) {
@@ -519,12 +558,58 @@ export class Book {
     for (const l of live) if (inside(l.q, r, c)) { const st = l.at(r, c); if (st) out = { ...st, ...(out ?? {}) }; }
     return out;
   }
+  /** The bar or the sign that the colour rules draw in a cell. */
+  drawnIn(s: SheetView, r: number, c: number): Drawn | null { this.ruled(s, r, c); let out: Drawn | null = null; for (const l of this.rules.get(s.id) ?? []) if (l.draws && inside(l.q, r, c)) out = Object.assign({}, l.drawn(r, c), out); return out; }
   setList(s: SheetView, q: Rect, list: string | null) { const text = list?.startsWith('=') ? `=${this.formula(s, list.slice(1)).f}` : list; this.change(() => { const m = map<ListRule>(s.y, 'lists'); for (const [id, l] of [...m]) { const o = this.whereIs(s, String(l?.range)); if (!o || meets(o, q)) m.delete(id); } if (text) m.set(newId(), { range: this.save(s, q), list: text }); }); }
   listAt(s: SheetView, r: number, c: number): string[] | null {
     for (const l of map<ListRule>(s.y, 'lists').values()) { const q = l && this.whereIs(s, String(l.range)); if (!q || !inside(q, r, c)) continue; const text = String(l.list); if (!text.startsWith('=')) return text.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 1000);
       try { const ast = parse(text.slice(1)), t = ast.t === 'range' ? this.sheet(ast.a.sheet) ?? s : null, p = t && ast.t === 'range' ? this.whereIs(t, `${ast.a.row}:${ast.a.col}|${ast.b.row}:${ast.b.col}`) : null; if (!t || !p) return null; const out: string[] = []; for (let i = p.r1; i <= Math.min(p.r2, p.r1 + 5000); i++) for (let j = p.c1; j <= p.c2; j++) { const x = this.text(t, i, j); if (x) out.push(x); } return [...new Set(out)]; } catch { return null; } }
     return null;
   }
+
+  // Names for ranges, values and formulas
+  /** Every name with what it stands for, as people read it. `at` is where it leads when it is a place. */
+  namesOf(): { name: string; f: string; at: { sheet: SheetView; q: Rect } | null }[] {
+    return [...this.names].filter(([, f]) => typeof f === 'string').map(([name, stored]) => {
+      let f = stored; try { f = decode(stored, this.places, this.order[0]?.id ?? ''); } catch { /* shown as it is stored */ }
+      const a = this.calc.names.get(name.toUpperCase()), sheet = a?.t === 'ref' ? a.ref.sheet : a?.t === 'range' ? a.a.sheet : undefined, on = this.sheet(sheet) ?? (sheet === undefined ? this.order[0] : undefined), q = !on || !a ? null : a.t === 'ref' ? this.whereIs(on, `${a.ref.row}:${a.ref.col}|${a.ref.row}:${a.ref.col}`) : a.t === 'range' && a.a.row && a.a.col ? this.whereIs(on, `${a.a.row}:${a.a.col}|${a.b.row}:${a.b.col}`) : null;
+      return { name, f, at: on && q ? { sheet: on, q } : null };
+    }).sort((a, b) => a.name.localeCompare(b.name));
+  }
+  /** Gives a name to what a formula stands for. An address without a sheet means a place on `home`. `old` is the name it had before. */
+  setName(name: string, source: string, home: SheetView, old?: string) {
+    const n = name.trim(), same = (a: string, b: string) => a.toUpperCase() === b.toUpperCase();
+    if (!validName(n)) throw new SheetError('A name starts with a letter and has no spaces, and it cannot look like a cell such as A1.');
+    if ([...this.names.keys()].some((x) => same(x, n) && !(old && same(x, old)))) throw new SheetError('This name is already used.');
+    const f = this.formula(home, source.trim().replace(/^=/, '')).f, t = tokens(f);
+    t.forEach((x, i) => { if (x.k === 'ref' && parseRef(x.s).sheet === undefined && t[i - 1]?.s !== ':') x.s = x.s.replace('⟦', `⟦${home.id}!`); });
+    this.change(() => {
+      for (const x of [...this.names.keys()]) if (same(x, n) || (old && same(x, old))) this.names.delete(x);
+      this.names.set(n, t.map((x) => x.s).join(''));
+      if (!old || same(old, n)) return;
+      for (const s of this.order) for (const x of [...s.formulas.values()]) { const raw = s.raw.get(x.key) as StoredFormula; let p; try { p = tokens(raw.f); } catch { continue; } if (p.some((y) => (y.k === 'name' || y.k === 'call') && same(y.s, old))) map<Raw>(s.y, 'cells').set(x.key, { ...raw, f: p.map((y) => ((y.k === 'name' || y.k === 'call') && same(y.s, old) ? n : y.s)).join('') }); }
+    });
+  }
+  removeName(name: string) { this.change(() => this.names.delete(name)); }
+
+  // Comments
+  private noted: Map<string, Note[]> | null = null;
+  private allNotes() {
+    if (!this.noted) {
+      this.noted = new Map();
+      for (const [id, n] of this.notes) { if (!n || typeof n !== 'object' || typeof n.text !== 'string') continue; const s = this.sheet(n.sheet), p = s?.place(String(n.cell)); if (!s || !p) continue; const k = `${s.id} ${n.cell}`, list = this.noted.get(k) ?? []; list.push({ id, cell: `${colName(p.c)}${p.r + 1}`, by: String(n.by ?? ''), name: String(n.name ?? '').slice(0, 80), at: Number(n.at) || 0, text: n.text.slice(0, 10_000), ...(n.done ? { done: 1 as const } : {}) }); this.noted.set(k, list); }
+      for (const l of this.noted.values()) l.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
+    }
+    return this.noted;
+  }
+  get hasNotes() { return this.notes.size > 0; }
+  notesAt(s: SheetView, r: number, c: number): Note[] { return this.notes.size ? this.allNotes().get(`${s.id} ${s.key(r, c)}`) ?? [] : []; }
+  /** The conversations on a sheet, from top to bottom. */
+  notesOf(s: SheetView): { r: number; c: number; list: Note[] }[] { return [...this.allNotes()].flatMap(([k, list]) => { const [id, cell] = k.split(' ') as [string, string], p = id === s.id ? s.place(cell) : null; return p ? [{ ...p, list }] : []; }).sort((a, b) => a.r - b.r || a.c - b.c); }
+  addNote(s: SheetView, r: number, c: number, note: { by: string; name: string; text: string; at?: number }) { const text = note.text.trim().slice(0, 10_000); if (text) this.change(() => this.notes.set(newId(), { sheet: s.id, cell: s.key(r, c), by: note.by, name: note.name, at: note.at ?? Date.now(), text })); }
+  /** Marks a conversation as finished, or opens it again. The mark is on its first comment. */
+  finishNote(id: string, done: boolean) { const n = this.notes.get(id); if (!n) return; const { done: _was, ...rest } = n; this.change(() => this.notes.set(id, done ? { ...rest, done: 1 } : rest)); }
+  removeNotes(ids: string[]) { this.change(() => { for (const id of ids) this.notes.delete(id); }); }
 
   // Sheets
   addSheet(): string {
@@ -552,6 +637,7 @@ export class Book {
       for (const c of from.charts) { const { range, sheet, id: _id, ...rest } = c, q = parseRange(range); if (q && !sheet) this.setChart(t, { ...rest, q }); }
       for (const r of from.rules) { const { range, id: _id, ...rest } = r, q = parseRange(range); if (q) this.addRule(t, q, rest); }
       for (const l of from.lists) { const q = parseRange(l.range); if (q) this.setList(t, q, l.list); }
+      for (const n of from.notes ?? []) { const p = parseAddress(n.cell); if (p) this.addNote(t, p.r, p.c, n); }
     });
     return id;
   }
@@ -577,7 +663,7 @@ export class Book {
         ...emptySheet(s.name, s.id), rows: s.rows.length, cols: s.cols.length, cells, rowInfo: lines('rowInfo', s.rows.length), colInfo: lines('colInfo', s.cols.length), merges: s.merges.map(rangeName), frozen: s.frozen,
         charts: this.charts(s).flatMap(({ q, on, sheet: _s, ...c }) => (q ? [{ ...c, range: rangeName(q), ...(on !== s ? { sheet: on.name } : {}) }] : [])),
         rules: this.rulesOf(s).map(({ q, ...r }) => ({ ...r, range: rangeName(q) })), lists: [...map<ListRule>(s.y, 'lists').values()].flatMap((l) => { const q = l && this.whereIs(s, String(l.range)); return q ? [{ range: rangeName(q), list: l.list.startsWith('=') ? this.plain(l.list, s) : l.list }] : []; }),
-        ...(f ? { filter: { range: rangeName(f.q), keep: Object.fromEntries([...f.keep].map(([c, v]) => [c - f.q.c1, [...v]])) } satisfies Filter } : {}), ...(s.color ? { color: s.color } : {}), ...(s.hiddenSheet ? { hidden: 1 as const } : {}),
+        ...(f ? { filter: { range: rangeName(f.q), keep: Object.fromEntries([...f.keep].map(([c, v]) => [c - f.q.c1, [...v]])) } satisfies Filter } : {}), ...(s.color ? { color: s.color } : {}), ...(s.hiddenSheet ? { hidden: 1 as const } : {}), ...(this.notes.size ? { notes: this.notesOf(s).flatMap((x) => x.list) } : {}),
       };
     });
     const names: Record<string, string> = {}; for (const [n, f] of this.names) try { names[n] = decode(f, this.places, this.order[0]?.id ?? ''); } catch { /* unreadable */ }
@@ -586,6 +672,7 @@ export class Book {
   /** What people see on a sheet, as a CSV file. Text that another program would run as a formula gets a ' in front, as when typing it. */
   csv(s: SheetView): string {
     let r2 = -1, c2 = -1; for (const k of s.raw.keys()) { const p = s.place(k); if (p) { r2 = Math.max(r2, p.r); c2 = Math.max(c2, p.c); } }
+    for (const f of s.arrays) if (f.spill?.why === '') { r2 = Math.max(r2, f.spill.box.r2); c2 = Math.max(c2, f.spill.box.c2); }
     return writeCsv(Array.from({ length: r2 + 1 }, (_, r) => Array.from({ length: c2 + 1 }, (_x, c) => { const t = this.text(s, r, c); return typeof this.value(s, r, c) === 'string' && /^(?:[=@]|[+-](?![\d.]))/.test(t) ? `'${t}` : t; })));
   }
 }
@@ -598,6 +685,7 @@ function nextName(v: Scalar | null, step: number): Scalar | null {
   return v;
 }
 
+export interface Drawn { bar?: { from: number; to: number; color: string }; icon?: { set: IconSet; level: 0 | 1 | 2 } }
 class LiveRule {
   q: Rect; private book: Book; private s: SheetView; private rule: Rule; private style: Style; private ready = false; private low = 0; private high = 0; private middle = 0; private many = new Map<string, number>(); private asts: (Ast | null)[] = []; private a: Value = null; private b: Value = null;
   constructor(book: Book, s: SheetView, rule: Rule, q: Rect) { this.book = book; this.s = s; this.rule = rule; this.q = q; this.style = cleanStyle(rule.style); }
@@ -606,10 +694,22 @@ class LiveRule {
     const { rule, book, s, q } = this, value = (x: string | undefined): Value => { if (x === undefined) return null; if (x.startsWith('=')) try { return book.calc.once(parse(x.slice(1)), s, { r: q.r1, c: q.c1 }); } catch { return err('#NAME?'); } return readNumber(x.trim())?.n ?? x; };
     if (rule.kind === 'formula') { try { this.asts = [parse(String(rule.a).replace(/^=/, ''))]; } catch { this.asts = [null]; } return; }
     this.a = value(rule.a); this.b = value(rule.b);
-    if (rule.kind !== 'scale' && rule.kind !== 'duplicate') return;
+    if (!['scale', 'duplicate', 'bar', 'icons', 'top', 'bottom', 'above', 'below'].includes(rule.kind)) return;
     const n: number[] = [], t = book.trim(s, q);
     for (let r = t.r1; r <= t.r2; r++) for (let c = t.c1; c <= t.c2; c++) { const v = book.value(s, r, c); if (typeof v === 'number') n.push(v); if (rule.kind === 'duplicate' && v !== null) { const k = valueText(v).toLowerCase(); this.many.set(k, (this.many.get(k) ?? 0) + 1); } }
-    n.sort((x, y) => x - y); this.low = n[0] ?? 0; this.high = n.at(-1) ?? 0; this.middle = n.length ? (n[(n.length - 1) >> 1]! + n[n.length >> 1]!) / 2 : 0;
+    if (rule.kind === 'above' || rule.kind === 'below') this.middle = n.reduce((x, y) => x + y, 0) / n.length;
+    const mean = this.middle; n.sort((x, y) => x - y); if (rule.kind === 'top' || rule.kind === 'bottom') { const k = Math.max(1, Math.min(n.length, Math.trunc(typeof this.a === 'number' ? this.a : 10))); this.middle = (rule.kind === 'top' ? n[n.length - k] : n[k - 1]) ?? NaN; }
+    const edge = this.middle; this.low = n[0] ?? 0; this.high = n.at(-1) ?? 0; this.middle = n.length ? (n[(n.length - 1) >> 1]! + n[n.length >> 1]!) / 2 : 0;
+    if (rule.kind === 'above' || rule.kind === 'below') this.middle = mean; else if (rule.kind === 'top' || rule.kind === 'bottom') this.middle = edge;
+  }
+  get draws() { return this.rule.kind === 'bar' || this.rule.kind === 'icons'; }
+  drawn(r: number, c: number): Drawn | null {
+    if (!this.ready) this.prepare();
+    const v = this.book.value(this.s, r, c); if (typeof v !== 'number') return null;
+    if (this.rule.kind === 'icons') { const share = this.high === this.low ? 1 : (v - this.low) / (this.high - this.low); return { icon: { set: ICONS.includes(this.rule.icons!) ? this.rule.icons! : 'arrows', level: share < 0.33 ? 0 : share < 0.67 ? 1 : 2 } }; }
+    // Bars grow from zero, to the left for numbers below it.
+    const lo = Math.min(0, this.low), size = Math.max(0, this.high) - lo || 1, from = -lo / size, to = (v - lo) / size, color = this.rule.colors?.[0];
+    return { bar: { from: Math.min(from, to), to: Math.max(from, to), color: v < 0 ? '#e5877f' : color && /^#[0-9a-f]{6}$/i.test(color) ? color : '#7db4ff' } };
   }
   at(r: number, c: number): Style | null {
     if (!this.ready) this.prepare();
@@ -626,6 +726,8 @@ class LiveRule {
       case 'scale': return typeof v === 'number' ? { fill: blend(rule.colors ?? ['#ffffff', '#1d7a46'], v, this.low, this.middle, this.high) } : null;
       case 'duplicate': return (this.many.get(valueText(v).toLowerCase()) ?? 0) > 1 ? this.style : null;
       case 'contains': return a !== null && valueText(v).toLowerCase().includes(valueText(a).toLowerCase()) ? this.style : null;
+      case 'top': return typeof v === 'number' && v >= this.middle ? this.style : null; case 'bottom': return typeof v === 'number' && v <= this.middle ? this.style : null;
+      case 'above': return typeof v === 'number' && v > this.middle ? this.style : null; case 'below': return typeof v === 'number' && v < this.middle ? this.style : null;
       case 'greater': return typeof v === typeof a && test(() => compare(v, a) > 0) ? this.style : null;
       case 'less': return typeof v === typeof a && test(() => compare(v, a) < 0) ? this.style : null;
       case 'between': return typeof v === typeof a && test(() => compare(v, a) >= 0 && compare(v, b) <= 0) ? this.style : null;

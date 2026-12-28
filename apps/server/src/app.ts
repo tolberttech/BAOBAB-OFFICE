@@ -226,7 +226,7 @@ export async function createApp(config: Config, db: Db) {
     const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'), { format, sheet } = z.object({ format: z.enum(['docx', 'xlsx', 'pptx', 'csv', 'pdf']), sheet: z.string().max(64).optional() }).parse(r.query);
     if (!FORMATS[f.kind].includes(format)) throw new UserError(400, 'wrong_format', 'This kind of file cannot be saved in that format.');
     limiter.hit(`${format === 'pdf' ? 'pdf' : 'export-file'}:${user.id}`, format === 'pdf' ? 60 : 300, 3600);
-    const doc = await live.current(f.id), made = format === 'csv' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'csv', sheet) } : await office({ id: f.id, kind: f.kind as Made }, doc, user.name);
+    const doc = await live.current(f.id), made = format === 'csv' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'csv', sheet) } : format === 'pdf' && f.kind === 'spreadsheet' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'pdf') } : await office({ id: f.id, kind: f.kind as Made }, doc, user.name);
     const data = format === 'pdf' ? await pdf.make(made.data, made.type) : made.data;
     await record(db, 'exported', { user: user.id, file: f.id, ip: r.ip, detail: { format } });
     return download(reply, `${f.title}.${format}`, TYPES[format], data);

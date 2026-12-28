@@ -1,4 +1,4 @@
-import { AlignCenter, AlignLeft, AlignRight, ArrowDownAZ, ArrowDownToLine, ArrowUpAZ, ArrowUpToLine, Banknote, Baseline, Bold, ChartColumn, ChevronDown, DecimalsArrowLeft, DecimalsArrowRight, FoldVertical, Grid2x2, Italic, ListChecks, ListFilter, PaintBucket, Palette, Percent, Redo2, RemoveFormatting, Search, Sigma, Snowflake, Square, Strikethrough, TableCellsMerge, TableProperties, Underline, Undo2, WrapText, Wrench } from 'lucide-react';
+import { MessageSquarePlus, Table2, Tag, AlignCenter, AlignLeft, AlignRight, ArrowDownAZ, ArrowDownToLine, ArrowUpAZ, ArrowUpToLine, Banknote, Baseline, Bold, ChartColumn, ChevronDown, DecimalsArrowLeft, DecimalsArrowRight, FoldVertical, Grid2x2, Italic, ListChecks, ListFilter, PaintBucket, Palette, Percent, Redo2, RemoveFormatting, Search, Sigma, Snowflake, Square, Strikethrough, TableCellsMerge, TableProperties, Underline, Undo2, WrapText, Wrench } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { CURRENCIES, currencyFormat, DEFAULT_FONT, DEFAULT_SIZE, show, type Style } from '@baobab/sheets';
 import { COLORS, Swatches, TINTS } from '../editor/Toolbar.tsx';
@@ -17,7 +17,7 @@ export function decimals(nf: string | undefined, by: 1 | -1, example: number): s
   return now.split(';').map((p) => { const m = /([0#?])(\.([0#?]*))?(?!.*[0#?])/.exec(p.replace(/"[^"]*"|\[[^\]]*\]/g, (x) => '\u0001'.repeat(x.length))); if (!m) return p; const n = Math.max(0, Math.min(15, (m[3]?.length ?? 0) + by)), at = m.index + 1; return `${p.slice(0, at)}${n ? `.${'0'.repeat(n)}` : ''}${p.slice(at + (m[2]?.length ?? 0))}`; }).join(';');
 }
 
-export function Toolbar({ desk, onChart, onRules, onList, onFind, cells }: { desk: Desk; onChart: () => void; onRules: () => void; onList: () => void; onFind: () => void; /** The menu for rows, columns and cells, the same as on a right click. */ cells: ReactNode }) {
+export function Toolbar({ desk, onPivot, onComment, onNames, onChart, onRules, onList, onFind, cells }: { desk: Desk; onPivot: () => void; onComment: () => void; onNames: () => void; onChart: () => void; onRules: () => void; onList: () => void; onFind: () => void; /** The menu for rows, columns and cells, the same as on a right click. */ cells: ReactNode }) {
   const s = desk.s!, { book, sel } = desk, st = book.style(s, sel.r, sel.c), v = book.value(s, sel.r, sel.c);
   const set = (part: Partial<Record<keyof Style, Style[keyof Style] | undefined>>) => desk.format(part), flip = (k: 'b' | 'i' | 'u' | 's' | 'wrap') => set({ [k]: st[k] ? undefined : 1 });
   const toggle = (label: string, active: boolean, icon: ReactNode, run: () => void) => <IconButton label={label} active={active} onMouseDown={(e) => e.preventDefault()} onClick={run}>{icon}</IconButton>;
@@ -51,9 +51,9 @@ export function Toolbar({ desk, onChart, onRules, onList, onFind, cells }: { des
       </span>
       <span className="group">
         <Popover menu label={t('Add up')} button={<Sigma />}>{() => <>{([['SUM', 'Sum'], ['AVERAGE', 'Average'], ['COUNT', 'Count numbers'], ['MAX', 'Largest'], ['MIN', 'Smallest']] as const).map(([f, l], i) => <MenuItem key={f} icon={i ? undefined : <Sigma />} hint={i ? undefined : 'Alt ='} onClick={() => setTimeout(() => desk.total(f))}>{t(l)}</MenuItem>)}</>}</Popover>
-        {plain(t('Chart'), <ChartColumn />, onChart)}
+        {plain(t('Chart'), <ChartColumn />, onChart)}{plain(t('Pivot table'), <Table2 />, onPivot)}{plain(t('Comment'), <MessageSquarePlus />, onComment)}
         <Popover menu label={t('Sort and filter')} className={s.filter ? 'on' : ''} button={<ListFilter />}>{() => <><MenuItem icon={<ArrowDownAZ />} onClick={() => desk.sort(false)}>{t('Sort A to Z')}</MenuItem><MenuItem icon={<ArrowUpAZ />} onClick={() => desk.sort(true)}>{t('Sort Z to A')}</MenuItem><hr /><MenuItem icon={<ListFilter />} onClick={() => desk.toggleFilter()}>{s.filter ? t('Remove the filter') : t('Filter')}</MenuItem></>}</Popover>
-        <Popover menu label={t('More tools')} button={<Wrench />}>{() => <><MenuItem icon={<Snowflake />} onClick={() => desk.freeze()}>{frozen ? t('Let everything scroll') : t('Keep rows above and columns left in view')}</MenuItem><MenuItem icon={<Palette />} onClick={onRules}>{t('Colour rules')}</MenuItem><MenuItem icon={<ListChecks />} onClick={onList}>{t('List of choices')}</MenuItem></>}</Popover>
+        <Popover menu label={t('More tools')} button={<Wrench />}>{() => <><MenuItem icon={<Snowflake />} onClick={() => desk.freeze()}>{frozen ? t('Let everything scroll') : t('Keep rows above and columns left in view')}</MenuItem><MenuItem icon={<Palette />} onClick={onRules}>{t('Colour rules')}</MenuItem><MenuItem icon={<ListChecks />} onClick={onList}>{t('List of choices')}</MenuItem><MenuItem icon={<Tag />} onClick={onNames}>{t('Names for cells')}</MenuItem></>}</Popover>
         <Popover menu label={t('Rows, columns and cells')} button={<TableProperties />}>{() => cells}</Popover>
         {plain(t('Find and replace'), <Search />, onFind)}
       </span>

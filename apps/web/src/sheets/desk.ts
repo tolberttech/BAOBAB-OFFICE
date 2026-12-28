@@ -3,7 +3,7 @@
  * screen, so it can be tested without a browser. The workbook itself, shared with everyone, is in Book.
  */
 import {
-  address, cleanScalar, cleanStyle, colName, FormulaSyntax, inside, parseRange, placesIn, quoteSheet, rangeName, readCsv, rect, SheetError, writeTsv,
+  validName,  address, cleanScalar, cleanStyle, colName, FormulaSyntax, inside, parseRange, placesIn, quoteSheet, rangeName, readCsv, rect, SheetError, writeTsv,
   type Book, type Edit, type Rect, type Scalar, type SheetView, type Style,
 } from '@baobab/sheets';
 import { t } from '../i18n.ts';
@@ -105,6 +105,10 @@ export class Desk {
   }
   /** Typed into the name box: a place such as B12, A1:C9 or Sheet2!B3. */
   goTo(text: string): boolean {
+    const named = this.book.namesOf().find((n) => n.name.toLowerCase() === text.toLowerCase());
+    if (named?.at) { this.show(named.at.sheet.id); this.selectRange(named.at.q); return true; }
+    // A new name typed here is given to the chosen cells, as in Excel.
+    if (!named && this.editable && this.s && validName(text)) { const place = `${quoteSheet(this.s.name)}!${rangeName(this.q)}`; if (this.run(() => this.book.setName(text, place, this.s!))) { this.say(t('{place} is now called “{name}”. You can use the name in formulas.', { place: rangeName(this.q), name: text })); return true; } return false; }
     const cut = text.lastIndexOf('!'), name = text.slice(0, Math.max(0, cut)).replace(/^'|'$/g, '').replaceAll("''", "'"), id = cut > 0 ? this.book.places.sheetByName(name) : this.sheetId, s = this.book.sheet(id), raw = text.slice(cut + 1).trim().replaceAll('$', '');
     const col = /^([A-Za-z]{1,3}):([A-Za-z]{1,3})$/.exec(raw), row = /^(\d+):(\d+)$/.exec(raw);
     const q = s && (col ? parseRange(`${col[1]}1:${col[2]}${s.rows.length}`) : row ? parseRange(`A${row[1]}:${colName(s.cols.length - 1)}${row[2]}`) : parseRange(raw));
@@ -120,7 +124,7 @@ export class Desk {
   }
   /** Where Ctrl and an arrow lead: the edge of the filled block, or the next filled cell. */
   private leap(p: Spot, dr: number, dc: number): Spot {
-    const s = this.s!, full = (r: number, c: number) => s.raw.has(s.key(r, c)), step = (x: Spot): Spot => ({ r: dr ? this.next('r', x.r, dr) : x.r, c: dc ? this.next('c', x.c, dc) : x.c }), same = (a: Spot, b: Spot) => a.r === b.r && a.c === b.c;
+    const s = this.s!, full = (r: number, c: number) => this.book.has(s, r, c), step = (x: Spot): Spot => ({ r: dr ? this.next('r', x.r, dr) : x.r, c: dc ? this.next('c', x.c, dc) : x.c }), same = (a: Spot, b: Spot) => a.r === b.r && a.c === b.c;
     let now = p, then = step(p);
     if (same(now, then)) return p;
     const inBlock = full(p.r, p.c) && full(then.r, then.c), beyond = (x: Spot) => (dr > 0 ? x.r > s.used.r : dc > 0 ? x.c > s.used.c : false);
@@ -246,7 +250,7 @@ export class Desk {
       const u = this.book.trim(s, q), wide = u.r1 === u.r2;
       this.run(() => this.book.change(() => {
         if (wide) this.book.type(s, u.r1, u.c2 + 1, `=${name}(${rangeName(u)})`);
-        else for (let c = u.c1; c <= u.c2; c++) { const free = !s.raw.has(s.key(u.r2, c)), last = free ? u.r2 - 1 : u.r2; if (last >= u.r1) this.book.type(s, last + 1, c, `=${name}(${rangeName(rect(u.r1, c, last, c))})`); }
+        else for (let c = u.c1; c <= u.c2; c++) { const free = !this.book.has(s, u.r2, c), last = free ? u.r2 - 1 : u.r2; if (last >= u.r1) this.book.type(s, last + 1, c, `=${name}(${rangeName(rect(u.r1, c, last, c))})`); }
       }));
       return;
     }
@@ -292,7 +296,7 @@ export class Desk {
       if (s.tops[r + 1] === s.tops[r]) continue;
       const line: Copied[] = [], words: string[] = []; html += '<tr>';
       for (let c = q.c1; c <= q.c2; c++) {
-        const what = this.book.typed(s, r, c), st = this.book.style(s, r, c), v = this.book.value(s, r, c), shown = this.book.text(s, r, c);
+        const from = this.book.filledFrom(s, r, c), what = from && !inside(q, from.r, from.c) ? cleanScalar(this.book.value(s, r, c)) ?? null : this.book.typed(s, r, c), st = this.book.style(s, r, c), v = this.book.value(s, r, c), shown = this.book.text(s, r, c);
         line.push(what === null && !Object.keys(st).length ? null : { ...(what !== null && typeof what === 'object' ? { f: what.f, ...(cleanScalar(v) !== undefined ? { c: v as Scalar } : {}) } : what !== null ? { v: what } : {}), ...(Object.keys(st).length ? { s: st } : {}) }); words.push(shown);
         html += `<td style="${st.b ? 'font-weight:bold;' : ''}${st.i ? 'font-style:italic;' : ''}${st.color ? `color:${st.color};` : ''}${st.fill ? `background:${st.fill};` : ''}${st.h ? `text-align:${st.h};` : ''}">${esc(shown)}</td>`;
       }
@@ -375,7 +379,7 @@ export class Desk {
     const s = this.s; if (!s) return null;
     const q = this.book.trim(s, this.q); let sum = 0, count = 0, numbers = 0, nf: string | undefined;
     if ((q.r2 - q.r1 + 1) * (q.c2 - q.c1 + 1) > MANY) return null;
-    for (let r = q.r1; r <= q.r2; r++) { if (s.tops[r + 1] === s.tops[r]) continue; for (let c = q.c1; c <= q.c2; c++) { if (!s.raw.has(s.key(r, c))) continue; const v = this.book.value(s, r, c); if (v === null || v === '') continue; count++; if (typeof v === 'number') { sum += v; numbers++; nf ??= this.book.style(s, r, c).nf; } } }
+    for (let r = q.r1; r <= q.r2; r++) { if (s.tops[r + 1] === s.tops[r]) continue; for (let c = q.c1; c <= q.c2; c++) { if (!this.book.has(s, r, c)) continue; const v = this.book.value(s, r, c); if (v === null || v === '') continue; count++; if (typeof v === 'number') { sum += v; numbers++; nf ??= this.book.style(s, r, c).nf; } } }
     return { sum, count, numbers, ...(nf ? { nf } : {}) };
   }
 }

@@ -69,7 +69,7 @@ flowchart LR
 
 **Documents.** The live state is a Yjs update in `files.state`; its text is indexed for search. Versions are plain JSON of the same model, so history does not depend on Yjs.
 
-**Spreadsheets.** Only what people typed is shared: results are worked out on each device, when someone looks at them, and a change recalculates only what depends on it. The server calculates only to export.
+**Spreadsheets.** Only what people typed is shared: results are worked out on each device, when someone looks at them, and a change recalculates only what depends on it. A pivot table is one formula whose result spreads over cells, not a separate object, so it recalculates, syncs, undoes and keeps versions like any formula. The server calculates only to export.
 
 **Presentations.** Each slide and each thing on it is a map of its own in Yjs, and words are an XML fragment, so two people can write in one text box. Order is a sortable key, so moving slides at the same time never loses one. The show and the speaker's window talk through the browser (`BroadcastChannel`), without the server.
 

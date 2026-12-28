@@ -3,15 +3,15 @@ import { strToU8, zipSync } from 'fflate';
 import { type Book, type SheetView } from '../book.ts';
 import { CHART_COLORS, chartData } from '../chart.ts';
 import { tokens } from '../formula.ts';
-import { address, cleanStyle, COL_WIDTH, colName, parseAddress, parseRange, quoteSheet, ROW_HEIGHT, styleText, type Chart, type Rect, type Rule, type Scalar, type Sheet, type Style } from '../model.ts';
-import { ERROR_CODES } from '../values.ts';
+import { address, cleanStyle, COL_WIDTH, colName, parseAddress, parseRange, quoteSheet, rangeName, ROW_HEIGHT, styleText, type Chart, type Rect, type Rule, type Scalar, type Sheet, type Style } from '../model.ts';
+import { ERROR_CODES, isError } from '../values.ts';
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', PKG = 'http://schemas.openxmlformats.org/package/2006';
 const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 /** A line of text in a cell, where Excel reads _x000D_ as a code. */
 const cellText = (s: string) => esc(s.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_'));
 /** Functions added after 2007 are stored with a prefix, or Excel shows #NAME?. */
-const NEWER = new Set(['CONCAT', 'TEXTJOIN', 'IFS', 'SWITCH', 'MAXIFS', 'MINIFS', 'XLOOKUP', 'IFNA', 'XOR', 'NUMBERVALUE', 'DAYS', 'ISOWEEKNUM', 'UNICHAR', 'UNICODE', 'CEILING.MATH', 'FLOOR.MATH', 'ISFORMULA', 'TEXTBEFORE', 'TEXTAFTER', 'FORECAST.LINEAR', 'COVARIANCE.P', 'COVARIANCE.S', 'NORM.DIST', 'NORM.INV', 'NORM.S.DIST', 'NORM.S.INV', 'RANK.EQ', 'RANK.AVG', 'PERCENTILE.INC', 'PERCENTILE.EXC', 'QUARTILE.INC', 'QUARTILE.EXC', 'MODE.SNGL', 'STDEV.S', 'STDEV.P', 'VAR.S', 'VAR.P', 'FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUENCE', 'LET', 'LAMBDA', 'XMATCH', 'RANDARRAY', 'TEXTSPLIT', 'VSTACK', 'HSTACK', 'TOCOL', 'TOROW']);
+const NEWER = new Set(['CONCAT', 'TEXTJOIN', 'IFS', 'SWITCH', 'MAXIFS', 'MINIFS', 'XLOOKUP', 'IFNA', 'XOR', 'NUMBERVALUE', 'DAYS', 'ISOWEEKNUM', 'UNICHAR', 'UNICODE', 'CEILING.MATH', 'FLOOR.MATH', 'ISFORMULA', 'TEXTBEFORE', 'TEXTAFTER', 'FORECAST.LINEAR', 'COVARIANCE.P', 'COVARIANCE.S', 'NORM.DIST', 'NORM.INV', 'NORM.S.DIST', 'NORM.S.INV', 'RANK.EQ', 'RANK.AVG', 'PERCENTILE.INC', 'PERCENTILE.EXC', 'QUARTILE.INC', 'QUARTILE.EXC', 'MODE.SNGL', 'STDEV.S', 'STDEV.P', 'VAR.S', 'VAR.P', 'FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUENCE', 'LET', 'LAMBDA', 'XMATCH', 'RANDARRAY', 'TEXTSPLIT', 'VSTACK', 'HSTACK', 'TOCOL', 'TOROW', 'WRAPROWS', 'WRAPCOLS', 'TAKE', 'DROP', 'CHOOSECOLS', 'CHOOSEROWS', 'EXPAND', 'MAP', 'REDUCE', 'SCAN', 'BYROW', 'BYCOL', 'MAKEARRAY', 'MUNIT', 'ANCHORARRAY', 'SINGLE']);
 const SHEETS = new Set(['FILTER', 'SORT']);
 export function excelFormula(f: string): string {
   try { return tokens(f).map((x) => { if (x.k !== 'call') return x.s; const n = x.s.replace(/^(?:_xlfn\.|_xlws\.)+/i, ''), up = n.toUpperCase(); return NEWER.has(up) ? `_xlfn.${SHEETS.has(up) ? '_xlws.' : ''}${up}` : up; }).join(''); } catch { return f; }
@@ -38,44 +38,67 @@ class Looks {
   }
 }
 
-/** `results: false` leaves out what formulas work out to, so that the program opening the file has to calculate. */
-export function exportXlsx(book: Book, { results = true }: { results?: boolean } = {}): Uint8Array {
-  const w = book.toWorkbook(results), looks = new Looks(), files: Record<string, Uint8Array> = {}, types: string[] = [], put = (path: string, xml: string, type?: string) => { files[path] = strToU8(xml); if (type) types.push(`<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.${type}+xml"/>`); };
-  const strings = new Map<string, number>(); let uses = 0, charts = 0;
+/** A1# and @ have names of their own in the file, and so do the names LET and LAMBDA give. */
+function operators(f: string, names: Set<string>): string {
+  const t = tokens(f), out = t.map((x) => x.s), local = t.some((x) => x.k === 'call' && /^(?:LET|LAMBDA)$/i.test(x.s));
+  t.forEach((x, i) => {
+    if (x.k === 'name' && local && !names.has(x.s.toUpperCase()) && !/^(?:true|false)$/i.test(x.s)) out[i] = `_xlpm.${x.s}`;
+    if (x.k !== 'op') return;
+    if (x.s === '#') { out[i - 1] = `_xlfn.ANCHORARRAY(${out[i - 1]}`; out[i] = ')'; }
+    if (x.s === '@') { let j = i + 1; while (t[j]?.k === 'space') j++; let depth = 0; if (t[j]?.k === 'call') j++; if (t[j]?.s === '(') do { if (t[j]!.s === '(') depth++; if (t[j]!.s === ')') depth--; j++; } while (depth && t[j]); else { j++; if (t[j]?.s === ':') j += 2; } out[i] = '_xlfn.SINGLE('; out[j - 1] += ')'; }
+  });
+  return out.join('');
+}
+const ARRAY_META = `${HEAD}<metadata xmlns="${NS}" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes><futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>`;
+
+/** `values` writes what is seen instead of the formulas, for programs that lack some of the functions. `results: false` leaves out what formulas work out to, so that the program opening the file has to calculate. */
+export function exportXlsx(book: Book, { results = true, values = false }: { results?: boolean; values?: boolean } = {}): Uint8Array {
+  const w = book.toWorkbook(results), known = new Set(Object.keys(w.names).map((n) => n.toUpperCase())), looks = new Looks(), files: Record<string, Uint8Array> = {}, types: string[] = [], put = (path: string, xml: string, type?: string) => { files[path] = strToU8(xml); if (type) types.push(`<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.${type}+xml"/>`); };
+  const strings = new Map<string, number>(); let uses = 0, charts = 0, arrays = false;
   const str = (s: string) => { uses++; let i = strings.get(s); if (i === undefined) strings.set(s, i = strings.size); return i; };
   w.sheets.forEach((s, n) => {
-    const view = book.order[n]!, drawing = s.charts.length ? `<drawing r:id="rId1"/>` : '';
-    put(`xl/worksheets/sheet${n + 1}.xml`, sheetXml(s, view, looks, str, drawing, n === w.sheets.findIndex((x) => !x.hidden)), 'spreadsheetml.worksheet');
+    const view = book.order[n]!, notes = new Map<string, { r: number; c: number; text: string; who: string }>(), at = `xl/worksheets/_rels/sheet${n + 1}.xml.rels`;
+    // What a formula fills beside itself is written too, for programs that do not work it out.
+    const own = new Map<string, string>();
+    for (const [a, cell] of Object.entries(s.cells)) if (cell.f !== undefined) { const p = parseAddress(a)!, q = book.fills(view, p.r, p.c), plain = values || /\bPIVOT\(/i.test(cell.f); if (plain) { delete cell.f; if (cell.c !== undefined) { cell.v = cell.c; delete cell.c; } } if (q) { if (!plain) { own.set(a, rangeName(q)); arrays = true; } if (results || plain) for (let r = q.r1; r <= q.r2; r++) for (let c = q.c1; c <= q.c2; c++) { const k = address(r, c), v = book.value(view, r, c), st = book.style(view, r, c); if (k === a) { if (Object.keys(st).length) cell.s = st; if (plain) { if (v === null) delete cell.v; else cell.v = isError(v) ? v.code : v; } } else s.cells[k] = { ...(v !== null ? { v: isError(v) ? v.code : v } : {}), ...(Object.keys(st).length ? { s: st } : {}) }; } } else if (plain && cell.v === undefined) { const v = book.value(view, p.r, p.c); if (v !== null) cell.v = isError(v) ? v.code : v; } }
+    for (const x of s.notes ?? []) { const p = parseAddress(x.cell)!, was = notes.get(x.cell); notes.set(x.cell, { ...p, who: was?.who ?? x.name, text: `${was ? `${was.text}\n` : ''}${x.name ? `${x.name}:\n` : ''}${x.text}` }); }
+    const drawing = `${s.charts.length ? '<drawing r:id="rId1"/>' : ''}${notes.size ? `<legacyDrawing r:id="rId${s.charts.length ? 3 : 2}"/>` : ''}`;
+    if (notes.size) { put(`xl/comments${n + 1}.xml`, commentsXml([...notes.values()]), 'spreadsheetml.comments'); files[`xl/drawings/vmlDrawing${n + 1}.vml`] = strToU8(boxes([...notes.values()], n + 1)); }
+    put(`xl/worksheets/sheet${n + 1}.xml`, sheetXml(s, view, looks, str, drawing, own, known, n === w.sheets.findIndex((x) => !x.hidden)), 'spreadsheetml.worksheet');
+    const links = [...(s.charts.length ? [['drawing', `../drawings/drawing${n + 1}.xml`]] : []), ...(notes.size ? [['comments', `../comments${n + 1}.xml`], ['vmlDrawing', `../drawings/vmlDrawing${n + 1}.vml`]] : [])];
+    if (links.length) put(at, rels(links));
     if (!s.charts.length) return;
-    put(`xl/worksheets/_rels/sheet${n + 1}.xml.rels`, rels([['drawing', `../drawings/drawing${n + 1}.xml`]]));
     const live = book.charts(view).filter((c) => c.q), first = charts;
     put(`xl/drawings/drawing${n + 1}.xml`, `${HEAD}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${live.map((c, i) => anchor(c, view, i + 1)).join('')}</xdr:wsDr>`, 'drawing');
     put(`xl/drawings/_rels/drawing${n + 1}.xml.rels`, rels(live.map((_, i) => ['chart', `../charts/chart${first + i + 1}.xml`])));
     for (const c of live) put(`xl/charts/chart${++charts}.xml`, chartXml(book, c.on, c.q!, c), 'drawingml.chart');
   });
-  const names = [...Object.entries(w.names).map(([n, f]) => `<definedName name="${esc(n)}">${esc(excelFormula(f))}</definedName>`), ...w.sheets.flatMap((s, i) => { const q = s.filter && parseRange(s.filter.range); return q ? [`<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${esc(`${quoteSheet(s.name)}!${fixed(q)}`)}</definedName>`] : []; })];
+  const names = [...Object.entries(w.names).map(([n, f]) => `<definedName name="${esc(n)}">${esc(excelFormula(operators(f, known)))}</definedName>`), ...w.sheets.flatMap((s, i) => { const q = s.filter && parseRange(s.filter.range); return q ? [`<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${esc(`${quoteSheet(s.name)}!${fixed(q)}`)}</definedName>`] : []; })];
   put('xl/workbook.xml', `${HEAD}<workbook xmlns="${NS}" xmlns:r="${REL}"><workbookPr defaultThemeVersion="124226"/><bookViews><workbookView xWindow="0" yWindow="0" windowWidth="24000" windowHeight="12000" activeTab="${Math.max(0, w.sheets.findIndex((s) => !s.hidden))}"/></bookViews><sheets>${w.sheets.map((s, i) => `<sheet name="${esc(s.name)}" sheetId="${i + 1}"${s.hidden ? ' state="hidden"' : ''} r:id="rId${i + 1}"/>`).join('')}</sheets>${names.length ? `<definedNames>${names.join('')}</definedNames>` : ''}<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`, 'spreadsheetml.sheet.main');
-  put('xl/_rels/workbook.xml.rels', rels([...w.sheets.map((_, i) => ['worksheet', `worksheets/sheet${i + 1}.xml`] as [string, string]), ['styles', 'styles.xml'], ['sharedStrings', 'sharedStrings.xml']]));
+  put('xl/_rels/workbook.xml.rels', rels([...w.sheets.map((_, i) => ['worksheet', `worksheets/sheet${i + 1}.xml`] as [string, string]), ['styles', 'styles.xml'], ['sharedStrings', 'sharedStrings.xml'], ...(arrays ? [['sheetMetadata', 'metadata.xml'] as [string, string]] : [])]));
+  if (arrays) put('xl/metadata.xml', ARRAY_META, 'spreadsheetml.sheetMetadata');
   put('xl/styles.xml', looks.xml(), 'spreadsheetml.styles');
   put('xl/sharedStrings.xml', `${HEAD}<sst xmlns="${NS}" count="${uses}" uniqueCount="${strings.size}">${[...strings.keys()].map((s) => `<si><t xml:space="preserve">${cellText(s)}</t></si>`).join('')}</sst>`, 'spreadsheetml.sharedStrings');
   files['docProps/core.xml'] = strToU8(`${HEAD}<cp:coreProperties xmlns:cp="${PKG}/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${esc(w.meta.title)}</dc:title></cp:coreProperties>`);
   files['_rels/.rels'] = strToU8(`${HEAD}<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="${PKG}/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`);
-  files['[Content_Types].xml'] = strToU8(`${HEAD}<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${types.join('')}</Types>`);
+  files['[Content_Types].xml'] = strToU8(`${HEAD}<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${types.join('')}</Types>`);
   return zipSync(files, { level: 6, mtime: new Date('2000-01-01T12:00:00') });
 }
 const rels = (list: [string, string][] | string[][]) => `${HEAD}<Relationships xmlns="${PKG}/relationships">${list.map(([type, target], i) => `<Relationship Id="rId${i + 1}" Type="${REL}/${type}" Target="${target}"/>`).join('')}</Relationships>`;
 const fixed = (q: Rect) => { const p = (r: number, c: number) => `$${colName(c)}$${r + 1}`; return q.r1 === q.r2 && q.c1 === q.c2 ? p(q.r1, q.c1) : `${p(q.r1, q.c1)}:${p(q.r2, q.c2)}`; };
 
-function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => number, drawing: string, active: boolean): string {
+function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => number, drawing: string, own: Map<string, string>, known: Set<string>, active: boolean): string {
   const rows = new Map<number, string[]>(); let right = 0;
   const value = (v: Scalar) => (typeof v === 'number' ? ['', String(v)] : typeof v === 'boolean' ? [' t="b"', v ? '1' : '0'] : null);
-  for (const [a, cell] of Object.entries(s.cells)) {
-    const { r, c } = parseAddress(a)!, style = cell.s ? looks.id(cell.s) : 0, st = style ? ` s="${style}"` : ''; right = Math.max(right, c);
+  // Excel wants the cells of a row from left to right.
+  for (const { a, r, c, cell } of Object.entries(s.cells).map(([a, cell]) => ({ a, cell, ...parseAddress(a)! })).sort((x, y) => x.r - y.r || x.c - y.c)) {
+    const style = cell.s ? looks.id(cell.s) : 0, st = style ? ` s="${style}"` : ''; right = Math.max(right, c);
     let x: string;
     if (cell.f !== undefined) {
       const v = cell.c, plain = v === undefined ? null : value(v), bad = typeof v === 'string' && /^#[A-Z/0-9]+[!?]?$/.test(v) && (ERROR_CODES as string[]).concat('#CYCLE!', '#SPILL!').includes(v);
       const [t, val] = v === undefined ? ['', ''] : plain ?? (bad ? [' t="e"', (ERROR_CODES as string[]).includes(v as string) ? v as string : '#VALUE!'] : [' t="str"', cellText(v as string)]);
-      x = `<c r="${a}"${st}${t}><f>${esc(excelFormula(cell.f))}</f>${v === undefined ? '' : `<v>${val}</v>`}</c>`;
+      const q = own.get(a);
+      x = `<c r="${a}"${st}${t}${q ? ' cm="1"' : ''}><f${q ? ` t="array" ref="${q}"` : ''}>${esc(excelFormula(operators(cell.f, known)))}</f>${v === undefined ? '' : `<v>${val}</v>`}</c>`;
     } else if (cell.v !== undefined) { const plain = value(cell.v); x = plain ? `<c r="${a}"${st}${plain[0]}><v>${plain[1]}</v></c>` : `<c r="${a}"${st} t="s"><v>${str(cell.v as string)}</v></c>`; } else x = `<c r="${a}"${st}/>`;
     const row = rows.get(r); if (row) row.push(x); else rows.set(r, [x]);
   }
@@ -91,6 +114,11 @@ function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => n
     + `<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${total > 760 ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/>${drawing}</worksheet>`;
 }
 
+/** The words of the comments, and the yellow boxes Excel shows them in. */
+type Said = { r: number; c: number; text: string; who: string };
+const commentsXml = (list: Said[]) => { const who = [...new Set(list.map((x) => x.who || 'Baobab'))]; return `${HEAD}<comments xmlns="${NS}"><authors>${who.map((w) => `<author>${esc(w)}</author>`).join('')}</authors><commentList>${list.map((x) => `<comment ref="${address(x.r, x.c)}" authorId="${who.indexOf(x.who || 'Baobab')}"><text><r><rPr><sz val="9"/><rFont val="Tahoma"/><family val="2"/></rPr><t xml:space="preserve">${cellText(x.text)}</t></r></text></comment>`).join('')}</commentList></comments>`; };
+const boxes = (list: Said[], n: number) => `<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="${n}"/></o:shapelayout><v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>${list.map((x, i) => `<v:shape id="_x0000_s${n * 1024 + i + 1}" type="#_x0000_t202" style="position:absolute;width:160pt;height:${Math.min(300, 30 + x.text.split('\n').reduce((a, l) => a + Math.ceil((l.length + 1) / 32), 0) * 13)}pt;z-index:${i + 1};visibility:hidden" fillcolor="#ffffe1" o:insetmode="auto"><v:fill color2="#ffffe1"/><v:shadow on="t" color="black" obscured="t"/><v:path o:connecttype="none"/><v:textbox style="mso-direction-alt:auto"/><x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/><x:AutoFill>False</x:AutoFill><x:Row>${x.r}</x:Row><x:Column>${x.c}</x:Column></x:ClientData></v:shape>`).join('')}</xml>`;
+
 function ruleXml(r: Rule, n: number, looks: Looks): string {
   const first = r.range.split(':')[0]!, arg = (x = '') => (x.startsWith('=') ? excelFormula(x.slice(1)) : x.trim() !== '' && Number.isFinite(Number(x)) ? x : `"${x.replaceAll('"', '""')}"`), f = (...x: string[]) => x.map((y) => `<formula>${esc(y)}</formula>`).join(''), look = r.style ? ` dxfId="${looks.diff(r.style)}"` : '';
   const rule = (type: string, more = '', body = '') => `<conditionalFormatting sqref="${r.range}"><cfRule type="${type}"${look} priority="${n}"${more}>${body}</cfRule></conditionalFormatting>`;
@@ -99,6 +127,9 @@ function ruleXml(r: Rule, n: number, looks: Looks): string {
     case 'equal': return rule('cellIs', ' operator="equal"', f(arg(r.a))); case 'notEqual': return rule('cellIs', ' operator="notEqual"', f(arg(r.a)));
     case 'contains': return rule('containsText', ` operator="containsText" text="${esc(r.a ?? '')}"`, f(`NOT(ISERROR(SEARCH("${(r.a ?? '').replaceAll('"', '""')}",${first})))`));
     case 'duplicate': return rule('duplicateValues'); case 'blank': return rule('containsBlanks', '', f(`LEN(TRIM(${first}))=0`)); case 'notBlank': return rule('notContainsBlanks', '', f(`LEN(TRIM(${first}))>0`));
+    case 'top': case 'bottom': return rule('top10', ` rank="${Math.max(1, Math.trunc(Number(r.a)) || 10)}"${r.kind === 'bottom' ? ' bottom="1"' : ''}`); case 'above': return rule('aboveAverage'); case 'below': return rule('aboveAverage', ' aboveAverage="0"');
+    case 'bar': return rule('dataBar', '', `<dataBar><cfvo type="num" val="0"/><cfvo type="max"/><color rgb="FF${(r.colors?.[0] ?? '#7db4ff').slice(1).toUpperCase()}"/></dataBar>`);
+    case 'icons': return rule('iconSet', '', `<iconSet iconSet="${{ arrows: '3Arrows', lights: '3TrafficLights1', signs: '3Symbols2', flags: '3Flags' }[r.icons ?? 'arrows']}"><cfvo type="percent" val="0"/><cfvo type="percent" val="33"/><cfvo type="percent" val="67"/></iconSet>`);
     case 'formula': return rule('expression', '', f(arg(r.a)));
     case 'scale': { const c = r.colors?.length ? r.colors : ['#ffffff', '#1d7a46'], stops = c.length > 2 ? ['min', 'percentile" val="50', 'max'] : ['min', 'max'], use = c.length > 2 ? c.slice(0, 3) : [c[0]!, c.at(-1)!]; return rule('colorScale', '', `<colorScale>${stops.map((t) => `<cfvo type="${t}"/>`).join('')}${use.map((x) => `<color rgb="FF${x.slice(1).toUpperCase()}"/>`).join('')}</colorScale>`); }
   }
