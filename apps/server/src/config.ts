@@ -1,0 +1,40 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+export interface Config {
+  production: boolean; host: string; port: number; dataDir: string; databaseUrl: string | null;
+  /** The address people type, when a proxy changes the Host header. */
+  publicUrl: string | null;
+  secretKey: Buffer; allowRegistration: boolean; trustProxy: boolean; storageLimit: number; soffice: string | null; logLevel: string;
+}
+
+const flag = (v: string | undefined, fallback: boolean) => (v === undefined || v === '' ? fallback : /^(1|true|yes|on)$/i.test(v));
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const production = env.NODE_ENV === 'production';
+  const dataDir = resolve(env.DATA_DIR || 'data');
+  return {
+    production, dataDir, host: env.HOST || (production ? '0.0.0.0' : '127.0.0.1'), port: Number(env.PORT) || 4100,
+    databaseUrl: env.DATABASE_URL || null, publicUrl: env.PUBLIC_URL ? new URL(env.PUBLIC_URL).origin : null,
+    secretKey: secretKey(env.SECRET_KEY, production, dataDir),
+    allowRegistration: flag(env.ALLOW_REGISTRATION, true), trustProxy: flag(env.TRUST_PROXY, false),
+    storageLimit: (Number(env.STORAGE_LIMIT_MB) || 1024) * 1024 * 1024,
+    soffice: env.SOFFICE_PATH || ['/usr/bin/soffice', '/Applications/LibreOffice.app/Contents/MacOS/soffice', 'C:\\Program Files\\LibreOffice\\program\\soffice.exe'].find((p) => existsSync(p)) || null,
+    logLevel: env.LOG_LEVEL || 'info',
+  };
+}
+
+/** Encrypts two-step sign-in secrets. In production it must be set, so that losing a disk does not lose it, and stealing a database does not reveal it. */
+function secretKey(value: string | undefined, production: boolean, dataDir: string): Buffer {
+  if (value) {
+    const key = Buffer.from(value, 'hex');
+    if (key.length !== 32) throw new Error('SECRET_KEY must be 64 hexadecimal characters. Make one with: openssl rand -hex 32');
+    return key;
+  }
+  if (production) throw new Error('Set SECRET_KEY before running in production. Make one with: openssl rand -hex 32');
+  mkdirSync(dataDir, { recursive: true });
+  const file = join(dataDir, 'secret.key');
+  if (!existsSync(file)) writeFileSync(file, randomBytes(32).toString('hex'), { mode: 0o600 });
+  return Buffer.from(readFileSync(file, 'utf8').trim(), 'hex');
+}
