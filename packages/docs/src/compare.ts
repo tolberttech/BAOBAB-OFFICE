@@ -1,7 +1,7 @@
 /** Finds what changed between two documents and writes it down as suggested changes: accepting them all gives the new one, rejecting them all the old one. */
 import { plainText, type Mark, type Node } from './index.ts';
 
-const TEXT = new Set(['paragraph', 'heading']), ALONE = new Set(['pageBreak', 'horizontalRule', 'tableOfContents', 'codeBlock']);
+const TEXT = new Set(['paragraph', 'heading']), ALONE = new Set(['pageBreak', 'sectionBreak', 'horizontalRule', 'tableOfContents', 'codeBlock']);
 
 /** The longest run of equal items in both lists, as pairs of places. */
 function common<T>(a: T[], b: T[], same: (x: T, y: T) => number): [number, number][] {

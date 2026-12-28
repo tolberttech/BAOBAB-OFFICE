@@ -4,6 +4,7 @@ import { equationText } from './math.ts';
 export * from './math.ts';
 import { cleanEntry, entryText } from './entries.ts';
 export * from './entries.ts';
+export * from './parts.ts';
 import { CITE_STYLES, type CiteStyle } from './cite.ts';
 
 export interface Mark { type: string; attrs?: Record<string, any> }
@@ -92,7 +93,7 @@ export function* walk(node: Node): Generator<Node> {
   for (const child of node.content ?? []) yield* walk(child);
 }
 
-const BLOCKS = new Set(['paragraph', 'heading', 'codeBlock', 'tableRow', 'pageBreak', 'horizontalRule', 'tableOfContents']);
+const BLOCKS = new Set(['paragraph', 'heading', 'codeBlock', 'tableRow', 'pageBreak', 'sectionBreak', 'horizontalRule', 'tableOfContents']);
 /** The words of a document, for search and previews. */
 export function plainText(node: Node): string {
   let out = '';

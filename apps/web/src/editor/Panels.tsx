@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Check, RotateCcw, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { compare, outline, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
 import type { User } from '../api.ts';
 import { assetUrl } from '../assets.ts';
@@ -52,10 +52,11 @@ export function Outline({ editor }: { editor: Editor }) {
   return items.length ? <ul className="outline">{items.map((h, i) => <li key={i}><button type="button" style={{ paddingInlineStart: `${h.level * 12}px` }} onClick={() => show(i)}>{h.text}</button></li>)}</ul> : <p className="hint">{t('Use heading styles and the parts of your document will be listed here.')}</p>;
 }
 
-export function PageSetup({ meta, editable, onChange }: { meta: Meta; editable: boolean; onChange: (m: Partial<Meta>) => void }) {
+export function PageSetup({ meta, editable, onChange, children }: { children?: ReactNode; meta: Meta; editable: boolean; onChange: (m: Partial<Meta>) => void }) {
   const margin = (key: 'marginTop' | 'marginRight' | 'marginBottom' | 'marginLeft', label: string) => <label className="field">{label}<input type="number" min={0} max={80} step={0.1} value={meta[key]} onChange={(e) => { const n = e.target.valueAsNumber; if (n >= 0 && n <= 80) onChange({ [key]: n }); }} /></label>;
   return (
     <fieldset className="page-setup" disabled={!editable}>
+      {children}
       <label className="field">{t('Paper')}<select value={meta.pageSize} onChange={(e) => onChange({ pageSize: e.target.value as Meta['pageSize'] })}><option value="A4">A4</option><option value="Letter">Letter</option></select></label>
       <label className="field">{t('Direction')}<select value={meta.landscape ? 'l' : 'p'} onChange={(e) => onChange({ landscape: e.target.value === 'l' })}><option value="p">{t('Upright')}</option><option value="l">{t('Sideways')}</option></select></label>
       <div className="four"><span>{t('Margins (mm)')}</span>{margin('marginTop', t('Top'))}{margin('marginBottom', t('Bottom'))}{margin('marginLeft', t('Left'))}{margin('marginRight', t('Right'))}</div>

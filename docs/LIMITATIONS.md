@@ -12,6 +12,7 @@ Not built: Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations
 - The page on screen is one continuous sheet. Page breaks fall where they really fall only in PDF, Word and print.
 - Equations are written as text in the LaTeX way, with buttons that put in the parts; they are not typed inside the drawing itself. They cover school and most university mathematics. Frames, struck-out terms and signs in front of a letter are left out. In a PDF, LibreOffice draws them, with small differences in spacing.
 - Locking a text so that only its form fields can be filled in guards against mistakes; it is not security. Anyone who may change the document can open the lock, as in Word without a password. The lock and the fields go to Word and back; the legacy fields of old Word files become modern ones, and fields that hold pictures or formatted text become ordinary text. In a PDF, empty fields and tick boxes can be filled in with any PDF reader, while answers already given are ordinary text. Fonts in PDF fields lack some African letters, such as ọ, which depends on the PDF reader.
+- A document can have parts with their own paper, direction, margins, columns, header and footer. While writing, all parts stand on one long sheet, as wide as the widest; columns of a document with several parts show only in print, PDF and Word. Page numbers run on through all parts, and paper is A4 or Letter.
 - The table of contents has page numbers in Word after "Update field", but not in the PDF.
 - Footnotes are plain text. Browser printing puts them at the end; Word and PDF put them at the foot of the page.
 - Columns hold for the whole document, title included. On screen they run the length of the document; in PDF, Word and print they run page by page.
@@ -22,7 +23,7 @@ Not built: Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations
 ## Word files
 
 - Opens `.docx` only, not `.doc` or `.odt`.
-- These are changed or left out on opening, and the person is told each time: tracked formatting, text boxes, charts, sections, columns that differ by part, custom numbering, tab stops, embedded files, pictures in EMF or WMF, and headers that differ by page. The original file can always be downloaded again.
+- These are changed or left out on opening, and the person is told each time: tracked formatting, text boxes, charts, custom numbering, tab stops, embedded files, pictures in EMF or WMF, and headers that differ by page. The original file can always be downloaded again.
 - Tested with a file built on Word's template, a LibreOffice file, files made for the tests, and exports opened in LibreOffice. **Not tested in Microsoft Word itself**, which was not available. Try it with your own files before relying on it.
 
 ## Sheets

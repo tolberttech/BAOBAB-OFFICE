@@ -1,11 +1,11 @@
 /** Baobab document → DOCX. Runs in the browser (so exporting works offline) and on the server. */
 import {
   AlignmentType, BorderStyle, CommentRangeEnd, CommentRangeStart, CommentReference, Document, ExternalHyperlink, Footer, FootnoteReferenceRun, Header, HeadingLevel, ImageRun, ImportedXmlComponent,
-  LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, Paragraph, ShadingType, Tab, Table, TableCell, TableLayoutType, TableOfContents, TableRow, TextRun,
-  VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ParagraphChild,
+  LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, Paragraph, SectionType, ShadingType, Tab, Table, TableCell, TableLayoutType, TableOfContents, TableRow, TextRun,
+  VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { cleanEntry, hintOf, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, PARAGRAPH, outline, parseMath, safeLink, type DocumentContent, type Node } from '../index.ts';
+import { cleanEntry, hintOf, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, outline, parseMath, safeLink, type DocumentContent, type Node } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
@@ -70,9 +70,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
   const scan = (n: Node) => { for (const m of n.marks ?? []) if (m.type === 'comment') lastText.set(m.attrs?.id, n); n.content?.forEach(scan); };
   scan(doc);
 
-  const [shortSide, longSide] = PAGE_MM[meta.pageSize];
-  const pageWidth = meta.landscape ? longSide : shortSide;
-  const textWidth = (((pageWidth - meta.marginLeft - meta.marginRight) / 25.4) * 96 - (meta.columns - 1) * 48) / meta.columns;
+  const textWidth = (p: PartSettings) => (((paperOf(p)[0] - p.marginLeft - p.marginRight) / 25.4) * 96 - (p.columns - 1) * 48) / p.columns;
 
   const runOptions = (n: Node, around: Around): Omit<IRunOptions, 'children'> & Record<string, unknown> => {
     const has = (t: string) => n.marks?.find((m) => m.type === t);
@@ -162,7 +160,8 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         for (const line of (n.content ?? []).map((c) => c.text ?? '').join('').split('\n')) out.push(new Paragraph({ style: 'Code', children: [new TextRun({ children: withTabs(line) })] }));
         break;
       case 'horizontalRule': out.push(new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: 'A0AEC0', space: 1 } }, children: [] })); break;
-      case 'pageBreak': out.push(new Paragraph({ spacing: { before: 0, after: 0 }, children: [new PageBreak()] })); break;
+      // Only between the main paragraphs does the end of a part count; elsewhere, as in a table, it is a new page.
+      case 'pageBreak': case 'sectionBreak': out.push(new Paragraph({ spacing: { before: 0, after: 0 }, children: [new PageBreak()] })); break;
       case 'tableOfContents':
         out.push(new Paragraph({ style: 'TOCHeading', children: [new TextRun('Contents')] }));
         out.push(new TableOfContents('Contents', { hyperlink: true, headingStyleRange: '1-3', cachedEntries: outline(doc).filter((h) => h.level <= 3).map((h) => ({ title: printable(h.text), level: h.level })) }));
@@ -233,11 +232,24 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     });
   };
 
-  const children = await blocks(doc.content, { depth: 0, width: textWidth });
-  if (children.at(-1) instanceof Table) children.push(new Paragraph({}));
-  const pageLine = () => new Paragraph({ alignment: ALIGN[meta.pageNumbers] ?? AlignmentType.LEFT, spacing: { after: 0 }, children: [new TextRun({ children: [PageNumber.CURRENT], size: '9pt' })] });
+  const parts = partsOf(doc, meta), sections: ISectionOptions[] = [];
+  const pageLine = (p: PartSettings) => new Paragraph({ alignment: ALIGN[p.pageNumbers] ?? AlignmentType.LEFT, spacing: { after: 0 }, children: [new TextRun({ children: [PageNumber.CURRENT], size: '9pt' })] });
   const small = (text: string) => new Paragraph({ spacing: { after: 0 }, children: [new TextRun({ text: printable(text), size: '9pt', color: '4A5568' })] });
-  const footer = [...(meta.footer ? [small(meta.footer)] : []), ...(meta.pageNumbers !== 'none' ? [pageLine()] : [])];
+  // Word repeats the last part's header where a part has none, so an empty one is written.
+  const heads = parts.some((p) => p.settings.header), feet = parts.some((p) => p.settings.footer || p.settings.pageNumbers !== 'none');
+  for (const { settings: p, here, content } of parts) {
+    const children = await blocks(content, { depth: 0, width: textWidth(p) }), [shortSide, longSide] = PAGE_MM[p.pageSize]; if (children.at(-1) instanceof Table) children.push(new Paragraph({}));
+    sections.push({
+      properties: { ...(sections.length ? { type: here ? SectionType.CONTINUOUS : SectionType.NEXT_PAGE } : {}), page: {
+        // The library swaps width and height itself for landscape pages.
+        size: { width: mm(shortSide), height: mm(longSide), orientation: p.landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
+        margin: { top: mm(p.marginTop), right: mm(p.marginRight), bottom: mm(p.marginBottom), left: mm(p.marginLeft), header: mm(Math.min(12.5, p.marginTop / 2)), footer: mm(Math.min(12.5, p.marginBottom / 2)) },
+      }, ...(p.columns > 1 ? { column: { count: p.columns, space: 720, equalWidth: true } } : {}) },
+      ...(heads ? { headers: { default: new Header({ children: [small(p.header)] }) } } : {}),
+      ...(feet ? { footers: { default: new Footer({ children: [...(p.footer || p.pageNumbers === 'none' ? [small(p.footer)] : []), ...(p.pageNumbers !== 'none' ? [pageLine(p)] : [])] }) } } : {}),
+      children,
+    });
+  }
   const replies = (id: string) => comments.filter((c) => c.parent === id);
 
   const file = new Document({
@@ -259,18 +271,9 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     },
     numbering: { config: numbering }, footnotes,
     ...(threads.length ? { comments: { children: threads.map((c, i) => ({ id: i, author: printable(c.author), date: new Date(c.at), initials: c.author.slice(0, 2).toUpperCase(), children: [c.text, ...replies(c.id).map((r) => `${r.author}: ${r.text}`)].flatMap((t) => t.split('\n')).map((t) => new Paragraph({ children: [new TextRun(printable(t))] })) })) } } : {}),
-    sections: [{
-      properties: { page: {
-        // The library swaps width and height itself for landscape pages.
-        size: { width: mm(shortSide), height: mm(longSide), orientation: meta.landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
-        margin: { top: mm(meta.marginTop), right: mm(meta.marginRight), bottom: mm(meta.marginBottom), left: mm(meta.marginLeft), header: mm(Math.min(12.5, meta.marginTop / 2)), footer: mm(Math.min(12.5, meta.marginBottom / 2)) },
-      }, ...(meta.columns > 1 ? { column: { count: meta.columns, space: 720, equalWidth: true } } : {}) },
-      ...(meta.header ? { headers: { default: new Header({ children: [small(meta.header)] }) } } : {}),
-      ...(footer.length ? { footers: { default: new Footer({ children: footer }) } } : {}),
-      children,
-    }],
+    sections,
   });
   const bytes = new Uint8Array(await Packer.toArrayBuffer(file)); if (!meta.fillOnly || options.pdf) return bytes;
   // The library has no way to say that only the form may be filled in.
-  const parts = unzipSync(bytes), at = 'word/settings.xml'; parts[at] = strToU8(strFromU8(parts[at]!).replace('<w:defaultTabStop', '<w:documentProtection w:edit="forms" w:enforcement="1"/><w:defaultTabStop')); return zipSync(parts, { level: 6 });
+  const files = unzipSync(bytes), at = 'word/settings.xml'; files[at] = strToU8(strFromU8(files[at]!).replace('<w:defaultTabStop', '<w:documentProtection w:edit="forms" w:enforcement="1"/><w:defaultTabStop')); return zipSync(files, { level: 6 });
 }

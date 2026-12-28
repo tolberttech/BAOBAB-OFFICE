@@ -5,7 +5,7 @@
  * The caller keeps the original file, so nothing is ever truly lost.
  */
 import { unzipSync, strFromU8 } from 'fflate';
-import { cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
+import { cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
 import { readOmml } from './omml.ts';
 import { mathSource } from '../math.ts';
@@ -24,8 +24,7 @@ const WARNINGS = {
   picture: 'Some pictures use a format browsers cannot show (such as EMF or WMF) and were left out.',
   floating: 'Pictures that floated beside text now sit in line with it.',
   equation: 'Some signs or frames in equations were left out.',
-  sections: 'Several sections were joined into one. Page settings and headers come from the last section.',
-  columns: 'Newspaper-style columns were simplified: the whole document has as many as its last part, three at most.',
+  columns: 'Some parts had more than three newspaper-style columns. They now have three.',
   endnote: 'Endnotes became footnotes.',
   noteStyle: 'Formatting inside footnotes was removed.',
   numbering: 'Custom list numbering was simplified.',
@@ -247,36 +246,45 @@ class Importer {
     const props = this.files['docProps/core.xml'] ? this.part('docProps/core.xml') : undefined;
     const title = child(props, 'title');
     meta.title = fileName.replace(/\.docx$/i, '') || (title && textOf(title).trim()) || meta.title;
-    const sections = findAll(body, 'sectPr'), last = child(body, 'sectPr') ?? sections.at(-1);
-    if (sections.length > 1) this.warn('sections');
-    const cols = sections.map((s) => Number(child(s, 'cols')?.attrs.num ?? 1)), now = Number(child(last, 'cols')?.attrs.num ?? 1); meta.columns = now; if (now > 3 || cols.some((n) => n !== now)) this.warn('columns');
-    const size = child(last, 'pgSz')?.attrs, mar = child(last, 'pgMar')?.attrs;
+    // What a section says about its header it takes from the one before when it says nothing.
+    let settings = partOf(this.meta); const sections: El[] = [], gather = (e: El) => { for (const c of e.children) if (c.name === 'sectPr') sections.push(c); else if (c.name !== 'sectPrChange') gather(c); }; gather(body);
+    const made = sections.map((s) => { settings = this.page(s, settings); return { s, settings, here: val(s, 'type') === 'continuous' }; }), last = child(body, 'sectPr') ? made.pop()! : null;
+    Object.assign(meta, last?.settings ?? settings);
+    made.forEach((m, i) => this.ends.set(m.s, { type: 'sectionBreak', attrs: { part: m.settings, here: (made[i + 1] ?? last)?.here ?? false } }));
+  }
+  private ends = new Map<El, Node>();
+
+  private page(s: El, before: PartSettings): PartSettings {
+    const cols = Number(child(s, 'cols')?.attrs.num ?? 1), out: PartSettings = { ...before, columns: cols }; if (cols > 3) this.warn('columns');
+    const size = child(s, 'pgSz')?.attrs, mar = child(s, 'pgMar')?.attrs;
     const w = points(size?.w) ?? 595, h = points(size?.h) ?? 842;
-    meta.landscape = w > h;
-    meta.pageSize = Math.abs(Math.min(w, h) - 612) < Math.abs(Math.min(w, h) - 595) ? 'Letter' : 'A4';
+    out.landscape = w > h;
+    out.pageSize = Math.abs(Math.min(w, h) - 612) < Math.abs(Math.min(w, h) - 595) ? 'Letter' : 'A4';
     const mm = (v: string | undefined, d: number) => { const p = points(v); return p === undefined ? d : Math.round(Math.abs(p) * 0.352778 * 10) / 10; };
-    meta.marginTop = mm(mar?.top, 25.4); meta.marginBottom = mm(mar?.bottom, 25.4); meta.marginLeft = mm(mar?.left, 25.4); meta.marginRight = mm(mar?.right, 25.4);
+    out.marginTop = mm(mar?.top, 25.4); out.marginBottom = mm(mar?.bottom, 25.4); out.marginLeft = mm(mar?.left, 25.4); out.marginRight = mm(mar?.right, 25.4);
     for (const kind of ['header', 'footer'] as const) {
-      const refs = all(last, `${kind}Reference`);
+      const refs = all(s, `${kind}Reference`);
       if (refs.some((r) => r.attrs.type === 'first' || r.attrs.type === 'even')) this.warn('headerVariants');
       const ref = refs.find((r) => (r.attrs.type ?? 'default') === 'default');
       const rel = ref && this.rels(this.main).get(ref.attrs.id ?? '');
       const xml = rel && this.part(rel.target);
       if (!xml) continue;
+      if (kind === 'footer') out.pageNumbers = 'none';
       if (find(xml, 'drawing') || find(xml, 'pict') || find(xml, 'tbl')) this.warn('headerFooter');
       const lines: string[] = [];
       for (const p of findAll(xml, 'p')) {
         const hasPage = findAll(p, 'instrText').some((i) => /^\s*PAGE\b/.test(textOf(i))) || findAll(p, 'fldSimple').some((f) => /^\s*PAGE\b/.test(f.attrs.instr ?? ''));
         if (hasPage) {
           const jc = child(child(p, 'pPr'), 'jc')?.attrs.val ?? this.resolved(val(child(p, 'pPr'), 'pStyle')).para.align;
-          meta.pageNumbers = jc === 'center' ? 'center' : jc === 'right' || jc === 'end' ? 'right' : 'left';
+          out.pageNumbers = jc === 'center' ? 'center' : jc === 'right' || jc === 'end' ? 'right' : 'left';
           continue;
         }
         const text = findAll(p, 'r').map((r) => r.children.map((c) => (c.name === 't' ? textOf(c) : c.name === 'tab' ? '  ' : '')).join('')).join('').trim();
         if (text) lines.push(text);
       }
-      meta[kind] = lines.join(' ').slice(0, 500);
+      out[kind] = lines.join(' ').slice(0, 500);
     }
+    return partOf(out);
   }
 
   // ---- Properties --------------------------------------------------------------------------------------------------
@@ -402,6 +410,7 @@ class Importer {
       if (i) result.push({ node: { type: 'pageBreak' } });
       if (g.length || groups.length === 1) result.push(make(g));
     });
+    const end = this.ends.get(child(pPr, 'sectPr')!); if (end) { if (result.length === 1 && !inline.length && !extra.length) return [{ node: end }]; extra.push({ node: end }); }
     return [...result, ...extra];
   }
 

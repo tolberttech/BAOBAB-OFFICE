@@ -15,7 +15,7 @@ const cache = new WeakMap<PmNode, Partial<Record<CiteStyle, Cited>>>();
 function sources(editor: Editor): Cited { const doc = editor.state.doc, style = around.get(editor)?.style ?? 'apa', known = cache.get(doc) ?? {}; cache.set(doc, known); return known[style] ??= cited(doc.toJSON() as DocNode, style); }
 
 /** Draws again when the document or what the fields show has changed. */
-function drawn(editor: Editor, dom: HTMLElement, draw: () => string, put: () => void) {
+export function drawn(editor: Editor, dom: HTMLElement, draw: () => string, put: () => void) {
   let shown: string | null = null; const f = () => { const next = draw(); if (next !== shown) { shown = next; put(); } }; f(); editor.on('update', f); editor.on('fields', f);
   return { dom, ignoreMutation: () => true, destroy: () => { editor.off('update', f); editor.off('fields', f); } };
 }

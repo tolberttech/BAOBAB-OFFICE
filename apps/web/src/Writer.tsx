@@ -1,10 +1,10 @@
 import { Collaboration } from '@tiptap/extension-collaboration';
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret';
 import type { Editor } from '@tiptap/core';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { Download, FilePenLine, FileText, History, ListTree, MessageSquare, Printer, Settings2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { assetsOf, compare, DEFAULT_META, HEADINGS, PAGE_MM, PARAGRAPH, plainText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
+import { assetsOf, compare, DEFAULT_META, HEADINGS, paperOf, PARAGRAPH, partOf, type PartSettings, plainText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
 import { pickFile } from './actions.ts';
 import { ApiError, messageOf, request, type User } from './api.ts';
 import { assetBytes, assetUrl, claimAsset, keepAsset, preparePicture } from './assets.ts';
@@ -17,6 +17,7 @@ import { FindBar } from './editor/FindBar.tsx';
 import { Equations } from './editor/Equation.tsx';
 import { openFields } from './editor/entries.ts';
 import { FormBar, FormFields } from './editor/Forms.tsx';
+import { breaksIn, pageNames, partAt, printParts, showParts, splitSettings, widest, type Break } from './editor/parts.ts';
 import { Merge, type MergeList } from './editor/Merge.tsx';
 import { Sources } from './editor/Sources.tsx';
 import { Comments, Outline, PageSetup, VersionPreview } from './editor/Panels.tsx';
@@ -26,7 +27,7 @@ import { FALLBACK } from './fonts.ts';
 import { t } from './i18n.ts';
 import { go } from './router.ts';
 import type { DocSession, SessionState } from './session.ts';
-import { colorOf, download, IconButton, MenuItem, toast } from './ui/kit.tsx';
+import { Button, colorOf, download, IconButton, MenuItem, toast } from './ui/kit.tsx';
 
 async function rescue(session: DocSession, title: string, user: User) {
   const { yXmlFragmentToProsemirrorJSON } = await import('@tiptap/y-tiptap');
@@ -63,6 +64,15 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
     editorProps: { attributes: { 'aria-label': t('Document text'), role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true', class: 'text' } },
   }, [session]);
   useEffect(() => { const can = editable && view !== 'original'; if (editor.isEditable !== can) editor.setEditable(can, false); }, [editor, editable, view]);
+  useEffect(() => showParts(editor, meta), [editor, meta]);
+  useEffect(() => printParts(editor), [editor]);
+  const breaks = useDocument(editor, () => breaksIn(editor.state.doc)), at = useEditorState({ editor, selector: ({ editor: e }) => partAt(e.state.doc, e.state.selection.from) });
+  const setPage = (m: Partial<Meta>) => {
+    const [part, rest] = splitSettings(m); if (at.end === null) { session.setMeta(m); return; } if (Object.keys(rest).length) session.setMeta(rest);
+    if (Object.keys(part).length) editor.view.dispatch(editor.state.tr.setNodeAttribute(at.end, 'part', { ...at.settings!, ...part }));
+  };
+  const forAll = () => { const page = at.settings ?? partOf(meta), tr = editor.state.tr; for (const b of breaksIn(tr.doc)) tr.setNodeAttribute(b.pos, 'part', page); editor.view.dispatch(tr); session.setMeta(page); };
+  const joinParts = () => { if (at.start !== null) editor.view.dispatch(editor.state.tr.delete(at.start, at.start + 1)); };
   useEffect(() => openFields(editor, locked), [editor, locked, editable]);
   useEffect(() => showFields(editor, { style: meta.citationStyle, person: person === null ? null : list?.people[person] ?? null }), [editor, meta.citationStyle, person, list]);
   // Without a caret to move, the keyboard can only reach the far side of a wide table if the table itself takes focus.
@@ -128,7 +138,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
 
   return (
     <div className="writer">
-      <PaperStyle meta={meta} resolved={comments.filter((c) => c.resolved).map((c) => c.id)} />
+      <PaperStyle meta={meta} breaks={breaks} resolved={comments.filter((c) => c.resolved).map((c) => c.id)} />
       <FileBar session={session} state={state} user={user} usual={DEFAULT_META.title} making={making} downloads={<>
         <MenuItem icon={<FileText />} onClick={saveDocx}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
@@ -139,7 +149,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
         <div className="scroll">
           {find && <FindBar editor={editor} editable={editable} onClose={() => { setFind(false); editor.commands.focus(); }} />}
           <article className={`paper show-${view}`} style={{ zoom }}>
-            <div className="page-head" aria-hidden={!meta.header}>{meta.header}</div>
+            <div className="page-head" aria-hidden={!(breaks[0]?.part ?? meta).header}>{(breaks[0]?.part ?? meta).header}</div>
             <EditorContent editor={editor} />
             <Notes editor={editor} editable={editable} />
             <div className={`page-foot ${meta.pageNumbers}`}><span>{meta.footer}</span>{meta.pageNumbers !== 'none' && <span title={t('Real page numbers appear in PDF and print')}>1</span>}</div>
@@ -152,7 +162,9 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
           {panel === 'versions' && <Versions<DocumentContent> session={session} editable={writer} connected={state.connected} preview={(c) => <VersionPreview file={file} content={c} now={editor.getJSON() as Node} author={t('Since then')} />} restore={(c) => { session.setMeta(c.meta); editor.chain().setMeta('settled', true).setContent(c.doc).run(); }} />}
           {panel === 'merge' && editable && <Merge editor={editor} file={file} user={user} content={content} list={list} onList={setList} person={person} onPerson={setPerson} />}
           {panel === 'sources' && <Sources editor={editor} editable={editable} style={meta.citationStyle} onStyle={(citationStyle) => session.setMeta({ citationStyle })} />}
-          {panel === 'page' && <PageSetup meta={meta} editable={writer} onChange={(m) => session.setMeta(m)} />}
+          {panel === 'page' && <PageSetup meta={{ ...meta, ...at.settings }} editable={writer} onChange={setPage}>{at.count > 1 && <div className="part-setup"><p><b>{t('Part {n} of {all}', { n: at.index + 1, all: at.count })}</b></p><p className="hint">{t('These settings are for the part in which the cursor stands. Font and text size are for the whole document.')}</p>
+            {at.start !== null && <label className="field">{t('This part starts')}<select value={at.here ? 'here' : 'page'} onChange={(e) => editor.view.dispatch(editor.state.tr.setNodeAttribute(at.start!, 'here', e.target.value === 'here'))}><option value="page">{t('On a new page')}</option><option value="here">{t('On the same page')}</option></select></label>}
+            <div className="row"><Button onClick={forAll}>{t('Use for all parts')}</Button>{at.start !== null && <Button onClick={joinParts}>{t('Join with the part before')}</Button>}</div></div>}</PageSetup>}
         </aside>}
         <nav className="rail" aria-label={t('Panels')}>
           <IconButton label={open ? t('Comments: {n}', { n: open }) : t('Comments')} active={panel === 'comments'} onClick={() => toggle('comments')}><MessageSquare />{open > 0 && <span className="count">{open}</span>}</IconButton>
@@ -180,19 +192,20 @@ function useComments(session: DocSession): Comment[] {
 }
 
 /** The page's size, margins and text style, and the same settings for printing. */
-function PaperStyle({ meta, resolved }: { meta: Meta; resolved: string[] }) {
+function PaperStyle({ meta, breaks, resolved }: { meta: Meta; breaks: Break[]; resolved: string[] }) {
   const css = useMemo(() => {
-    const [short, long] = PAGE_MM[meta.pageSize], [w, h] = meta.landscape ? [long, short] : [short, long], quote = (s: string) => `"${s.replace(/[\\"<]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `).replace(/\s+/g, ' ')}"`;
-    const font = `"${meta.font}", ${FALLBACK[meta.font] ?? 'sans-serif'}`, where = meta.pageNumbers;
+    const [paper, h] = paperOf(meta), parts = [...breaks.map((b, i) => ({ settings: b.part, here: i > 0 && breaks[i - 1]!.here })), { settings: partOf(meta), here: breaks.at(-1)?.here ?? false }], w = breaks.length ? Math.round(widest(parts.map((p) => p.settings)) + meta.marginLeft + meta.marginRight) : paper, quote = (s: string) => `"${s.replace(/[\\"<]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `).replace(/\s+/g, ' ')}"`;
+    const font = `"${meta.font}", ${FALLBACK[meta.font] ?? 'sans-serif'}`;
+    const page = (p: PartSettings) => { const [pw, ph] = paperOf(p), where = p.pageNumbers; return `{size:${pw}mm ${ph}mm;margin:${p.marginTop}mm ${p.marginRight}mm ${p.marginBottom}mm ${p.marginLeft}mm;
+@top-left{content:${p.header ? quote(p.header) : 'none'};font:9pt ${font};color:#4a5568}${p.footer ? `@bottom-${where === 'left' ? 'right' : 'left'}{content:${quote(p.footer)};font:9pt ${font};color:#4a5568}` : ''}${where !== 'none' ? `@bottom-${where}{content:counter(page);font:9pt ${font}}` : ''}}`; };
     return `.paper{--w:${w}mm;--h:${h}mm;--mt:${meta.marginTop}mm;--mr:${meta.marginRight}mm;--mb:${meta.marginBottom}mm;--ml:${meta.marginLeft}mm}
 .text,.version-text .tiptap{font-family:${font};font-size:${meta.fontSize}pt;line-height:${PARAGRAPH.line}}
 .text p,.version-text p{margin:0 0 ${PARAGRAPH.after}pt}
 ${HEADINGS.map((x, i) => `.tiptap h${i + 1}{font-size:${x.size}pt;color:${x.color};margin:${x.before}pt 0 ${x.after}pt${x.italic ? ';font-style:italic' : ''}}`).join('\n')}
-${meta.columns > 1 ? `.text,.version-text .tiptap{column-count:${meta.columns};column-gap:12.7mm}.text .page-break{column-span:all}` : ''}
+${meta.columns > 1 && !breaks.length ? `.text,.version-text .tiptap{column-count:${meta.columns};column-gap:12.7mm}.text .page-break{column-span:all}` : ''}
 ${resolved.filter((r) => /^[\w-]+$/.test(r)).map((r) => `.commented[data-comment="${r}"]{background:none;border:0}`).join('')}
-@page{size:${w}mm ${h}mm;margin:${meta.marginTop}mm ${meta.marginRight}mm ${meta.marginBottom}mm ${meta.marginLeft}mm;
-${meta.header ? `@top-left{content:${quote(meta.header)};font:9pt ${font};color:#4a5568}` : ''}${meta.footer ? `@bottom-${where === 'left' ? 'right' : 'left'}{content:${quote(meta.footer)};font:9pt ${font};color:#4a5568}` : ''}${where !== 'none' ? `@bottom-${where}{content:counter(page);font:9pt ${font}}` : ''}}`;
-  }, [meta, resolved.join()]);
+${breaks.length ? [...new Map(pageNames(parts).map((n, i) => [n, page(parts[i]!.settings)] as const))].map(([n, css]) => `@page ${n}${css}`).join('\n') : `@page${page(partOf(meta))}`}`;
+  }, [meta, breaks, resolved.join()]);
   return <style>{css}</style>;
 }
 

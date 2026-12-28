@@ -28,7 +28,7 @@ export function Merge({ editor, file, user, content, list, onList, person, onPer
   const insert = (name: string) => { editor.chain().focus().insertContent([{ type: 'field', attrs: { name } }]).run(); editor.view.focus(); };
   const together = () => work(async () => {
     const c = content(), assets = new Map<string, Uint8Array>(), { assetsOf } = await import('@baobab/docs'); for (const a of assetsOf(c.doc)) { const b = await assetBytes(file, a); if (b) assets.set(a, b); }
-    go(`/d/${await createDocument({ doc: merge(c.doc, people), meta: { ...c.meta, tracking: false, title: t('{title} for {n} people', { title: c.meta.title, n: people.length }).slice(0, 200) } }, { assets, owner: user.name })}`);
+    go(`/d/${await createDocument({ doc: merge(c.doc, people, c.meta), meta: { ...c.meta, tracking: false, title: t('{title} for {n} people', { title: c.meta.title, n: people.length }).slice(0, 200) } }, { assets, owner: user.name })}`);
   });
   const apart = () => work(async () => {
     if (people.length > FILES) throw new Error(t('At most {n} separate files can be made at once.', { n: FILES })); const c = content(), { exportDocx } = await import('@baobab/docs/docx'), { zipSync } = await import('fflate'), out: Record<string, Uint8Array> = {};

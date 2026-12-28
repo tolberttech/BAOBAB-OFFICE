@@ -11,6 +11,7 @@ import { outline, safeLink, type Node as DocNode } from '@baobab/docs';
 import { t } from '../i18n.ts';
 import { Deletion, Insertion } from './changes.ts';
 import { Entry } from './entries.ts';
+import { SectionBreak } from './parts.ts';
 import { Bibliography, Citation, Equation, Field } from './fields.ts';
 import { Find } from './find.ts';
 
@@ -180,5 +181,5 @@ export const documentExtensions = (picture: Partial<PictureOptions> = {}): AnyEx
   Table.extend({ addAttributes() { return { ...this.parent?.(), borders: { default: true, parseHTML: (e: HTMLElement) => e.getAttribute('data-borders') !== 'none', renderHTML: (a: Record<string, unknown>) => (a.borders === false ? { 'data-borders': 'none', class: 'no-borders' } : {}) } }; } }).configure({ resizable: true, cellMinWidth: 40 }),
   TableRow,
   TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }), TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }),
-  ParagraphFormat, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Field, Citation, Bibliography, Equation, Entry, Find,
+  ParagraphFormat, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Field, Citation, Bibliography, Equation, Entry, SectionBreak, Find,
 ];

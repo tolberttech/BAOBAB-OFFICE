@@ -1,5 +1,5 @@
 /** Mail merge: one document with fields, and a list of people, make a letter for each of them. */
-import { walk, type Node } from './index.ts';
+import { partOf, walk, type Meta, type Node } from './index.ts';
 
 export type Person = Record<string, string>;
 const same = (s: string) => s.trim().toLowerCase().replace(/[\s_]+/g, ' ');
@@ -27,5 +27,5 @@ function fill(n: Node, person: Person): Node[] {
 const quiet = (n: Node): Node => ({ ...n, ...(n.marks ? { marks: n.marks.filter((m) => m.type !== 'comment') } : {}), ...(n.content ? { content: n.content.map(quiet) } : {}) });
 
 export const letterFor = (doc: Node, person: Person): Node => { const [made] = fill(quiet(doc), person); return made!.content!.length ? made! : { type: 'doc', content: [{ type: 'paragraph' }] }; };
-/** All letters in one document, each on a new page. */
-export const merge = (doc: Node, people: Person[]): Node => ({ type: 'doc', content: people.length ? people.flatMap((p, i) => [...(i ? [{ type: 'pageBreak' }] : []), ...letterFor(doc, p).content!]) : [{ type: 'paragraph' }] });
+/** All letters in one document, each on a new page. Letters with parts of their own need the settings of the last part, `meta`. */
+export const merge = (doc: Node, people: Person[], meta?: Meta): Node => ({ type: 'doc', content: people.length ? people.flatMap((p, i) => [...(i ? [meta && doc.content?.some((n) => n.type === 'sectionBreak') ? { type: 'sectionBreak', attrs: { part: partOf(meta), here: false } } : { type: 'pageBreak' }] : []), ...letterFor(doc, p).content!]) : [{ type: 'paragraph' }] });

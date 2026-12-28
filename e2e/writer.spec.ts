@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
-import { plainText, walk } from '../packages/docs/src/index.ts';
+import { PDFDocument } from 'pdf-lib';
+import { partsOf, plainText, walk } from '../packages/docs/src/index.ts';
 import { importDocx } from '../packages/docs/src/docx/index.ts';
 
 const PASSWORD = 'a long password 1';
@@ -337,4 +338,16 @@ test('a form: fields are made, locked, filled in by someone else, and kept in Wo
   await page.getByRole('button', { name: 'Download' }).click(); const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /Word document/ }).click()]), back = await importDocx(await readFile(await file.path()), 'form.docx');
   expect(back.meta.fillOnly).toBe(true); expect(plainText(back.doc)).toContain('Name: Kofi Ọlá'); expect(plainText(back.doc)).toContain('4 March 2026');
   await page.getByRole('button', { name: 'Clear answers' }).click(); await expect(kofi.getByRole('textbox', { name: 'Your name' })).toHaveText(''); await page.getByRole('button', { name: 'Change the form' }).click(); await expect(page.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
+});
+
+test('parts with their own page: a sideways page and columns, in print and in Word files', async ({ page }) => {
+  await register(page); await blank(page); const insert = async (name: string) => { await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name }).click(); }, lines = text(page).locator('.part-break'), side = page.locator('.panel-side');
+  await page.keyboard.type('First part. Last part.'); for (let i = 0; i < 'Last part.'.length; i++) await page.keyboard.press('ArrowLeft'); await insert('Sideways page'); await page.keyboard.type('Wide'); await expect(lines).toHaveText(['Part 2 · on a new page · A4 · sideways', 'Part 3 · on a new page · A4 · upright']);
+  await page.getByRole('button', { name: 'Page setup' }).click(); await expect(side).toContainText('Part 2 of 3'); await side.getByLabel('Header').fill('Tables'); await text(page).getByText('Last part.').click(); await expect(side).toContainText('Part 3 of 3'); await expect(side.getByLabel('Header')).toHaveValue(''); await expect(side.getByLabel(/^Direction/)).toHaveValue('p');
+  await insert('Part with its own page setup'); await side.getByLabel(/^Columns/).selectOption('2'); await side.getByLabel('This part starts').selectOption('here'); await expect(lines.last()).toHaveText('Part 4 · on the same page · A4 · upright · 2 columns'); await page.keyboard.press('Control+End'); await saved(page); await page.reload(); await expect(lines).toHaveCount(3);
+  // Page sizes in points: upright, sideways, upright with the last two parts on it.
+  const printed = await PDFDocument.load(await page.pdf({ preferCSSPageSize: true })); expect(printed.getPages().map((p) => p.getWidth() > p.getHeight())).toEqual([false, true, false]); await expect(page.locator('.print-parts')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Download' }).click(); const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /Word document/ }).click()]), back = await importDocx(await readFile(await file.path()), 'parts.docx');
+  expect(partsOf(back.doc, back.meta).map((p) => [p.settings.landscape, p.settings.columns, p.settings.header, p.here])).toEqual([[false, 1, '', false], [true, 1, 'Tables', false], [false, 1, '', false], [false, 2, '', true]]);
+  await page.getByRole('button', { name: 'Page setup' }).click(); await text(page).getByText('Wide').click(); await side.getByRole('button', { name: 'Join with the part before' }).click(); await expect(lines).toHaveCount(2); await expect(side).toContainText('Part 1 of 3'); await page.getByRole('button', { name: 'Undo' }).click(); await expect(lines).toHaveCount(3);
 });

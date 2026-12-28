@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { deflateSync } from 'node:zlib';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { cleanEntry, cleanMeta, type Mark, DEFAULT_META, plainText, sha256Hex, walk, type Comment, type DocumentContent, type Node } from '../src/index.ts';
+import { partOf, partsOf, cleanEntry, cleanMeta, type Mark, DEFAULT_META, plainText, sha256Hex, walk, type Comment, type DocumentContent, type Node } from '../src/index.ts';
+import { merge } from '../src/merge.ts';
 import { exportDocx, importDocx } from '../src/docx/index.ts';
 
 const fixture = (name: string) => readFile(new URL(`./fixtures/${name}`, import.meta.url));
@@ -151,9 +152,9 @@ test('warns about everything it cannot keep', async () => {
     <w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing><wp:anchor><wps:txbx><w:txbxContent><w:p>${run('boxed')}</w:p></w:txbxContent></wps:txbx></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict><w:txbxContent><w:p>${run('boxed')}</w:p></w:txbxContent></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>
     <w:p><w:r><w:drawing><wp:inline><c:chart r:id="q"/></wp:inline></w:drawing></w:r></w:p>
     <w:p><w:r><w:object/></w:r></w:p>
-    <w:p><w:pPr><w:sectPr><w:cols w:num="2"/></w:sectPr></w:pPr></w:p>
+    <w:p><w:pPr><w:sectPr><w:cols w:num="5"/></w:sectPr></w:pPr></w:p>
     <w:sectPr/>`));
-  assert.deepEqual(warnings.map((w) => w.code).sort(), ['chart', 'columns', 'embedded', 'sections', 'textbox', 'tracked']);
+  assert.deepEqual(warnings.map((w) => w.code).sort(), ['chart', 'columns', 'embedded', 'textbox', 'tracked']);
   const text = plainText(doc);
   assert.ok(text.includes('kept') && text.includes('x = 1') && !text.includes('gone'));
   assert.deepEqual(findText(doc, 'gone')!.marks!.map((m) => m.type), ['deletion'], 'deleted words stay, marked as deleted');
@@ -243,4 +244,16 @@ test('form fields go to Word and back, also those of older files and those aroun
   const old = (data: string, instr: string, shown = '') => `<w:r><w:fldChar w:fldCharType="begin"><w:ffData>${data}</w:ffData></w:fldChar></w:r><w:r><w:instrText> ${instr} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${shown && `<w:r><w:t>${shown}</w:t></w:r>`}<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
   const got = await body(`<w:p><w:r><w:t xml:space="preserve">Old: </w:t></w:r>${old('<w:name w:val="Village"/><w:textInput/>', 'FORMTEXT', 'Kumasi')}${old('<w:name w:val="Check1"/><w:checkBox><w:default w:val="0"/><w:checked/></w:checkBox>', 'FORMCHECKBOX')}${old('<w:name w:val="Dropdown1"/><w:ddList><w:result w:val="1"/><w:listEntry w:val="A"/><w:listEntry w:val="B"/></w:ddList>', 'FORMDROPDOWN')}${old('<w:name w:val="Text2"/><w:textInput/>', 'FORMTEXT', '     ')}</w:p><w:sdt><w:sdtPr><w:alias w:val="Title"/><w:text/></w:sdtPr><w:sdtContent><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Whole</w:t></w:r></w:p></w:sdtContent></w:sdt>`);
   assert.deepEqual([...walk(got.doc)].filter((n) => n.type === 'entry').map((n) => [n.attrs!.kind, n.attrs!.label, n.attrs!.value]), [['text', 'Village', 'Kumasi'], ['check', '', 'yes'], ['choice', '', 'B'], ['text', '', ''], ['text', 'Title', 'Whole']]); assert.equal(got.doc.content![1]!.type, 'heading'); assert.deepEqual(got.warnings, []);
+});
+
+test('parts with their own page go to Word and back, with headers that Word would otherwise repeat', async () => {
+  const p = (text: string): Node => ({ type: 'paragraph', content: [{ type: 'text', text }] }), first = partOf({ ...DEFAULT_META, header: 'First', columns: 2, pageNumbers: 'center' }), wide = partOf({ ...DEFAULT_META, landscape: true, marginLeft: 10, footer: 'Wide' }), meta = { ...DEFAULT_META, pageSize: 'Letter' as const };
+  const doc: Node = { type: 'doc', content: [p('one'), { type: 'sectionBreak', attrs: { part: first, here: false } }, p('two'), { ...p('Heading'), type: 'heading', attrs: { level: 2 } }, { type: 'sectionBreak', attrs: { part: wide, here: true } }, p('three')] };
+  const bytes = await exportDocx({ doc, meta, comments: [] }, { asset: async () => null }), back = await importDocx(bytes, 'parts.docx'); assert.deepEqual(back.warnings, []); assert.deepEqual(back.doc, doc);
+  assert.deepEqual(partOf(back.meta), partOf(meta)); assert.deepEqual(partsOf(back.doc, back.meta).map((x) => [x.settings.landscape, x.settings.header, x.here, plainText({ type: 'doc', content: x.content })]), [[false, 'First', false, 'one'], [true, '', false, 'two\nHeading'], [false, '', true, 'three']]);
+
+  // As Word writes it: the end of a part stands in its last paragraph, and what is not said comes from the part before.
+  const said = await importDocx(word('<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="p0"/><w:pgSz w:w="16838" w:h="11906"/></w:sectPr></w:pPr><w:r><w:t>one</w:t></w:r></w:p><w:p><w:r><w:t>two</w:t></w:r></w:p><w:sectPr><w:type w:val="continuous"/><w:sectPrChange><w:sectPr/></w:sectPrChange><w:cols w:num="2"/></w:sectPr>', { header: '<w:p><w:r><w:t>Top</w:t></w:r></w:p>' }), 'x.docx');
+  assert.deepEqual(partsOf(said.doc, said.meta).map((x) => [x.settings.header, x.settings.landscape, x.settings.columns, x.here, plainText({ type: 'doc', content: x.content })]), [['Top', true, 1, false, 'one'], ['Top', false, 2, true, 'two']]);
+  const letters = partsOf(merge(doc, [{ a: '1' }, { a: '2' }], meta), meta); assert.deepEqual(letters.map((x) => x.settings.landscape), [false, true, false, false, true, false]);
 });

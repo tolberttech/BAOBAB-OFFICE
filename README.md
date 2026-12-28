@@ -7,7 +7,7 @@ Version 0.1 contains **Home**, **Baobab Drive**, **Baobab Writer**, **Baobab She
 What works today:
 
 - Accounts, with two-step sign-in, a list of signed-in devices, an activity log, data export and account deletion.
-- Writer: styles, fonts, lists, tables, pictures, links, footnotes, comments, table of contents, equations, form fields with fillable PDFs, headers and footers, page setup, find and replace, six templates.
+- Writer: styles, fonts, lists, tables, pictures, links, footnotes, comments, table of contents, equations, form fields with fillable PDFs, parts with their own page setup, headers and footers, page setup, find and replace, six templates.
 - Word files: open `.docx`, change them, download `.docx` or PDF. Anything that cannot be kept is listed when the file is opened, and the original file stays available.
 - Sheets: 259 functions, tables with names for formulas, live pivot tables that can show the rows behind a number, results that spread over cells, names, comments on cells, pictures, locked sheets with cells to fill in, rows and columns that fold away, money and date formats, charts, sorting, filters, colour rules with bars and signs, rules about what may be typed, links, small charts in cells, removing duplicates, splitting text, goal seek, frozen rows and columns, find and replace, four templates.
 - Excel files: open `.xlsx`, `.xlsm` and `.csv`, change them, download `.xlsx`, `.csv` or PDF, with the same list of what could not be kept.
