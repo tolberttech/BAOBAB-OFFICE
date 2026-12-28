@@ -41,7 +41,7 @@ async function person(base: string, name: string) {
   const registered = await call('POST', '/api/register', { email, name, password: PASSWORD });
   return {
     name, email, call, id: registered.json.user?.id as string, get cookie() { return cookie; }, set cookie(c: string) { cookie = c; },
-    async file(title = 'Test') { const id = randomUUID(); await call('PUT', `/api/files/${id}`, { title }); return id; },
+    async file(title = 'Test', kind = 'document') { const id = randomUUID(); await call('PUT', `/api/files/${id}`, { title, kind }); return id; },
     open: (file: string, doc = new Y.Doc()) => connect(base, cookie, file, doc),
   };
 }

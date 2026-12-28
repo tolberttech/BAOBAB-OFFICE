@@ -1,0 +1,93 @@
+/** The Baobab workbook: a plain description by position, used for versions, templates and file conversion. The live, shared form is in book.ts. */
+
+export type Scalar = number | string | boolean;
+export type HAlign = 'left' | 'center' | 'right';
+export type VAlign = 'top' | 'middle' | 'bottom';
+export type BorderKind = 'thin' | 'medium' | 'thick' | 'dashed' | 'dotted' | 'double';
+
+/** How a cell looks. Every key is optional; a missing one means the default. */
+export interface Style {
+  b?: 1; i?: 1; u?: 1; s?: 1;
+  font?: string; size?: number; color?: string; fill?: string;
+  h?: HAlign; v?: VAlign; wrap?: 1; indent?: number;
+  /** An Excel number format, such as `#,##0.00`. */
+  nf?: string;
+  /** Borders as "kind #rrggbb". */
+  bt?: string; br?: string; bb?: string; bl?: string;
+}
+
+/** `f` is a formula as people type it, without "=". `c` is the result another program stored, kept when Baobab cannot work the formula out itself. */
+export interface Cell { v?: Scalar; f?: string; c?: Scalar; s?: Style }
+export interface Line { size?: number; hidden?: 1; s?: Style }
+
+export type ChartKind = 'column' | 'bar' | 'line' | 'area' | 'pie' | 'scatter';
+export const CHART_KINDS: ChartKind[] = ['column', 'bar', 'line', 'area', 'pie', 'scatter'];
+/** `range` is a place such as `A1:C9` on `sheet`. Position and size are in pixels on the sheet at 100%. */
+export interface Chart { id: string; kind: ChartKind; title: string; sheet?: string; range: string; /** Series run along rows instead of columns. */ byRow?: 1; stacked?: 1; x: number; y: number; w: number; h: number }
+
+export type RuleKind = 'greater' | 'less' | 'between' | 'equal' | 'notEqual' | 'contains' | 'duplicate' | 'formula' | 'scale' | 'blank' | 'notBlank';
+/** Colours cells by what is in them. `a` and `b` are values or formulas; a scale uses `colors` from low to high. */
+export interface Rule { id: string; range: string; kind: RuleKind; a?: string; b?: string; style?: Style; colors?: string[] }
+export interface ListRule { range: string; /** The choices, or a range as "=A1:A9". */ list: string }
+/** Column offset in the range (0 is the first) to the displayed values that stay visible. */
+export interface Filter { range: string; keep: Record<number, string[]> }
+
+export interface Sheet {
+  id: string; name: string; rows: number; cols: number;
+  cells: Record<string, Cell>;
+  colInfo: Record<number, Line>; rowInfo: Record<number, Line>;
+  merges: string[]; frozen: { rows: number; cols: number };
+  charts: Chart[]; rules: Rule[]; lists: ListRule[]; filter?: Filter; color?: string; hidden?: 1;
+}
+export interface Workbook { meta: { title: string }; sheets: Sheet[]; names: Record<string, string> }
+
+export const DEFAULT_ROWS = 200, DEFAULT_COLS = 26, MAX_ROWS = 100_000, MAX_COLS = 1000, MAX_CELLS = 300_000;
+export const ROW_HEIGHT = 22, COL_WIDTH = 96;
+export const DEFAULT_FONT = 'Calibri', DEFAULT_SIZE = 11;
+
+export const emptySheet = (name: string, id = 's1'): Sheet => ({ id, name, rows: DEFAULT_ROWS, cols: DEFAULT_COLS, cells: {}, colInfo: {}, rowInfo: {}, merges: [], frozen: { rows: 0, cols: 0 }, charts: [], rules: [], lists: [] });
+export const emptyWorkbook = (title = 'Untitled spreadsheet'): Workbook => ({ meta: { title }, sheets: [emptySheet('Sheet1')], names: {} });
+
+// ---- Addresses -------------------------------------------------------------------------------------------------------
+
+export function colName(c: number): string { let s = ''; for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; }
+export function colIndex(name: string): number { let n = 0; for (const ch of name.toUpperCase()) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; }
+export const address = (r: number, c: number) => `${colName(c)}${r + 1}`;
+export function parseAddress(a: string): { r: number; c: number } | null {
+  const m = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})$/.exec(a);
+  return m ? { r: Number(m[2]) - 1, c: colIndex(m[1]!) } : null;
+}
+export interface Rect { r1: number; c1: number; r2: number; c2: number }
+export const rect = (r1: number, c1: number, r2 = r1, c2 = c1): Rect => ({ r1: Math.min(r1, r2), c1: Math.min(c1, c2), r2: Math.max(r1, r2), c2: Math.max(c1, c2) });
+export const inside = (q: Rect, r: number, c: number) => r >= q.r1 && r <= q.r2 && c >= q.c1 && c <= q.c2;
+export const meets = (a: Rect, b: Rect) => a.r1 <= b.r2 && b.r1 <= a.r2 && a.c1 <= b.c2 && b.c1 <= a.c2;
+export function parseRange(a: string): Rect | null {
+  const [x, y, more] = a.split(':'), p = x && parseAddress(x), q = y === undefined ? p : parseAddress(y);
+  return p && q && more === undefined ? rect(p.r, p.c, q.r, q.c) : null;
+}
+export const rangeName = (q: Rect) => (q.r1 === q.r2 && q.c1 === q.c2 ? address(q.r1, q.c1) : `${address(q.r1, q.c1)}:${address(q.r2, q.c2)}`);
+/** A sheet's name as it is written in a formula. */
+export const quoteSheet = (name: string) => (/^[\p{L}_][\p{L}\p{N}_.]*$/u.test(name) && !/^[A-Za-z]{1,3}\d+$/.test(name) && !/^(r|c|r\d*c\d*)$/i.test(name) ? name : `'${name.replaceAll("'", "''")}'`);
+export const validSheetName = (name: string) => name.length > 0 && name.length <= 31 && !/[\\/?*[\]:\u0000-\u001f\u27e6\u27e7]/.test(name) && !/^'|'$/.test(name);
+
+// ---- Values from other people's browsers and files are checked before use ---------------------------------------------
+
+const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : undefined);
+const size = (v: unknown, min: number, max: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : undefined);
+const border = (v: unknown) => (typeof v === 'string' && /^(thin|medium|thick|dashed|dotted|double) #[0-9a-f]{6}$/i.test(v) ? v : undefined);
+export function cleanStyle(raw: unknown): Style {
+  if (!raw || typeof raw !== 'object') return {};
+  const o = raw as Record<string, unknown>, out: Style = {}, put = <K extends keyof Style>(k: K, v: Style[K] | undefined | false | '') => { if (v) out[k] = v; };
+  for (const k of ['b', 'i', 'u', 's', 'wrap'] as const) if (o[k]) out[k] = 1;
+  put('font', typeof o.font === 'string' && /^[\p{L}\p{N} _-]{1,60}$/u.test(o.font) && o.font);
+  put('size', size(o.size, 4, 96)); put('color', hex(o.color)); put('fill', hex(o.fill));
+  put('h', (['left', 'center', 'right'] as const).find((x) => x === o.h)); put('v', (['top', 'middle', 'bottom'] as const).find((x) => x === o.v));
+  put('indent', size(o.indent, 0, 15)); put('nf', typeof o.nf === 'string' && o.nf !== 'General' && o.nf.slice(0, 255));
+  for (const k of ['bt', 'br', 'bb', 'bl'] as const) put(k, border(o[k]));
+  return out;
+}
+/** The same look always gives the same text, whatever order its parts were set in. */
+export const styleText = (s: Style) => JSON.stringify(Object.fromEntries(Object.entries(s).sort(([a], [b]) => (a < b ? -1 : 1))));
+
+const MAX_TEXT = 32_767;
+export const cleanScalar = (v: unknown): Scalar | undefined => (typeof v === 'number' ? (Number.isFinite(v) ? v : undefined) : typeof v === 'boolean' ? v : typeof v === 'string' ? v.slice(0, MAX_TEXT) : undefined);

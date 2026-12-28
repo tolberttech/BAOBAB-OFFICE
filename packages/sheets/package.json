@@ -1,0 +1,1 @@
+{"name":"@baobab/sheets","version":"0.1.0","private":true,"type":"module","license":"UNLICENSED","exports":{".":"./src/index.ts","./xlsx":"./src/xlsx/index.ts","./templates":"./src/templates.ts"},"dependencies":{"@baobab/docs":"^0.1.0","fflate":"^0.8.4","ssf":"^0.11.2","yjs":"^13.6.33"}}

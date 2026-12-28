@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { cleanMeta, imageType, isAssetId, plainText, sha256Hex, Y_BODY, Y_COMMENTS, Y_META, type Comment, type DocumentContent } from '@baobab/docs';
+import { Book, typedText, type Workbook } from '@baobab/sheets';
 import { yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
 import { record } from './accounts.ts';
@@ -7,7 +9,8 @@ import type { Db, Queryable, Row } from './db.ts';
 import { forbidden, notFound, UserError } from './errors.ts';
 
 export type Role = 'owner' | 'editor' | 'viewer';
-export interface FileInfo { id: string; kind: 'document'; title: string; preview: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null }
+export type Kind = 'document' | 'spreadsheet';
+export interface FileInfo { id: string; kind: Kind; title: string; preview: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null }
 export type View = 'recent' | 'mine' | 'shared' | 'starred' | 'trash';
 
 export const MAX_ASSET = 15 * 1024 * 1024, MAX_ORIGINAL = 50 * 1024 * 1024, MAX_STATE = 30 * 1024 * 1024;
@@ -23,7 +26,9 @@ const info = (r: Row, me: string): FileInfo => ({
   createdAt: r.created_at, updatedAt: r.updated_at, openedAt: r.opened_at, trashedAt: r.trashed_at, updatedBy: r.updated_by, original: r.original,
 });
 
-export function readContent(doc: Y.Doc): DocumentContent {
+/** The whole content in plain form, as versions keep it. */
+export const readContent = (kind: Kind, doc: Y.Doc): DocumentContent | Workbook => (kind === 'spreadsheet' ? new Book(doc, { still: true }).toWorkbook() : readDocument(doc));
+export function readDocument(doc: Y.Doc): DocumentContent {
   const json = yXmlFragmentToProsemirrorJSON(doc.getXmlFragment(Y_BODY)) as DocumentContent['doc'];
   if (!json.content?.length) json.content = [{ type: 'paragraph' }];
   return { doc: json, meta: cleanMeta(doc.getMap(Y_META).toJSON()), comments: Object.values(doc.getMap(Y_COMMENTS).toJSON()) as Comment[] };
@@ -60,9 +65,9 @@ export class Files {
   }
 
   /** The browser chooses the id, so a file made offline keeps its address, and sending the request twice makes one file. */
-  async create(user: string, id: string, title: string): Promise<FileInfo> {
+  async create(user: string, id: string, title: string, kind: Kind): Promise<FileInfo> {
     await this.db.tx(async (q) => {
-      const [made] = await q.query(`INSERT INTO files (id, owner_id, kind, title, updated_by) VALUES ($1, $2, 'document', $3, $2) ON CONFLICT (id) DO NOTHING RETURNING id`, [id, user, clean(title)]);
+      const [made] = await q.query(`INSERT INTO files (id, owner_id, kind, title, updated_by) VALUES ($1, $2, $4, $3, $2) ON CONFLICT (id) DO NOTHING RETURNING id`, [id, user, clean(title), kind]);
       if (!made) {
         const [existing] = await q.query('SELECT owner_id FROM files WHERE id = $1', [id]);
         if (existing?.owner_id !== user) throw new UserError(409, 'id_taken', 'This file could not be created. Try again.');
@@ -150,40 +155,40 @@ export class Files {
   /** Merges with what is stored instead of replacing it, so two server processes holding the same file cannot lose each other's work. */
   async save(file: string, doc: Y.Doc, by: string | null): Promise<void> {
     await this.db.tx(async (q) => {
-      const [r] = await q.query('SELECT state FROM files WHERE id = $1 FOR UPDATE', [file]);
+      const [r] = await q.query('SELECT state, kind FROM files WHERE id = $1 FOR UPDATE', [file]);
       if (!r) throw notFound();
       if (r.state) Y.applyUpdate(doc, r.state, 'store');
       const state = Buffer.from(Y.encodeStateAsUpdate(doc));
-      if (state.length > MAX_STATE) throw new UserError(413, 'too_large', 'This document has grown too large to save.');
-      const { doc: body, meta } = readContent(doc);
-      await q.query('UPDATE files SET state = $2, title = coalesce($3, title), body = $4, updated_at = now(), updated_by = coalesce($5, updated_by) WHERE id = $1', [file, state, doc.getMap(Y_META).has('title') ? clean(meta.title) : null, clean(plainText(body)).slice(0, 200_000), by]);
+      if (state.length > MAX_STATE) throw new UserError(413, 'too_large', 'This file has grown too large to save.');
+      const body = r.kind === 'spreadsheet' ? typedText(doc) : plainText(readDocument(doc).doc).slice(0, 200_000), title = doc.getMap(Y_META).get('title');
+      await q.query('UPDATE files SET state = $2, title = coalesce($3, title), body = $4, updated_at = now(), updated_by = coalesce($5, updated_by) WHERE id = $1', [file, state, typeof title === 'string' && title.trim() ? clean(title.trim().slice(0, 200)) : null, clean(body), by]);
       const [last] = await q.query(`SELECT 1 FROM versions WHERE file_id = $1 AND created_at > now() - interval '${AUTO_VERSION_MINUTES} minutes' LIMIT 1`, [file]);
-      if (!last) await this.addVersion(q, file, doc, by, null);
+      if (!last) await this.addVersion(q, file, r.kind, doc, by, null);
     });
   }
 
-  private async addVersion(q: Queryable, file: string, doc: Y.Doc, by: string | null, name: string | null): Promise<string> {
-    const id = randomUUID(), content = JSON.stringify(readContent(doc)).replaceAll('\\u0000', '');
+  private async addVersion(q: Queryable, file: string, kind: Kind, doc: Y.Doc, by: string | null, name: string | null): Promise<string> {
+    const id = randomUUID(), content = JSON.stringify(readContent(kind, doc)).replaceAll('\\u0000', '');
     await q.query('INSERT INTO versions (id, file_id, name, content, size, created_by) VALUES ($1, $2, $3, $4, $5, $6)', [id, file, name, content, content.length, by]);
     // Named versions are kept until someone deletes the file; automatic ones make room for newer ones.
     await q.query(`DELETE FROM versions WHERE id IN (SELECT id FROM versions WHERE file_id = $1 AND name IS NULL ORDER BY created_at DESC OFFSET ${AUTO_VERSIONS_KEPT})`, [file]);
     return id;
   }
-  async nameVersion(user: string, file: string, doc: Y.Doc, name: string) {
-    const id = await this.db.tx((q) => this.addVersion(q, file, doc, user, name));
+  async nameVersion(user: string, file: string, kind: Kind, doc: Y.Doc, name: string) {
+    const id = await this.db.tx((q) => this.addVersion(q, file, kind, doc, user, name));
     await record(this.db, 'version_saved', { user, file, detail: { name } });
     return id;
   }
   /** Keeps the last state of an editing session, unless a version already holds exactly that. */
   async closeVersion(file: string, doc: Y.Doc, by: string | null) {
-    const [last] = await this.db.query('SELECT content FROM versions WHERE file_id = $1 ORDER BY created_at DESC LIMIT 1', [file]);
-    if (JSON.stringify(last?.content) !== JSON.stringify(readContent(doc))) await this.db.tx((q) => this.addVersion(q, file, doc, by, null));
+    const [f] = await this.db.query('SELECT kind, (SELECT content FROM versions WHERE file_id = $1 ORDER BY created_at DESC LIMIT 1) AS last FROM files WHERE id = $1', [file]);
+    if (f && !isDeepStrictEqual(f.last, JSON.parse(JSON.stringify(readContent(f.kind, doc))))) await this.db.tx((q) => this.addVersion(q, file, f.kind, doc, by, null));
   }
   async versions(user: string, file: string) {
     await this.access(user, file, 'viewer');
     return (await this.db.query('SELECT v.id, v.name, v.created_at, u.name AS by FROM versions v LEFT JOIN users u ON u.id = v.created_by WHERE v.file_id = $1 ORDER BY v.created_at DESC', [file])).map((r) => ({ id: r.id, name: r.name, at: r.created_at, by: r.by }));
   }
-  async version(user: string, file: string, id: string): Promise<DocumentContent> {
+  async version(user: string, file: string, id: string): Promise<DocumentContent | Workbook> {
     await this.access(user, file, 'viewer');
     const [r] = await this.db.query('SELECT content FROM versions WHERE file_id = $1 AND id = $2', [file, id]);
     if (!r) throw notFound();

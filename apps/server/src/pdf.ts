@@ -11,14 +11,14 @@ export class PdfMaker {
   constructor(soffice: string | null) { this.soffice = soffice; }
   get available() { return this.soffice !== null; }
 
-  async make(docx: Uint8Array): Promise<Buffer> {
+  async make(data: Uint8Array, type: 'docx' | 'xlsx'): Promise<Buffer> {
     if (!this.soffice) throw new UserError(501, 'no_pdf', 'This server cannot make PDF files because LibreOffice is not installed. Use Print and choose “Save as PDF” instead.');
     if (this.waiting.length >= 20) throw new UserError(503, 'busy', 'Many people are making PDF files right now. Try again in a minute.');
     if (this.running >= 2) await new Promise<void>((go) => this.waiting.push(go)); else this.running++;
     const dir = await mkdtemp(join(tmpdir(), 'baobab-pdf-'));
     try {
-      await writeFile(join(dir, 'document.docx'), docx);
-      await new Promise<void>((resolve, reject) => execFile(this.soffice!, [`-env:UserInstallation=${pathToFileURL(join(dir, 'profile'))}`, '--headless', '--norestore', '--nolockcheck', '--convert-to', 'pdf:writer_pdf_Export', '--outdir', dir, join(dir, 'document.docx')],
+      await writeFile(join(dir, `document.${type}`), data);
+      await new Promise<void>((resolve, reject) => execFile(this.soffice!, [`-env:UserInstallation=${pathToFileURL(join(dir, 'profile'))}`, '--headless', '--norestore', '--nolockcheck', '--convert-to', type === 'xlsx' ? 'pdf:calc_pdf_Export' : 'pdf:writer_pdf_Export', '--outdir', dir, join(dir, `document.${type}`)],
         // LibreOffice needs a home and a path, not this server's passwords.
         { timeout: 90_000, killSignal: 'SIGKILL', env: { PATH: process.env.PATH, HOME: dir, LANG: 'C.UTF-8', ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}) } as unknown as NodeJS.ProcessEnv }, (e) => (e ? reject(e) : resolve())));
       return await readFile(join(dir, 'document.pdf'));

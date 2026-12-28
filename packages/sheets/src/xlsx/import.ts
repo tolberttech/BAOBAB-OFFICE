@@ -1,0 +1,301 @@
+/** Opens Excel files. Everything that cannot be kept is reported, never dropped in silence. */
+import { strFromU8, unzipSync } from 'fflate';
+import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
+import { FUNCTIONS } from '../functions.ts';
+import { encode, parse, plainPlaces, shift, visit } from '../formula.ts';
+import { address, cleanStyle, COL_WIDTH, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, type BorderKind, type Cell, type Chart, type ChartKind, type Line, type Rule, type RuleKind, type Scalar, type Sheet, type Style, type Workbook } from '../model.ts';
+import { ERROR_CODES, isDateFormat } from '../values.ts';
+
+export class XlsxError extends Error {}
+const WARNINGS = {
+  functions: 'Some formulas use functions Baobab Sheets does not have yet. The results saved in the file are shown, and they do not change.',
+  formulas: 'Some formulas use tables, other files or results spread over several cells. Their last results were kept as plain values.',
+  charts: 'Some charts are of a kind Baobab Sheets cannot draw. They were left out.',
+  chartStyle: 'Charts keep their data and kind, but not their colours and fonts.',
+  pictures: 'Pictures and shapes were left out.',
+  comments: 'Comments and notes were left out.',
+  pivot: 'Pivot tables became plain cells.',
+  tables: 'Tables became plain cells. Their colours were left out.',
+  rich: 'Cells with several styles of text now have one style.',
+  validation: 'Some rules about what may be typed were left out. Lists of choices were kept.',
+  conditional: 'Some conditional formats were left out, such as icons and data bars.',
+  filter: 'Some filter conditions were left out. The rows they hid are still hidden.',
+  protection: 'Protection was removed. Share the file as “can read” to stop people from changing it.',
+  macros: 'Macros were left out.',
+  links: 'Links in cells became plain text.',
+  outline: 'Groups of rows and columns were left open.',
+  large: 'Colours and lines beyond row 100 000 or column 1000 were left out. There was nothing written there.',
+} as const;
+type Code = keyof typeof WARNINGS;
+export interface SheetWarning { code: string; message: string }
+
+const LIMIT_BYTES = 400 * 1024 * 1024, LIMIT_ENTRIES = 5000;
+/** Formats Excel refers to by number alone. */
+const FORMATS: Record<number, string> = { 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 5: '"$"#,##0;-"$"#,##0', 6: '"$"#,##0;[Red]-"$"#,##0', 7: '"$"#,##0.00;-"$"#,##0.00', 8: '"$"#,##0.00;[Red]-"$"#,##0.00', 9: '0%', 10: '0.00%', 11: '0.00E+00', 12: '# ?/?', 13: '# ??/??', 14: 'dd/mm/yyyy', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 18: 'h:mm AM/PM', 19: 'h:mm:ss AM/PM', 20: 'h:mm', 21: 'h:mm:ss', 22: 'dd/mm/yyyy h:mm', 37: '#,##0;(#,##0)', 38: '#,##0;[Red](#,##0)', 39: '#,##0.00;(#,##0.00)', 40: '#,##0.00;[Red](#,##0.00)', 41: '#,##0;(#,##0);"-"', 42: '"$"#,##0;("$"#,##0);"-"', 43: '#,##0.00;(#,##0.00);"-"', 44: '"$"#,##0.00;("$"#,##0.00);"-"', 45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mm:ss.0', 48: '##0.0E+0', 49: '@' };
+const INDEXED = '000000 ffffff ff0000 00ff00 0000ff ffff00 ff00ff 00ffff 000000 ffffff ff0000 00ff00 0000ff ffff00 ff00ff 00ffff 800000 008000 000080 808000 800080 008080 c0c0c0 808080 9999ff 993366 ffffcc ccffff 660066 ff8080 0066cc ccccff 000080 ff00ff ffff00 00ffff 800080 800000 008080 0000ff 00ccff ccffff ccffcc ffff99 99ccff ff99cc cc99ff ffcc99 3366ff 33cccc 99cc00 ffcc00 ff9900 ff6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333'.split(' ');
+
+export async function importXlsx(bytes: Uint8Array, fileName = 'spreadsheet.xlsx'): Promise<{ workbook: Workbook; warnings: SheetWarning[] }> {
+  let files: Record<string, Uint8Array>;
+  try {
+    let total = 0, entries = 0;
+    files = unzipSync(bytes, { filter: (f) => { total += f.originalSize; if (++entries > LIMIT_ENTRIES || total > LIMIT_BYTES) throw new XlsxError('This file is too large to open safely.'); return !/\.(bin|emf|wmf|png|jpe?g|gif|vml)$/i.test(f.name) || /vbaProject/.test(f.name); } });
+  } catch (error) {
+    if (error instanceof XlsxError) throw error;
+    if (bytes[0] === 0xd0 && bytes[1] === 0xcf) throw new XlsxError('This is an older .xls file, or it is protected with a password. Open it in the program that made it, save it as .xlsx without a password, and try again.');
+    throw new XlsxError('This is not an Excel spreadsheet, or it is damaged.');
+  }
+  try { return new Reader(files).read(fileName.replace(/\.[^.]+$/, '').slice(0, 200) || 'Untitled spreadsheet'); } catch (error) {
+    if (error instanceof XlsxError) throw error;
+    throw new XlsxError('This spreadsheet could not be read. It may be damaged.', { cause: error });
+  }
+}
+
+const on = (v: string | undefined, missing = false) => (v === undefined ? missing : v === '1' || v === 'true');
+const resolve = (base: string, target: string) => { if (target.startsWith('/')) return target.slice(1); const parts = base.split('/').slice(0, -1); for (const p of target.split('/')) if (p === '..') parts.pop(); else if (p !== '.') parts.push(p); return parts.join('/'); };
+const unescape = (s: string) => s.replace(/_x([0-9A-Fa-f]{4})_/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)));
+
+class Reader {
+  private files: Record<string, Uint8Array>; private warnings = new Set<Code>(); private theme: string[] = []; private shared: string[] = []; private looks: Style[] = []; private diffs: Style[] = []; private base1904 = false; private names: string[] = []; private digit = 7;
+  constructor(files: Record<string, Uint8Array>) { this.files = files; }
+  private warn(c: Code) { this.warnings.add(c); }
+  private part(path: string): El | undefined { const f = this.files[path] ?? this.files[Object.keys(this.files).find((k) => k.toLowerCase() === path.toLowerCase()) ?? '']; return f && parseXml(strFromU8(f)); }
+  private links(path: string): { id: string; type: string; target: string }[] {
+    const cut = path.lastIndexOf('/') + 1, rels = this.part(`${path.slice(0, cut)}_rels/${path.slice(cut)}.rels`);
+    return all(rels, 'Relationship').map((r) => ({ id: r.attrs.Id ?? '', type: (r.attrs.Type ?? '').split('/').pop()!, target: r.attrs.TargetMode === 'External' ? '' : resolve(path, r.attrs.Target ?? '') }));
+  }
+
+  read(title: string): { workbook: Workbook; warnings: SheetWarning[] } {
+    const main = this.links('').find((r) => r.type === 'officeDocument')?.target ?? 'xl/workbook.xml', book = this.part(main);
+    if (!book || book.name !== 'workbook') throw new XlsxError('This is not an Excel spreadsheet. It may be a document or a presentation.');
+    const links = this.links(main), by = (type: string) => links.find((r) => r.type === type)?.target;
+    this.base1904 = on(child(book, 'workbookPr')?.attrs.date1904);
+    if (Object.keys(this.files).some((f) => /vbaProject/i.test(f))) this.warn('macros');
+    if (child(book, 'workbookProtection')) this.warn('protection');
+    this.readTheme(by('theme')); this.readStyles(by('styles')); this.readShared(by('sharedStrings'));
+    const list = all(child(book, 'sheets'), 'sheet').map((s) => ({ s, link: links.find((r) => r.id === s.attrs.id) })).filter((x) => x.link?.type === 'worksheet');
+    if (!list.length) throw new XlsxError('This file has no sheets with cells.');
+    this.names = list.map(({ s }) => s.attrs.name ?? 'Sheet');
+    const names: Record<string, string> = {};
+    for (const n of all(child(book, 'definedNames'), 'definedName')) if (n.attrs.name && !/^_xlnm\./.test(n.attrs.name) && !on(n.attrs.hidden) && n.attrs.localSheetId === undefined && this.readable(textOf(n)) === 'yes') names[n.attrs.name] = textOf(n);
+    let left = MAX_CELLS;
+    const sheets = list.map(({ s, link }, i) => { const sheet = this.sheet(link!.target, s.attrs.name ?? `Sheet${i + 1}`, `s${i + 1}`, left); left -= Object.values(sheet.cells).filter((c) => c.v !== undefined || c.f !== undefined).length; if (s.attrs.state && s.attrs.state !== 'visible') sheet.hidden = 1; return sheet; });
+    if (sheets.every((s) => s.hidden)) delete sheets[0]!.hidden;
+    return { workbook: { meta: { title }, sheets, names }, warnings: [...this.warnings].map((code) => ({ code, message: WARNINGS[code] })) };
+  }
+
+  // ---- Looks --------------------------------------------------------------------------------------------------------------
+
+  private readTheme(path: string | undefined) {
+    const scheme = path ? find(this.part(path), 'clrScheme') : undefined, c = (n: string) => { const e = child(scheme, n), s = e?.children.find((x) => x.name !== '#text'); return (s?.attrs.lastClr ?? s?.attrs.val ?? '000000').toLowerCase(); };
+    // Excel counts the light colours first, although the file lists the dark ones first.
+    this.theme = scheme ? ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'].map(c) : ['ffffff', '000000', 'e7e6e6', '44546a', '5b9bd5', 'ed7d31', 'a5a5a5', 'ffc000', '4472c4', '70ad47', '0563c1', '954f72'];
+  }
+  private color(e: El | undefined): string | undefined {
+    if (!e || on(e.attrs.auto)) return undefined;
+    let hex = e.attrs.rgb ? e.attrs.rgb.slice(-6) : e.attrs.theme !== undefined ? this.theme[Number(e.attrs.theme)] : e.attrs.indexed !== undefined ? INDEXED[Number(e.attrs.indexed)] : undefined;
+    if (!hex || !/^[0-9a-f]{6}$/i.test(hex)) return undefined;
+    const tint = Number(e.attrs.tint ?? 0);
+    if (tint) hex = tinted(hex, tint);
+    return `#${hex.toLowerCase()}`;
+  }
+  private font(f: El | undefined, usual?: Style): Style {
+    if (!f) return {};
+    const flag = (n: string) => { const e = child(f, n); return e && on(e.attrs.val, true) ? 1 as const : undefined; }, size = Number(val(f, 'sz')), font = val(f, 'name') ?? val(f, 'rFont'), color = this.color(child(f, 'color'));
+    const s: Style = { ...(flag('b') ? { b: 1 } : {}), ...(flag('i') ? { i: 1 } : {}), ...(child(f, 'u') && val(f, 'u') !== 'none' ? { u: 1 } : {}), ...(flag('strike') ? { s: 1 } : {}), ...(size ? { size } : {}), ...(font ? { font } : {}), ...(color && color !== '#000000' ? { color } : {}) };
+    if (usual) { if (s.font === usual.font) delete s.font; if (s.size === usual.size) delete s.size; }
+    return s;
+  }
+  private fill(f: El | undefined, diff = false): Style {
+    const p = child(f, 'patternFill'); if (!p || (!diff && (p.attrs.patternType ?? 'none') === 'none')) return {};
+    // In conditional formats a solid colour is written as the background.
+    const c = this.color(child(p, diff ? 'bgColor' : 'fgColor')) ?? (diff ? this.color(child(p, 'fgColor')) : undefined);
+    return c ? { fill: c } : p.attrs.patternType === 'gray125' ? {} : {};
+  }
+  private border(b: El | undefined): Style {
+    const s: Style = {};
+    for (const [side, k] of [['top', 'bt'], ['right', 'br'], ['bottom', 'bb'], ['left', 'bl']] as const) { const e = child(b, side), kind = e?.attrs.style; if (!kind || kind === 'none') continue; const as: BorderKind = /^thick$/.test(kind) ? 'thick' : /double/.test(kind) ? 'double' : /^medium/.test(kind) ? 'medium' : /dash/i.test(kind) ? 'dashed' : /dotted|hair/.test(kind) ? 'dotted' : 'thin'; s[k] = `${as} ${this.color(child(e, 'color')) ?? '#000000'}`; }
+    return s;
+  }
+  private align(a: El | undefined): Style {
+    if (!a) return {};
+    const h = ({ left: 'left', center: 'center', right: 'right', centerContinuous: 'center' } as Record<string, Style['h']>)[a.attrs.horizontal ?? ''], v = ({ top: 'top', center: 'middle' } as Record<string, Style['v']>)[a.attrs.vertical ?? ''], indent = Number(a.attrs.indent);
+    return { ...(h ? { h } : {}), ...(v ? { v } : {}), ...(on(a.attrs.wrapText) ? { wrap: 1 } : {}), ...(indent ? { indent } : {}) };
+  }
+  private readStyles(path: string | undefined) {
+    const root = path ? this.part(path) : undefined, formats: Record<number, string> = { ...FORMATS };
+    for (const f of all(child(root, 'numFmts'), 'numFmt')) formats[Number(f.attrs.numFmtId)] = simple(f.attrs.formatCode ?? '');
+    const fonts = all(child(root, 'fonts'), 'font'), fills = all(child(root, 'fills'), 'fill'), borders = all(child(root, 'borders'), 'border'), usual = { font: val(fonts[0], 'name') ?? 'Calibri', size: Number(val(fonts[0], 'sz')) || 11 };
+    // Baobab's own default is Calibri 11. Another default font is written on the cells, so that it is not lost.
+    const keep: Style = { font: 'Calibri', size: 11 };
+    this.digit = usual.size > 11 ? (usual.size / 11) * 7 : 7;
+    this.looks = all(child(root, 'cellXfs'), 'xf').map((x) => { const nf = formats[Number(x.attrs.numFmtId ?? 0)]; return cleanStyle({ ...this.font(fonts[Number(x.attrs.fontId ?? 0)], keep), ...this.fill(fills[Number(x.attrs.fillId ?? 0)]), ...this.border(borders[Number(x.attrs.borderId ?? 0)]), ...this.align(child(x, 'alignment')), ...(nf ? { nf } : {}) }); });
+    this.diffs = all(child(root, 'dxfs'), 'dxf').map((d) => { const n = child(d, 'numFmt')?.attrs.formatCode, { size: _s, font: _f, ...font } = this.font(child(d, 'font')); return cleanStyle({ ...font, ...this.fill(child(d, 'fill'), true), ...this.border(child(d, 'border')), ...(n ? { nf: simple(n) } : {}) }); });
+  }
+  private readShared(path: string | undefined) {
+    for (const si of all(path ? this.part(path) : undefined, 'si')) this.shared.push(this.rich(si));
+  }
+  private rich(si: El): string { const runs = all(si, 'r'); if (runs.length > 1) this.warn('rich'); return unescape(runs.length ? runs.map((r) => { const t = child(r, 't'); return t ? textOf(t) : ''; }).join('') : (() => { const t = child(si, 't'); return t ? textOf(t) : ''; })()); }
+
+  // ---- Formulas --------------------------------------------------------------------------------------------------------------
+
+  /** Whether Baobab understands a formula, lacks one of its functions, or cannot read it at all. */
+  private known = new Map<string, 'yes' | 'function' | 'no'>();
+  private readable(f: string): 'yes' | 'function' | 'no' {
+    // Formulas copied down a column differ only in their numbers.
+    const k = f.replace(/\d+/g, '0'), before = this.known.get(k); if (before && !f.includes('"')) return before;
+    let out: 'yes' | 'function' | 'no';
+    try { const ast = parse(encode(f, plainPlaces(this.names), '0')); out = [...visit(ast)].some((x) => x.t === 'call' && !FUNCTIONS[x.name]) ? 'function' : 'yes'; } catch { out = 'no'; }
+    this.known.set(k, out);
+    return out;
+  }
+
+  // ---- One sheet ---------------------------------------------------------------------------------------------------------------
+
+  private sheet(path: string, name: string, id: string, room: number): Sheet {
+    const root = this.part(path), sheet = emptySheet(name, id);
+    if (!root) return sheet;
+    const links = this.links(path), shared = new Map<string, { f: string; r: number; c: number }>(), format = child(root, 'sheetFormatPr');
+    let rows = 0, cols = 0, filled = 0;
+    const tall = Number(format?.attrs.defaultRowHeight) || 0, wide = Number(format?.attrs.defaultColWidth) || 0;
+    const width = (chars: number) => Math.max(1, Math.trunc(((256 * chars + Math.trunc(128 / this.digit)) / 256) * this.digit));
+    // Rows of Excel's usual height get Baobab's, which leaves a little more air.
+    const usual = (points: number) => [20, ROW_HEIGHT].includes(Math.round(points / 0.75));
+    for (const row of all(child(root, 'sheetData'), 'row')) {
+      const r = row.attrs.r ? Number(row.attrs.r) - 1 : rows;
+      const line: Line = {}, h = Number(row.attrs.ht);
+      if (h && (on(row.attrs.customHeight) || h > 30) && !usual(h)) line.size = Math.round(h / 0.75); if (on(row.attrs.hidden) || row.attrs.ht === '0') line.hidden = 1; if (on(row.attrs.customFormat) && Object.keys(this.looks[Number(row.attrs.s)] ?? {}).length) line.s = this.looks[Number(row.attrs.s)]!;
+      if (Number(row.attrs.outlineLevel)) this.warn('outline');
+      let next = 0;
+      for (const c of all(row, 'c')) {
+        const p = c.attrs.r ? parseAddress(c.attrs.r) : { r, c: next }; if (!p) continue;
+        next = p.c + 1;
+        const cell = this.cell(c, p, shared), has = cell.v !== undefined || cell.f !== undefined;
+        if (!has && !cell.s) continue;
+        if (p.r >= MAX_ROWS || p.c >= MAX_COLS) { if (has) throw new XlsxError('This spreadsheet is too large. Baobab Sheets can hold 100 000 rows and 1000 columns on a sheet.'); this.warn('large'); continue; }
+        if (has && ++filled > room) throw new XlsxError('This spreadsheet is too large. Baobab Sheets can hold 300 000 filled cells.');
+        sheet.cells[address(p.r, p.c)] = cell; cols = Math.max(cols, p.c + 1); rows = Math.max(rows, p.r + 1);
+      }
+      if (r < MAX_ROWS && Object.keys(line).length) { sheet.rowInfo[r] = line; if (r < rows + 500) rows = Math.max(rows, r + 1); }
+    }
+    for (const c of all(child(root, 'cols'), 'col')) {
+      const from = Number(c.attrs.min) - 1, to = Math.min(Number(c.attrs.max) - 1, MAX_COLS - 1, Math.max(cols + 5, from, DEFAULT_COLS - 1)), look = this.looks[Number(c.attrs.style ?? 0)], line: Line = { ...(Number(c.attrs.width) && width(Number(c.attrs.width)) !== COL_WIDTH ? { size: width(Number(c.attrs.width)) } : {}), ...(on(c.attrs.hidden) ? { hidden: 1 } : {}), ...(look && Object.keys(look).length ? { s: look } : {}) };
+      if (Number(c.attrs.outlineLevel)) this.warn('outline');
+      if (Object.keys(line).length) for (let i = from; i <= to; i++) sheet.colInfo[i] = { ...line };
+      if (to < 200) cols = Math.max(cols, to + 1);
+    }
+    if (wide && Math.abs(wide - 8.43) > 1.5 && width(wide) !== COL_WIDTH) for (let i = 0; i < Math.max(cols, DEFAULT_COLS); i++) sheet.colInfo[i] ??= { size: width(wide) };
+    if (tall && on(format?.attrs.customHeight) && !usual(tall)) for (let i = 0; i < Math.min(Math.max(rows, DEFAULT_ROWS), 5000); i++) sheet.rowInfo[i] = { size: Math.round(tall / 0.75), ...sheet.rowInfo[i] };
+    for (const m of all(child(root, 'mergeCells'), 'mergeCell')) { const q = parseRange(m.attrs.ref ?? ''); if (q && q.r2 < MAX_ROWS && q.c2 < MAX_COLS) { sheet.merges.push(rangeName(q)); rows = Math.max(rows, q.r2 + 1); cols = Math.max(cols, q.c2 + 1); } }
+    const pane = find(child(root, 'sheetViews'), 'pane'); if (pane && /^frozen/.test(pane.attrs.state ?? '')) sheet.frozen = { rows: Math.min(50, Math.round(Number(pane.attrs.ySplit ?? 0))), cols: Math.min(20, Math.round(Number(pane.attrs.xSplit ?? 0))) };
+    const tab = this.color(child(child(root, 'sheetPr'), 'tabColor')); if (tab) sheet.color = tab;
+    if (child(root, 'sheetProtection')) this.warn('protection');
+    if (find(child(root, 'hyperlinks'), 'hyperlink')) this.warn('links');
+    for (const l of links) { if (l.type === 'comments' || l.type === 'threadedComment') this.warn('comments'); if (l.type === 'table') this.warn('tables'); if (l.type === 'pivotTable') this.warn('pivot'); if (l.type === 'drawing') this.drawing(l.target, sheet, !!wide && width(wide) === COL_WIDTH); }
+    this.conditions(root, sheet); this.validation(root, sheet); this.filter(child(root, 'autoFilter') ?? child(this.part(links.find((l) => l.type === 'table')?.target ?? ''), 'autoFilter'), sheet);
+    for (const c of sheet.charts) { const q = parseRange(c.range); if (q && !c.sheet) { rows = Math.max(rows, q.r2 + 1); cols = Math.max(cols, q.c2 + 1); } }
+    sheet.rows = Math.min(MAX_ROWS, Math.max(DEFAULT_ROWS, rows + 50)); sheet.cols = Math.min(MAX_COLS, Math.max(DEFAULT_COLS, cols + 2));
+    return sheet;
+  }
+  private cell(c: El, p: { r: number; c: number }, shared: Map<string, { f: string; r: number; c: number }>): Cell {
+    const type = c.attrs.t ?? 'n', v = child(c, 'v'), text = v ? textOf(v) : '', look = this.looks[Number(c.attrs.s ?? 0)], out: Cell = {};
+    if (look && Object.keys(look).length) out.s = look;
+    let value: Scalar | undefined;
+    if (type === 's') value = this.shared[Number(text)] ?? ''; else if (type === 'inlineStr') { const is = child(c, 'is'); value = is ? this.rich(is) : ''; } else if (type === 'str') value = unescape(text); else if (type === 'b') value = text === '1' || text === 'true'; else if (type === 'e') value = text; else if (type === 'd') { const t = Date.parse(text.endsWith('Z') ? text : `${text}Z`); if (!Number.isNaN(t)) value = t / 86_400_000 + 25_569; } else if (text !== '') { value = Number(text); if (!Number.isFinite(value)) value = undefined; else if (this.base1904 && isDateFormat(look?.nf)) value += 1462; }
+    if (value === '') value = undefined;
+    const f = child(c, 'f');
+    if (f) {
+      let source = textOf(f).trim(); const kind = f.attrs.t, si = f.attrs.si ?? '';
+      if (kind === 'shared') { if (source) shared.set(si, { f: source, ...p }); else { const from = shared.get(si); if (from) try { source = shift(from.f, p.r - from.r, p.c - from.c); } catch { source = ''; } } }
+      const many = (kind === 'array' && (f.attrs.ref ?? '').includes(':')) || kind === 'dataTable', state = source && !many ? this.readable(source) : 'no';
+      if (state !== 'no') { out.f = source.replace(/_xlfn\.|_xlws\./g, ''); if (state === 'function') { this.warn('functions'); if (value !== undefined) out.c = value; } return out; }
+      this.warn('formulas');
+    }
+    if (type === 'e' && typeof value === 'string') { const code = ERROR_CODES.find((e) => e === value); if (code) out.f = code; else out.v = value; } else if (value !== undefined) out.v = value;
+    return out;
+  }
+
+  private conditions(root: El, sheet: Sheet) {
+    let n = 0;
+    const found: { rule: Rule; order: number }[] = [];
+    for (const cf of all(root, 'conditionalFormatting')) for (const range of (cf.attrs.sqref ?? '').split(/\s+/)) {
+      const q = parseRange(range), first = parseRange((cf.attrs.sqref ?? '').split(/\s+/)[0]!); if (!q || !first || q.c2 >= MAX_COLS) continue;
+      q.r2 = Math.min(q.r2, Math.max(q.r1, DEFAULT_ROWS - 1, ...Object.keys(sheet.cells).length ? [Object.keys(sheet.cells).reduce((m, a) => Math.max(m, Number(/\d+$/.exec(a)![0]) - 1), 0)] : [0]));
+      for (const r of all(cf, 'cfRule')) {
+        // The formulas are written for the first cell of the first range.
+        const f = all(r, 'formula').map((x) => { try { return shift(textOf(x), q.r1 - first.r1, q.c1 - first.c1); } catch { return textOf(x); } }), style = this.diffs[Number(r.attrs.dxfId)], add = (kind: RuleKind, more: Partial<Rule> = {}) => found.push({ rule: { id: `r${n++}`, range: rangeName(q), kind, ...(style && kind !== 'scale' ? { style } : {}), ...more }, order: Number(r.attrs.priority ?? 0) });
+        const arg = (x: string | undefined) => { if (x === undefined) return ''; const t = /^"((?:[^"]|"")*)"$/.exec(x); return t ? t[1]!.replaceAll('""', '"') : /^-?[\d.]+$/.test(x) ? x : `=${x}`; };
+        if (f.some((x) => this.readable(x) !== 'yes')) { this.warn('conditional'); continue; }
+        switch (r.attrs.type) {
+          case 'cellIs': { const kind = ({ greaterThan: 'greater', lessThan: 'less', between: 'between', equal: 'equal', notEqual: 'notEqual' } as Record<string, RuleKind>)[r.attrs.operator ?? '']; if (kind) add(kind, { a: arg(f[0]), ...(f[1] !== undefined ? { b: arg(f[1]) } : {}) }); else if (/OrEqual$/.test(r.attrs.operator ?? '') && f[0]) add('formula', { a: `=${address(q.r1, q.c1)}${r.attrs.operator!.startsWith('greater') ? '>=' : '<='}(${f[0]})` }); else this.warn('conditional'); break; }
+          case 'expression': if (f[0]) add('formula', { a: `=${f[0]}` }); break;
+          case 'containsText': add('contains', { a: r.attrs.text ?? '' }); break;
+          case 'duplicateValues': add('duplicate'); break; case 'containsBlanks': add('blank'); break; case 'notContainsBlanks': add('notBlank'); break;
+          case 'colorScale': { const colors = all(child(r, 'colorScale'), 'color').map((c) => this.color(c) ?? '#ffffff'); if (all(child(r, 'colorScale'), 'cfvo').some((c) => !['min', 'max', 'percentile'].includes(c.attrs.type ?? ''))) this.warn('conditional'); add('scale', { colors }); break; }
+          default: this.warn('conditional');
+        }
+      }
+    }
+    sheet.rules = found.sort((a, b) => a.order - b.order).map((x) => x.rule);
+  }
+  private validation(root: El, sheet: Sheet) {
+    for (const v of all(child(root, 'dataValidations'), 'dataValidation')) {
+      if (v.attrs.type !== 'list') { if (v.attrs.type && v.attrs.type !== 'none') this.warn('validation'); continue; }
+      const f = child(v, 'formula1'), text = f ? textOf(f) : '', plain = /^"(.*)"$/.exec(text);
+      if (!plain && !/^(?:(?:'[^']+'|[\p{L}\p{N}_.]+)!)?\$?[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+$/u.test(text)) { this.warn('validation'); continue; }
+      for (const range of (v.attrs.sqref ?? '').split(/\s+/)) { const q = parseRange(range); if (q && q.c2 < MAX_COLS) { q.r2 = Math.min(q.r2, Math.max(q.r1, DEFAULT_ROWS - 1)); sheet.lists.push({ range: rangeName(q), list: plain ? plain[1]!.replaceAll('""', '"') : `=${text}` }); } }
+    }
+  }
+  private filter(f: El | undefined, sheet: Sheet) {
+    const q = f && parseRange(f.attrs.ref ?? ''); if (!f || !q || q.r2 >= MAX_ROWS || q.c2 >= MAX_COLS) return;
+    const columns = all(f, 'filterColumn').filter((c) => c.children.length), plain = columns.every((c) => child(c, 'filters') && !find(c, 'dateGroupItem')), keep: Record<number, string[]> = {};
+    if (plain) { for (const c of columns) keep[Number(c.attrs.colId)] = [...all(child(c, 'filters'), 'filter').map((x) => x.attrs.val ?? ''), ...(on(child(c, 'filters')?.attrs.blank) ? [''] : [])]; for (let r = q.r1 + 1; columns.length && r <= q.r2; r++) if (sheet.rowInfo[r]?.hidden) { delete sheet.rowInfo[r]!.hidden; if (!Object.keys(sheet.rowInfo[r]!).length) delete sheet.rowInfo[r]; } } else this.warn('filter');
+    sheet.filter = { range: rangeName(q), keep };
+  }
+
+  // ---- Charts -------------------------------------------------------------------------------------------------------------------
+
+  private drawing(path: string, sheet: Sheet, own: boolean) {
+    const root = this.part(path), links = this.links(path);
+    const left = (c: number, usual = COL_WIDTH) => { let x = 0; for (let i = 0; i < c; i++) x += sheet.colInfo[i]?.hidden ? 0 : sheet.colInfo[i]?.size ?? usual; return x; }, top = (r: number, usual = ROW_HEIGHT) => { let y = 0; for (let i = 0; i < r; i++) y += sheet.rowInfo[i]?.hidden ? 0 : sheet.rowInfo[i]?.size ?? usual; return y; };
+    // Charts keep the size they had over Excel's narrower columns.
+    const wide = own ? COL_WIDTH : 64, tall = own ? ROW_HEIGHT : 20;
+    const num = (e: El | undefined, n: string) => { const x = child(e, n); return x ? Number(textOf(x)) || 0 : 0; }, px = (emu: number) => Math.round(emu / 9525);
+    for (const a of root?.children ?? []) {
+      if (!/Anchor$/.test(a.name)) continue;
+      const ref = find(a, 'chart')?.attrs.id, chart = ref && links.find((l) => l.id === ref);
+      if (!chart) { this.warn('pictures'); continue; }
+      const from = child(a, 'from'), to = child(a, 'to'), ext = child(a, 'ext'), pos = child(a, 'pos'), x = from ? left(num(from, 'col')) + px(num(from, 'colOff')) : px(Number(pos?.attrs.x ?? 0)), y = from ? top(num(from, 'row')) + px(num(from, 'rowOff')) : px(Number(pos?.attrs.y ?? 0));
+      const w = to && from ? left(num(to, 'col'), wide) + px(num(to, 'colOff')) - left(num(from, 'col'), wide) - px(num(from, 'colOff')) : px(Number(ext?.attrs.cx ?? 0)), h = to && from ? top(num(to, 'row'), tall) + px(num(to, 'rowOff')) - top(num(from, 'row'), tall) - px(num(from, 'rowOff')) : px(Number(ext?.attrs.cy ?? 0));
+      const made = this.chart(chart.target, sheet.name); if (!made) { this.warn('charts'); continue; }
+      this.warn('chartStyle');
+      sheet.charts.push({ ...made, id: `c${sheet.charts.length + 1}`, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(200, w || 460), h: Math.max(140, h || 280) });
+    }
+  }
+  private chart(path: string, home: string): Pick<Chart, 'kind' | 'title' | 'range' | 'sheet' | 'byRow' | 'stacked'> | null {
+    const root = this.part(path), plot = find(root, 'plotArea'), kinds = (plot?.children ?? []).filter((c) => /Chart$/.test(c.name)), one = kinds[0];
+    if (!one || kinds.length > 1) return null;
+    const kind = ({ barChart: val(one, 'barDir') === 'bar' ? 'bar' : 'column', lineChart: 'line', areaChart: 'area', pieChart: 'pie', doughnutChart: 'pie', scatterChart: 'scatter', bar3DChart: val(one, 'barDir') === 'bar' ? 'bar' : 'column', pie3DChart: 'pie', line3DChart: 'line', area3DChart: 'area' } as Record<string, ChartKind>)[one.name]; if (!kind) return null;
+    const refs: string[] = [];
+    const series = all(one, 'ser'), f = (e: El | undefined) => { const x = find(e, 'f'); return x && textOf(x); };
+    for (const s of series) for (const n of ['tx', 'cat', 'val', 'xVal', 'yVal']) { const r = f(child(s, n)); if (r) refs.push(r); }
+    const places = refs.map((r) => { const m = /^(?:(?:'((?:[^']|'')+)'|([^'!]+))!)?(\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?)$/.exec(r); return m ? { sheet: m[1]?.replaceAll("''", "'") ?? m[2] ?? home, q: parseRange(m[3]!)! } : null; });
+    if (!places.length || places.some((p) => !p || p.sheet !== places[0]!.sheet)) return null;
+    const q = places.reduce((a, p) => ({ r1: Math.min(a.r1, p!.q.r1), c1: Math.min(a.c1, p!.q.c1), r2: Math.max(a.r2, p!.q.r2), c2: Math.max(a.c2, p!.q.c2) }), places[0]!.q);
+    const values = series.map((s) => f(child(s, 'val') ?? child(s, 'yVal'))).map((r) => r && parseRange(r.slice(r.lastIndexOf('!') + 1))), across = values.length > 0 && values.every((v) => v && v.r1 === v.r2 && v.c2 > v.c1);
+    // Columns that the chart skips would appear as extra series, so such a chart is not brought in wrongly.
+    const lines = new Set(places.flatMap((p) => Array.from({ length: across ? p!.q.r2 - p!.q.r1 + 1 : p!.q.c2 - p!.q.c1 + 1 }, (_, i) => (across ? p!.q.r1 : p!.q.c1) + i))); if (lines.size < (across ? q.r2 - q.r1 : q.c2 - q.c1) + 1) return null;
+    const title = child(find(root, 'chart'), 'title'), g = val(one, 'grouping'), name = title ? findAll(title, 't').map(textOf).join('') : '';
+    return { kind, title: name || (series.length === 1 && !on(val(find(root, 'chart'), 'autoTitleDeleted')) ? textOf(find(child(series[0], 'tx'), 'v') ?? { name: '', attrs: {}, children: [], text: '' }) : ''), range: rangeName(q), ...(places[0]!.sheet !== home ? { sheet: places[0]!.sheet } : {}), ...(across ? { byRow: 1 as const } : {}), ...(g && /stacked/i.test(g) ? { stacked: 1 as const } : {}) };
+  }
+}
+
+/** Drops parts of a number format that only matter to Excel's own windows, such as the language and spaces as wide as a bracket. */
+const simple = (nf: string) => (nf === 'General' ? '' : nf.replace(/\[\$([^\]-]*)(?:-[0-9A-Fa-f]+)?\]/g, (_m, sign: string) => (sign ? `"${sign}"` : '')).replace(/_./g, '').replace(/\*./g, '').replace(/\\([ -])/g, '$1'));
+function tinted(hex: string, tint: number): string {
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number], max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let l = (max + min) / 2, h = 0; const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+  if (d) h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  l = tint < 0 ? l * (1 + tint) : l * (1 - tint) + tint;
+  const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h % 2) - 1)), m = l - c / 2, rgb = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x];
+  return rgb.map((v) => Math.round((v! + m) * 255).toString(16).padStart(2, '0')).join('');
+}

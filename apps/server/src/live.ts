@@ -12,8 +12,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import * as awareness from 'y-protocols/awareness';
 import * as sync from 'y-protocols/sync';
 import * as Y from 'yjs';
-import type { DocumentContent } from '@baobab/docs';
-import { readContent, type Files, type Role } from './files.ts';
+import type { Files, Role } from './files.ts';
 
 const SAVE_AFTER = 400, SAVE_AT_LEAST = 2000, RETRY = 5000;
 export const CLOSE = { denied: 4403, signedOut: 4401, gone: 4404, damaged: 4400 } as const;
@@ -139,8 +138,7 @@ export class Live {
     if (!room.peers.size && !this.joining.has(file) && !room.dirty) { this.rooms.delete(file); room.stop(); }
   }
 
-  /** The document as it is right now, including changes not yet written to the database. */
-  async content(file: string): Promise<DocumentContent> { return readContent(await this.current(file)); }
+  /** A file as it is right now, including changes not yet written to the database. */
   async current(file: string): Promise<Y.Doc> { const room = await this.rooms.get(file); return room?.doc ?? this.files.load(file); }
   async flush(file: string) { await (await this.rooms.get(file))?.save(); }
 

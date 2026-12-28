@@ -6,6 +6,8 @@ export interface El { name: string; attrs: Record<string, string>; children: El[
 const parser = new XMLParser({
   preserveOrder: true, ignoreAttributes: false, attributeNamePrefix: '', trimValues: false, parseTagValue: false, parseAttributeValue: false,
   ignoreDeclaration: true, ignorePiTags: true, removeNSPrefix: true, processEntities: true,
+  // Without this, characters written as numbers, such as &#10; for a new line, would stay as code.
+  htmlEntities: true,
 });
 
 export function parseXml(source: string): El {

@@ -4,16 +4,18 @@ import cookie from '@fastify/cookie';
 import staticFiles from '@fastify/static';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { strToU8, zipSync } from 'fflate';
+import type * as Y from 'yjs';
 import { z } from 'zod';
 import { exportDocx } from '@baobab/docs/docx';
 import { Accounts, record, type Session } from './accounts.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { UserError } from './errors.ts';
-import { Files, MAX_ASSET, MAX_ORIGINAL, type View } from './files.ts';
+import { Files, MAX_ASSET, MAX_ORIGINAL, readContent, readDocument, type FileInfo, type View } from './files.ts';
 import { Limiter } from './limits.ts';
 import { CLOSE, Live } from './live.ts';
 import { PdfMaker } from './pdf.ts';
+import { SheetWorker } from './sheets.ts';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const email = z.string().trim().max(254).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Enter a complete email address.');
@@ -21,6 +23,8 @@ const password = z.string().min(10, 'Use at least 10 characters for your passwor
 const anyPassword = z.string().min(1).max(200), code = z.string().max(40).optional();
 const id = z.uuid();
 
+const FORMATS: Record<FileInfo['kind'], string[]> = { document: ['docx', 'pdf'], spreadsheet: ['xlsx', 'csv', 'pdf'] };
+const TYPES = { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', csv: 'text/csv; charset=utf-8', pdf: 'application/pdf' };
 const WEB = join(import.meta.dirname, '../../web/dist');
 const SECURITY = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -29,7 +33,7 @@ const SECURITY = {
 };
 
 export async function createApp(config: Config, db: Db) {
-  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), live = new Live(files), pdf = new PdfMaker(config.soffice);
+  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker();
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 1024 * 1024, logger: config.logLevel === 'silent' ? false : { level: config.logLevel, redact: ['req.headers.cookie', 'req.headers.authorization'] }, forceCloseConnections: true });
   const COOKIE = config.production ? '__Host-baobab' : 'baobab';
   await app.register(cookie);
@@ -101,20 +105,21 @@ export async function createApp(config: Config, db: Db) {
   app.delete('/api/me/sessions/:id', async (r) => { const s = await me(r); await accounts.endSession(s.user.id, id.parse((r.params as { id: string }).id)); return { ok: true }; });
   app.get('/api/me/activity', async (r) => accounts.activity((await me(r)).user.id));
 
-  /** Everything the person owns: each document as DOCX and as open JSON, its pictures and the file it came from. */
+  const docx = async (file: string, doc: Y.Doc, author: string) => exportDocx(readDocument(doc), { asset: async (h) => (await files.asset(file, h))?.data ?? null, author });
+  /** Everything the person owns: each document as DOCX, each spreadsheet as XLSX and as open JSON, its pictures and the file it came from. */
   app.get('/api/me/export', async (r, reply) => {
     const { user } = await me(r);
     limiter.hit(`export:${user.id}`, 5, 3600);
     const zip: Record<string, Uint8Array> = {}, taken = new Set<string>();
-    for (const f of await db.query('SELECT id, title, trashed_at FROM files WHERE owner_id = $1 ORDER BY created_at', [user.id])) {
-      const content = await live.content(f.id);
-      let name = `${f.trashed_at ? 'Trash/' : 'Documents/'}${safeName(f.title)}`;
+    for (const f of await db.query('SELECT id, kind, title, trashed_at FROM files WHERE owner_id = $1 ORDER BY created_at', [user.id])) {
+      const doc = await live.current(f.id), sheet = f.kind === 'spreadsheet';
+      let name = `${f.trashed_at ? 'Trash/' : sheet ? 'Spreadsheets/' : 'Documents/'}${safeName(f.title)}`;
       if (taken.has(name.toLowerCase())) name += ` (${f.id.slice(0, 8)})`;
       taken.add(name.toLowerCase());
-      zip[`${name}.docx`] = await exportDocx(content, { asset: async (h) => (await files.asset(f.id, h))?.data ?? null, author: user.name });
-      zip[`${name}.json`] = strToU8(JSON.stringify(content, null, 1));
+      if (sheet) zip[`${name}.xlsx`] = await sheets.write(doc, 'xlsx'); else zip[`${name}.docx`] = await docx(f.id, doc, user.name);
+      zip[`${name}.json`] = strToU8(JSON.stringify(readContent(f.kind, doc), null, 1));
       const original = await files.original(f.id);
-      if (original) zip[`${name} (as imported).docx`] = original.data;
+      if (original) zip[`${name} (as imported)${/\.[a-z]{3,4}$/i.exec(original.name)?.[0] ?? ''}`] = original.data;
     }
     zip['account.json'] = strToU8(JSON.stringify({ user, exportedAt: new Date().toISOString(), activity: await accounts.activity(user.id) }, null, 1));
     await record(db, 'data_exported', { user: user.id, ip: r.ip });
@@ -137,7 +142,7 @@ export async function createApp(config: Config, db: Db) {
     const { user } = await me(r), q = z.object({ view: z.enum(['recent', 'mine', 'shared', 'starred', 'trash']).default('recent'), q: z.string().max(200).default(''), offset: z.coerce.number().int().min(0).default(0) }).parse(r.query);
     return files.list(user.id, q.view as View, q.q, q.offset);
   });
-  app.put('/api/files/:id', async (r) => { const { user } = await me(r); return files.create(user.id, fileId(r), z.object({ title: text(200) }).parse(r.body).title); });
+  app.put('/api/files/:id', async (r) => { const { user } = await me(r); const b = z.object({ title: text(200), kind: z.enum(['document', 'spreadsheet']).default('document') }).parse(r.body); return files.create(user.id, fileId(r), b.title, b.kind); });
   app.get('/api/files/:id', async (r) => { const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'); await files.opened(user.id, f.id); return f; });
   app.patch('/api/files/:id', async (r) => {
     const { user } = await me(r), file = fileId(r), b = z.object({ starred: z.boolean().optional(), trashed: z.boolean().optional() }).parse(r.body);
@@ -168,9 +173,9 @@ export async function createApp(config: Config, db: Db) {
   app.get('/api/files/:id/versions', async (r) => files.versions((await me(r)).user.id, fileId(r)));
   app.post('/api/files/:id/versions', async (r) => {
     const { user } = await me(r), file = fileId(r), { name } = z.object({ name: text(100) }).parse(r.body);
-    await files.access(user.id, file, 'editor');
+    const { kind } = await files.access(user.id, file, 'editor');
     await live.flush(file);
-    return { id: await files.nameVersion(user.id, file, await live.current(file), name) };
+    return { id: await files.nameVersion(user.id, file, kind, await live.current(file), name) };
   });
   app.get('/api/files/:id/versions/:version', async (r) => files.version((await me(r)).user.id, fileId(r), id.parse((r.params as { version: string }).version)));
   app.get('/api/files/:id/activity', async (r) => files.activity((await me(r)).user.id, fileId(r)));
@@ -185,17 +190,17 @@ export async function createApp(config: Config, db: Db) {
   app.put('/api/files/:id/original', { bodyLimit: MAX_ORIGINAL }, async (r) => { await files.putOriginal((await me(r)).user.id, fileId(r), text(255).parse((r.query as { name?: string }).name), raw(r)); return { ok: true }; });
   app.get('/api/files/:id/original', async (r, reply) => {
     const f = await files.access((await me(r)).user.id, fileId(r), 'viewer'), o = await files.original(f.id);
-    if (!o) throw new UserError(404, 'not_found', 'This document was not imported from a file.');
+    if (!o) throw new UserError(404, 'not_found', 'This file was not imported from a file.');
     return download(reply, o.name, 'application/octet-stream', o.data);
   });
   app.get('/api/files/:id/export', async (r, reply) => {
-    const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'), { format } = z.object({ format: z.enum(['docx', 'pdf']) }).parse(r.query);
-    if (format === 'pdf') limiter.hit(`pdf:${user.id}`, 60, 3600);
-    const content = await live.content(f.id);
-    const docx = await exportDocx(content, { asset: async (h) => (await files.asset(f.id, h))?.data ?? null, author: user.name });
-    const data = format === 'pdf' ? await pdf.make(docx) : docx;
+    const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'), { format, sheet } = z.object({ format: z.enum(['docx', 'xlsx', 'csv', 'pdf']), sheet: z.string().max(64).optional() }).parse(r.query);
+    if (!FORMATS[f.kind].includes(format)) throw new UserError(400, 'wrong_format', 'This kind of file cannot be saved in that format.');
+    limiter.hit(`${format === 'pdf' ? 'pdf' : 'export-file'}:${user.id}`, format === 'pdf' ? 60 : 300, 3600);
+    const doc = await live.current(f.id), office = f.kind === 'spreadsheet' ? await sheets.write(doc, format === 'csv' ? 'csv' : 'xlsx', sheet) : await docx(f.id, doc, user.name);
+    const data = format === 'pdf' ? await pdf.make(office, f.kind === 'spreadsheet' ? 'xlsx' : 'docx') : office;
     await record(db, 'exported', { user: user.id, file: f.id, ip: r.ip, detail: { format } });
-    return download(reply, `${content.meta.title}.${format}`, format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', data);
+    return download(reply, `${f.title}.${format}`, TYPES[format], data);
   });
 
   // ---- Live editing ------------------------------------------------------------------------------------------------
@@ -231,4 +236,4 @@ export async function createApp(config: Config, db: Db) {
   return { app, accounts, files, live };
 }
 
-const safeName = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/^\.+/, '').replace(/\s+/g, ' ').trim().slice(0, 150) || 'Untitled document';
+const safeName = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/^\.+/, '').replace(/\s+/g, ' ').trim().slice(0, 150) || 'Untitled';
