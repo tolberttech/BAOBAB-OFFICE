@@ -27,6 +27,8 @@ export class Calls {
   busy(user: string) { for (const c of this.going.values()) if (c.people.some((p) => p.user === user)) return true; return false; }
   /** Someone came into a call, or left one. */
   onBusy: (user: string) => void = () => {};
+  /** A guest waits. `inside` are the people in the call, or null when none goes on. */
+  onKnock: (chat: string, name: string, inside: string[] | null) => void = () => {};
   private async tell(chat: string) { const c = this.going.get(chat); this.hub.tell([...await this.teams.people(chat), ...(c?.people.map((p) => p.user) ?? [])], { t: 'call', chat, call: c ? this.show(c) : null }); if (c) for (const p of c.people) if (p.guest && p.peer) this.hub.say(p.peer, { t: 'call', chat: GUEST, call: this.plain(c) }); }
   /** What guests see of a call: names, but neither the numbers of people nor who was called. */
   private plain(c: Going): Call { const s = this.show(c); return { ...s, chat: GUEST, by: '', were: [], people: s.people.map((p) => ({ ...p, user: '' })) }; }
@@ -47,7 +49,7 @@ export class Calls {
       peer.user = `guest-${createHash('sha256').update(String(s.key)).digest('hex').slice(0, 32)}`; const back = c?.people.find((p) => p.guest && p.id === s.was && p.user === peer.user);
       if (c && back) { clearTimeout(back.timer); back.peer = peer; this.hub.say(peer, { t: 'joined', chat: GUEST, me: back.id, call: this.plain(c), ice: this.ice(peer.user) }); return; }
       for (const x of door.filter((y) => y.peer.user === peer.user)) { door.splice(door.indexOf(x), 1); x.peer.socket.close(1000); } if (door.length >= QUEUE) return this.away(peer, 'Too many people are waiting. Try again in a few minutes.');
-      this.doors.set(chat, [...door, { id: randomUUID(), name, peer, mic: s.mic === true, cam: s.cam === true, low: s.low === true }]); this.hub.say(peer, { t: 'waiting', chat: GUEST, going: !!c }); void this.tellDoor(chat).catch(() => {}); return;
+      this.doors.set(chat, [...door, { id: randomUUID(), name, peer, mic: s.mic === true, cam: s.cam === true, low: s.low === true }]); this.hub.say(peer, { t: 'waiting', chat: GUEST, going: !!c }); void this.tellDoor(chat).catch(() => {}); this.onKnock(chat, name, c ? c.people.filter((p) => !p.guest).map((p) => p.user) : null); return;
     }
     if (k) { if (s.t === 'leave') { this.unknock(chat, k); peer.socket.close(1000); } else if (s.t === 'state') for (const w of ['mic', 'cam', 'low'] as const) if (typeof s[w] === 'boolean') k[w] = s[w]; return; }
     if (found && (s.t === 'leave' || s.t === 'signal' || s.t === 'state')) { const { rec: _, ...rest } = s; this.act(...found, rest); }

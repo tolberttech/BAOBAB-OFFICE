@@ -90,7 +90,7 @@ export function teamsRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) =
   // ---- Guests in calls ---------------------------------------------------------------------------------------------
 
   app.get('/api/chats/:id/guests', async (r) => ({ link: await guests.link((await me(r)).user.id, at(r, 'id')) }));
-  app.put('/api/chats/:id/guests', async (r) => { const { user } = await me(r), { days } = z.object({ days: z.number().int().min(1).max(30) }).parse(r.body); limiter.hit(`chats:${user.id}`, 100, 3600); return { link: await guests.set(user.id, at(r, 'id'), days) }; });
+  app.put('/api/chats/:id/guests', async (r) => { const { user } = await me(r), { days } = z.object({ days: z.number().int().min(1).max(366) }).parse(r.body); limiter.hit(`chats:${user.id}`, 100, 3600); return { link: await guests.set(user.id, at(r, 'id'), days) }; });
   app.delete('/api/chats/:id/guests', async (r) => { const { user } = await me(r), chat = at(r, 'id'); await guests.end(user.id, chat); calls.shut(chat); return { link: null }; });
   /** What a guest sees before asking to come in. Someone who is in the chat anyway is sent there. */
   app.get('/api/meet/:token', async (r) => { limiter.hit(`meet-look:${r.ip}`, 300, 600); const { chat, by } = await guests.open(z.string().max(100).parse((r.params as { token: string }).token)), s = await maybe(r); return { by, going: calls.of([chat]).length > 0, chat: s && !s.user.needs && await teams.inChat(s.user.id, chat) ? chat : null }; });

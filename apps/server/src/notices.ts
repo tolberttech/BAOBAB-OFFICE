@@ -16,7 +16,7 @@ export type Wants = Record<Kind, boolean> & { /** Whether names and words may be
 export interface Said { say: string; name?: string }
 const say = (words: string, name?: string): Said => ({ say: words, ...(name === undefined ? {} : { name }) });
 const LANGUAGES: Record<string, Record<string, string>> = { fr: {
-  'Notices reach this device.': 'Les notifications arrivent sur cet appareil', 'asks something': 'pose une question', 'sent a file': 'a envoyé un fichier', 'A new message': 'Un nouveau message', 'Deleted account': 'Compte supprimé', '{name} is calling': '{name} vous appelle', 'Somebody is calling': 'Quelqu’un vous appelle', 'Touch to open Baobab': 'Touchez pour ouvrir Baobab',
+  'Notices reach this device.': 'Les notifications arrivent sur cet appareil', 'asks something': 'pose une question', 'sent a file': 'a envoyé un fichier', 'A new message': 'Un nouveau message', 'Deleted account': 'Compte supprimé', '{name} is calling': '{name} vous appelle', 'Somebody is calling': 'Quelqu’un vous appelle', '{name} (guest) asks to come into the call': '{name} (invité) demande à entrer dans l’appel', 'A guest waits for a call': 'Un invité attend un appel', 'Touch to open Baobab': 'Touchez pour ouvrir Baobab',
   '{name} invites you': '{name} vous invite', Event: 'Événement', 'You can begin a task': 'Vous pouvez commencer une tâche', 'An invitation': 'Une invitation', '{name} shared something with you': '{name} a partagé quelque chose avec vous', 'Something was shared with you': 'Quelque chose a été partagé avec vous', 'New answers': 'Nouvelles réponses', 'New answers to a form': 'Nouvelles réponses à un formulaire', 'A reminder': 'Un rappel', '{name} gave you a task': '{name} vous a confié une tâche', 'A task for you': 'Une tâche pour vous', 'A task is due': 'Une tâche est à faire', '{name} tasks are due': '{name} tâches sont à faire', 'Tasks are due': 'Des tâches sont à faire' } };
 export const inWords = (s: string | Said, lang = 'en'): string => (typeof s === 'string' ? s : (LANGUAGES[lang]?.[s.say] ?? s.say).replace('{name}', () => s.name ?? ''));
 export interface Notice { title: string | Said; body: string | Said; /** Shown in place of the words when they are to stay hidden. */ plain: Said; path: string; /** A second notice with the same tag takes the place of the first. */ tag: string; /** A moment that the device adds in its own time, with the day or without. */ at?: number; day?: boolean; call?: boolean }
@@ -31,9 +31,9 @@ export const quiet = (q: Wants['quiet'], zone: string, now: number) => { if (!q 
 
 const DEVICE = 'd.session_id, d.user_id, d.endpoint, d.seal, d.auth, d.zone, d.wants', HERE = 'notice_devices d JOIN sessions s ON s.id = d.session_id AND s.expires_at > now()';
 export class Notices {
-  readonly sender: Sender; private db: Db; private hub: Hub; private o: PushOptions; private timer: NodeJS.Timeout; private busy: Promise<unknown> | null = null; private waiting = new Set<NodeJS.Timeout>(); private asked = new Map<string, number>(); private ended = false; private log: (e: unknown) => void;
+  readonly sender: Sender; private db: Db; private hub: Hub; private o: PushOptions; private timer: NodeJS.Timeout; private busy: Promise<unknown> | null = null; private waiting = new Set<NodeJS.Timeout>(); private asked = new Map<string, number>(); private sending = new Set<Promise<unknown>>(); private ended = false; private log: (e: unknown) => void;
   constructor(db: Db, hub: Hub, secret: Buffer, from: string, o: PushOptions, log: (e: unknown) => void) { this.db = db; this.hub = hub; this.o = o; this.log = log; this.sender = new Sender(secret, from); this.timer = setInterval(() => void this.look(), o.tick ?? 20_000).unref(); }
-  async close() { this.ended = true; clearInterval(this.timer); for (const t of this.waiting) clearTimeout(t); await this.busy; }
+  async close() { this.ended = true; clearInterval(this.timer); for (const t of this.waiting) clearTimeout(t); await this.busy; await Promise.race([Promise.all(this.sending), new Promise((f) => setTimeout(f, 2000).unref())]); }
 
   // ---- Devices -----------------------------------------------------------------------------------------------------------------
 
@@ -76,6 +76,14 @@ export class Notices {
       await this.all(rows, 'calls', { title: c.people[0] ? say('{name} is calling', c.people[0].name) : say('Somebody is calling'), body: rows[0]!.kind === 'group' && rows[0]!.chat ? rows[0]!.chat : say('Touch to open Baobab'), plain: say('Somebody is calling'), path: `/teams/${c.chat}`, tag: c.id, call: true }, { ttl: 30, urgent: true });
     });
   }
+  /** Somebody without an account waits. Those in the call hear of it. When no call goes on, the people of the chat do, and in a channel only who made the link. Anybody can knock again and again, so it is told once in two minutes. */
+  knocks(chat: string, name: string, inside: string[] | null) {
+    const now = Date.now(), key = `guest ${chat}`; if ((this.asked.get(key) ?? 0) > now - 2 * MINUTE) return; if (this.asked.size > 5000) this.asked.clear(); this.asked.set(key, now);
+    this.run(async () => {
+      const rows = await this.db.query(`SELECT ${DEVICE}, c.kind, c.name AS chat FROM people_of($1) p JOIN notice_devices d ON d.user_id = p.id JOIN sessions s ON s.id = d.session_id AND s.expires_at > now() JOIN chats c ON c.id = $1 JOIN call_links l ON l.chat_id = $1 LEFT JOIN chat_state x ON x.chat_id = $1 AND x.user_id = p.id WHERE CASE WHEN $2::uuid[] IS NOT NULL THEN p.id = ANY($2::uuid[]) ELSE p.id = l.created_by OR c.kind <> 'channel' AND NOT coalesce(x.muted, false) END`, [chat, inside]); if (!rows.length) return;
+      await this.all(rows, 'calls', { title: say('{name} (guest) asks to come into the call', name), body: rows[0]!.kind !== 'direct' && rows[0]!.chat ? rows[0]!.chat : say('Touch to open Baobab'), plain: say('A guest waits for a call'), path: `/teams/${chat}`, tag: key }, { ttl: 120, urgent: true });
+    });
+  }
   invited(users: string[], by: string, e: Fields & { id: string }) { if (!users.length) return; this.run(async () => { const o = next(e, Date.now(), e.zone); if (o) await this.all(await this.of(users), 'events', { title: say('{name} invites you', by), body: e.title || say('Event'), plain: say('An invitation'), path: `/calendar/${e.id}`, tag: `invite ${e.id}`, at: o.from, day: true }, { ttl: 7 * 86_400 }); }); }
   shared(user: string, by: string, title: string, path: string) { this.run(async () => this.all(await this.of([user]), 'shares', { title: say('{name} shared something with you', by), body: title, plain: say('Something was shared with you'), path, tag: `share ${path}` }, { ttl: 7 * 86_400 })); }
   /** Somebody was given tasks in a plan. Several at once are one piece of news. */
@@ -83,20 +91,24 @@ export class Notices {
   /** What somebody's task waited for is finished. */
   ready(user: string, plan: string, tasks: { id: string; title: string }[], file: string) { this.run(async () => this.all(await this.of([user]), 'tasks', { title: say('You can begin a task'), body: tasks.length === 1 ? tasks[0]!.title || plan : `${plan}: ${tasks.map((t) => t.title).join(', ')}`.slice(0, 200), plain: say('You can begin a task'), path: tasks.length === 1 ? `/t/${file}/${tasks[0]!.id}` : `/t/${file}`, tag: `ready ${file}` }, { ttl: 7 * 86_400 }), 1500); }
   /** Once a day, in the morning where the device is: what is due today or late. */
-  private async morning(now: number) {
+  private async morning(now: number): Promise<number> {
+    const news = new Map<Row, Notice>();
     const devices = await this.db.query(`UPDATE notice_devices SET told_on = ($1::timestamptz AT TIME ZONE zone)::date WHERE session_id IN (SELECT session_id FROM notice_devices WHERE extract(hour FROM $1::timestamptz AT TIME ZONE zone) BETWEEN 7 AND 11 AND told_on IS DISTINCT FROM ($1::timestamptz AT TIME ZONE zone)::date LIMIT 200 FOR UPDATE SKIP LOCKED) RETURNING session_id, user_id, told_on::text AS day`, [new Date(now).toISOString()]);
     for (const { session_id, user_id, day } of devices) {
       const due = (await myTasks(this.db, user_id)).filter((x) => x.state !== 'done' && x.due && x.due <= day); if (!due.length) continue; const rows = (await this.of([user_id])).filter((d) => d.session_id === session_id), one = due[0]!;
-      await this.all(rows, 'tasks', { title: due.length === 1 ? say('A task is due') : say('{name} tasks are due', String(due.length)), body: due.slice(0, 4).map((x) => x.title).join(' · ').slice(0, 200), plain: say('Tasks are due'), path: due.length === 1 ? `/t/${one.file}/${one.id}` : '/tasks', tag: 'tasks' }, { ttl: 8 * 3600 });
+      for (const d of rows) news.set(d, { title: due.length === 1 ? say('A task is due') : say('{name} tasks are due', String(due.length)), body: due.slice(0, 4).map((x) => x.title).join(' · ').slice(0, 200), plain: say('Tasks are due'), path: due.length === 1 ? `/t/${one.file}/${one.id}` : '/tasks', tag: 'tasks' });
     }
+    if (news.size) this.later(this.all([...news.keys()], 'tasks', (d) => news.get(d)!, { ttl: 8 * 3600 })); return devices.length;
   }
   /** Hundreds of answers are one piece of news, told again after a quarter of an hour. */
   answered(owner: string, file: string, title: string) { const now = Date.now(); if ((this.asked.get(file) ?? 0) > now - 15 * MINUTE) return; if (this.asked.size > 5000) this.asked.clear(); this.asked.set(file, now); this.run(async () => this.all(await this.of([owner]), 'forms', { title: say('New answers'), body: title, plain: say('New answers to a form'), path: `/q/${file}`, tag: file }, { ttl: 86_400, topic: file })); }
 
   // ---- Reminders ---------------------------------------------------------------------------------------------------------------
 
-  /** Looks for reminders that are due now. Two servers never take the same event. */
-  async look(now = Date.now()): Promise<void> { if (this.busy || this.ended) return; this.busy = (async () => { while (!this.ended && await this.some(now) === 100); if (!this.ended) await this.morning(now); })().catch(this.log); await this.busy; this.busy = null; }
+  /** Sending takes long when a device or the service of its maker does not answer. Nobody else's reminder waits for that. */
+  private later(work: Promise<unknown>) { const p = work.catch(this.log).finally(() => this.sending.delete(p)); this.sending.add(p); }
+  /** Looks for reminders that are due now. Two servers never take the same event. The answer comes when all is sent, but the next look does not wait for it. */
+  async look(now = Date.now()): Promise<void> { if (this.busy || this.ended) return; this.busy = (async () => { while (!this.ended && await this.some(now) === 100); while (!this.ended && await this.morning(now) === 200); })().catch(this.log); await this.busy; this.busy = null; await Promise.all(this.sending); }
   private async some(now: number): Promise<number> {
     const due: { device: Row; notice: Notice }[] = [], n = await this.db.tx(async (q) => {
       const events = await q.query('SELECT id, calendar_id, created_by, data, deleted_at, extract(epoch FROM wake)::float8 * 1000 AS wake FROM events WHERE wake <= $1 ORDER BY wake LIMIT 100 FOR UPDATE SKIP LOCKED', [new Date(now).toISOString()]); if (!events.length) return 0;
@@ -114,6 +126,6 @@ export class Notices {
         await q.query('UPDATE events SET wake = $2 WHERE id = $1', [e.id, wake === null ? null : new Date(wake).toISOString()]);
       } return events.length;
     });
-    if (due.length) { const by = new Map(due.map((d) => [d.device, d.notice])), rest = due.filter((d) => by.get(d.device) !== d.notice); await this.all([...by.keys()], 'events', (d) => by.get(d)!, { ttl: 900, urgent: true }); for (const d of rest) await this.all([d.device], 'events', d.notice, { ttl: 900, urgent: true }); } return n;
+    if (due.length) { const by = new Map(due.map((d) => [d.device, d.notice])), rest = due.filter((d) => by.get(d.device) !== d.notice); this.later(this.all([...by.keys()], 'events', (d) => by.get(d)!, { ttl: 900, urgent: true })); for (const d of rest) this.later(this.all([d.device], 'events', d.notice, { ttl: 900, urgent: true })); } return n;
   }
 }

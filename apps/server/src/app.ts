@@ -352,7 +352,7 @@ export async function createApp(config: Config, db: Db) {
     const made = await office({ id: f.id, kind: f.kind }, await live.current(f.id), 'Baobab Office', format === 'pdf'); return format === 'pdf' ? download(reply, `${f.title}.pdf`, TYPES.pdf, await pdf.make(made.data, made.type)) : download(reply, `${f.title}.${made.type}`, TYPES[made.type], made.data);
   });
 
-  const planned = new Planned(db, teams), calls = new Calls(hub, teams, config.relay, async (m) => hub.tell(await teams.people(m.chat), { t: 'message', message: m }), (c) => notices.call(c));
+  const planned = new Planned(db, teams), calls = new Calls(hub, teams, config.relay, async (m) => hub.tell(await teams.people(m.chat), { t: 'message', message: m }), (c) => notices.call(c)); calls.onKnock = (chat, name, inside) => notices.knocks(chat, name, inside);
   orgRoutes(app, { me, limiter, orgs, accounts, client, setCookie, account: z.object({ email, name: text(100), password }), tidy: () => teams.tidy(), out: async (user) => { await live.kickUser(user); hub.kick(user); }, closed: async (list, gone) => { for (const f of list) await live.kick(f, undefined, gone ? CLOSE.gone : undefined); } });
   const sweep = async () => { const done = await orgs.sweep(); for (const f of done.files) await live.kick(f, undefined, CLOSE.gone); for (const c of done.chats) hub.tell(await teams.people(c), { t: 'chats' }); };
   const sweeping = setInterval(() => void sweep().catch((e) => app.log.error(e)), 3600_000).unref(); app.addHook('preClose', async () => { clearInterval(sweeping); clearInterval(bringing); await flows.close(); }); const bring = () => void flows.sweep().catch((e) => app.log.error(e)), bringing = setInterval(bring, 600_000).unref(); app.addHook('onReady', async () => bring());

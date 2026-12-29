@@ -52,7 +52,7 @@ File ids are UUIDs made by the client, so a request can be repeated safely. `→
 | Request | Notes |
 | --- | --- |
 | `GET /chats/:id/guests` | The link of this chat, or null: `{ link: { token, expires, by } }`. For everyone in the chat. |
-| `PUT /chats/:id/guests` | `{ days }`, 1 to 30. Makes the link, or lets it work so many days from now. |
+| `PUT /chats/:id/guests` | `{ days }`, 1 to 366. Makes the link, or lets it work so many days from now. |
 | `DELETE /chats/:id/guests` | Turns it off and sends away who waits. Who was let in stays. |
 | `GET /meet/:token` | Without an account: `{ by, going, chat }`. `chat` only for somebody who is in the chat. |
 | `WS /meet/:token/live` | `{ t: "knock", name, key, mic, cam }` asks to come in; `key` is a secret of the page, and with it and `was` it gets its place back after a break. The server says `waiting` with `going`, then `joined` or `call-refused`. After that `signal`, `state` and `leave` work as for everyone. |
