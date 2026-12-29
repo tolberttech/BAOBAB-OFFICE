@@ -186,7 +186,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 
 - No email of any kind: no confirmation, reset, invitation or notice. Sharing works only with people who already have an account.
 - English and French. A test makes sure that no sentence is missing in French and a tour of the screens looks for English that is left, but **no native speaker has checked the French yet**; Settings says so.
-- In French, still English: the names of functions in Sheets and what they need, and the names of picture signs. Numbers can be written 1 234,56 or 1,234.56, but text that a formula makes, such as with TEXT or &, always has a point and English months.
+- In French, still English: the names of functions in Sheets and what they need, and the names of picture signs. Text that a formula makes, such as with TEXT or &, is written in one way for each file, taken from the person who made it and changed under Texts made by formulas. Spreadsheets made before this setting, and by a form or by the server, start with a point and English months. An Excel file does not carry the setting: Excel follows the computer, and Baobab the person who opens the file.
 - A file is made in the language of the person who makes it, and is not translated afterwards.
 - An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, Calendar, Forms, Planner, Notes, organisations, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
 - One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.

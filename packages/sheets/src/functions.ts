@@ -1,7 +1,7 @@
 /** The functions formulas can use. Each follows Excel's documented behaviour; test/functions.test.ts compares them with LibreOffice. */
-import SSF from 'ssf';
+import { formatted, readText, textOf, written } from './texts.ts';
 import { colName, parseRange, quoteSheet, type Rect, type Style } from './model.ts';
-import { err, fromSerial, isError, nowSerial, readNumber, serial, valueText, type FormulaError, type Value } from './values.ts';
+import { err, fromSerial, isError, nowSerial, serial, valueText, type FormulaError, type Value } from './values.ts';
 
 /** Several values: a range on a sheet (`on` says where) or the result of a calculation. */
 export interface Grid { rows: number; cols: number; at(r: number, c: number): Value; on?: { sheet: string; q: Rect }; /** The cell a value was read from. */ from?(r: number, c: number): { sheet: string; r: number; c: number } | undefined; /** A look that comes with the result. */ look?(r: number, c: number): Style | undefined; /** The rows of the data that a value was worked out from. */ behind?(r: number, c: number): { data: Grid; rows: number[] } | null }
@@ -38,11 +38,11 @@ export function toNumber(v: Value): number {
   if (v === null) return 0;
   if (typeof v === 'boolean') return v ? 1 : 0;
   if (isError(v)) throw v;
-  const n = readNumber(v.trim());
+  const n = readText(v.trim());
   if (!n) throw err('#VALUE!');
   return n.n;
 }
-export const toText = (v: Value): string => { if (isError(v)) throw v; return valueText(v); };
+export const toText = (v: Value): string => { if (isError(v)) throw v; return textOf(v); };
 export function toBool(v: Value): boolean {
   if (typeof v === 'boolean') return v;
   if (typeof v === 'number') return v !== 0;
@@ -104,12 +104,12 @@ export function wildcard(pattern: string, part = false): RegExp {
 const isWild = (s: string) => /[*?~]/.test(s);
 /** The test behind SUMIF and COUNTIF: a value, or text such as ">=10", "<>Paid" or "K*". */
 export function criterion(v: Value): (x: Value) => boolean {
-  if (typeof v !== 'string') { const want = v ?? 0; return (x) => (typeof want === 'number' ? typeof x === 'number' && compare(x, want) === 0 || (typeof x === 'string' && x !== '' && readNumber(x)?.n === want) : isError(want) ? isError(x) && x.code === want.code : x === want); }
-  const m = /^(<=|>=|<>|=|<|>)?([\s\S]*)$/.exec(v)!, op = m[1] ?? '=', text = m[2]!, n = text.trim() ? readNumber(text.trim())?.n : undefined, bool = /^(true|false)$/i.test(text) ? text.toLowerCase() === 'true' : undefined;
+  if (typeof v !== 'string') { const want = v ?? 0; return (x) => (typeof want === 'number' ? typeof x === 'number' && compare(x, want) === 0 || (typeof x === 'string' && x !== '' && readText(x)?.n === want) : isError(want) ? isError(x) && x.code === want.code : x === want); }
+  const m = /^(<=|>=|<>|=|<|>)?([\s\S]*)$/.exec(v)!, op = m[1] ?? '=', text = m[2]!, n = text.trim() ? readText(text.trim())?.n : undefined, bool = /^(true|false)$/i.test(text) ? text.toLowerCase() === 'true' : undefined;
   if (op === '=' || op === '<>') {
     let same: (x: Value) => boolean;
     if (text === '') same = (x) => x === null || (x === '' && m[1] === undefined);
-    else if (n !== undefined) same = (x) => (typeof x === 'number' ? compare(x, n) === 0 : typeof x === 'string' && readNumber(x)?.n === n);
+    else if (n !== undefined) same = (x) => (typeof x === 'number' ? compare(x, n) === 0 : typeof x === 'string' && readText(x)?.n === n);
     else if (bool !== undefined) same = (x) => x === bool;
     else if (/^#/.test(text)) same = (x) => isError(x) && x.code === text.toUpperCase();
     else { const p = wildcard(text); same = (x) => typeof x === 'string' && p.test(x); }
@@ -202,7 +202,7 @@ totals('MEDIAN', middle);
 totals('MODE', (n) => { const seen = new Map<number, number>(); for (const x of n) seen.set(x, (seen.get(x) ?? 0) + 1); let best = 1, at: number | null = null; for (const [x, k] of seen) if (k > best) { best = k; at = x; } if (at === null) throw err('#N/A'); return at; }); alias('MODE.SNGL', 'MODE');
 totals('STDEV', (n) => Math.sqrt(variance(n, 1))); alias('STDEV.S', 'STDEV'); totals('STDEVP', (n) => Math.sqrt(variance(n, 0))); alias('STDEV.P', 'STDEVP'); totals('VAR', (n) => variance(n, 1)); alias('VAR.S', 'VAR'); totals('VARP', (n) => variance(n, 0)); alias('VAR.P', 'VARP');
 totals('GEOMEAN', (n) => (n.length && n.every((x) => x > 0) ? Math.exp(mean(n.map(Math.log))) : NaN)); totals('HARMEAN', (n) => (n.length && n.every((x) => x > 0) ? n.length / sum(n.map((x) => 1 / x)) : NaN)); totals('DEVSQ', (n) => variance(n, 0) * n.length); totals('AVEDEV', (n) => { const m = mean(n); return mean(n.map((x) => Math.abs(x - m))); });
-whole('COUNT', 'value1, value2, …', 1, ANY, (a) => { let n = 0; for (const x of a) if (isGrid(x)) { for (const v of each(x)) if (typeof v === 'number') n++; } else if (typeof x === 'number' || typeof x === 'boolean' || x === null || (typeof x === 'string' && readNumber(x))) n++; return n; });
+whole('COUNT', 'value1, value2, …', 1, ANY, (a) => { let n = 0; for (const x of a) if (isGrid(x)) { for (const v of each(x)) if (typeof v === 'number') n++; } else if (typeof x === 'number' || typeof x === 'boolean' || x === null || (typeof x === 'string' && readText(x))) n++; return n; });
 FUNCTIONS.COUNT!.run = ((run) => (a: Lazy, ctx: Context) => run(a.map((x) => () => attempt(x)), ctx))(FUNCTIONS.COUNT!.run);
 whole('COUNTA', 'value1, value2, …', 1, ANY, (a) => { let n = 0; for (const x of a) for (const v of each(x)) if (v !== null || !isGrid(x)) n++; return n; });
 whole('COUNTBLANK', 'range', 1, 1, ([a]) => { let n = 0; for (const v of each(a!)) if (v === null || v === '') n++; return n; });
@@ -285,8 +285,8 @@ const joined = (args: Arg[]) => long(args.flatMap((a) => [...each(a)].map(toText
 each1('CONCATENATE', 'text1, text2, …', 1, ANY, (...v) => long(v.map(toText).join(''))); whole('CONCAT', 'text1, text2, …', 1, ANY, joined);
 whole('TEXTJOIN', 'between, skip_empty, text1, …', 3, ANY, ([d, skip, ...rest]) => { const s = rest.flatMap((a) => [...each(a)].map(toText)); return long((toBool(single(skip!)) ? s.filter(Boolean) : s).join(toText(single(d!)))); });
 each1('VALUE', 'text', 1, 1, (v) => { if (typeof v === 'boolean') throw err('#VALUE!'); return toNumber(v!); }); each1('NUMBERVALUE', 'text, decimal, thousands', 1, 3, (v, d, g) => { const n = Number(toText(v!).replaceAll(' ', '').replaceAll(g === undefined ? ',' : toText(g), '').replace(d === undefined ? '.' : toText(d), '.')); if (Number.isNaN(n)) throw err('#VALUE!'); return n; });
-each1('TEXT', 'value, format', 2, 2, (v, f) => { const nf = toText(f!), n = typeof v === 'string' ? readNumber(v)?.n ?? v : v!; if (isError(n)) throw n; if (typeof n === 'boolean') return valueText(n); try { return typeof n === 'string' && !nf.includes('@') ? n : SSF.format(nf.slice(0, 255), n ?? 0); } catch { throw err('#VALUE!'); } });
-each1('FIXED', 'number, decimals, no_commas', 1, 3, (v, d, no) => { const p = d === undefined ? 2 : Math.trunc(toNumber(d)), n = round(toNumber(v!), p); return n.toLocaleString('en-US', { minimumFractionDigits: Math.max(0, p), maximumFractionDigits: Math.max(0, p), useGrouping: !(no !== undefined && toBool(no)) }); });
+each1('TEXT', 'value, format', 2, 2, (v, f) => { const nf = toText(f!), n = typeof v === 'string' ? readText(v)?.n ?? v : v!; if (isError(n)) throw n; if (typeof n === 'boolean') return valueText(n); try { return typeof n === 'string' && !nf.includes('@') ? n : formatted(n ?? 0, nf); } catch { throw err('#VALUE!'); } });
+each1('FIXED', 'number, decimals, no_commas', 1, 3, (v, d, no) => { const p = d === undefined ? 2 : Math.trunc(toNumber(d)), n = round(toNumber(v!), p); return written(n.toLocaleString('en-US', { minimumFractionDigits: Math.max(0, p), maximumFractionDigits: Math.max(0, p), useGrouping: !(no !== undefined && toBool(no)) })); });
 const part = (after: boolean) => (v?: Value, d?: Value, which?: Value): Value => { const s = toText(v!), by = toText(d!), k = which === undefined ? 1 : Math.trunc(toNumber(which)); if (!k || !by) throw err('#VALUE!'); let at = k > 0 ? -by.length : s.length; for (let i = 0; i < Math.abs(k); i++) { at = k > 0 ? s.indexOf(by, at + by.length) : at > 0 ? s.lastIndexOf(by, at - 1) : -1; if (at < 0) throw err('#N/A'); } return after ? s.slice(at + by.length) : s.slice(0, at); };
 each1('TEXTBEFORE', 'text, find, which', 2, 3, part(false)); each1('TEXTAFTER', 'text, find, which', 2, 3, part(true));
 
@@ -319,7 +319,7 @@ each1('DATEDIF', 'start, end, unit', 3, 3, (a, b, u) => {
   const p = fromSerial(x), q = fromSerial(y), months = (q.y - p.y) * 12 + q.m - p.m - (q.d < p.d ? 1 : 0);
   switch (toText(u!).toUpperCase()) { case 'D': return y - x; case 'M': return months; case 'Y': return Math.floor(months / 12); case 'YM': return months % 12; case 'MD': return q.d >= p.d ? q.d - p.d : q.d + lastDay(q.m === 1 ? q.y - 1 : q.y, q.m === 1 ? 12 : q.m - 1) - p.d; case 'YD': { const from = serial(q.y, p.m, p.d); return y - (from <= y ? from : serial(q.y - 1, p.m, p.d)); } default: throw err('#NUM!'); }
 });
-each1('DATEVALUE', 'text', 1, 1, (v) => { if (typeof v !== 'string') throw err('#VALUE!'); const n = readNumber(v.trim()); if (!n?.nf || !/[dy]/.test(n.nf)) throw err('#VALUE!'); return Math.floor(n.n); }); each1('TIMEVALUE', 'text', 1, 1, (v) => { if (typeof v !== 'string') throw err('#VALUE!'); const n = readNumber(v.trim()); if (!n?.nf || !/h/.test(n.nf)) throw err('#VALUE!'); return n.n % 1; });
+each1('DATEVALUE', 'text', 1, 1, (v) => { if (typeof v !== 'string') throw err('#VALUE!'); const n = readText(v.trim()); if (!n?.nf || !/[dy]/.test(n.nf)) throw err('#VALUE!'); return Math.floor(n.n); }); each1('TIMEVALUE', 'text', 1, 1, (v) => { if (typeof v !== 'string') throw err('#VALUE!'); const n = readText(v.trim()); if (!n?.nf || !/h/.test(n.nf)) throw err('#VALUE!'); return n.n % 1; });
 const weekend = (a: Arg | undefined): boolean[] => {
   const v = a === undefined ? null : single(a);
   if (typeof v === 'string') { if (!/^[01]{7}$/.test(v) || v === '1111111') throw err('#VALUE!'); return [...v.slice(6), ...v.slice(0, 6)].map((x) => x === '1'); }

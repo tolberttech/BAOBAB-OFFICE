@@ -1,5 +1,6 @@
 /** The Baobab workbook: a plain description by position, used for versions, templates and file conversion. The live, shared form is in book.ts. */
 
+import type { Texts } from './texts.ts';
 export type Scalar = number | string | boolean;
 export type HAlign = 'left' | 'center' | 'right';
 export type VAlign = 'top' | 'middle' | 'bottom';
@@ -69,7 +70,7 @@ export interface Sheet {
   charts: Chart[]; rules: Rule[]; lists: ListRule[]; filter?: Filter; color?: string; hidden?: 1; notes?: Note[]; tables?: Table[]; pictures?: Picture[]; slicers?: Slicer[];
   /** Set when the sheet is locked. `open` are the cells that people may still fill in. */ protect?: { open: string[] };
 }
-export interface Workbook { meta: { title: string }; sheets: Sheet[]; names: Record<string, string> }
+export interface Workbook { meta: { title: string; /** How its formulas write numbers and dates in text. */ texts?: Texts }; sheets: Sheet[]; names: Record<string, string> }
 
 export const DEFAULT_ROWS = 200, DEFAULT_COLS = 26, MAX_ROWS = 100_000, MAX_COLS = 1000, MAX_CELLS = 300_000;
 export const ROW_HEIGHT = 22, COL_WIDTH = 96;

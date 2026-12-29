@@ -58,3 +58,16 @@ test('numbers with a decimal comma: the same sheet, in each way of writing', asy
   await expect(page.locator('.saved')).toHaveText(fr('Saved')); const where = page.url(); await page.goto('/settings'); await Promise.all([page.waitForEvent('load'), page.getByLabel(fr('Numbers')).selectOption('point')]); await page.goto(where);
   await expect(cell('A2')).toHaveText('1,234.25'); await cell('A4').click(); await expect(bar).toHaveValue('=SUM(A1:A2,0.25)');
 });
+
+test('texts made by formulas belong to the file, and are the same for everybody', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('baobab-language', 'fr')); await page.goto('/'); await page.getByRole('button', { name: fr('Create an account') }).click(); await page.getByLabel(fr('Your name')).fill('Awa Koné'); await page.getByLabel(fr('Email')).fill(`awa-${crypto.randomUUID().slice(0, 8)}@example.org`); await page.getByLabel(fr('Password')).fill('a long password 1'); await page.getByRole('button', { name: fr('Create account') }).click();
+  await page.getByRole('button', { name: fr('Blank spreadsheet') }).click(); await expect(page.getByRole('grid')).toBeVisible(); const cell = (n: string) => page.getByRole('gridcell', { name: new RegExp(`^${n}(?!\\d)`) });
+  const type = async (s: string) => { await page.keyboard.type(s); await page.keyboard.press('Enter'); };
+  await cell('A1').click(); await type('1234,5'); await type('="Total "&A1'); await type('=TEXT(DATE(2026;2;10);"j mmmm aaaa")'); await type('=TEXT(A1;"# ##0,00")');
+  const french = async () => { await expect(cell('A2')).toHaveText('Total 1234,5'); await expect(cell('A3')).toHaveText('10 février 2026'); await expect(cell('A4')).toHaveText('1\u202f234,50'); }; await french();
+  await expect(page.locator('.saved')).toHaveText(fr('Saved')); const where = page.url(); await page.goto('/settings'); await Promise.all([page.waitForEvent('load'), page.getByLabel(fr('Numbers')).selectOption('point')]); await page.goto(where); await expect(cell('A1')).toHaveText('1234.5'); await french();
+  await page.getByRole('button', { name: fr('More tools') }).click(); await page.getByRole('menuitem', { name: fr('Texts made by formulas') }).click(); const dialog = page.getByRole('dialog'); await expect(dialog.getByRole('radio', { name: fr('Comma and French months') })).toBeChecked();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/texts.png` });
+  await dialog.getByRole('radio', { name: fr('Point and English months') }).check(); await dialog.getByRole('button', { name: fr('Save') }).click(); await expect(cell('A2')).toHaveText('Total 1234.5');
+  await cell('A1').click(); await page.keyboard.press('Control+z'); await french();
+});

@@ -1,12 +1,12 @@
 /** The dialogs for rules about typing, links, small charts, and help with lists and numbers. */
 import { useMemo, useState, type ReactNode } from 'react';
-import { address, ENTRY_TESTS, FormulaSyntax, goalSeek, inputIn, inputOut, limitOut, linkAt, linkFormula, parseAddress, parseRange, partsOf, quoteSheet, rangeName, removeDuplicates, safeLink, SheetError, SPARKS, splitText, type EntryKind, type EntryTest, type Rect, type Spark } from '@baobab/sheets';
+import { address, ENTRY_TESTS, formatted, FormulaSyntax, nowSerial, goalSeek, inputIn, inputOut, limitOut, linkAt, linkFormula, parseAddress, parseRange, partsOf, quoteSheet, rangeName, removeDuplicates, safeLink, SheetError, SPARKS, splitText, writingAs, type EntryKind, type EntryTest, type Rect, type Spark, type Texts } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { Button, Dialog, Field, toast } from '../ui/kit.tsx';
 import { Drawing } from './Grid.tsx';
 import type { Desk } from './desk.ts';
 
-export type Tool = 'entry' | 'link' | 'spark' | 'duplicates' | 'split' | 'seek' | 'table' | 'lock';
+export type Tool = 'entry' | 'link' | 'spark' | 'duplicates' | 'split' | 'seek' | 'table' | 'lock' | 'texts';
 interface Props { desk: Desk; onClose: () => void }
 /** Runs something that may be refused, and gives the reason in words. */
 const reason = (work: () => void): string => { try { work(); return ''; } catch (e) { if (!(e instanceof SheetError || e instanceof FormulaSyntax)) throw e; return t(e.message); } };
@@ -109,6 +109,14 @@ export function SeekDialog({ desk, onClose }: Props) {
 }
 
 /** Locks a sheet, except for the cells people are meant to fill in. */
+/** How formulas write numbers and dates in text. It belongs to the file, so that everybody sees the same. */
+export function TextsDialog({ desk, onClose }: Props) {
+  const { book } = desk, [how, setHow] = useState<Texts>(book.texts), today = Math.floor(nowSerial()), show = (w: Texts) => writingAs(w, () => `${formatted(1234.5, '#,##0.00')} · ${formatted(today, 'd mmmm yyyy')}`);
+  return <Form title={t('Texts made by formulas')} onClose={onClose} onSave={() => { if (desk.run(() => { book.setTexts(how); })) onClose(); }} action={t('Save')}>
+    <p className="hint">{t('How this file writes numbers and dates when a formula turns them into text, as with & or TEXT. It is the same for everybody who opens the file.')}</p>
+    <fieldset className="field-kinds"><legend>{t('Numbers and dates in such texts')}</legend>{(['point', 'comma', 'fr'] as const).map((w) => <label key={w}><input type="radio" name="texts" checked={how === w} onChange={() => setHow(w)} /><b>{show(w)}</b><small>{t(w === 'point' ? 'Point and English months' : w === 'comma' ? 'Comma and English months' : 'Comma and French months')}</small></label>)}</fieldset>
+  </Form>;
+}
 export function LockDialog({ desk, onClose }: Props) {
   const s = desk.s!, { book, q, qs } = desk, [open, setOpen] = useState(() => (s.protect ?? (qs.length === 1 && q.r1 === q.r2 && q.c1 === q.c2 ? [] : qs)).map(rangeName).join(', ')), [wrong, setWrong] = useState('');
   const save = () => {

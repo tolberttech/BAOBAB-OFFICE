@@ -8,6 +8,7 @@ import type { Presentation } from '@baobab/slides';
 import type { FileInfo, Made } from './api.ts';
 import { keepAsset } from './assets.ts';
 import { LocalCopy } from './copy.ts';
+import { comma, language } from './i18n.ts';
 import { docStore, local } from './local.ts';
 import { countPending, sendAll } from './outbox.ts';
 
@@ -31,7 +32,8 @@ export async function createDocument(content: Partial<DocumentContent>, more: Mo
 /** Makes a spreadsheet the same way. */
 export async function createSpreadsheet(content: Workbook, more: More): Promise<string> {
   const { fillDoc } = await import('@baobab/sheets'), id = crypto.randomUUID(), doc = new Y.Doc(), copy = new LocalCopy(docStore(id), doc);
-  fillDoc(doc, content);
+  // The formulas of a new file write text the way the person who makes it does.
+  fillDoc(doc, { ...content, meta: { ...content.meta, texts: content.meta.texts ?? (!comma ? 'point' : language === 'fr' ? 'fr' : 'comma') } });
   await copy.close();
   await register('spreadsheet', id, content.meta.title, more);
   return id;

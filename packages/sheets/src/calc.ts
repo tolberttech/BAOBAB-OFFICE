@@ -12,6 +12,7 @@ import './more/money.ts';
 import './more/database.ts';
 import { groupBy, pivotBy } from './more/groups.ts';
 import { inside, meets, type Rect, type Scalar, type Style } from './model.ts';
+import { writingAs, type Texts } from './texts.ts';
 import { err, isError, type Value } from './values.ts';
 
 /** A formula as stored: `f` with permanent ids, `c` a result kept from another program. */
@@ -169,9 +170,10 @@ export class Calculator {
     for (const x of this.cornersOf(s)) { if (x.f === f) break; if (x.c > box.c2 || this.active.has(x.f)) continue; if (x.f.dirty) this.result(x.f); if (x.f.spill?.why === '' && meets(x.f.spill.box, box)) return 'other'; }
     return '';
   }
-  result(f: Formula): Value {
-    if (!f.dirty) return f.value;
-    if (this.active.size) return this.run(f);
+  /** How the file writes numbers and dates in the texts its formulas make. */
+  texts: Texts = 'point';
+  result(f: Formula): Value { return !f.dirty ? f.value : this.active.size ? this.run(f) : writingAs(this.texts, () => this.wanted(f)); }
+  private wanted(f: Formula): Value {
     // Long chains are worked out from their far end, so a running total over 50 000 rows does not exhaust the stack.
     const stack = [f], waiting = new Set(stack);
     while (stack.length) {
@@ -214,10 +216,11 @@ export class Calculator {
   unknown(ast: Ast): string | null { for (const x of visit(ast)) { if (x.t === 'call' && !FUNCTIONS[x.name] && !this.names.has(x.name)) return x.name; } return null; }
 
   /** The value of a formula that is not in a cell, such as the condition of a colour rule. */
-  once(ast: Ast, s: SheetData, at: { r: number; c: number }): Value { const v = attempt(() => { try { return this.evaluate(ast, s, at); } catch (e) { if (e instanceof Wait) { this.active.clear(); this.frames = 0; this.result(e.of); return this.evaluate(ast, s, at); } throw e; } }); return isGrid(v) ? (v.rows * v.cols === 1 ? v.at(0, 0) : err('#SPILL!')) : v; }
+  once(ast: Ast, s: SheetData, at: { r: number; c: number }): Value { return writingAs(this.texts, () => this.onceAs(ast, s, at)); }
+  private onceAs(ast: Ast, s: SheetData, at: { r: number; c: number }): Value { const v = attempt(() => { try { return this.evaluate(ast, s, at); } catch (e) { if (e instanceof Wait) { this.active.clear(); this.frames = 0; this.result(e.of); return this.evaluate(ast, s, at); } throw e; } }); return isGrid(v) ? (v.rows * v.cols === 1 ? v.at(0, 0) : err('#SPILL!')) : v; }
 
   /** The table a formula leads to, for showing what is in it. */
-  table(ast: Ast, s: SheetData, at = { r: 0, c: 0 }): Grid | null { this.once(ast, s, at); const v = attempt(() => this.evaluate(ast, s, at)); return isGrid(v) ? v : null; }
+  table(ast: Ast, s: SheetData, at = { r: 0, c: 0 }): Grid | null { this.once(ast, s, at); const v = writingAs(this.texts, () => attempt(() => this.evaluate(ast, s, at))); return isGrid(v) ? v : null; }
   grid(s: SheetData, q: Rect): Grid {
     const g: Grid = { rows: q.r2 - q.r1 + 1, cols: q.c2 - q.c1 + 1, at: (r, c) => this.value(s, q.r1 + r, q.c1 + c), on: { sheet: s.id, q } };
     return g;

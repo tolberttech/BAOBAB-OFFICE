@@ -19,6 +19,7 @@ import { validName } from './names.ts';
 import { sparkAt, type Spark } from './tools.ts';
 import { completing, growing, inserted, resizeTable, tableLook, wholeColumn } from './tables.ts';
 import { inputIn, inputOut, limitOut, numberSigns, said, writing } from './writing.ts';
+import { cleanTexts, type Texts } from './texts.ts';
 import { err, isDateFormat, isError, readInput, readNumber, show, valueText, type Shown, type Value } from './values.ts';
 
 /** Changes made here, as opposed to those arriving from others. Only these are undone by Undo. */
@@ -105,7 +106,7 @@ export function fillDoc(doc: Y.Doc, w: Workbook) {
     for (const { s, id, rows, cols } of made) for (const t of s.tables ?? []) { const q = parseRange(t.range); if (q && q.r2 < rows.length && q.c2 < cols.length) tables.set(tableIds.get(t)!, { sheet: id, range: `${rows[q.r1]}:${cols[q.c1]}|${rows[q.r2]}:${cols[q.c2]}`, name: t.name, look: t.look, ...(t.bands ? { bands: 1 as const } : {}), ...(t.totals ? { totals: 1 as const } : {}) }); }
     const notes = doc.getMap<SavedNote>('notes'); for (const n of [...notes.keys()]) notes.delete(n);
     for (const { s, id, rows, cols } of made) for (const n of s.notes ?? []) { const p = parseAddress(n.cell); if (p && rows[p.r] && cols[p.c]) notes.set(n.id || newId(), { sheet: id, cell: `${rows[p.r]}:${cols[p.c]}`, by: n.by, name: n.name, at: n.at, text: n.text, ...(n.done ? { done: 1 as const } : {}) }); }
-    doc.getMap('meta').set('title', w.meta.title);
+    const meta = doc.getMap('meta'), texts = cleanTexts(w.meta.texts); meta.set('title', w.meta.title); if (texts !== cleanTexts(meta.get('texts'))) meta.set('texts', texts);
   }, HERE);
 }
 
@@ -137,14 +138,14 @@ export class Book {
 
   /** `still` reads the content without preparing to calculate or follow changes, which is much quicker for keeping a version. */
   constructor(doc: Y.Doc, { still = false }: { still?: boolean } = {}) {
-    this.calc.still = still;
+    this.calc.still = still; this.calc.texts = cleanTexts(doc.getMap('meta').get('texts'));
     this.calc.about = { formula: (id, r, c) => { const t = this.sheet(id); return t && this.isFormula(t, r, c) ? this.input(t, r, c) : null; }, order: () => this.order.map((t) => t.id) };
     this.doc = doc; this.sheets = doc.getMap('sheets'); this.styles = doc.getMap('styles'); this.names = doc.getMap('names'); this.notes = doc.getMap('notes'); this.tableMap = doc.getMap('tables'); this.pictures = doc.getMap('pictures'); this.slicers = doc.getMap('slicers');
     this.rebuild();
-    if (!still) { this.sheets.observeDeep(this.follow); this.names.observe(this.follow); this.notes.observe(this.follow); this.tableMap.observe(this.follow); this.pictures.observe(this.follow); this.slicers.observe(this.follow); this.styles.observe(this.follow); }
-    this.undo = new Y.UndoManager([this.sheets, this.names, this.notes, this.tableMap, this.pictures, this.slicers], { trackedOrigins: new Set([HERE]), captureTimeout: 0 });
+    if (!still) { doc.getMap('meta').observe(this.rewrite); this.sheets.observeDeep(this.follow); this.names.observe(this.follow); this.notes.observe(this.follow); this.tableMap.observe(this.follow); this.pictures.observe(this.follow); this.slicers.observe(this.follow); this.styles.observe(this.follow); }
+    this.undo = new Y.UndoManager([this.sheets, this.names, this.notes, this.tableMap, this.pictures, this.slicers, doc.getMap('meta')], { trackedOrigins: new Set([HERE]), captureTimeout: 0 });
   }
-  destroy() { this.sheets.unobserveDeep(this.follow); this.names.unobserve(this.follow); this.notes.unobserve(this.follow); this.tableMap.unobserve(this.follow); this.pictures.unobserve(this.follow); this.slicers.unobserve(this.follow); this.styles.unobserve(this.follow); this.undo.destroy(); }
+  destroy() { this.doc.getMap('meta').unobserve(this.rewrite); this.sheets.unobserveDeep(this.follow); this.names.unobserve(this.follow); this.notes.unobserve(this.follow); this.tableMap.unobserve(this.follow); this.pictures.unobserve(this.follow); this.slicers.unobserve(this.follow); this.styles.unobserve(this.follow); this.undo.destroy(); }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   snapshot = () => this.version;
   private tell() { this.version++; for (const f of this.listeners) f(); }
@@ -274,6 +275,10 @@ export class Book {
 
   // ---- Reading ------------------------------------------------------------------------------------------------------------
 
+  /** How the formulas of this file write numbers and dates in text: the same for everybody who opens it. */
+  get texts(): Texts { return cleanTexts(this.doc.getMap('meta').get('texts')); }
+  setTexts(w: Texts) { this.doc.transact(() => { this.doc.getMap('meta').set('texts', w); }, HERE); }
+  private rewrite = () => { if (this.calc.texts === this.texts) return; this.calc.texts = this.texts; this.calc.allChanged(); for (const s of this.order) { if (s.arrays.size) this.calc.settle(s); if (s.filter) this.applyFilter(s); } this.tell(); };
   get title() { return cleanTitle(this.doc.getMap('meta').get('title')); }
   sheet(id: string | null | undefined): SheetView | undefined { return this.calc.sheets.get(id ?? '') as SheetView | undefined; }
   get shown() { return this.order.filter((s) => !s.hiddenSheet); }
@@ -917,7 +922,7 @@ export class Book {
       };
     });
     const names: Record<string, string> = {}; for (const [n, f] of this.names) try { names[n] = decode(f, this.places, this.order[0]?.id ?? ''); } catch { /* unreadable */ }
-    return { meta: { title: this.title }, sheets, names };
+    return { meta: { title: this.title, ...(this.texts !== 'point' ? { texts: this.texts } : {}) }, sheets, names };
   }
   /** What people see on a sheet, as a CSV file. Text that another program would run as a formula gets a ' in front, as when typing it. */
   csv(s: SheetView, own = false): string {
