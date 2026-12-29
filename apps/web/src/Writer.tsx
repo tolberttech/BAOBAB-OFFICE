@@ -5,8 +5,8 @@ import type { Editor } from '@tiptap/core';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import type { Transaction } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import { Download, FilePenLine, FileText, History, ListTree, MessageSquare, Printer, Settings2, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Download, FilePenLine, FileText, History, ListTree, MessageSquare, Printer, Settings2, SpellCheck, X } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { assetsOf, compare, LOGO, logoHeight, logoPlace, placeLogo, DEFAULT_META, edgePieces, edgeWords, footZones, type Zones, zonesOf, HEADINGS, otherSide, paperOf, sheetSvg, PARAGRAPH, partOf, type PartSettings, plainText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
 import { pickFile } from './actions.ts';
 import { ApiError, messageOf, request, type User } from './api.ts';
@@ -46,7 +46,9 @@ export default function Writer({ file, user }: { file: string; user: User }) {
   return <OpenFile file={file} rescue={(s, title) => rescue(s, title, user)}>{(session, state) => <Document session={session} state={state} user={user} />}</OpenFile>;
 }
 
-type Panel = 'comments' | 'changes' | 'outline' | 'versions' | 'page' | 'merge' | 'sources' | null;
+type Panel = 'comments' | 'changes' | 'outline' | 'versions' | 'page' | 'merge' | 'sources' | 'proof' | null;
+/** With all its rules, so only when it is asked for. */
+const Proof = lazy(() => import('./editor/Proof.tsx'));
 
 function Document({ session, state, user }: { session: DocSession; state: SessionState; user: User }) {
   const { file } = session, { meta, role, info } = state, writer = role !== 'viewer', locked = writer && meta.fillOnly, editable = writer && !locked;
@@ -111,6 +113,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (e.key === 'F7' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); setPanel((p) => (p === 'proof' ? null : 'proof')); }
       if (!(e.ctrlKey || e.metaKey)) return;
       const k = e.key.toLowerCase();
       if (k === 'f' && !e.shiftKey) { e.preventDefault(); setFind(true); }
@@ -183,10 +186,11 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
             <div className="page-foot" title={pages ? undefined : t('Real page numbers appear in PDF and print')}><EdgeLine zones={pages?.last.foot ?? sayEdge(footZones(meta.footer, meta.pageNumbers, meta.pageTotal), meta.title)} logo={logo} margin={meta.marginBottom} /></div>
           </article>
         </div>
-        {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), changes: t('Changes'), outline: t('Outline'), versions: t('Versions'), page: t('Page setup'), merge: t('Mail merge'), sources: t('Sources') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
+        {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), changes: t('Changes'), outline: t('Outline'), versions: t('Versions'), page: t('Page setup'), merge: t('Mail merge'), sources: t('Sources'), proof: t('Check the text') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
           {panel === 'comments' && <Comments session={session} editor={editor} user={user} comments={comments} editable={writer} draft={draft} onDraft={setDraft} />}
           {panel === 'changes' && <Changes editor={editor} editable={editable} tracking={meta.tracking} onTracking={(tracking) => session.setMeta({ tracking })} view={view} onView={setView} onCompare={() => void compareWith()} />}
           {panel === 'outline' && <Outline editor={editor} />}
+          {panel === 'proof' && <Suspense fallback={<p className="hint">{t('Loading…')}</p>}><Proof editor={editor} editable={editable && view !== 'original'} file={file} /></Suspense>}
           {panel === 'versions' && <Versions<DocumentContent> session={session} editable={writer} connected={state.connected} preview={(c) => <VersionPreview file={file} content={c} now={editor.getJSON() as Node} author={t('Since then')} />} restore={(c) => { session.setMeta(c.meta); editor.chain().setMeta('settled', true).setContent(c.doc).run(); }} />}
           {panel === 'merge' && editable && <Merge editor={editor} file={file} user={user} content={content} list={list} onList={setList} person={person} onPerson={setPerson} />}
           {panel === 'sources' && <Sources editor={editor} editable={editable} style={meta.citationStyle} onStyle={(citationStyle) => session.setMeta({ citationStyle })} />}
@@ -198,6 +202,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
           <IconButton label={open ? t('Comments: {n}', { n: open }) : t('Comments')} active={panel === 'comments'} onClick={() => toggle('comments')}><MessageSquare />{open > 0 && <span className="count">{open}</span>}</IconButton>
           <ChangesButton editor={editor} tracking={meta.tracking} active={panel === 'changes'} onClick={() => toggle('changes')} />
           <IconButton label={t('Outline')} active={panel === 'outline'} onClick={() => toggle('outline')}><ListTree /></IconButton>
+          <IconButton label={t('Check the text')} active={panel === 'proof'} onClick={() => toggle('proof')}><SpellCheck /></IconButton>
           <IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>
           <IconButton label={t('Page setup')} active={panel === 'page'} onClick={() => toggle('page')}><Settings2 /></IconButton>
         </nav>

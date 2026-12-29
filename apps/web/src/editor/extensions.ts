@@ -23,6 +23,7 @@ import { TextBox } from './textbox.ts';
 import { Counter, CrossRef, goTo, pageNumber, spotsOf } from './captions.ts';
 import { Bibliography, Citation, Equation, Field } from './fields.ts';
 import { Find } from './find.ts';
+import { Proofs } from './proof.ts';
 import { FocusNow } from './focus.ts';
 import { WordKeys } from './keys.ts';
 import { numberOf, pageAt, pagesOf } from './pages.ts';
@@ -212,5 +213,5 @@ export const documentExtensions = (picture: Partial<PictureOptions> = {}): AnyEx
   Table.extend({ addAttributes() { return { ...this.parent?.(), borders: { default: true, parseHTML: (e: HTMLElement) => e.getAttribute('data-borders') !== 'none', renderHTML: (a: Record<string, unknown>) => (a.borders === false ? { 'data-borders': 'none', class: 'no-borders' } : {}) } }; } }).configure({ resizable: true, cellMinWidth: 40 }),
   TableRow.extend({ addAttributes() { return { ...this.parent?.(), ...waitingRow('added'), ...waitingRow('gone') }; } }),
   ...[TableCell, TableHeader].map((x) => x.extend({ addAttributes() { return { ...this.parent?.(), ...background, ...waitingRow('added'), ...waitingRow('gone') }; } })),
-  WordKeys, ParagraphFormat, ParagraphLook, Numbers, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Chart, TextBox, Counter, CrossRef, Entry, SectionBreak, Find,
+  WordKeys, ParagraphFormat, ParagraphLook, Numbers, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Chart, TextBox, Counter, CrossRef, Entry, SectionBreak, Find, Proofs,
 ];

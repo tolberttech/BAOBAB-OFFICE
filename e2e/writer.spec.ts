@@ -679,3 +679,23 @@ test('a picture stands behind or over the text at any place, is dragged, goes wi
   // On a narrow screen it stays within the text.
   await page.setViewportSize({ width: 380, height: 760 }); await expect.poll(async () => { const p = await box(); return p.x >= 0 && p.x + p.width <= 381; }).toBe(true);
 });
+
+import { createRequire as requires } from 'node:module';
+import { readFileSync as readNow } from 'node:fs';
+const axe = readNow(requires(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+test('the text is checked for grammar and style, without a connection, and mended with a press', async ({ page, context }) => {
+  await register(page); await blank(page); const shot = async (what: string) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/proof-${what}.png` }); }, panel = page.locator('.proof'), cards = panel.locator('li'), body = text(page);
+  await page.keyboard.insertText('The the farmers bought a orange. He don’t know the price  of maize  today.'); await page.keyboard.press('Enter'); await page.keyboard.insertText('We met in order to talk. The field was ploughed by my brother.'); await saved(page);
+  await page.keyboard.press('F7'); await expect(panel.getByRole('status')).toHaveText('7 suggestions'); await expect(body.locator('.hint-wrong')).toHaveCount(5); await expect(body.locator('.hint-clear')).toHaveCount(2); await shot('panel');
+  await page.evaluate(axe); expect(await page.evaluate(async () => (await (window as unknown as { axe: { run(d: Document, o: object): Promise<{ violations: { id: string; nodes: { html: string }[] }[] }> } }).axe.run(document.querySelector('.panel-side') as unknown as Document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] })).violations.map((v) => `${v.id} ${v.nodes[0]!.html}`))).toEqual([]);
+  await cards.first().getByRole('button', { name: 'Change to: The' }).click(); await expect(body).toContainText('The farmers bought'); await panel.getByRole('button', { name: 'Change to: an' }).click(); await expect(body).toContainText('bought an orange'); await expect(panel.getByRole('status')).toHaveText('5 suggestions');
+  // Without a connection it goes on, and one mistake can be mended everywhere.
+  await context.setOffline(true); const spaces = cards.filter({ hasText: 'Spaces' }); await expect(spaces).toHaveCount(2); await spaces.first().getByRole('button', { name: 'More about this suggestion' }).click(); await page.getByRole('menuitem', { name: 'Change all 2 like this' }).click(); await expect(body).toContainText('the price of maize today'); await expect(panel.getByRole('status')).toHaveText('3 suggestions');
+  await body.getByText('in order to').click(); await expect(cards.filter({ hasText: 'Shorter words' })).toHaveAttribute('aria-current', 'true'); await panel.getByRole('button', { name: 'Change to: to' }).click(); await expect(body).toContainText('We met to talk.');
+  await cards.filter({ hasText: 'Who does it?' }).getByRole('button', { name: 'More about this suggestion' }).click(); await page.getByRole('menuitem', { name: 'Ignore these words' }).click(); await expect(panel.getByRole('status')).toHaveText('1 suggestion');
+  await panel.getByRole('checkbox', { name: /Formal letter/ }).check(); await panel.getByRole('button', { name: 'Change to: he doesn’t' }).or(panel.getByRole('button', { name: 'Change to: He doesn’t' })).click(); await expect(body).toContainText('He doesn’t know'); await panel.getByRole('button', { name: 'Change to: does not' }).click(); await expect(body).toContainText('He does not know'); await expect(panel.getByRole('status')).toHaveText('Nothing found'); await context.setOffline(false);
+  // One step back brings the old words again. While changes are tracked, a correction is a suggestion too.
+  await body.press('Control+z'); await expect(body).toContainText('He doesn’t know'); await body.press('Control+Shift+E'); await panel.getByRole('button', { name: 'Change to: does not' }).click(); await expect(body.locator('del')).toHaveText('doesn’t'); await expect(body.locator('ins')).toHaveText('does not'); await expect(panel.getByRole('status')).toHaveText('Nothing found');
+  // French is known by itself; another language is left in peace.
+  await body.press('Control+End'); await page.keyboard.press('Enter'); await page.keyboard.insertText('Les agriculteurs de la vallée ont vu que il pleut et ils sont contents.'); await expect(panel.getByRole('button', { name: 'Change to: qu’' })).toBeVisible(); await panel.getByLabel('Language of the text').selectOption('other'); await expect(panel.getByRole('status')).toHaveText('Nothing found'); await page.keyboard.press('F7'); await expect(panel).toHaveCount(0); await expect(body.locator('[class^=hint-]')).toHaveCount(0);
+});
