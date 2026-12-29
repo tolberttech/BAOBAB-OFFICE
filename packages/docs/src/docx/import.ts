@@ -24,7 +24,7 @@ function ifChoice(instr: string): Choice | null {
 const LIMIT_BYTES = 200 * 1024 * 1024, LIMIT_ENTRIES = 5000;
 
 const WARNINGS = {
-  tracked: 'Tracked changes to the rows of tables were accepted. Changed words and paragraphs are still marked.',
+  tracked: 'Tracked changes to single cells and columns of tables were accepted. Other changes are still marked.',
   textbox: 'Text boxes were moved into the body text.',
   chart: 'Charts and diagrams could not be brought in.',
   picture: 'Some pictures use a format browsers cannot show (such as EMF or WMF) and were left out.',
@@ -616,14 +616,14 @@ class Importer {
     const ends: number[] = [];
     for (const tr of rowEls) {
       const trPr = child(tr, 'trPr'), header = on(child(trPr, 'tblHeader'));
-      if (child(trPr, 'del') || child(trPr, 'ins')) this.warn('tracked');
+      const waits = Object.fromEntries(([['added', 'ins'], ['gone', 'del']] as const).flatMap(([k, name]) => { const m = child(trPr, name); return m ? [[k, sign(authorOf(m))]] : []; }));
       const cells: Cell[] = [];
       let col = 0;
       const blank = (n: number) => { for (let i = 0; i < n; i++) cells.push({ node: { type: 'tableCell', content: [{ type: 'paragraph' }] }, col: col++, span: 1 }); };
       blank(Number(val(trPr, 'gridBefore') ?? 0));
       const tcs = tr.children.flatMap((e) => (e.name === 'tc' ? [e] : e.name === 'sdt' ? all(child(e, 'sdtContent'), 'tc') : []));
       for (const tc of tcs) {
-        const tcPr = child(tc, 'tcPr'), span = Math.max(1, Number(val(tcPr, 'gridSpan') ?? 1)), merge = child(tcPr, 'vMerge');
+        const tcPr = child(tc, 'tcPr'), span = Math.max(1, Number(val(tcPr, 'gridSpan') ?? 1)), merge = child(tcPr, 'vMerge'); if (child(tcPr, 'cellIns') || child(tcPr, 'cellDel') || child(tcPr, 'cellMerge')) this.warn('tracked');
         if (merge && merge.attrs.val !== 'restart' && open.has(col)) {
           const above = open.get(col)!;
           above.attrs = { ...above.attrs, rowspan: (above.attrs?.rowspan ?? 1) + 1 };
@@ -643,7 +643,7 @@ class Importer {
       }
       ends.push(col);
       columns = Math.max(columns, col);
-      if (cells.length) rows.push({ type: 'tableRow', content: cells.map((c) => c.node) });
+      if (cells.length) rows.push({ type: 'tableRow', ...(Object.keys(waits).length ? { attrs: waits } : {}), content: cells.map((c) => c.node) });
       else {
         // Every cell of this row belongs to a cell above. Such a row has no height of its own, so take it back out.
         for (const node of new Set(open.values())) if ((node.attrs?.rowspan ?? 1) > 1) node.attrs!.rowspan--;

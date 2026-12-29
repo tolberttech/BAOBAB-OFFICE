@@ -146,7 +146,7 @@ export function safeLink(href: unknown): string | null {
 }
 
 export { compare } from './compare.ts';
-export { EDGES, reshaped, shapeBefore, shapeKey, shapeOf, sign, signed, styleBefore, styleKey, styleMarks, STYLE_MARKS, type Shape, type Signed } from './restyle.ts';
+export { EDGES, ROWS, reshaped, shapeBefore, shapeKey, shapeOf, sign, signed, styleBefore, styleKey, styleMarks, STYLE_MARKS, type Shape, type Signed } from './restyle.ts';
 export { CITE_STYLES, cited, cleanSource, readBibtex, SOURCE_KINDS, sourcesOf, type Cited, type CiteStyle, type Run, type Source, type SourceKind } from './cite.ts';
 import { fieldText } from './merge.ts';
 export { choiceOf, fieldFor, fieldsOf, fieldText, holds, picks, type RowPick, letterFor, merge, needsValue, peopleOf, TESTS, valueOf, type Choice, type Condition, type Person, type Test } from './merge.ts';

@@ -7,7 +7,7 @@ import { TextAlign } from '@tiptap/extension-text-align';
 import { TextStyleKit } from '@tiptap/extension-text-style';
 import { Plugin, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
-import { EDGES, outline, plainText, safeLink, signed, type Node as DocNode } from '@baobab/docs';
+import { EDGES, outline, plainText, ROWS, safeLink, signed, type Node as DocNode } from '@baobab/docs';
 import { t } from '../i18n.ts';
 import { Deletion, Insertion, Restyled } from './changes.ts';
 import { colorNumber } from './color.ts';
@@ -43,6 +43,8 @@ function lineStart(editor: Editor, extend: boolean): boolean {
   const pos = Math.min($head.pos, Math.max($head.start(), found.pos)); view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, extend ? $anchor.pos : pos, pos)).scrollIntoView()); return true;
 }
 
+/** A table row that is new, or goes, until someone decides. */
+const waitingRow = (name: (typeof ROWS)[number]) => ({ [name]: { default: null, parseHTML: () => null, renderHTML: (a: Record<string, unknown>) => { const s = signed(a[name]); return s ? { [`data-${name}`]: '', class: `row-${name} change-${colorNumber(s.authorId ?? s.author)}`, title: s.author } : {}; } } });
 /** Changes to a whole paragraph that wait to be accepted. Copied text never brings them along, and a split paragraph does not hand them on. */
 const waiting = (name: (typeof EDGES)[number]) => ({ [name]: { default: null, keepOnSplit: false, parseHTML: () => null, renderHTML: (a: Record<string, unknown>) => { const s = signed(a[name]); return s ? { [`data-${name}`]: '', class: `waits ${name} change-${colorNumber(s.authorId ?? s.author)}`, title: s.author } : {}; } } });
 
@@ -193,7 +195,7 @@ export const documentExtensions = (picture: Partial<PictureOptions> = {}): AnyEx
   StarterKit.configure({ undoRedo: false, link: { openOnClick: false, autolink: true, defaultProtocol: 'https', HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' }, isAllowedUri: (url) => safeLink(/^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`) !== null } }),
   TextStyleKit.configure({ lineHeight: false }), TextAlign.configure({ types: ['paragraph', 'heading'] }), Highlight.configure({ multicolor: true }), Subscript, Superscript,
   Table.extend({ addAttributes() { return { ...this.parent?.(), borders: { default: true, parseHTML: (e: HTMLElement) => e.getAttribute('data-borders') !== 'none', renderHTML: (a: Record<string, unknown>) => (a.borders === false ? { 'data-borders': 'none', class: 'no-borders' } : {}) } }; } }).configure({ resizable: true, cellMinWidth: 40 }),
-  TableRow,
+  TableRow.extend({ addAttributes() { return { ...this.parent?.(), ...waitingRow('added'), ...waitingRow('gone') }; } }),
   TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }), TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }),
   WordKeys, ParagraphFormat, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Entry, SectionBreak, Find,
 ];

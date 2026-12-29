@@ -262,7 +262,8 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         col += span;
       }
       for (; col < count; col++) if (occupied[col]) occupied[col]!--;
-      rows.push(new TableRow({ children: cells, tableHeader: !!row.content?.length && row.content.every((c) => c.type === 'tableHeader'), cantSplit: true }));
+      const added = signed(row.attrs?.added), gone = signed(row.attrs?.gone);
+      rows.push(new TableRow({ ...(added ? { insertion: by(added) } : {}), ...(gone ? { deletion: by(gone) } : {}), children: cells, tableHeader: !!row.content?.length && row.content.every((c) => c.type === 'tableHeader'), cantSplit: true }));
     }
     return new Table({
       rows, columnWidths: twip, layout: TableLayoutType.FIXED, width: { size: twip.reduce((s, w) => s + w, 0), type: WidthType.DXA },

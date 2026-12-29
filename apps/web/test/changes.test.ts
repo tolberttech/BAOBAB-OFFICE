@@ -4,6 +4,7 @@ import { getSchema } from '@tiptap/core';
 import type { Node } from '@tiptap/pm/model';
 import { EditorState, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { chainCommands, deleteSelection, joinBackward, splitBlock } from '@tiptap/pm/commands';
+import { addRowAfter, deleteRow, deleteTable } from '@tiptap/pm/tables';
 import { shapeOf } from '@baobab/docs';
 import { changesOf, settle, suggest } from '../src/editor/changes.ts';
 import { documentExtensions } from '../src/editor/extensions.ts';
@@ -118,4 +119,38 @@ test('whatever is done: rejecting gives the old text, accepting what it would be
       s.doc.check(); assert.equal(done(s, false), forms(start.doc), `round ${round}: ${log.join(', ')}\n${show(s.doc)}`); const yes = done(s, true); if (!i && what < 3) { const plain = what === 0 ? before.tr.insertText('XY') : what === 1 ? before.tr.deleteSelection() : before.tr; if (what === 2) continue; assert.equal(yes.replace(/(^|\|)[^:]*:/g, '$1'), forms(plain.doc).replace(/(^|\|)[^:]*:/g, '$1'), log[0]); }
     }
   }
+});
+
+const cellOf = (text: string, attrs = {}) => ({ type: 'tableCell', attrs, content: [text ? p(text) : p()] }), tableOf = (...rows: string[][]) => ({ type: 'table', content: rows.map((r) => ({ type: 'tableRow', content: r.map((c) => cellOf(c)) })) });
+/** Each row with + when it is new and - when it goes. */
+const grid = (doc: Node) => { const out: string[] = []; doc.descendants((n) => { if (n.type.name === 'tableRow') { out.push(`${n.attrs.added ? '+' : ''}${n.attrs.gone ? '-' : ''}${n.children.map((c) => c.textContent).join(',')}`); return false; } return true; }); return out; };
+const find = (doc: Node, text: string) => { let at = -1; doc.descendants((n, pos) => { if (at < 0 && n.isText && n.text!.includes(text)) at = pos; }); return at; };
+const run = (s: EditorState, command: (s: EditorState, d: (tr: Transaction) => void) => boolean, me = ama) => { let out = s; assert.ok(command(s, (tr) => { out = s.apply(suggest(s, tr, me) ?? tr); })); return out; };
+
+test('table rows that are new or go wait too, each as one change', () => {
+  const start = open(p('Before'), tableOf(['Item', 'Price'], ['Rice', '40'], ['', ''], ['Oil', '90']), p('After'));
+  // Two rows go: they stay, crossed out, and are one change.
+  let s = at(start, find(start.doc, 'Rice')); s = run(s, deleteRow); assert.deepEqual(grid(s.doc), ['Item,Price', '-Rice,40', ',', 'Oil,90']); assert.deepEqual(changesOf(s.doc).map((c) => [c.kind, c.text, c.parts.length]), [['deletion', 'Rice · 40¶', 1]]);
+  s = run(at(s, find(s.doc, 'Oil') - 6), deleteRow); assert.deepEqual(grid(s.doc), ['Item,Price', '-Rice,40', '-,', 'Oil,90']); assert.deepEqual(changesOf(s.doc).map((c) => c.parts.length), [2]);
+  const settled = (x: EditorState, accept: boolean, which = changesOf(x.doc)) => settle(x.tr, which, accept).doc; assert.deepEqual(grid(settled(s, true)), ['Item,Price', 'Oil,90']); assert.ok(settled(s, false).eq(start.doc)); assert.deepEqual(changesOf(settled(s, true)), []);
+  // A new row with words in it is one change. Kofi's words in it are his own.
+  let n = run(at(start, find(start.doc, 'Rice')), addRowAfter); assert.deepEqual(grid(n.doc), ['Item,Price', 'Rice,40', '+,', ',', 'Oil,90']); const spot = find(n.doc, '40') + 2 + 5; n = act(at(n, spot), (tr) => tr.insertText('Salt')); assert.deepEqual(changesOf(n.doc).map((c) => [c.kind, c.text]), [['insertion', 'Salt¶']]);
+  assert.ok(settled(n, false).eq(start.doc)); const kept = settled(n, true); assert.deepEqual(grid(kept), ['Item,Price', 'Rice,40', 'Salt,', ',', 'Oil,90']); assert.deepEqual(changesOf(kept), []); assert.ok(!show(kept).includes('['));
+  const two = act(at(n, find(n.doc, 'Salt') + 4), (tr) => tr.insertText('y'), kofi); assert.deepEqual(changesOf(two.doc).map((c) => [c.author, c.text]), [['Ama', 'Salty¶'], ['Kofi', 'y']]); assert.deepEqual(grid(settled(two, true, changesOf(two.doc).slice(0, 1)))[2], 'Salty,'); assert.equal(changesOf(settled(two, true, changesOf(two.doc).slice(0, 1))).length, 1); assert.ok(settled(two, false).eq(start.doc));
+  // One's own new row really goes; someone else's is crossed out, and either answer leaves nothing waiting.
+  assert.ok(run(n, deleteRow).doc.eq(start.doc)); const both = run(n, deleteRow, kofi); assert.equal(grid(both.doc)[2], '+-Salt,'); assert.equal(changesOf(both.doc).length, 2); for (const yes of [true, false]) assert.ok(settled(both, yes).eq(start.doc));
+});
+
+test('a whole table that goes or comes, text around it, and cells over several rows', () => {
+  const start = open(p('Before'), tableOf(['a', 'b'], ['c', 'd']), p('After')); let s = run(at(start, find(start.doc, 'c')), deleteTable); assert.deepEqual(grid(s.doc), ['-a,b', '-c,d']); assert.equal(changesOf(s.doc).length, 1);
+  assert.equal(show(settle(s.tr, changesOf(s.doc), true).doc), 'Before|After'); assert.ok(settle(s.tr, changesOf(s.doc), false).doc.eq(start.doc));
+  // Over text and a table with an empty row at once.
+  const mixed = open(p('Before'), tableOf(['a', 'b'], ['', '']), p('After')); s = act(at(mixed, 4, mixed.doc.content.size - 3), (tr) => tr.deleteSelection()); assert.deepEqual(grid(s.doc), ['-a,b', '-,']); assert.ok(settle(s.tr, changesOf(s.doc), false).doc.eq(mixed.doc)); assert.deepEqual(grid(settle(s.tr, changesOf(s.doc), true).doc), []);
+  s = act(at(open(p('x')), 1), (tr) => tr.insert(0, schema.nodeFromJSON(tableOf(['new', '']))) ); assert.deepEqual(grid(s.doc), ['+new,']); assert.equal(end(s, false), 'x'); assert.equal(end(s, true), 'new||x');
+  const tall = open({ type: 'table', content: [{ type: 'tableRow', content: [cellOf('tall', { rowspan: 2 }), cellOf('1')] }, { type: 'tableRow', content: [cellOf('2')] }, { type: 'tableRow', content: [cellOf('3'), cellOf('4')] }] }, p('end'));
+  s = run(at(tall, find(tall.doc, '1')), deleteRow); assert.deepEqual(grid(s.doc), ['-tall,1', '2', '3,4']); assert.ok(settle(s.tr, changesOf(s.doc), false).doc.eq(tall.doc)); const less = settle(s.tr, changesOf(s.doc), true).doc; assert.deepEqual(less.firstChild!.childCount, 2); assert.equal(less.firstChild!.firstChild!.childCount, 2); less.check();
+  // The only thing in the document: an empty paragraph takes its place.
+  const only = open(tableOf(['a'])); s = run(at(only, 4), deleteTable); assert.equal(show(settle(s.tr, changesOf(s.doc), true).doc), '');
+  // What is kept is not trusted, and copied rows never bring a note along.
+  const bad = open({ type: 'table', content: [{ type: 'tableRow', attrs: { added: 'nonsense', gone: '{"author":5}' }, content: [cellOf('a')] }] }, p('x')); assert.deepEqual(changesOf(bad.doc).map((c) => [c.kind, c.author]), [['deletion', '5']]);
 });
