@@ -34,11 +34,11 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - No macros. The button of a folded group always stands after it, below or to the right. Pictures cannot be cut, turned or framed.
 - Locking a sheet guards against mistakes, not against people: everyone who may change the file can unlock it, there is no password, and comments stay possible. Sharing as “can read” is the way to stop changes, and the server enforces that.
 - A table always has a heading row, and a sheet has one filter, so only one table on a sheet can be filtered at a time. An address such as `B2:B9` in a formula does not grow with a table; `Sales[Qty]` does.
-- A pivot table is a formula, `=PIVOT(…)`, so it is always up to date. It has no values you work out yourself, no slicers, and a click on a total does not list the rows behind it.
+- A pivot table is a formula, `=PIVOT(…)`, so it is always up to date. It has no values you work out yourself, and no slicers.
 - 22 of the first 225 functions are not compared with LibreOffice, and the test prints their names. TODAY and RAND change by themselves; others are second names of functions that are compared. XLOOKUP is checked against results worked out by hand, because LibreOffice 24.2 lacks it. The functions whose result spreads (FILTER, SORT, UNIQUE, LET, LAMBDA and others) and PIVOT are checked by hand-worked results for the same reason.
 - Rules about typing are checked when somebody types. Pasted cells are not refused; those that break a rule get a red corner and a reason.
 - A link in a cell is a formula, `=HYPERLINK(…)`, and so is a small chart, `=SPARKLINE(…)`. In Excel the small chart becomes Excel's own.
-- One selection at a time.
+- Several areas can be chosen at once, with Ctrl and the mouse or with Shift+F8, for formats, clearing, filling, adding up, rows and columns, colour rules and rules for typing. Sorting, charts, tables, cutting and pasting take one area. A rule such as “the largest 10” looks at each area by itself. With a finger only one area can be chosen; more can be typed in the place box, for example `A1:A9, C1:C9`.
 - Charts: column, bar, line, area, pie and scatter, with one scale and up to eight series.
 - A sheet holds up to 100 000 rows and 1000 columns. Browser printing stops at 5000 rows; PDF does not.
 - Typing in the same cell as someone else at the same moment keeps one of the two entries.

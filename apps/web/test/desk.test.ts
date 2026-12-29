@@ -71,3 +71,24 @@ test('the selection stays with its cells when someone else inserts rows above', 
   assert.equal(rangeName(d.q), 'B6'); d.finish(); assert.equal(d.book.text(d.s!, 5, 1), '99'); assert.equal(d.book.text(d.s!, 3, 1), '20');
   d.remove('rows'); assert.equal(d.book.text(d.s!, 5, 0), 'Total');
 });
+
+test('several areas at once: choosing, formatting, clearing, adding up, going round and copying', () => {
+  const { d, at, go, text, input, said } = desk(table()), areas = () => d.qs.map(rangeName).join(' '), s = () => d.s!;
+  go('A2:A3'); d.add(1, 3); d.extend(2, 3); assert.equal(areas(), 'A2:A3 D2:D3'); assert.equal(at(), 'D2:D3'); assert.equal(d.sums()!.count, 4);
+  d.format({ b: 1 }); assert.deepEqual([[1, 0], [2, 0], [1, 3], [2, 3], [1, 1]].map(([r, c]) => !!d.book.style(s(), r!, c!).b), [true, true, true, true, false]); d.undo(); assert.equal(d.book.style(s(), 1, 0).b, undefined, 'one step back for all of it');
+  // Enter goes from the end of one area to the next, and backwards.
+  const round = (by: 1 | -1) => Array.from({ length: 5 }, () => { d.advance(by, 0); return `${'ABCDEF'[d.sel.c]}${d.sel.r + 1}`; }).join(' '); assert.equal(round(1), 'D3 A2 A3 D2 D3'); assert.equal(round(-1), 'D2 A3 A2 D3 D2'); assert.equal(areas().split(' ').sort().join(' '), 'A2:A3 D2:D3');
+  // What was chosen twice counts once. A cell that is clicked again is let go.
+  go('B2:B4'); d.add(2, 1); d.extend(3, 2); const twice = d.sums()!; go('B2:B4'); const b = d.sums()!.sum; go('C3:C4'); assert.equal(twice.sum, b + d.sums()!.sum); go('A1'); d.add(4, 4); d.add(4, 4); assert.equal(areas(), 'A1');
+  // Side by side it is one block, with results instead of formulas. Otherwise it says why not.
+  go('A2:A4'); d.add(1, 3); d.extend(3, 3); const c = d.copy()!; assert.equal(c.text.split('\n').length, 3); go('F2'); d.paste(c.text, c.html); assert.equal(text('G2'), text('D2')); assert.equal(input('G2'), text('D2')); assert.equal(at(), 'F2:G4');
+  go('A2'); d.add(4, 3); assert.equal(d.copy(), null); assert.match(said.at(-1)!, /same rows or the same columns/); d.total(); assert.match(said.at(-1)!, /one area only/); d.paste('x'); assert.equal(text('A2') === 'x', false);
+  // Named in the box, filled at once, and the arrows choose more after Shift+F8.
+  assert.ok(go('F9, H9:H10')); assert.equal(areas(), 'F9 H9:H10'); d.begin('7'); d.finish(0, 0, { fill: true }); assert.deepEqual(['F9', 'H9', 'H10', 'G9'].map((a) => text(a)), ['7', '7', '7', '']); d.clear(); assert.equal(text('F9') + text('H10'), '');
+  go('A1'); d.keep(); d.move(0, 1); d.move(0, 1); d.move(1, 0, { extend: true }); assert.equal(areas(), 'A1 C1:C2'); d.keep(); d.move(1, 0); assert.equal(areas(), 'A1 C1:C2 C2'); d.let(); assert.equal(areas(), 'C2'); d.move(0, 1); assert.equal(areas(), 'D2');
+});
+test('several rows and columns are inserted, hidden and deleted together, and stay chosen when others come and go', () => {
+  const { d, go, text } = desk(sheet('N', Array.from({ length: 8 }, (_, i) => [i + 1, `r${i + 1}`]))), first = () => Array.from({ length: 8 }, (_, i) => text(`A${i + 1}`)).join(' ');
+  d.selectRows(1, 1); d.add(3, 0, 'rows'); d.selectRows(3, 4, true); d.add(1, 0, 'rows'); assert.deepEqual(d.lines('rows'), [[1, 1], [3, 4]]); assert.ok(d.wholeRows); d.remove('rows'); assert.equal(first(), '1 3 6 7 8   '); d.undo(); assert.equal(first(), '1 2 3 4 5 6 7 8');
+  go('A2'); d.add(4, 0); d.insert('rows'); assert.equal(first(), '1  2 3 4  5 6'); assert.equal(d.qs.map(rangeName).join(' '), 'A3 A7'); d.undo(); go('A1'); d.add(1, 0); d.eachLine('rows', (a, b) => d.book.hide(d.s!, 'rows', a, b, true)); assert.equal(d.s!.tops[2], 0);
+});

@@ -26,12 +26,12 @@ interface Props {
   onMenu?: (x: number, y: number) => void; onFilter?: (c: number, at: DOMRect) => void; onList?: (at: DOMRect) => void; onKey?: (e: React.KeyboardEvent) => void;
   onCopy?: (e: React.ClipboardEvent, cut: boolean) => void; onPaste?: (e: React.ClipboardEvent) => void; focus?: React.RefObject<HTMLDivElement | null>;
 }
-type Drag = { kind: 'cells' | 'point' | 'rows' | 'cols' | 'pointRows' | 'pointCols' | 'fill' | 'grip'; from: Spot; x: number; y: number };
+type Drag = { kind: 'cells' | 'point' | 'rows' | 'cols' | 'pointRows' | 'pointCols' | 'fill' | 'grip'; from: Spot; x: number; y: number; /** Begun with Ctrl: what was chosen before stays. */ more?: boolean };
 
 export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter, onList, onKey, onCopy, onPaste, focus: given }: Props) {
   const [hovered, setOver] = useState<Spot | null>(null), scroller = useRef<HTMLDivElement>(null), own = useRef<HTMLDivElement>(null), focus = given ?? own, drag = useRef<Drag | null>(null), [scroll, setScroll] = useState({ x: 0, y: 0 }), [size, setSize] = useState({ w: 800, h: 500 }), [focused, setFocused] = useState(false), [sizing, setSizing] = useState<{ axis: 'rows' | 'cols'; i: number; from: number; size: number } | null>(null), [filling, setFilling] = useState<Rect | null>(null), [touch, setTouch] = useState(false);
   const depth = (list: Group[]) => list.reduce((n, g) => Math.max(n, g.level), 0), deep = { rows: depth(s.groups.rows), cols: depth(s.groups.cols) }, gutter = deep.rows && (deep.rows + 1) * FOLD, high = HEAD + (deep.cols && (deep.cols + 1) * FOLD);
-  const side = gutter + Math.max(40, 14 + String(s.rows.length).length * 8), { q, sel, typing } = desk, { rows: fr, cols: fc } = s.frozen, fy = s.tops[fr]!, fx = s.lefts[fc]!, total = { w: s.lefts[s.cols.length]!, h: s.tops[s.rows.length]! };
+  const side = gutter + Math.max(40, 14 + String(s.rows.length).length * 8), { q, sel, typing } = desk, qs = desk.qs, parts = { rows: desk.lines('rows'), cols: desk.lines('cols') }, within = (axis: 'rows' | 'cols', i: number) => parts[axis].some(([a, b]) => i >= a && i <= b), { rows: fr, cols: fc } = s.frozen, fy = s.tops[fr]!, fx = s.lefts[fc]!, total = { w: s.lefts[s.cols.length]!, h: s.tops[s.rows.length]! };
   const view = { w: Math.max(0, size.w / zoom - side), h: Math.max(0, size.h / zoom - high) };
 
   useLayoutEffect(() => {
@@ -66,7 +66,7 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
     const { spot } = cellAt(cx, cy, true);
     if (d.kind === 'cells' || d.kind === 'grip') desk.extend(spot.r, spot.c);
     else if (d.kind === 'point') desk.point(spot, true);
-    else if (d.kind === 'rows') desk.selectRows(d.from.r, spot.r); else if (d.kind === 'cols') desk.selectCols(d.from.c, spot.c);
+    else if (d.kind === 'rows') desk.selectRows(d.from.r, spot.r, d.more); else if (d.kind === 'cols') desk.selectCols(d.from.c, spot.c, d.more);
     else if (d.kind === 'pointRows') desk.pointLines('rows', d.from.r, spot.r); else if (d.kind === 'pointCols') desk.pointLines('cols', d.from.c, spot.c);
     else {
       const a = desk.q, down = spot.r > a.r2 ? spot.r - a.r2 : spot.r < a.r1 ? a.r1 - spot.r : 0, right = spot.c > a.c2 ? spot.c - a.c2 : spot.c < a.c1 ? a.c1 - spot.c : 0;
@@ -94,7 +94,8 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
     addEventListener('pointermove', go); addEventListener('pointerup', end); addEventListener('pointercancel', end);
   };
   const choose = (e: Pointer | React.MouseEvent, begin: boolean) => {
-    const { spot, head } = cellAt(e.clientX, e.clientY), d: Drag = { kind: 'cells', from: spot, x: e.clientX, y: e.clientY };
+    const { spot, head } = cellAt(e.clientX, e.clientY), d: Drag = { kind: 'cells', from: spot, x: e.clientX, y: e.clientY, more: e.ctrlKey || e.metaKey };
+    if (typing && d.more && begin && typing.pick && !head) { desk.write(`${typing.text.slice(0, typing.pick.to)},${typing.text.slice(typing.pick.to)}`, typing.pick.to + 1); desk.point(spot); d.kind = 'point'; start(d, e as Pointer); return; }
     if (typing && desk.canPoint) {
       if (head === 'all') return;
       if (head) { d.kind = head === 'rows' ? 'pointRows' : 'pointCols'; desk.pointLines(head, head === 'rows' ? spot.r : spot.c, head === 'rows' ? spot.r : spot.c); } else { d.kind = 'point'; desk.point(spot, e.shiftKey); }
@@ -104,6 +105,7 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
     if (typing && !desk.finish()) return;
     focus.current?.focus({ preventScroll: true });
     if (head === 'all') { desk.selectAll(true); return; }
+    if (d.more && !e.shiftKey && begin) { desk.add(spot.r, spot.c, head); if (head) d.kind = head; start(d, e as Pointer); return; }
     if (head === 'rows') { d.kind = 'rows'; if (e.shiftKey) d.from = { r: desk.sel.a.r, c: 0 }; desk.selectRows(d.from.r, spot.r); } else if (head === 'cols') { d.kind = 'cols'; if (e.shiftKey) d.from = { r: 0, c: desk.sel.a.c }; desk.selectCols(d.from.c, spot.c); } else if (e.shiftKey) desk.extend(spot.r, spot.c); else desk.select(spot.r, spot.c);
     if (begin) start(d, e as Pointer);
   };
@@ -114,7 +116,7 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
     if (e.pointerType !== 'mouse') return;
     e.preventDefault();
     const { spot, head } = cellAt(e.clientX, e.clientY);
-    if (e.button === 2) { if (!typing && (head === 'rows' ? !(desk.wholeRows && spot.r >= q.r1 && spot.r <= q.r2) : head === 'cols' ? !(desk.wholeCols && spot.c >= q.c1 && spot.c <= q.c2) : !inside(q, spot.r, spot.c))) choose(e, false); return; }
+    if (e.button === 2) { if (!typing && (head === 'rows' ? !(desk.wholeRows && within('rows', spot.r)) : head === 'cols' ? !(desk.wholeCols && within('cols', spot.c)) : !qs.some((x) => inside(x, spot.r, spot.c)))) choose(e, false); return; }
     if (e.button === 0 && (e.ctrlKey || e.metaKey) && !head && !typing) { const to = linkAt(book, s, spot.r, spot.c); if (to) { desk.select(spot.r, spot.c); desk.openLink(to); return; } }
     if (e.button === 0) choose(e, true);
   };
@@ -132,14 +134,14 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
     const end = (m: globalThis.PointerEvent) => {
       removeEventListener('pointermove', go); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); setSizing(null);
       if (m.type !== 'pointerup' || now === from) return;
-      const many = axis === 'cols' ? desk.wholeCols && i >= q.c1 && i <= q.c2 : desk.wholeRows && i >= q.r1 && i <= q.r2;
-      desk.run(() => book.resize(s, axis, many ? (axis === 'cols' ? q.c1 : q.r1) : i, many ? (axis === 'cols' ? q.c2 : q.r2) : i, now));
+      const many = (axis === 'cols' ? desk.wholeCols : desk.wholeRows) && within(axis, i);
+      if (many) desk.eachLine(axis, (a, b) => book.resize(s, axis, a, b, now)); else desk.run(() => book.resize(s, axis, i, i, now));
     };
     addEventListener('pointermove', go); addEventListener('pointerup', end); addEventListener('pointercancel', end);
   };
   const fit = (axis: 'rows' | 'cols', i: number) => {
-    const many = axis === 'cols' ? desk.wholeCols && i >= q.c1 && i <= q.c2 : false;
-    desk.run(() => book.change(() => { if (axis === 'rows') book.resize(s, 'rows', i, i, null); else for (let c = many ? q.c1 : i; c <= (many ? Math.min(q.c2, s.used.c) : i); c++) book.resize(s, 'cols', c, c, fitCol(book, s, c)); }));
+    const many = axis === 'cols' && desk.wholeCols && within('cols', i);
+    desk.run(() => book.change(() => { if (axis === 'rows') book.resize(s, 'rows', i, i, null); else for (const [a, b] of many ? desk.lines('cols') : [[i, i] as const]) for (let c = a; c <= (many ? Math.min(b, s.used.c) : b); c++) book.resize(s, 'cols', c, c, fitCol(book, s, c)); }));
   };
 
   const panes = useMemo((): Pane[] => {
@@ -163,7 +165,7 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
     const out: ReactNode[] = [], edges = axis === 'cols' ? s.lefts : s.tops;
     for (let i = from; i <= to; i++) {
       const at = edges[i]!, len = edges[i + 1]! - at; if (!len) { if (desk.editable && i <= to) out.push(<i key={i} className="hidden-line" style={axis === 'cols' ? { left: at - 1 } : { top: at - 1 }} />); continue; }
-      const on = axis === 'cols' ? i >= q.c1 && i <= q.c2 : i >= q.r1 && i <= q.r2, whole = axis === 'cols' ? desk.wholeCols : desk.wholeRows;
+      const on = within(axis, i), whole = axis === 'cols' ? desk.wholeCols : desk.wholeRows;
       out.push(<div key={i} className={on ? (whole ? 'head whole' : 'head on') : 'head'} style={axis === 'cols' ? { left: at, width: len } : { top: at, height: len }}>{axis === 'cols' ? colName(i) : i + 1}
         {desk.editable && <span data-own className={`size ${axis}`} onPointerDown={(e) => resize(axis, i, e)} onDoubleClick={() => fit(axis, i)} />}</div>);
     }
@@ -187,7 +189,7 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
 
   return (
     <div ref={scroller} className={focused || typing ? 'grid focused' : 'grid'} onScroll={moved} onPointerMove={(e) => { if (e.pointerType !== 'mouse' || e.buttons || !book.hasNotes) return; const { spot, head } = cellAt(e.clientX, e.clientY), next = head ? null : noteAt(spot); if (next?.r !== hovered?.r || next?.c !== hovered?.c) setOver(next); }} onPointerLeave={() => setOver(null)} onPointerDown={down} onClick={tap} onDoubleClick={(e) => { if (!touch && !(e.target as Element).closest('[data-own]') && !cellAt(e.clientX, e.clientY).head && !typing) { if (desk.editable && book.behind(s, sel.r, sel.c)) showBehind(desk); else desk.begin(); } }}
-      onContextMenu={(e) => { if ((e.target as Element).closest('textarea')) return; e.preventDefault(); if (touch) { const { spot, head } = cellAt(e.clientX, e.clientY); if (!head && !inside(q, spot.r, spot.c)) desk.select(spot.r, spot.c); } onMenu?.(e.clientX, e.clientY); }}>
+      onContextMenu={(e) => { if ((e.target as Element).closest('textarea')) return; e.preventDefault(); if (touch) { const { spot, head } = cellAt(e.clientX, e.clientY); if (!head && !qs.some((x) => inside(x, spot.r, spot.c))) desk.select(spot.r, spot.c); } onMenu?.(e.clientX, e.clientY); }}>
       <div ref={focus} className="grid-focus" role="grid" tabIndex={0} aria-label={label} aria-rowcount={s.rows.length} aria-colcount={s.cols.length} aria-multiselectable="true" aria-readonly={!desk.editable} aria-owns={panes.map((p) => `pane-${p.id}`).join(' ')} aria-activedescendant={drawn ? `cell-${active.r}-${active.c}` : undefined}
         onKeyDown={onKey} onCopy={(e) => onCopy?.(e, false)} onCut={(e) => onCopy?.(e, true)} onPaste={onPaste} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
       <div style={{ width: (side + total.w) * zoom + 60, height: (high + total.h) * zoom + 60 }}>
@@ -197,9 +199,9 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
               <div className="move" style={{ transform: `translate(${-p.x - p.dx}px, ${-p.y - p.dy}px)` }}>
                 <Cells book={book} s={s} version={book.version} id={p.id} low={p.dx || p.x ? fc : 0} r1={p.r1} r2={p.r2} c1={p.c1} c2={p.c2} />
                 {marks.filter((m) => meets(m.q, p)).map((m, i) => <div key={m.name ? `${m.name} ${rangeName(m.q)}` : i} className={m.dashed ? 'mark dashed' : 'mark'} style={{ ...box(s, m.q), '--c': m.color } as CSSProperties}>{m.name && <span>{m.name}</span>}</div>)}
-                {!typing && !single && meets(q, p) && <div className="chosen" style={box(s, q)} />}
+                {!typing && !single && meets(q, p) && <div className="chosen" style={box(s, q)} />}{!typing && qs.length > 1 && qs.slice(0, -1).filter((x) => meets(x, p)).map((x) => <div key={rangeName(x)} className="chosen" style={box(s, x)} />)}
                 {meets(activeBox, p) && <div className="active" style={box(s, activeBox)} />}
-                {desk.editable && !typing && !desk.chart && meets(q, p) && inside(p, Math.min(q.r2, p.r2), Math.min(q.c2, p.c2)) && !desk.wholeCols && !desk.wholeRows && q.r2 <= p.r2 && q.c2 <= p.c2 && (touch
+                {desk.editable && !typing && !desk.chart && qs.length === 1 && meets(q, p) && inside(p, Math.min(q.r2, p.r2), Math.min(q.c2, p.c2)) && !desk.wholeCols && !desk.wholeRows && q.r2 <= p.r2 && q.c2 <= p.c2 && (touch
                   ? <span data-own className="grip" style={{ left: s.lefts[q.c2 + 1]!, top: s.tops[q.r2 + 1]! }} onPointerDown={(e) => { e.preventDefault(); start({ kind: 'grip', from: { r: q.r1, c: q.c1 }, x: e.clientX, y: e.clientY }, e); }} />
                   : <span data-own className="fill" style={{ left: s.lefts[q.c2 + 1]!, top: s.tops[q.r2 + 1]! }} onPointerDown={(e) => { e.preventDefault(); start({ kind: 'fill', from: { r: q.r2, c: q.c2 }, x: e.clientX, y: e.clientY }, e); }}
                     onDoubleClick={() => { const beside = q.c1 > 0 && book.has(s, q.r1, q.c1 - 1) ? q.c1 - 1 : q.c2 + 1; let r = q.r2; while (beside < s.cols.length && book.has(s, r + 1, beside) && r + 1 < s.rows.length) r++; if (r > q.r2) desk.fillTo({ ...q, r2: r }); }} />)}

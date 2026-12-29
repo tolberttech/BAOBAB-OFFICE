@@ -268,3 +268,15 @@ test('groups fold away, also for a reader, and a pivot number shows the rows beh
   await cell(page, 'B2').dblclick(); await expect(page.getByRole('tab', { name: 'Rows behind B2' })).toHaveAttribute('aria-selected', 'true'); await expect(cell(page, 'A1')).toHaveText('Shop'); await expect(cell(page, 'B2')).toHaveText('4'); await expect(cell(page, 'B3')).toHaveText('9'); await expect(cell(page, 'A4')).toHaveText('');
   await ama.context.close(); await kofi.context.close();
 });
+
+test('several areas are chosen with Ctrl, formatted, added up and deleted together', async ({ page }) => {
+  await register(page); await start(page); await enter(page, 'A1', 'Item', '1', '2', '3', '4'); await enter(page, 'C1', 'Other', '10', '20', '30', '40'); const status = page.locator('.status'), click = async (a: string) => { const b = (await cell(page, a).boundingBox())!; await page.keyboard.down('Control'); await page.mouse.click(b.x + 12, b.y + 9); await page.keyboard.up('Control'); };
+  await drag(page, 'A2', 'A3'); await page.keyboard.down('Control'); await drag(page, 'C3', 'C4'); await page.keyboard.up('Control'); await expect(page.locator('.chosen').first()).toBeVisible(); await expect(status).toContainText('2 areas'); await expect(status).toContainText('Sum: 53'); await expect(page.getByLabel('Place. Type one to go there')).toHaveValue('A2:A3, C3:C4');
+  await page.keyboard.press('Control+b'); for (const [a, w] of [['A2', '700'], ['C4', '700'], ['A4', '400'], ['C2', '400']] as const) await expect(cell(page, a).locator('.words')).toHaveCSS('font-weight', w); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/areas.png` });
+  await click('A5'); await expect(status).toContainText('3 areas'); await click('A5'); await expect(status).toContainText('2 areas'); await page.keyboard.press('Control+c'); await expect(page.getByText('Areas can be copied together')).toBeVisible(); await page.keyboard.press('Escape'); await expect(status).not.toContainText('areas');
+  // The numbers of rows, and in a formula.
+  const rows = page.locator('.heads.down .head'); await rows.nth(1).click(); await rows.nth(3).click({ modifiers: ['Control'] }); await cell(page, 'A2').click({ button: 'right' }); await page.getByRole('menuitem', { name: 'Delete 2 rows' }).click(); await expect(cell(page, 'A2')).toHaveText('2'); await expect(cell(page, 'A3')).toHaveText('4');
+  await go(page, 'E1'); await page.keyboard.type('=SUM('); await drag(page, 'A2', 'A3'); await click('C2'); await expect(bar(page)).toHaveValue('=SUM(A2:A3,C2'); await page.keyboard.press('Enter'); await expect(cell(page, 'E1')).toHaveText('26');
+  // The keyboard alone is enough.
+  await go(page, 'A1'); await page.keyboard.press('Shift+F8'); await expect(status).toContainText('Choose more'); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await page.keyboard.press('Shift+ArrowDown'); await expect(page.getByLabel('Place. Type one to go there')).toHaveValue('A1, C1:C2');
+});

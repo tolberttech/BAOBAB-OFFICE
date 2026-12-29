@@ -17,10 +17,10 @@ function Form({ title, onClose, onSave, action, wrong, extra, children }: { titl
 const KINDS: [EntryKind | 'list', string][] = [['list', 'One of a list'], ['number', 'A number'], ['whole', 'A whole number'], ['date', 'A date'], ['length', 'A text of a certain length'], ['formula', 'What passes a formula']];
 const TESTS: Record<EntryTest, string> = { between: 'Between', notBetween: 'Not between', equal: 'Equal to', notEqual: 'Not equal to', greater: 'Greater than', less: 'Less than', atLeast: 'At least', atMost: 'At most' }, DATE_TESTS: Record<EntryTest, string> = { ...TESTS, greater: 'After', less: 'Before', atLeast: 'From', atMost: 'Up to' };
 export function EntryDialog({ desk, onClose }: Props) {
-  const s = desk.s!, { q, sel, book } = desk, old = useMemo(() => book.entryAt(s, sel.r, sel.c), []), [kind, setKind] = useState<EntryKind | 'list'>(old?.kind ?? 'list'), [list, setList] = useState(old?.list ?? ''), [test, setTest] = useState<EntryTest>(old?.test ?? 'between'), [a, setA] = useState(old?.a ?? ''), [b, setB] = useState(old?.b ?? ''), [hint, setHint] = useState(old?.hint ?? ''), [message, setMessage] = useState(old?.message ?? ''), [soft, setSoft] = useState(!!old?.soft), [wrong, setWrong] = useState('');
+  const s = desk.s!, { qs, sel, book } = desk, old = useMemo(() => book.entryAt(s, sel.r, sel.c), []), [kind, setKind] = useState<EntryKind | 'list'>(old?.kind ?? 'list'), [list, setList] = useState(old?.list ?? ''), [test, setTest] = useState<EntryTest>(old?.test ?? 'between'), [a, setA] = useState(old?.a ?? ''), [b, setB] = useState(old?.b ?? ''), [hint, setHint] = useState(old?.hint ?? ''), [message, setMessage] = useState(old?.message ?? ''), [soft, setSoft] = useState(!!old?.soft), [wrong, setWrong] = useState('');
   const two = test === 'between' || test === 'notBetween', words = { ...(hint.trim() ? { hint: hint.trim() } : {}), ...(message.trim() ? { message: message.trim() } : {}), ...(soft ? { soft: 1 as const } : {}) };
-  const save = (rule: Parameters<typeof book.setEntry>[2]) => { const w = reason(() => book.setEntry(s, q, rule)); if (w) setWrong(w); else onClose(); };
-  return <Form title={t('What may be typed in {place}', { place: rangeName(q) })} onClose={onClose} action={t('Save')} wrong={wrong} extra={<Button onClick={() => save(null)}>{t('Allow anything')}</Button>}
+  const save = (rule: Parameters<typeof book.setEntry>[2]) => { if (rule && 'kind' in rule && rule.kind === 'formula' && !desk.alone()) return; const w = reason(() => book.change(() => { for (const q of qs) book.setEntry(s, q, rule); })); if (w) setWrong(w); else onClose(); };
+  return <Form title={t('What may be typed in {place}', { place: desk.place })} onClose={onClose} action={t('Save')} wrong={wrong} extra={<Button onClick={() => save(null)}>{t('Allow anything')}</Button>}
     onSave={() => save(kind === 'list' ? (list.trim() ? { list: list.trim(), ...words } : null) : { list: '', kind, a: a.trim(), ...(kind === 'formula' ? {} : { test, ...(two ? { b: b.trim() } : {}) }), ...words })}>
     <label className="field">{t('Allow')}<select value={kind} onChange={(e) => setKind(e.target.value as EntryKind)}>{KINDS.map(([k, name]) => <option key={k} value={k}>{t(name)}</option>)}</select></label>
     {kind === 'list' ? <Field label={t('Choices')} autoFocus value={list} hint={t('With commas between them, for example: Paid, Waiting, Late. Or the cells that hold them, for example =A2:A20')} onChange={(e) => setList(e.target.value)} />
@@ -110,7 +110,7 @@ export function SeekDialog({ desk, onClose }: Props) {
 
 /** Locks a sheet, except for the cells people are meant to fill in. */
 export function LockDialog({ desk, onClose }: Props) {
-  const s = desk.s!, { book, q } = desk, [open, setOpen] = useState(() => (s.protect ?? (q.r1 === q.r2 && q.c1 === q.c2 ? [] : [q])).map(rangeName).join(', ')), [wrong, setWrong] = useState('');
+  const s = desk.s!, { book, q, qs } = desk, [open, setOpen] = useState(() => (s.protect ?? (qs.length === 1 && q.r1 === q.r2 && q.c1 === q.c2 ? [] : qs)).map(rangeName).join(', ')), [wrong, setWrong] = useState('');
   const save = () => {
     const parts = open.split(/[,;]/).map((x) => x.trim()).filter(Boolean), places = parts.map((x) => { const col = /^([A-Z]{1,3})(?::([A-Z]{1,3}))?$/i.exec(x); return parseRange((col ? `${col[1]}1:${col[2] ?? col[1]}${s.rows.length}` : x).replaceAll('$', '').toUpperCase()); });
     if (places.some((p) => !p)) { setWrong(t('Write places such as B2:B10, with commas between them.')); return; }

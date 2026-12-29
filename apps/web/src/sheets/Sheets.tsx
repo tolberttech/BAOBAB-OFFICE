@@ -90,6 +90,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     } catch (e) { toast(messageOf(e), { error: true, action: { label: t('Print'), run: () => print() } }); } finally { setMaking(false); }
   };
   const addChart = () => {
+    if (!desk.alone()) return;
     const q = desk.q.r1 === desk.q.r2 && desk.q.c1 === desk.q.c2 ? book.region(s, sel.r, sel.c) : book.trim(s, desk.q);
     if (q.r1 === q.r2 && q.c1 === q.c2) { toast(t('Choose cells with names and numbers first.')); return; }
     let id = ''; const at = Math.min(s.cols.length, q.c2 + 2);
@@ -104,7 +105,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   };
   const picture = async (blob?: Blob) => { const id = blob ? await putPicture(desk, file, blob) : await choosePicture(desk, file); if (id) { setPanel('picture'); reveal(); } };
   const comment = () => { setWriting(true); setPanel('notes'); };
-  const pivot = () => { if (pivotHere(desk) || makePivot(desk)) setPanel('pivot'); };
+  const pivot = () => { if (!pivotHere(desk) && !desk.alone()) return; if (pivotHere(desk) || makePivot(desk)) setPanel('pivot'); };
   const key = (e: KeyboardEvent) => {
     // Some keyboards write signs such as € or ₦ with AltGr or Option, which browsers also report as Ctrl or Alt.
     const k = e.key, letterKey = k.length === 1 && (e.getModifierState('AltGraph') || (e.altKey && !e.ctrlKey && k > '~')), ctrl = (e.ctrlKey || e.metaKey) && !letterKey, { q } = desk, take = (f: () => void) => { e.preventDefault(); f(); };
@@ -121,7 +122,8 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     if (k === 'Enter') return take(() => desk.advance(e.shiftKey ? -1 : 1, 0));
     if (k === 'Tab') { if (leaving.current) return; return take(() => desk.advance(0, e.shiftKey ? -1 : 1)); }
     // After Escape, Tab goes on to the next part of the screen, so the sheet never holds on to the keyboard.
-    if (k === 'Escape') { leaving.current = true; if (desk.clip) { desk.clip = null; desk.select(sel.r, sel.c); } return; }
+    if (k === 'Escape') { leaving.current = true; if (desk.clip || desk.more.length) { desk.clip = null; desk.let(); } return; }
+    if (k === 'F8' && e.shiftKey) return take(() => desk.keep());
     if (k === 'Home') return take(() => { const r = ctrl ? s.frozen.rows : sel.r, c = s.frozen.cols; if (e.shiftKey) desk.extend(ctrl ? 0 : desk.sel.e.r, 0); else desk.select(r, c < s.cols.length ? c : 0); });
     if (k === 'End' && ctrl) return take(() => { const r = Math.max(0, s.used.r), c = Math.max(0, s.used.c); if (e.shiftKey) desk.extend(r, c); else desk.select(r, c); });
     if (k === 'PageDown' || k === 'PageUp') return take(() => {
@@ -172,7 +174,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       <FileBar session={session} state={state} user={user} usual="Untitled spreadsheet" making={making} downloads={<>
         <MenuItem icon={<FileSpreadsheet />} onClick={makeXlsx}>{t('Excel spreadsheet (.xlsx)')}</MenuItem><MenuItem icon={<Download />} onClick={makePdf}>{t('PDF')}</MenuItem><MenuItem icon={<FileText />} onClick={makeCsv}>{t('This sheet as text (.csv)')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print this sheet')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
-      {editable ? <Toolbar desk={desk} onPicture={() => void picture()} onChart={addChart} onTable={() => (book.tableAt(s, sel.r, sel.c) ? setPanel('table') : setDialog('table'))} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={setDialog} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
+      {editable ? <Toolbar desk={desk} onPicture={() => void picture()} onChart={addChart} onTable={() => (book.tableAt(s, sel.r, sel.c) ? setPanel('table') : desk.alone() && setDialog('table'))} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={(x) => { if (['entry', 'link', 'lock'].includes(x) || desk.alone()) setDialog(x); }} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} /><Incoming file={file} book={book} s={s} editable={editable} connected={state.connected} />
       <div className="formula-bar"><NameBox desk={desk} onDone={back} /><SquareFunction aria-hidden="true" /><TextBox desk={desk} where="bar" shown={book.input(s, sel.r, sel.c)} /></div>
       <div className="desk">
@@ -244,12 +246,12 @@ function useOthers(session: DocSession, desk: Desk, version: number): (Mark & { 
 }
 
 function NameBox({ desk, onDone }: { desk: Desk; onDone: () => void }) {
-  const { q, sel } = desk, s = desk.s!, m = desk.book.mergeAt(s, sel.r, sel.c), now = m && rangeName(m) === rangeName(q) ? rangeName({ ...m, r2: m.r1, c2: m.c1 }) : desk.wholeCols ? `${colName(q.c1)}:${colName(q.c2)}` : desk.wholeRows ? `${q.r1 + 1}:${q.r2 + 1}` : rangeName(q), [text, setText] = useState<string | null>(null);
+  const { q, sel } = desk, s = desk.s!, m = desk.book.mergeAt(s, sel.r, sel.c), now = m && rangeName(m) === rangeName(q) ? rangeName({ ...m, r2: m.r1, c2: m.c1 }) : desk.wholeCols ? `${colName(q.c1)}:${colName(q.c2)}` : desk.wholeRows ? `${q.r1 + 1}:${q.r2 + 1}` : desk.several ? desk.place : rangeName(q), [text, setText] = useState<string | null>(null);
   return <><datalist id="sheet-names">{[...desk.book.namesOf().filter((n) => n.at), ...desk.book.tables].map((n) => <option key={n.name} value={n.name} />)}</datalist><input className="name-box" list="sheet-names" aria-label={t('Place. Type one to go there, or a name for the chosen cells')} value={text ?? now} spellCheck={false} onFocus={(e) => { setText(now); const el = e.target; requestAnimationFrame(() => { if (document.activeElement === el) el.select(); }); }} onBlur={() => setText(null)} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (desk.goTo(e.currentTarget.value.trim())) onDone(); } if (e.key === 'Escape') onDone(); }} /></>;
 }
 
 function CellMenu({ desk, s, onCopy, onPaste, onSize, onComment }: { desk: Desk; s: SheetView; onComment: () => void; onCopy: (cut: boolean) => void; onPaste: (only: 'all' | 'values' | 'look') => void; onSize: (what: Tool | 'rows' | 'cols') => void }) {
-  const { q } = desk, rows = q.r2 - q.r1 + 1, cols = q.c2 - q.c1 + 1, many = (one: string, more: string, n: number) => (n === 1 ? t(one) : t(more, { n }));
+  const { q } = desk, sum = (axis: 'rows' | 'cols') => desk.lines(axis).reduce((n, [a, b]) => n + b - a + 1, 0), rows = sum('rows'), cols = sum('cols'), many = (one: string, more: string, n: number) => (n === 1 ? t(one) : t(more, { n }));
   const hidden = (axis: 'rows' | 'cols') => { const [a, b, e] = axis === 'rows' ? [q.r1, q.r2, s.tops] : [q.c1, q.c2, s.lefts]; for (let i = Math.max(0, a - 1); i <= Math.min(e.length - 2, b + 1); i++) if (desk.book.line(s, axis === 'rows' ? 'rowInfo' : 'colInfo', i).hidden) return true; return false; };
   const unhide = (axis: 'rows' | 'cols') => { const [a, b, n] = axis === 'rows' ? [q.r1, q.r2, s.rows.length] : [q.c1, q.c2, s.cols.length]; let i = a, j = b; const is = (k: number) => k >= 0 && k < n && !!desk.book.line(s, axis === 'rows' ? 'rowInfo' : 'colInfo', k).hidden; while (is(i - 1)) i--; while (is(j + 1)) j++; desk.run(() => desk.book.hide(s, axis, i, j, false)); };
   const Item = MenuItem;
@@ -266,7 +268,7 @@ function CellMenu({ desk, s, onCopy, onPaste, onSize, onComment }: { desk: Desk;
     <Item icon={<MessageSquarePlus />} hint="Shift F2" onClick={onComment}>{t('Comment')}</Item>
     <Item hint="Del" onClick={() => desk.clear()}>{t('Clear the contents')}</Item><hr />
     {!desk.wholeCols && <Item icon={<MoveVertical />} onClick={() => onSize('rows')}>{t('Row height…')}</Item>}{!desk.wholeRows && <Item icon={<MoveHorizontal />} onClick={() => onSize('cols')}>{t('Column width…')}</Item>}
-    {!desk.wholeCols && <Item icon={<EyeOff />} onClick={() => desk.run(() => desk.book.hide(s, 'rows', q.r1, q.r2, true))}>{many('Hide the row', 'Hide {n} rows', rows)}</Item>}{!desk.wholeRows && <Item icon={<EyeOff />} onClick={() => desk.run(() => desk.book.hide(s, 'cols', q.c1, q.c2, true))}>{many('Hide the column', 'Hide {n} columns', cols)}</Item>}
+    {!desk.wholeCols && <Item icon={<EyeOff />} onClick={() => desk.eachLine('rows', (a, b) => desk.book.hide(s, 'rows', a, b, true))}>{many('Hide the row', 'Hide {n} rows', rows)}</Item>}{!desk.wholeRows && <Item icon={<EyeOff />} onClick={() => desk.eachLine('cols', (a, b) => desk.book.hide(s, 'cols', a, b, true))}>{many('Hide the column', 'Hide {n} columns', cols)}</Item>}
     {hidden('rows') && <Item icon={<Eye />} onClick={() => unhide('rows')}>{t('Show hidden rows here')}</Item>}{hidden('cols') && <Item icon={<Eye />} onClick={() => unhide('cols')}>{t('Show hidden columns here')}</Item>}
   </>;
 }
@@ -303,8 +305,8 @@ function Tabs({ desk, s, onLock }: { desk: Desk; s: SheetView; onLock: () => voi
 }
 
 function Status({ desk, s, zoom, onZoom }: { desk: Desk; s: SheetView; zoom: number; onZoom: (z: number) => void }) {
-  const { q } = desk, sums = useMemo(() => desk.sums(), [desk.book.version, s, rangeName(q)]), why = desk.typing ? null : desk.book.explain(s, desk.sel.r, desk.sel.c), from = why || desk.typing ? null : desk.book.filledFrom(s, desk.sel.r, desk.sel.c), out = s.filteredOut.size;
-  return <footer className="status">{why ? <span className="why-text" role="status">{t(why)}</span> : from ? <span role="status">{t('Filled in by the formula in {place}', { place: `${colName(from.c)}${from.r + 1}` })}</span> : out > 0 && <span>{out === 1 ? t('1 row is hidden by the filter') : t('{n} rows are hidden by the filter', { n: out })}</span>}<span className="space" />
+  const sums = useMemo(() => desk.sums(), [desk.book.version, s, desk.place]), why = desk.typing ? null : desk.book.explain(s, desk.sel.r, desk.sel.c), from = why || desk.typing ? null : desk.book.filledFrom(s, desk.sel.r, desk.sel.c), out = s.filteredOut.size;
+  return <footer className="status">{why ? <span className="why-text" role="status">{t(why)}</span> : from ? <span role="status">{t('Filled in by the formula in {place}', { place: `${colName(from.c)}${from.r + 1}` })}</span> : out > 0 && <span>{out === 1 ? t('1 row is hidden by the filter') : t('{n} rows are hidden by the filter', { n: out })}</span>}{desk.adding ? <span role="status">{t('Choose more: arrows move, Shift and arrows choose, Shift F8 for another area, Escape ends.')}</span> : desk.several && <span role="status">{t('{n} areas', { n: desk.qs.length })}</span>}<span className="space" />
     {sums && sums.count > 1 && <>{sums.numbers > 1 && <><span>{t('Sum: {n}', { n: show(sums.sum, sums.nf).text })}</span><span>{t('Average: {n}', { n: show(sums.sum / sums.numbers, sums.nf ?? '#,##0.##########').text.replace(/\.$/, '') })}</span></>}<span>{t('Count: {n}', { n: sums.count })}</span></>}
     <label>{t('Zoom')} <select value={zoom} onChange={(e) => onZoom(Number(e.target.value))}>{[0.5, 0.75, 0.9, 1, 1.25, 1.5, 2].map((z) => <option key={z} value={z}>{Math.round(z * 100)}%</option>)}</select></label></footer>;
 }
