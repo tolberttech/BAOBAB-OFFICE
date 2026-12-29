@@ -78,7 +78,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
   useEffect(() => showParts(editor, meta), [editor, meta]); useEffect(() => showNumbers(editor, meta.headingNumbers), [editor, meta.headingNumbers]);
   useEffect(() => printParts(editor), [editor]);
   const breaks = useDocument(editor, () => breaksIn(editor.state.doc)), at = useEditorState({ editor, selector: ({ editor: e }) => partAt(e.state.doc, e.state.selection.from) });
-  const mark = useLogo(file, meta.logo), logo = useMemo(() => (meta.logo ? { src: mark?.src ?? null, height: meta.logoHeight } : null), [mark, meta.logo, meta.logoHeight]);
+  const mark = useLogo(file, meta.logo), logo = useMemo(() => (meta.logo ? { src: mark?.src ?? null, height: meta.logoHeight } : null), [mark, meta.logo, meta.logoHeight]), under = useLogo(file, meta.watermarkPicture);
   const [ruler, setRuler] = useState(() => { try { return localStorage.getItem('baobab-ruler') !== 'off'; } catch { return true; } });
   const [paged, setPaged] = useState(() => { try { return localStorage.getItem('baobab-pages') !== 'off'; } catch { return true; } }), [pages, setPages] = useState<PageInfo | null>(null), look = useRef(lookOf(meta, breaks, todayWords(), logo)), shown = useRef<ReturnType<typeof showPages> | null>(null); look.current = lookOf(meta, breaks, todayWords(), logo);
   useEffect(() => { if (!paged) return; const p = shown.current = showPages(editor, () => look.current, setPages); return () => { shown.current = null; p.end(); }; }, [editor, paged]);
@@ -148,6 +148,10 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       setPage({ logo: asset, logoHeight: high, ...(logoPlace(now) ? {} : placeLogo(now, { foot: false, at: 0, first: false })) });
     } catch (e) { toast(messageOf(e), { error: true }); }
   };
+  const chooseUnder = async () => {
+    const f = await pickFile('image/png,image/jpeg,image/gif,image/webp'); if (!f) return;
+    try { const { bytes } = await preparePicture(f, 1400); setPage({ watermarkPicture: await keepAsset(file, bytes) }); } catch (e) { toast(messageOf(e), { error: true }); }
+  };
   const compareWith = async () => {
     const f = await pickFile('.docx'); if (!f) return;
     try {
@@ -161,7 +165,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
 
   return (
     <div className="writer">
-      <PaperStyle meta={meta} breaks={breaks} logo={mark} resolved={comments.filter((c) => c.resolved).map((c) => c.id)} />
+      <PaperStyle meta={meta} breaks={breaks} logo={mark} under={under} resolved={comments.filter((c) => c.resolved).map((c) => c.id)} />
       <FileBar session={session} state={state} user={user} usual={DEFAULT_META.title} making={making} downloads={<>
         <MenuItem icon={<FileText />} onClick={saveDocx}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
@@ -172,7 +176,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
         <div className="scroll">
           {ruler && editable && !locked && writer && editor && <Ruler editor={editor} onMore={() => editor.emit('measures', {})} />}
           {find && <FindBar editor={editor} editable={editable} onClose={() => { setFind(false); editor.commands.focus(); }} />}
-          <article className={`paper show-${view}${meta.watermark.trim() || meta.pageBorder !== 'none' ? ' sheet' : ''}`} style={{ zoom }} onDoubleClick={(e) => { const edge = (e.target as Element).closest('.gap-head, .gap-foot, .page-head, .page-foot'); if (!edge || !writer) return; setPanel('page'); const box = /head/.test(edge.className) ? 'header' : 'footer'; setTimeout(() => document.querySelector<HTMLInputElement>(`.panel-side [name="${box}"]`)?.focus(), 60); }}>
+          <article className={`paper show-${view}${meta.watermark.trim() || meta.watermarkPicture || meta.pageBorder !== 'none' ? ' sheet' : ''}`} style={{ zoom }} onDoubleClick={(e) => { const edge = (e.target as Element).closest('.gap-head, .gap-foot, .page-head, .page-foot'); if (!edge || !writer) return; setPanel('page'); const box = /head/.test(edge.className) ? 'header' : 'footer'; setTimeout(() => document.querySelector<HTMLInputElement>(`.panel-side [name="${box}"]`)?.focus(), 60); }}>
             <div className="page-head"><EdgeLine zones={pages?.first.head ?? topOf(breaks[0]?.part ?? meta, meta.title)} logo={logo} margin={(breaks[0]?.part ?? meta).marginTop} /></div>
             <EditorContent editor={editor} />{meta.lineNumbers !== 'none' && canPage(look.current) && <LineNumbers editor={editor} every={meta.lineEvery} fresh={meta.lineNumbers === 'page'} />}
             <Notes editor={editor} editable={editable} places={pages?.notes} />
@@ -186,7 +190,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
           {panel === 'versions' && <Versions<DocumentContent> session={session} editable={writer} connected={state.connected} preview={(c) => <VersionPreview file={file} content={c} now={editor.getJSON() as Node} author={t('Since then')} />} restore={(c) => { session.setMeta(c.meta); editor.chain().setMeta('settled', true).setContent(c.doc).run(); }} />}
           {panel === 'merge' && editable && <Merge editor={editor} file={file} user={user} content={content} list={list} onList={setList} person={person} onPerson={setPerson} />}
           {panel === 'sources' && <Sources editor={editor} editable={editable} style={meta.citationStyle} onStyle={(citationStyle) => session.setMeta({ citationStyle })} />}
-          {panel === 'page' && <PageSetup meta={{ ...meta, ...at.settings }} editable={writer} onChange={setPage} logo={mark?.src ?? null} onLogo={() => void chooseLogo()}>{at.count > 1 && <div className="part-setup"><p><b>{t('Part {n} of {all}', { n: at.index + 1, all: at.count })}</b></p><p className="hint">{t('These settings are for the part in which the cursor stands. Font and text size are for the whole document.')}</p>
+          {panel === 'page' && <PageSetup meta={{ ...meta, ...at.settings }} editable={writer} onChange={setPage} logo={mark?.src ?? null} onLogo={() => void chooseLogo()} under={under?.src ?? null} onUnder={() => void chooseUnder()}>{at.count > 1 && <div className="part-setup"><p><b>{t('Part {n} of {all}', { n: at.index + 1, all: at.count })}</b></p><p className="hint">{t('These settings are for the part in which the cursor stands. Font and text size are for the whole document.')}</p>
             {at.start !== null && <label className="field">{t('This part starts')}<select value={at.here ? 'here' : 'page'} onChange={(e) => editor.view.dispatch(editor.state.tr.setNodeAttribute(at.start!, 'here', e.target.value === 'here'))}><option value="page">{t('On a new page')}</option><option value="here">{t('On the same page')}</option></select></label>}
             <div className="row"><Button onClick={forAll}>{t('Use for all parts')}</Button>{at.start !== null && <Button onClick={joinParts}>{t('Join with the part before')}</Button>}</div></div>}</PageSetup>}
         </aside>}
@@ -234,13 +238,13 @@ function useLogo(file: string, asset: string | null): Mark | null {
 /** Margins of printed pages show a picture in its own size only, so it is put into a drawing that has the wanted one. */
 const printed = (l: Mark, high: number) => { const w = Math.round(high * l.ratio * 10) / 10; return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}mm" height="${high}mm" viewBox="0 0 ${w} ${high}"><image width="${w}" height="${high}" href="${l.data}"/></svg>`)}")`; };
 /** The page's size, margins and text style, and the same settings for printing. */
-export function PaperStyle({ meta, breaks, resolved, logo = null }: { logo?: Mark | null; meta: Meta; breaks: Break[]; resolved: string[] }) {
+export function PaperStyle({ meta, breaks, resolved, logo = null, under = null }: { logo?: Mark | null; under?: Mark | null; meta: Meta; breaks: Break[]; resolved: string[] }) {
   const css = useMemo(() => {
     const [paper, h] = paperOf(meta), parts = [...breaks.map((b, i) => ({ settings: b.part, here: i > 0 && breaks[i - 1]!.here })), { settings: partOf(meta), here: breaks.at(-1)?.here ?? false }], w = breaks.length ? Math.round(widest(parts.map((p) => p.settings)) + meta.marginLeft + meta.marginRight) : paper, quote = (s: string) => `"${s.replace(/[\\"<]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `).replace(/\s+/g, ' ')}"`;
     const font = `"${meta.font}", ${FALLBACK[meta.font] ?? 'sans-serif'}`;
-    const sheet = (p: PartSettings, only = meta, cut?: [number, number, number, number]) => { const svg = sheetSvg(only, paperOf(p), [p.marginTop, p.marginRight, p.marginBottom, p.marginLeft], cut); return svg && `url("data:image/svg+xml,${encodeURIComponent(svg)}")`; }, behind = sheet(parts[0]!.settings);
+    const sheet = (p: PartSettings, only = meta, cut?: [number, number, number, number]) => { const svg = sheetSvg(only, paperOf(p), [p.marginTop, p.marginRight, p.marginBottom, p.marginLeft], cut, under); return svg && `url("data:image/svg+xml,${encodeURIComponent(svg)}")`; }, behind = sheet(parts[0]!.settings);
     /** Nothing on a printed page may stand over its margins but the boxes there, so each of them draws its piece of the border. */
-    const bare = { ...meta, watermark: '' }, edged = meta.pageBorder !== 'none', piece = (p: PartSettings, cut: [number, number, number, number]) => sheet(p, bare, cut), frame = (p: PartSettings) => { if (!edged) return ''; const [pw, ph] = paperOf(p), { marginTop: t0, marginRight: r, marginBottom: b, marginLeft: l } = p, box = (at: string, cut: [number, number, number, number]) => (pw - cut[1] - cut[3] > 0 && ph - cut[0] - cut[2] > 0 ? `@${at}{content:${piece(p, cut)};font-size:0;line-height:0;padding:0;margin:0;vertical-align:top;text-align:left}` : ''); return box('top-left-corner', [0, pw - l, ph - t0, 0]) + box('top-right-corner', [0, 0, ph - t0, pw - r]) + box('bottom-left-corner', [ph - b, pw - l, 0, 0]) + box('bottom-right-corner', [ph - b, 0, 0, pw - r]) + box('left-middle', [t0, pw - l, b, 0]) + box('right-middle', [t0, 0, b, pw - r]); };
+    const bare = { ...meta, watermark: '', watermarkPicture: null }, edged = meta.pageBorder !== 'none', piece = (p: PartSettings, cut: [number, number, number, number]) => sheet(p, bare, cut), frame = (p: PartSettings) => { if (!edged) return ''; const [pw, ph] = paperOf(p), { marginTop: t0, marginRight: r, marginBottom: b, marginLeft: l } = p, box = (at: string, cut: [number, number, number, number]) => (pw - cut[1] - cut[3] > 0 && ph - cut[0] - cut[2] > 0 ? `@${at}{content:${piece(p, cut)};font-size:0;line-height:0;padding:0;margin:0;vertical-align:top;text-align:left}` : ''); return box('top-left-corner', [0, pw - l, ph - t0, 0]) + box('top-right-corner', [0, 0, ph - t0, pw - r]) + box('bottom-left-corner', [ph - b, pw - l, 0, 0]) + box('bottom-right-corner', [ph - b, 0, 0, pw - r]) + box('left-middle', [t0, pw - l, b, 0]) + box('right-middle', [t0, 0, b, pw - r]); };
     const strip = (p: PartSettings, side: 'top' | 'bottom', i: number) => { if (!edged) return ''; const [pw, ph] = paperOf(p), third = (pw - p.marginLeft - p.marginRight) / 3, left = p.marginLeft + i * third, high = side === 'top' ? p.marginTop : p.marginBottom; return third > 0 && high > 0 ? `;box-sizing:border-box;width:33.34%;background:${piece(p, side === 'top' ? [0, pw - left - third, ph - high, left] : [ph - high, pw - left - third, 0, left])} -.2mm 0/calc(100% + .4mm) 100% no-repeat` : ''; };
     const page = (p: PartSettings) => { const [pw, ph] = paperOf(p); return `{size:${pw}mm ${ph}mm;margin:${p.marginTop}mm ${p.marginRight}mm ${p.marginBottom}mm ${p.marginLeft}mm;${frame(p)}
 ${around(p, p.header, p.footer, p.pageNumbers)}}`; };
@@ -258,7 +262,7 @@ ${HEADINGS.map((x, i) => `.tiptap h${i + 1}{font-size:${x.size}pt;color:${x.colo
 ${meta.columns > 1 && !breaks.length ? `.text,.version-text .tiptap{column-count:${meta.columns};column-gap:12.7mm}.text .page-break{column-span:all}` : ''}
 ${resolved.filter((r) => /^[\w-]+$/.test(r)).map((r) => `.commented[data-comment="${r}"]{background:none;border:0}`).join('')}
 ${number.includes('own') ? `@counter-style own{system:fixed;symbols:${Array.from({ length: 2000 }, (_, i) => `"${from! + i}"`).join(' ')};suffix:""}\n` : ''}${breaks.length ? [...new Map(pageNames(parts).map((n, i) => [n, pages(n, parts[i]!.settings, !i)] as const)).values()].join('\n') : pages('', partOf(meta), true)}`;
-  }, [meta, breaks, resolved.join(), logo]);
+  }, [meta, breaks, resolved.join(), logo, under]);
   return <style>{css}</style>;
 }
 

@@ -9,7 +9,7 @@ import { pictureAttrs, roomOf, type PictureLook } from '../picture.ts';
 import { bulletOf, HEADING_FORMS, type HeadingNumbers } from '../lists.ts';
 import { cleanStops, frameText } from '../frame.ts';
 import { unzipSync, strFromU8 } from 'fflate';
-import { cleanLabel, newPlaceId, type Shows, BOX_STYLE, chartWords, plainText, walk, cleanBox, type BoxAttrs, numberPlace, otherSide, type Zones, zonesText, shapeKey, shapeOf, sign, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
+import { cleanLabel, newPlaceId, type Shows, BOX_STYLE, chartWords, plainText, walk, cleanBox, type BoxAttrs, numberPlace, otherSide, type Zones, zonesText, shapeKey, shapeOf, sign, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, paperOf, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
 import { readOmml } from './omml.ts';
 import { mathSource } from '../math.ts';
@@ -341,7 +341,7 @@ class Importer {
       if (!xml) continue;
       if (kind === 'footer') { if (which === 'default') { out.pageNumbers = 'none'; out.pageTotal = false; } else if (which === 'first') out.firstNumber = false; }
       if (find(xml, 'tbl')) this.warn('headerFooter');
-      const zones = this.edge(xml, kind, rel!.target), number = (place: number, total?: boolean) => { const m = place < 0 ? null : /^\{page\}( \/ \{pages\})?$/.exec(zones[place]!); if (!m || (total !== undefined && !!m[1] !== total)) return false; zones[place] = ''; if (!place && !zones[1]) { zones[0] = zones[2]; zones[2] = ''; } return true; };
+      const zones = this.edge(xml, kind, rel!.target, Math.max(20, paperOf(out)[0] - out.marginLeft - out.marginRight)), number = (place: number, total?: boolean) => { const m = place < 0 ? null : /^\{page\}( \/ \{pages\})?$/.exec(zones[place]!); if (!m || (total !== undefined && !!m[1] !== total)) return false; zones[place] = ''; if (!place && !zones[1]) { zones[0] = zones[2]; zones[2] = ''; } return true; };
       // A number that stands alone at its place is the page number of the document. Anywhere else it is part of the words.
       if (kind === 'footer') {
         if (which === 'default') { const total = zones.includes('{page} / {pages}'), at = zones.findIndex((z) => z === '{page}' || z === '{page} / {pages}'); if (at >= 0 && number(at)) { out.pageNumbers = (['left', 'center', 'right'] as const)[at]!; out.pageTotal = total; } }
@@ -358,9 +358,17 @@ class Importer {
     const shape = findAll(e, 'shape').find((s) => find(s, 'textpath')), text = find(shape, 'textpath')?.attrs.string?.replace(/\s+/g, ' ').trim(); if (!text || !shape) return /watermark/i.test(find(e, 'shape')?.attrs.id ?? '') && !find(e, 'imagedata');
     const c = (shape.attrs.fillcolor ?? '').split(' ')[0]!, m = this.meta; m.watermark = text.slice(0, 60); m.watermarkFlat = !/rotation:\s*-?(?!0[;p]|360)\d/.test(shape.attrs.style ?? ''); m.watermarkColor = hex(c.replace('#', '')) ?? ({ silver: '#c0c0c0', gray: '#808080', red: '#ff0000', blue: '#0000ff', black: '#000000', green: '#008000', yellow: '#ffff00' } as Record<string, string>)[c] ?? '#c0c0c0'; return true;
   }
+  /** A picture behind the pages: one that Word made as a watermark, or a large one behind the text, as on printed letter paper. */
+  private behind(e: El, part: string, room: number): boolean {
+    const shape = findAll(e, 'shape').find((s) => find(s, 'imagedata')), old = find(shape, 'imagedata'), anchor = find(e, 'anchor'), blip = anchor && find(anchor, 'blip'), named = /PictureWatermark/i.test(`${shape?.attrs.id ?? ''} ${find(anchor, 'docPr')?.attrs.name ?? ''}`), lum = find(blip, 'lum'), alpha = Number(find(blip, 'alphaModFix')?.attrs.amt ?? 100_000);
+    const style = shape?.attrs.style ?? '', size = (k: string) => { const m = new RegExp(`(?:^|;)\\s*${k}:\\s*([\\d.]+)(pt|in|mm|cm)`).exec(style); return m ? Number(m[1]) * { pt: 0.352778, in: 25.4, mm: 1, cm: 10 }[m[2] as 'pt'] : 0; };
+    const wide = anchor ? Number(find(anchor, 'extent')?.attrs.cx) / 36000 : size('width'), high = anchor ? Number(find(anchor, 'extent')?.attrs.cy) / 36000 : size('height'), under = anchor ? on({ attrs: { val: anchor.attrs.behindDoc ?? '0' } } as unknown as El) === true : /z-index:\s*-/.test(style), pale = anchor ? Number(lum?.attrs.bright ?? 0) >= 30_000 || alpha < 60_000 : !!(old?.attrs.gain && old.attrs.blacklevel);
+    if (!(wide > 0) || !(high > 0) || (!named && !(under && (high > 80 || (pale && high > 30))))) return false; const rel = this.rels(part).get((anchor ? blip?.attrs.embed : old?.attrs.id) ?? ''), found = rel && !rel.external ? this.pictures.get(rel.target) : null; if (!found) return false;
+    const m = this.meta; if (m.watermarkPicture && m.watermarkPicture !== found.asset) return false; if (!m.watermarkPicture) { m.watermarkPicture = found.asset; m.watermarkPale = pale; m.watermarkWide = Math.min(200, Math.max(10, Math.round((wide / room) * 100))); } return true;
+  }
   private edgeSeen = false;
   /** The words of a header or footer by their place in the line. The look of the first words becomes that of all. */
-  private edge(xml: El, kind: 'header' | 'footer', part: string): Zones {
+  private edge(xml: El, kind: 'header' | 'footer', part: string, room: number): Zones {
     /** The first picture is kept as that of the document. A frame around the whole page is not one that stands in a line. */
     const picture = (e: El): 0 | 1 | 2 | null | undefined => {
       const ref = find(e, 'blip')?.attrs.embed ?? find(e, 'imagedata')?.attrs.id, rel = this.rels(part).get(ref ?? ''), found = rel && !rel.external ? this.pictures.get(rel.target) : null, high = Number(find(e, 'extent')?.attrs.cy) / 36000 || (Number(/height:([\d.]+)pt/.exec(find(e, 'shape')?.attrs.style ?? '')?.[1]) || 0) * 0.352778;
@@ -379,7 +387,7 @@ class Importer {
         for (const c of e.children) switch (c.name) {
           case 'r': visit(c, child(c, 'rPr')); break;
           case 'AlternateContent': { const c0 = child(c, 'Choice') ?? c; if (find(c0, 'blip') || !find(c, 'imagedata')) visit(c0); else visit(child(c, 'Fallback') ?? c0); break; }
-          case 'drawing': case 'pict': { if (this.watermark(c)) break; const to = picture(c); if (to !== undefined && !line[to ?? at]!.includes('{logo}')) line[to ?? at] += '{logo}'; break; }
+          case 'drawing': case 'pict': { if (this.watermark(c) || this.behind(c, part, room)) break; const to = picture(c); if (to !== undefined && !line[to ?? at]!.includes('{logo}')) line[to ?? at] += '{logo}'; break; }
           case 'p': case 'pPr': case 'rPr': case 'del': break;
           case 'fldSimple': { const name = named(c.attrs.instr ?? ''); if (name) put(name, child(find(c, 'r'), 'rPr')); else visit(c); break; }
           case 'fldChar': { const type = c.attrs.fldCharType, f = fields.at(-1); if (type === 'begin') fields.push({ instr: '', showing: false }); else if (f && type === 'separate') { f.showing = true; f.name = named(f.instr); } else if (f && type === 'end') { fields.pop(); const name = f.name ?? named(f.instr); if (name) put(name, rPr); } break; }

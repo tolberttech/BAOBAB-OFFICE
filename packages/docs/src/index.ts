@@ -47,7 +47,7 @@ export interface Meta {
   /** A picture for headers and footers, such as a logo. It stands where they say {logo}. Its height is in millimetres. */
   logo: string | null; logoHeight: number;
   /** A word behind the text of every page, from corner to corner or level, and a line around every page. */
-  watermark: string; watermarkFlat: boolean; watermarkColor: string; pageBorder: PageBorder; pageBorderColor: string;
+  watermark: string; watermarkFlat: boolean; watermarkColor: string; /** A picture in place of the word, how wide it is as a part of the text in percent, and whether it is faded. */ watermarkPicture: string | null; watermarkWide: number; watermarkPale: boolean; pageBorder: PageBorder; pageBorderColor: string;
   /** Headings count themselves. */
   headingNumbers: HeadingNumbers;
   /** New changes are recorded as suggestions until someone accepts them. */
@@ -69,7 +69,7 @@ export interface Meta {
 export const DEFAULT_META: Meta = {
   title: 'Untitled document', pageSize: 'A4', landscape: false,
   marginTop: 25.4, marginRight: 25.4, marginBottom: 25.4, marginLeft: 25.4,
-  header: '', footer: '', pageNumbers: 'none', pageTotal: false, pageFrom: null, firstOwn: false, firstHeader: '', firstFooter: '', firstNumber: false, evenOwn: false, evenHeader: '', evenFooter: '', edgeBold: false, edgeItalic: false, edgeSize: 9, edgeColor: '#4a5568', edgeLine: false, logo: null, logoHeight: 15, watermark: '', watermarkFlat: false, watermarkColor: '#c0c0c0', pageBorder: 'none', pageBorderColor: '#14305c', headingNumbers: 'none', lineNumbers: 'none', lineEvery: 1, tracking: false, fillOnly: false, columns: 1, citationStyle: 'apa', font: 'Calibri', fontSize: 11,
+  header: '', footer: '', pageNumbers: 'none', pageTotal: false, pageFrom: null, firstOwn: false, firstHeader: '', firstFooter: '', firstNumber: false, evenOwn: false, evenHeader: '', evenFooter: '', edgeBold: false, edgeItalic: false, edgeSize: 9, edgeColor: '#4a5568', edgeLine: false, logo: null, logoHeight: 15, watermark: '', watermarkFlat: false, watermarkColor: '#c0c0c0', watermarkPicture: null, watermarkWide: 80, watermarkPale: true, pageBorder: 'none', pageBorderColor: '#14305c', headingNumbers: 'none', lineNumbers: 'none', lineEvery: 1, tracking: false, fillOnly: false, columns: 1, citationStyle: 'apa', font: 'Calibri', fontSize: 11,
 };
 
 /** A comment, or a reply when `parent` is set. The commented text carries a `comment` mark with the same id. */
@@ -116,7 +116,7 @@ export function cleanMeta(raw: Record<string, unknown>): Meta {
     firstOwn: raw.firstOwn === true, firstHeader: str(raw.firstHeader, 500, ''), firstFooter: str(raw.firstFooter, 500, ''), firstNumber: raw.firstNumber === true,
     evenOwn: raw.evenOwn === true, evenHeader: str(raw.evenHeader, 500, ''), evenFooter: str(raw.evenFooter, 500, ''),
     edgeBold: raw.edgeBold === true, edgeItalic: raw.edgeItalic === true, edgeSize: num(raw.edgeSize, 6, 36, d.edgeSize), edgeColor: colorOf(raw.edgeColor, d.edgeColor), edgeLine: raw.edgeLine === true, logo: isAssetId(raw.logo) ? raw.logo : null, logoHeight: num(raw.logoHeight, 3, 80, d.logoHeight),
-    watermark: str(raw.watermark, 60, '').replace(/\s+/g, ' '), watermarkFlat: raw.watermarkFlat === true, watermarkColor: colorOf(raw.watermarkColor, d.watermarkColor), pageBorder: PAGE_BORDERS.find((b) => b === raw.pageBorder) ?? 'none', pageBorderColor: colorOf(raw.pageBorderColor, d.pageBorderColor),
+    watermark: str(raw.watermark, 60, '').replace(/\s+/g, ' '), watermarkFlat: raw.watermarkFlat === true, watermarkColor: colorOf(raw.watermarkColor, d.watermarkColor), watermarkPicture: isAssetId(raw.watermarkPicture) ? raw.watermarkPicture : null, watermarkWide: num(raw.watermarkWide, 10, 200, d.watermarkWide), watermarkPale: raw.watermarkPale !== false, pageBorder: PAGE_BORDERS.find((b) => b === raw.pageBorder) ?? 'none', pageBorderColor: colorOf(raw.pageBorderColor, d.pageBorderColor),
     headingNumbers: HEADING_NUMBERS.find((s) => s === raw.headingNumbers) ?? 'none', lineNumbers: raw.lineNumbers === 'page' || raw.lineNumbers === 'all' ? raw.lineNumbers : 'none', lineEvery: Math.round(num(raw.lineEvery, 1, 100, 1)), tracking: raw.tracking === true, fillOnly: raw.fillOnly === true, columns: Math.round(num(raw.columns, 1, 3, 1)), citationStyle: CITE_STYLES.find((s) => s === raw.citationStyle) ?? 'apa',
     font: cleanFont(raw.font) ?? d.font,
     fontSize: num(raw.fontSize, 6, 72, d.fontSize),
@@ -165,7 +165,7 @@ export interface OutlineItem { level: number; text: string; /** Its number, when
 export const outline = (doc: Node, style: HeadingNumbers = 'none'): OutlineItem[] => { const numbers = headingNumbers(doc, style); return [...walk(doc)].filter((n) => n.type === 'heading').map((n) => ({ level: Number(n.attrs?.level) || 1, text: plainText(n), ...(numbers.has(n) ? { number: numbers.get(n)! } : {}) })).filter((h) => h.text); };
 
 /** The pictures a document uses. Each is named by the SHA-256 of its bytes. */
-export const assetsOf = (doc: Node, meta?: Pick<Meta, 'logo'>): string[] => [...new Set([...[...walk(doc)].filter((n) => n.type === 'image').map((n) => n.attrs?.asset), meta?.logo].filter(isAssetId))];
+export const assetsOf = (doc: Node, meta?: Partial<Pick<Meta, 'logo' | 'watermarkPicture'>>): string[] => [...new Set([...[...walk(doc)].filter((n) => n.type === 'image').map((n) => n.attrs?.asset), meta?.logo, meta?.watermarkPicture].filter(isAssetId))];
 export const isAssetId = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
 
 /** Links in documents may only open the web, mail or phone. Anything else (javascript:, file:) is dropped. */
