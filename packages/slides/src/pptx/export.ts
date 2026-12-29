@@ -1,6 +1,6 @@
 /** Writes a presentation as a PowerPoint file. Everything a slide shows is written on the slide itself, so it looks the same whatever the program does with layouts. */
 import { strToU8, zipSync } from 'fflate';
-import { imageType, MEDIA_TYPES, mediaType } from '@baobab/docs';
+import { imageType, MEDIA_TYPES, mediaType, SHAPE_PRESETS } from '@baobab/docs';
 import { chartPart } from '@baobab/sheets/xlsx';
 import { backOf, cellLook, decoration, HANG, INDENT, isOwn, joinAt, layoutItems, SLOTS, slideName, usual, type Blend, type Color, type DiagramItem, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
 import { changedMasters, layoutName, layoutsOf, masterOf, plainMaster } from '../masters.ts';
@@ -13,7 +13,7 @@ const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmln
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', MEDIA_REL = 'http://schemas.microsoft.com/office/2007/relationships/media', HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 export const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
 export const emu = (n: number) => Math.round(n * 9525);
-export const PRESETS: Record<ShapeName, string> = { rect: 'rect', round: 'roundRect', ellipse: 'ellipse', triangle: 'triangle', rightTriangle: 'rtTriangle', diamond: 'diamond', parallelogram: 'parallelogram', hexagon: 'hexagon', pentagonArrow: 'homePlate', chevron: 'chevron', arrowRight: 'rightArrow', arrowLeft: 'leftArrow', arrowUp: 'upArrow', arrowDown: 'downArrow', arrowBoth: 'leftRightArrow', star: 'star5', plus: 'plus', speech: 'wedgeRectCallout' };
+const PRESETS = SHAPE_PRESETS;
 const HOLDERS: Record<Role, string> = { title: 'type="title"', subtitle: 'type="subTitle" idx="1"', body: 'idx="1"', body2: 'idx="2"', caption: 'type="body" idx="3"', picture: 'type="pic" idx="4"' };
 
 export interface PptxOptions { asset: (hash: string) => Promise<Uint8Array | null>; author?: string; /** How much the words of a place were made smaller to fit, from 0 to 1. */ fit?: (slide: string, item: string) => number | undefined; /** Only the pictures of videos and sounds, for paper. */ still?: boolean }

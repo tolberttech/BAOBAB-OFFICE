@@ -6,6 +6,7 @@ import { CHART_KINDS, groundOf, hexOf, joinAt, layoutsOf, newSlide, outline, SHA
 import { COLORS } from '../editor/Toolbar.tsx';
 import { FONTS } from '../fonts.ts';
 import { t } from '../i18n.ts';
+import { SHAPE_NAMES } from '../shapes.ts';
 import { pageName } from './names.ts';
 import { KIND_NAMES } from '../sheets/Chart.tsx';
 import { examples } from '../sheets/GridEdit.tsx';
@@ -16,7 +17,6 @@ import { Looks } from './Lettering.tsx';
 import type { Line } from './place.ts';
 import { Thumb } from './View.tsx';
 
-export const SHAPE_NAMES: Record<ShapeName, string> = { rect: 'Rectangle', round: 'Rounded rectangle', ellipse: 'Circle or oval', triangle: 'Triangle', rightTriangle: 'Right-angled triangle', diamond: 'Diamond', parallelogram: 'Parallelogram', hexagon: 'Hexagon', pentagonArrow: 'Pentagon arrow', chevron: 'Chevron', arrowRight: 'Arrow right', arrowLeft: 'Arrow left', arrowUp: 'Arrow up', arrowDown: 'Arrow down', arrowBoth: 'Arrow both ways', star: 'Star', plus: 'Plus', speech: 'Speech bubble' };
 const SLOT_NAMES = ['Dark 1', 'Light 1', 'Dark 2', 'Light 2', 'Accent 1', 'Accent 2', 'Accent 3', 'Accent 4', 'Accent 5', 'Accent 6'], SIZES = [10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 96];
 
 /** Colours of the theme come first: they change together when another theme is chosen. */

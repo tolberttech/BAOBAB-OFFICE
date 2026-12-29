@@ -2,11 +2,10 @@
 import { bendFrom, type Art } from '../art.ts';
 import { ends, holds, lineOf, sidePoint, SIDES } from '../lines.ts';
 import { strFromU8, unzipSync } from 'fflate';
-import { imageType, mediaType, safeLink, sha256Hex } from '@baobab/docs';
+import { imageType, mediaType, NEAR_SHAPES as CLOSE, PRESET_SHAPES as NAMES, safeLink, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
 import { readChart } from '@baobab/sheets/xlsx';
-import { cleanItem, cleanPresentation, hexOf, isOwn, LAYOUTS, LINE, MAX_OWN, newId, plain, SLOTS, THEMES, TRANSITIONS, usual, type Align, type Color, type DiagramItem, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
-import { PRESETS } from './export.ts';
+import { cleanItem, cleanPresentation, hexOf, isOwn, LAYOUTS, LINE, MAX_OWN, newId, plain, SLOTS, THEMES, TRANSITIONS, usual, type Align, type Color, type DiagramItem, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type Slide, type Slot, type Theme } from '../model.ts';
 import { partsOf } from '../diagram.ts';
 import { changedMasters, masterId, type MasterPage } from '../masters.ts';
 import { readTiming } from './timing.ts';
@@ -62,8 +61,6 @@ interface Page { path: string; root: El; links: Link[]; map: Record<string, stri
 interface Paint { hex: string; slot?: Slot; clear: number; blend?: { to: Paint; dir: number } }
 interface TextLook { art?: Art; shadow?: Shadow; size?: number; b?: boolean; i?: boolean; u?: boolean; s?: boolean; caps?: boolean; color?: Paint; font?: string; align?: Align; list?: 'bullet' | 'number' | 'none'; line?: number; linePt?: number; before?: number; beforePct?: number; after?: number }
 
-const NAMES: Record<string, ShapeName> = { ...Object.fromEntries(Object.entries(PRESETS).map(([k, v]) => [v, k as ShapeName])), flowChartProcess: 'rect', flowChartTerminator: 'round', flowChartAlternateProcess: 'round', flowChartConnector: 'ellipse', flowChartDecision: 'diamond', flowChartInputOutput: 'parallelogram', flowChartPreparation: 'hexagon', mathPlus: 'plus', snipRoundRect: 'round' };
-const CLOSE: Record<string, ShapeName> = { round1Rect: 'round', round2SameRect: 'round', round2DiagRect: 'round', snip1Rect: 'rect', snip2SameRect: 'rect', snip2DiagRect: 'rect', plaque: 'round', wedgeRoundRectCallout: 'speech', wedgeEllipseCallout: 'speech', star4: 'star', star6: 'star', star8: 'star', octagon: 'hexagon', heptagon: 'hexagon', pentagon: 'hexagon', trapezoid: 'parallelogram', stripedRightArrow: 'arrowRight', notchedRightArrow: 'arrowRight', frame: 'rect', bevel: 'rect', foldedCorner: 'rect' };
 const FEW: Record<string, string> = { black: '000000', white: 'ffffff', red: 'ff0000', green: '008000', blue: '0000ff', yellow: 'ffff00', gray: '808080', orange: 'ffa500', purple: '800080', cyan: '00ffff', magenta: 'ff00ff', brown: 'a52a2a' };
 
 class Reader {

@@ -8,6 +8,7 @@ export * from './sheet.ts';
 export * from './frame.ts';
 export * from './lists.ts';
 export * from './picture.ts';
+export * from './shapes.ts';
 import { PAGE_BORDERS, type PageBorder } from './sheet.ts';
 import { cleanLabel, shownIn } from './captions.ts';
 export * from './math.ts';

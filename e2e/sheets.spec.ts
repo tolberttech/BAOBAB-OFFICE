@@ -361,3 +361,19 @@ test('look ahead: a new sheet with a chart goes on with the list', async ({ page
   await go(page, 'C39'); await expect(cell(page, 'A39')).toHaveText('2026-02-01'); await expect(cell(page, 'C39')).toHaveText('356'); await saved(page);
   await page.getByRole('tab', { name: 'Forecast' }).focus(); await go(page, 'J1'); await open(); await expect(dialog).toBeVisible();
 });
+
+test('text boxes and shapes: written in on the sheet, showing a cell, moved with keys, and in the Excel file', async ({ page }) => {
+  await register(page); await start(page); await enter(page, 'A1', 'Sales', '120'); await go(page, 'C3'); const tools = page.getByRole('toolbar'), shapes = page.locator('.on-sheet .sheet-shape');
+  await tools.getByRole('button', { name: 'Shapes and text boxes' }).click(); await page.getByRole('button', { name: 'Text box', exact: true }).click(); await expect(page.getByLabel('Words in the shape')).toBeFocused(); await page.keyboard.type('Best month'); await page.keyboard.press('Enter'); await page.keyboard.type('so far'); await page.keyboard.press('Escape');
+  await expect(shapes.first()).toHaveText('Best month\nso far', { useInnerText: true }); await expect(cell(page, 'C3')).toHaveText('');
+  // A second one shows a cell, and changes with it.
+  await go(page, 'F3'); await tools.getByRole('button', { name: 'Shapes and text boxes' }).click(); await page.getByRole('button', { name: 'Circle or oval' }).click(); await expect(page.getByLabel('Words in the shape')).toBeFocused(); await page.keyboard.type('=A2'); await page.keyboard.press('Escape'); await expect(shapes.nth(1)).toHaveText('120');
+  await enter(page, 'A2', '=100+45'); await expect(shapes.nth(1)).toHaveText('145');
+  const box = page.locator('.on-sheet').nth(1), was = (await box.boundingBox())!; await box.click({ position: { x: 20, y: 70 } }); await page.keyboard.press('ArrowDown'); await expect.poll(async () => Math.round((await box.boundingBox())!.y - was.y)).toBe(10); await page.keyboard.press('Shift+ArrowRight'); await expect.poll(async () => Math.round((await box.boundingBox())!.width - was.width)).toBe(10);
+  await page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name: 'Shapes' }).click(); const side = page.getByRole('complementary'); await side.getByRole('combobox', { name: 'Shape', exact: true }).selectOption('star'); await side.getByRole('button', { name: 'Filling' }).click(); await page.getByRole('button', { name: '#f0b429' }).click(); await side.getByLabel('Text size').selectOption('20'); await side.getByRole('button', { name: 'Bold' }).click(); await expect(box.locator('.sheet-shape path')).toHaveAttribute('fill', '#f0b429');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/shapes.png` });
+  await side.getByRole('button', { name: 'Make a copy' }).click(); await expect(shapes).toHaveCount(3); await page.locator('.on-sheet.on').click({ position: { x: 40, y: 60 } }); await page.keyboard.press('Delete'); await expect(shapes).toHaveCount(2); await page.keyboard.press('Control+z'); await expect(shapes).toHaveCount(3); await page.keyboard.press('Control+y'); await expect(shapes).toHaveCount(2);
+  await saved(page); const [file] = await Promise.all([page.waitForEvent('download'), (async () => { await page.getByRole('button', { name: 'Download' }).click(); await page.getByRole('menuitem', { name: /Excel/ }).click(); })()]); if (process.env.SHOTS) await file.saveAs(`${process.env.SHOTS}/shapes.xlsx`);
+  const { workbook, warnings } = await importXlsx(new Uint8Array(await readFile((await file.path())!))); expect(warnings).toEqual([]); expect(workbook.sheets[0]!.shapes!.map((x) => [x.shape, x.text, x.fill])).toEqual([['rect', 'Best month\nso far', '#ffffff'], ['star', '145', '#f0b429']]);
+  await page.reload(); await expect(shapes.nth(1)).toHaveText('145');
+});

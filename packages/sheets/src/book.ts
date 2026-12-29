@@ -12,7 +12,7 @@ import { attempt, compare, criterion, FUNCTIONS, type Grid } from './functions.t
 import { decode, encode, FormulaSyntax, parse, parseRef, shift, storedTable, tokens, type Ast, type Places, type TableNames } from './formula.ts';
 import {
   address, CHART_KINDS, columnNames, TABLE_LOOKS, cleanLook, cleanScalar, cleanStyle, COL_WIDTH, colName, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, meets, parseAddress, parseRange, rangeName, rect, ROW_HEIGHT, styleText, validSheetName,
-  type Cell, type Chart, type Filter, type Line, type ListRule, type Note, type Rect, type Rule, type Scalar, type Sheet, type Style, type Picture, type Slicer, type Table, type TableLook, type Workbook, ICONS, type IconSet, ENTRY_KINDS,
+  cleanShape, quoteSheet, type Shape, type Cell, type Chart, type Filter, type Line, type ListRule, type Note, type Rect, type Rule, type Scalar, type Sheet, type Style, type Picture, type Slicer, type Table, type TableLook, type Workbook, ICONS, type IconSet, ENTRY_KINDS,
 } from './model.ts';
 import { writeCsv } from './csv.ts';
 import { validName } from './names.ts';
@@ -44,6 +44,8 @@ interface SavedNote { sheet: string; cell: string; by: string; name: string; at:
 /** A picture on a sheet has no side: it stands where it was put. */
 const lookOnly = (p: object): Partial<Omit<PictureLook, 'side'>> => { const { side: _s, ...look } = pictureAttrs(p as Record<string, unknown>); return look; };
 type SavedPicture = Omit<Picture, 'id'> & { sheet: string };
+/** `cell` is a formula with ids. A higher `z` stands in front. */
+type SavedShape = Omit<Shape, 'id'> & { sheet: string; z: number };
 /** `col` and `pivot` are ids, so that the buttons stay with their column and their pivot table. */
 interface SavedSlicer { sheet: string; x: number; y: number; w: number; h: number; col?: string; pivot?: string; field?: string }
 export interface SavedTable { sheet: string; range: string; name: string; look: TableLook; bands?: 1; totals?: 1 }
@@ -99,6 +101,8 @@ export function fillDoc(doc: Y.Doc, w: Workbook) {
     for (const [n, f] of Object.entries(w.names)) try { names.set(n, encode(f, places, made[0]!.id)); } catch { /* a name Baobab cannot read stays out, and formulas using it say #NAME? */ }
     const pictures = doc.getMap<SavedPicture>('pictures'); for (const n of [...pictures.keys()]) pictures.delete(n);
     for (const { s, id } of made) for (const { id: _i, ...p } of s.pictures ?? []) pictures.set(newId(), { ...p, sheet: id });
+    const shapes = doc.getMap<SavedShape>('shapes'); for (const n of [...shapes.keys()]) shapes.delete(n);
+    for (const { s, id } of made) (s.shapes ?? []).forEach((x, z) => { const { cell, ...rest } = cleanShape(x); let on: string | undefined; if (cell) try { on = encode(cell, places, id); } catch { /* Then it shows its own words. */ } shapes.set(newId(), { ...rest, ...(on ? { cell: on } : {}), sheet: id, z }); });
     const slicers = doc.getMap<SavedSlicer>('slicers'); for (const n of [...slicers.keys()]) slicers.delete(n);
     for (const { s, id, cols } of made) for (const { x, y, w, h, column, pivot, field } of s.slicers ?? []) {
       const cut = pivot?.lastIndexOf('!') ?? -1, t = cut > 0 ? made.find((m) => m.s.name === pivot!.slice(0, cut)) : undefined, p = t && parseAddress(pivot!.slice(cut + 1)), col = cols[column ?? -1];
@@ -136,18 +140,18 @@ export class Book {
   heightOf: ((s: SheetView, r: number, cols: number[]) => number) | null = null;
   readonly doc: Y.Doc; readonly calc = new Calculator(); readonly undo: Y.UndoManager;
   order: SheetView[] = []; version = 0;
-  private sheets: Y.Map<YSheet>; private styles: Y.Map<Style>; private names: Y.Map<string>; private notes: Y.Map<SavedNote>; readonly tableMap: Y.Map<SavedTable>; private pictures: Y.Map<SavedPicture>; private slicers: Y.Map<SavedSlicer>; tables: LiveTable[] = []; private heads = new Map<string, TableNames>(); private listeners = new Set<() => void>(); private looks = new Map<string, Style>(); private rules = new Map<string, LiveRule[]>(); private entries = new Map<string, { rule: ListRule; q: Rect; list: string[] | null; set?: Set<string> }[]>(); 
+  private sheets: Y.Map<YSheet>; private styles: Y.Map<Style>; private names: Y.Map<string>; private notes: Y.Map<SavedNote>; readonly tableMap: Y.Map<SavedTable>; private pictures: Y.Map<SavedPicture>; private slicers: Y.Map<SavedSlicer>; private shapes: Y.Map<SavedShape>; tables: LiveTable[] = []; private heads = new Map<string, TableNames>(); private listeners = new Set<() => void>(); private looks = new Map<string, Style>(); private rules = new Map<string, LiveRule[]>(); private entries = new Map<string, { rule: ListRule; q: Rect; list: string[] | null; set?: Set<string> }[]>(); 
 
   /** `still` reads the content without preparing to calculate or follow changes, which is much quicker for keeping a version. */
   constructor(doc: Y.Doc, { still = false }: { still?: boolean } = {}) {
     this.calc.still = still; this.calc.texts = cleanTexts(doc.getMap('meta').get('texts'));
     this.calc.about = { formula: (id, r, c) => { const t = this.sheet(id); return t && this.isFormula(t, r, c) ? this.input(t, r, c) : null; }, order: () => this.order.map((t) => t.id) };
-    this.doc = doc; this.sheets = doc.getMap('sheets'); this.styles = doc.getMap('styles'); this.names = doc.getMap('names'); this.notes = doc.getMap('notes'); this.tableMap = doc.getMap('tables'); this.pictures = doc.getMap('pictures'); this.slicers = doc.getMap('slicers');
+    this.doc = doc; this.sheets = doc.getMap('sheets'); this.styles = doc.getMap('styles'); this.names = doc.getMap('names'); this.notes = doc.getMap('notes'); this.tableMap = doc.getMap('tables'); this.pictures = doc.getMap('pictures'); this.slicers = doc.getMap('slicers'); this.shapes = doc.getMap('shapes');
     this.rebuild();
-    if (!still) { doc.getMap('meta').observe(this.rewrite); this.sheets.observeDeep(this.follow); this.names.observe(this.follow); this.notes.observe(this.follow); this.tableMap.observe(this.follow); this.pictures.observe(this.follow); this.slicers.observe(this.follow); this.styles.observe(this.follow); }
-    this.undo = new Y.UndoManager([this.sheets, this.names, this.notes, this.tableMap, this.pictures, this.slicers, doc.getMap('meta')], { trackedOrigins: new Set([HERE]), captureTimeout: 0 });
+    if (!still) { doc.getMap('meta').observe(this.rewrite); this.sheets.observeDeep(this.follow); this.names.observe(this.follow); this.notes.observe(this.follow); this.tableMap.observe(this.follow); this.pictures.observe(this.follow); this.slicers.observe(this.follow); this.shapes.observe(this.follow); this.styles.observe(this.follow); }
+    this.undo = new Y.UndoManager([this.sheets, this.names, this.notes, this.tableMap, this.pictures, this.slicers, this.shapes, doc.getMap('meta')], { trackedOrigins: new Set([HERE]), captureTimeout: 0 });
   }
-  destroy() { this.doc.getMap('meta').unobserve(this.rewrite); this.sheets.unobserveDeep(this.follow); this.names.unobserve(this.follow); this.notes.unobserve(this.follow); this.tableMap.unobserve(this.follow); this.pictures.unobserve(this.follow); this.slicers.unobserve(this.follow); this.styles.unobserve(this.follow); this.undo.destroy(); }
+  destroy() { this.doc.getMap('meta').unobserve(this.rewrite); this.sheets.unobserveDeep(this.follow); this.names.unobserve(this.follow); this.notes.unobserve(this.follow); this.tableMap.unobserve(this.follow); this.pictures.unobserve(this.follow); this.slicers.unobserve(this.follow); this.shapes.unobserve(this.follow); this.styles.unobserve(this.follow); this.undo.destroy(); }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   snapshot = () => this.version;
   private tell() { this.version++; for (const f of this.listeners) f(); }
@@ -159,7 +163,7 @@ export class Book {
     let everything = false, shape = false, subtotals = false, tables = false;
     this.rules.clear(); this.entries.clear(); this.noted = null; this.heads.clear();
     for (const e of list) {
-      if (e.target === this.notes || e.target === this.pictures || e.target === this.slicers) continue;
+      if (e.target === this.notes || e.target === this.pictures || e.target === this.slicers || e.target === this.shapes) continue;
       if (e.target === this.tableMap) { tables = true; continue; }
       if (e.target === this.styles) { this.looks.clear(); continue; }
       if (e.target === this.names || e.target === this.sheets) { everything = true; break; }
@@ -715,6 +719,22 @@ export class Book {
   addPicture(s: SheetView, p: Omit<Picture, 'id'>): string { this.allow(s); const id = newId(); this.change(() => this.pictures.set(id, { ...p, sheet: s.id })); return id; }
   updatePicture(id: string, part: Partial<Omit<Picture, 'id'>>) { const old = this.pictures.get(id), s = old && this.sheet(old.sheet); if (s) this.allow(s); if (old) this.change(() => this.pictures.set(id, { ...old, ...part })); }
   removePicture(id: string) { const s = this.sheet(this.pictures.get(id)?.sheet); if (s) this.allow(s); this.change(() => this.pictures.delete(id)); }
+  // Shapes and text boxes
+  shapesOf(s: SheetView): Shape[] {
+    if (!this.shapes.size) return [];
+    return [...this.shapes].filter(([, x]) => x && typeof x === 'object' && x.sheet === s.id).sort(([a, x], [b, y]) => (Number(x.z) || 0) - (Number(y.z) || 0) || (a < b ? -1 : 1)).map(([id, x]) => { const { cell, ...rest } = cleanShape(x); return { id, ...rest, ...(cell ? { cell: this.plain(`=${cell}`, s).slice(1) } : {}) }; });
+  }
+  /** The cell that words such as `Sheet2!A1` mean. */
+  cellOf(s: SheetView, words: string): { sheet: SheetView; r: number; c: number } | null {
+    const m = /^(?:('(?:[^']|'')+'|[^'!]+)!)?\$?([A-Z]{1,3})\$?(\d+)$/i.exec(words.trim()); if (!m) return null;
+    const sheet = m[1] ? this.sheet(this.places.sheetByName(m[1].startsWith("'") ? m[1].slice(1, -1).replaceAll("''", "'") : m[1])) : s, p = parseAddress(`${m[2]}${m[3]}`.toUpperCase()); return sheet && p ? { sheet, ...p } : null;
+  }
+  /** What somebody wrote in a shape: words, or = and a cell. */
+  sayingIn(s: SheetView, typed: string): Pick<Shape, 'text' | 'cell'> { const at = typed.trim().startsWith('=') ? this.cellOf(s, typed.trim().slice(1)) : null; return at && at.r < at.sheet.rows.length && at.c < at.sheet.cols.length ? { text: '', cell: `${at.sheet === s ? '' : `${quoteSheet(at.sheet.name)}!`}${address(at.r, at.c)}` } : { text: typed, cell: undefined }; }
+  private kept(s: SheetView, x: object) { const { cell, ...rest } = cleanShape(x); return { ...rest, ...(cell ? { cell: this.formula(s, cell).f } : {}) }; }
+  addShape(s: SheetView, x: Omit<Shape, 'id'>): string { this.allow(s); const id = newId(), z = Math.max(0, ...[...this.shapes.values()].map((o) => Number(o?.z) || 0)) + 1, made = this.kept(s, x); this.change(() => this.shapes.set(id, { ...made, sheet: s.id, z })); return id; }
+  updateShape(id: string, part: Partial<Omit<Shape, 'id'>>) { const old = this.shapes.get(id), s = old && this.sheet(old.sheet); if (!old || !s) return; this.allow(s); const now = this.shapesOf(s).find((x) => x.id === id)!, made = this.kept(s, { ...now, ...part }); this.change(() => this.shapes.set(id, { ...made, sheet: old.sheet, z: old.z })); }
+  removeShape(id: string) { const s = this.sheet(this.shapes.get(id)?.sheet); if (s) this.allow(s); this.change(() => this.shapes.delete(id)); }
   // Filter buttons
   slicersOf(s: SheetView): Slicer[] {
     const n = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
@@ -735,6 +755,7 @@ export class Book {
     const k = axis === 'rows' ? 'y' : 'x', move = (v: number) => (v >= to ? v + by : v > from ? from : v);
     for (const c of this.charts(s)) { const v = move(c[k]); if (v !== c[k]) this.updateChart(s, c.id, { [k]: v }); }
     for (const p of this.picturesOf(s)) { const v = move(p[k]); if (v !== p[k]) this.updatePicture(p.id, { [k]: v }); }
+    for (const p of this.shapesOf(s)) { const v = move(p[k]); if (v !== p[k]) this.updateShape(p.id, { [k]: v }); }
     if (this.slicers.size) for (const p of this.slicersOf(s)) { const v = move(p[k]); if (v !== p[k]) this.updateSlicer(p.id, { [k]: v }); }
   }
 
@@ -889,6 +910,7 @@ export class Book {
       const names = new Set(this.tables.map((y) => y.name.toLowerCase())); for (const { x, id } of tables) { const q = parseRange(x.range), base = x.name.replace(/\d+$/, '') || 'Table'; let n = 2; while (names.has(`${base}${n}`.toLowerCase())) n++; names.add(`${base}${n}`.toLowerCase()); if (q) this.tableMap.set(id, { sheet: t.id, range: this.save(t, q), name: `${base}${n}`, look: x.look, ...(x.bands ? { bands: 1 as const } : {}), ...(x.totals ? { totals: 1 as const } : {}) }); }
       for (const c of from.charts) { const { range, sheet, id: _id, ...rest } = c, q = parseRange(range); if (q && !sheet) this.setChart(t, { ...rest, q }); }
       for (const { id: _i, ...p } of from.pictures ?? []) this.addPicture(t, p);
+      for (const { id: _i, ...x } of from.shapes ?? []) this.addShape(t, x);
       // Buttons of a pivot table on the same sheet belong to the copy of it.
       for (const { id: _i, ...x } of from.slicers ?? []) { const cut = x.pivot?.lastIndexOf('!') ?? -1, on = cut > 0 ? (x.pivot!.slice(0, cut) === s.name ? t : this.order.find((o) => o.name === x.pivot!.slice(0, cut))) : undefined; if (on) this.addSlicer(t, { ...x, pivot: `${on.id}${x.pivot!.slice(cut)}` }); else if (x.pivot === undefined) this.addSlicer(t, x); }
       for (const r of from.rules) { const { range, id: _id, ...rest } = r, q = parseRange(range); if (q) this.addRule(t, q, rest); }
@@ -921,6 +943,7 @@ export class Book {
         rules: this.rulesOf(s).map(({ q, ...r }) => ({ ...r, range: rangeName(q) })), lists: [...map<ListRule>(s.y, 'lists').values()].flatMap((l) => { const q = l && this.whereIs(s, String(l.range)); return q ? [{ ...this.readable(s, l), range: rangeName(q) }] : []; }),
         ...(f ? { filter: { range: rangeName(f.q), keep: Object.fromEntries([...f.keep].map(([c, v]) => [c - f.q.c1, [...v]])) } satisfies Filter } : {}), ...(s.color ? { color: s.color } : {}), ...(s.hiddenSheet ? { hidden: 1 as const } : {}), ...(this.notes.size ? { notes: this.notesOf(s).flatMap((x) => x.list) } : {}), ...(s.protect ? { protect: { open: s.protect.map(rangeName) } } : {}),
         ...(this.pictures.size && this.picturesOf(s).length ? { pictures: this.picturesOf(s) } : {}),
+        ...(this.shapes.size && this.shapesOf(s).length ? { shapes: this.shapesOf(s) } : {}),
         ...(this.slicers.size && this.slicersOf(s).length ? { slicers: this.slicersOf(s).flatMap((x) => { if (x.pivot === undefined) return x.column! >= 0 ? [x] : []; const cut = x.pivot.lastIndexOf('!'), t = this.sheet(x.pivot.slice(0, cut)); return t ? [{ ...x, pivot: `${t.name}${x.pivot.slice(cut)}` }] : []; }) } : {}),
         ...(this.tables.some((t) => t.sheet === s) ? { tables: this.tables.filter((t) => t.sheet === s).map(({ sheet: _s, q, ...t }) => ({ ...t, range: rangeName(q) })) } : {}),
       };

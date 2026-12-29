@@ -9,7 +9,7 @@ export { cleanGrid, type ChartGrid };
 import { cleanActing, STILL, type Acting } from './acts.ts';
 import { settle, SIDES, type Axes, type Side } from './lines.ts';
 import { BENDS, type Art } from './art.ts';
-import { cleanFont, isAssetId, safeLink } from '@baobab/docs';
+import { SHAPES, type ShapeName, cleanFont, isAssetId, safeLink } from '@baobab/docs';
 
 export type Slot = 'dk1' | 'lt1' | 'dk2' | 'lt2' | 'a1' | 'a2' | 'a3' | 'a4' | 'a5' | 'a6';
 /** A colour is "#rrggbb", or the name of a colour of the theme, which then changes with the theme. */
@@ -22,8 +22,7 @@ export interface Run { text: string; b?: 1; i?: 1; u?: 1; s?: 1; color?: Color; 
 export type Align = 'left' | 'center' | 'right' | 'justify';
 export interface Para { runs: Run[]; align?: Align; level?: number; list?: 'bullet' | 'number'; line?: number; before?: number; after?: number }
 
-export const SHAPES = ['rect', 'round', 'ellipse', 'triangle', 'rightTriangle', 'diamond', 'parallelogram', 'hexagon', 'pentagonArrow', 'chevron', 'arrowRight', 'arrowLeft', 'arrowUp', 'arrowDown', 'arrowBoth', 'star', 'plus', 'speech'] as const;
-export type ShapeName = (typeof SHAPES)[number];
+export { SHAPES, type ShapeName } from '@baobab/docs';
 /** What a part of a layout is for. Changing the layout moves the parts with the same role. */
 export const ROLES = ['title', 'subtitle', 'body', 'body2', 'caption', 'picture'] as const;
 export type Role = (typeof ROLES)[number];

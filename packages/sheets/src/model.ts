@@ -22,7 +22,7 @@ export interface Cell { v?: Scalar; f?: string; c?: Scalar; s?: Style }
 /** `level` is how deep the row or column lies in groups that fold away, 1 to 7. */
 export interface Line { size?: number; hidden?: 1; level?: number; s?: Style }
 
-import type { PictureLook } from '@baobab/docs';
+import { cleanFont, SHAPES, type PictureLook, type ShapeName } from '@baobab/docs';
 import type { ChartKind, ChartLook } from './look.ts';
 export * from './look.ts';
 /** `range` is a place such as `A1:C9` on `sheet`. Position and size are in pixels on the sheet at 100%. */
@@ -49,6 +49,21 @@ export interface Filter { range: string; keep: Record<number, string[]> }
 /** A picture over the cells. Its bytes are kept apart, named by their contents. */
 export interface Picture extends Partial<Omit<PictureLook, 'side'>> { id: string; asset: string; x: number; y: number; w: number; h: number; /** What it shows, for people who cannot see it. */ alt: string }
 
+/** A shape or a text box over the cells. `cell`, such as `Sheet2!A1`, is a cell whose text it shows in place of its own. */
+export interface Shape {
+  id: string; x: number; y: number; w: number; h: number; shape: ShapeName; text: string; cell?: string; /** It began as a text box. */ box?: 1;
+  fill?: string; line?: string; /** Points. */ lineW?: number; color?: string; size?: number; font?: string; b?: 1; i?: 1; align?: 'center' | 'right'; v?: 'middle' | 'bottom';
+}
+/** Shapes come from other people's browsers and from files, so every part is checked. */
+export function cleanShape(raw: object): Omit<Shape, 'id'> {
+  const r = raw as Record<string, unknown>, n = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d), color = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : undefined);
+  const out: Omit<Shape, 'id'> = {
+    x: n(r.x, 0, 0, 1e6), y: n(r.y, 0, 0, 1e7), w: n(r.w, 200, 8, 4000), h: n(r.h, 100, 8, 4000), shape: SHAPES.find((s) => s === r.shape) ?? 'rect', text: typeof r.text === 'string' ? r.text.slice(0, 5000) : '', cell: typeof r.cell === 'string' ? r.cell.slice(0, 300) : undefined, box: r.box === 1 ? 1 : undefined,
+    fill: color(r.fill), line: color(r.line), lineW: typeof r.lineW === 'number' ? n(r.lineW, 1, 0.25, 20) : undefined, color: color(r.color), size: typeof r.size === 'number' ? n(r.size, 11, 4, 200) : undefined, font: cleanFont(r.font) ?? undefined, b: r.b === 1 ? 1 : undefined, i: r.i === 1 ? 1 : undefined, align: r.align === 'center' || r.align === 'right' ? r.align : undefined, v: r.v === 'middle' || r.v === 'bottom' ? r.v : undefined,
+  };
+  for (const k of Object.keys(out) as (keyof typeof out)[]) if (out[k] === undefined) delete out[k]; return out;
+}
+
 /** Filter buttons over the cells: for a column of the sheet's filter, or for a field of the pivot table whose formula stands at `pivot`, such as `Sheet2!A1`. */
 export interface Slicer { id: string; x: number; y: number; w: number; h: number; column?: number; pivot?: string; field?: string }
 
@@ -68,7 +83,7 @@ export interface Sheet {
   cells: Record<string, Cell>;
   colInfo: Record<number, Line>; rowInfo: Record<number, Line>;
   merges: string[]; frozen: { rows: number; cols: number };
-  charts: Chart[]; rules: Rule[]; lists: ListRule[]; filter?: Filter; color?: string; hidden?: 1; notes?: Note[]; tables?: Table[]; pictures?: Picture[]; slicers?: Slicer[];
+  charts: Chart[]; rules: Rule[]; lists: ListRule[]; filter?: Filter; color?: string; hidden?: 1; notes?: Note[]; tables?: Table[]; pictures?: Picture[]; slicers?: Slicer[]; /** Those further on stand in front. */ shapes?: Shape[];
   /** Set when the sheet is locked. `open` are the cells that people may still fill in. */ protect?: { open: string[] };
 }
 export interface Workbook { meta: { title: string; /** How its formulas write numbers and dates in text. */ texts?: Texts }; sheets: Sheet[]; names: Record<string, string> }

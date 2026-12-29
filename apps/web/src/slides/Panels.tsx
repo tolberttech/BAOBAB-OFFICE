@@ -12,7 +12,8 @@ import { EverySlide } from './Masters.tsx';
 import { pageName } from './names.ts';
 import { LetteringPart } from './Lettering.tsx';
 import { MediaPanel } from './Media.tsx';
-import { Colors, Layouts, SHAPE_NAMES } from './Toolbar.tsx';
+import { SHAPE_NAMES } from '../shapes.ts';
+import { Colors, Layouts } from './Toolbar.tsx';
 import { family, nameOf } from './View.tsx';
 
 /** A field that changes the slide when it is left, not at every letter. */

@@ -1,6 +1,7 @@
 /** Writes Excel files, with the results of formulas, so that programs which do not calculate can show them too. */
 import { strToU8, zipSync } from 'fflate';
 import { imageType } from '@baobab/docs';
+import { shapeXml } from './shapes.ts';
 import { lookOut } from '@baobab/docs/picturexml';
 import { type Book, type Group, type SheetView } from '../book.ts';
 import { CHART_COLORS, chartData } from '../chart.ts';
@@ -74,7 +75,7 @@ export function exportXlsx(book: Book, { results = true, values = false, assets 
   const str = (s: string) => { uses++; let i = strings.get(s); if (i === undefined) strings.set(s, i = strings.size); return i; };
   const media = new Map<string, string>(), mediaOf = (id: string) => { let path = media.get(id); const bytes = assets?.get(id), type = bytes && imageType(bytes); if (path === undefined && bytes && type) { media.set(id, path = `media/image${media.size + 1}.${type.slice(6)}`); files[`xl/${path}`] = bytes; } return path; };
   w.sheets.forEach((s, n) => {
-    const pictures = (s.pictures ?? []).flatMap((p) => { const path = mediaOf(p.asset); return path ? [{ p, path }] : []; }), drawn = s.charts.length + pictures.length > 0;
+    const pictures = (s.pictures ?? []).flatMap((p) => { const path = mediaOf(p.asset); return path ? [{ p, path }] : []; }), shapes = s.shapes ?? [], drawn = s.charts.length + pictures.length + shapes.length > 0;
     const view = book.order[n]!, tables = (s.tables ?? []).map((t) => ({ t, q: parseRange(t.range)!, no: ++tabled }));
     // Excel refuses a file in which a heading differs from the name of its column.
     for (const { t, q } of tables) book.places.table!({ id: t.id })?.cols.forEach((c, i) => { const a = address(q.r1, q.c1 + i), { f: _f, c: _c, ...cell } = s.cells[a] ?? {}; s.cells[a] = { ...cell, v: c.name }; });
@@ -97,7 +98,7 @@ export function exportXlsx(book: Book, { results = true, values = false, assets 
     if (links.length) put(at, rels(links));
     if (!drawn) return;
     const live = book.charts(view).filter((c) => c.q), first = charts;
-    put(`xl/drawings/drawing${n + 1}.xml`, `${HEAD}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${live.map((c, i) => anchor(c, view, i + 1)).join('')}${pictures.map(({ p }, i) => pictureXml(p, view, live.length + i + 1)).join('')}</xdr:wsDr>`, 'drawing');
+    put(`xl/drawings/drawing${n + 1}.xml`, `${HEAD}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${live.map((c, i) => anchor(c, view, i + 1)).join('')}${pictures.map(({ p }, i) => pictureXml(p, view, live.length + i + 1)).join('')}${shapes.map((x, i) => { const on = x.cell ? book.cellOf(view, x.cell) : null; return placed(x, view, shapeXml(x, on ? book.text(on.sheet, on.r, on.c) : x.text, s.name, live.length + pictures.length + i + 1)); }).join('')}</xdr:wsDr>`, 'drawing');
     put(`xl/drawings/_rels/drawing${n + 1}.xml.rels`, rels([...live.map((_, i) => ['chart', `../charts/chart${first + i + 1}.xml`]), ...pictures.map((x) => ['image', `../${x.path}`])]));
     for (const c of live) put(`xl/charts/chart${++charts}.xml`, chartXml(book, c.on, c.q!, c), 'drawingml.chart');
   });
