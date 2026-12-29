@@ -8,7 +8,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES.map((f) => new Request(f, { cache: f.startsWith('/assets/') ? 'default' : 'reload' })))));
 });
 self.addEventListener('activate', (event) => {
-  event.waitUntil(caches.keys().then((names) => Promise.all(names.filter((n) => n.startsWith('baobab-') && n !== CACHE).map((n) => caches.delete(n)))).then(() => caches.open(KEPT)).then((c) => c.keys().then((all) => Promise.all(all.filter((r) => !PARTS.some((p) => new URL(r.url).pathname.startsWith(p))).map((r) => c.delete(r))))).then(() => self.clients.claim()));
+  event.waitUntil(caches.keys().then((names) => Promise.all(names.filter((n) => n.startsWith('baobab-') && n !== CACHE).map((n) => caches.delete(n)))).then(() => caches.open(KEPT)).then((c) => c.keys().then((all) => Promise.all(all.filter((r) => !PARTS.some((p) => new URL(r.url).pathname.startsWith(p))).map((r) => c.delete(r))))).catch(() => { /* Old files that cannot be cleared away now go next time. The app works without a connection either way. */ }).then(() => self.clients.claim()));
 });
 self.addEventListener('message', (event) => { if (event.data === 'update') self.skipWaiting(); });
 /* Things that another app shares with Baobab come as a form. They wait here until the page has asked what to do with them. */
