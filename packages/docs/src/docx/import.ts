@@ -5,7 +5,7 @@
  * The caller keeps the original file, so nothing is ever truly lost.
  */
 import { unzipSync, strFromU8 } from 'fflate';
-import { BOX_STYLE, chartWords, plainText, walk, cleanBox, type BoxAttrs, numberPlace, otherSide, type Zones, zonesText, shapeKey, shapeOf, sign, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
+import { cleanLabel, newPlaceId, type Shows, BOX_STYLE, chartWords, plainText, walk, cleanBox, type BoxAttrs, numberPlace, otherSide, type Zones, zonesText, shapeKey, shapeOf, sign, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
 import { readOmml } from './omml.ts';
 import { mathSource } from '../math.ts';
@@ -99,6 +99,16 @@ export async function importDocx(bytes: Uint8Array, fileName = 'document.docx', 
 interface Block { node: Node; list?: { numId: string; level: number }; /** The end of this paragraph is new, or goes. */ border?: { parted?: string; joins?: string } }
 const authorOf = (e: El) => { const date = new Date(e.attrs.date ?? ''); return { author: (e.attrs.author ?? '').slice(0, 100) || 'Unknown', authorId: null, at: Number.isNaN(date.getTime()) ? '' : date.toISOString() }; };
 
+/** Fields that number a caption or refer to a place. */
+const POINTS = /^\s*(SEQ|REF|PAGEREF)\s/;
+/** Such a field as a part of our text, or what it showed when it does more than we can. */
+function pointing(instr: string, held: Node[]): Node[] {
+  const marks = held[0]?.marks?.length ? { marks: held[0].marks } : {}, seq = /^\s*SEQ\s+"?([^\s"\\]+)"?\s*(?:\\\*\s*(?:ARABIC|MERGEFORMAT)\s*)*$/i.exec(instr), ref = /^\s*(PAGE)?REF\s+"?([^\s"\\]+)"?\s*(?:\\h\s*|\\\*\s*MERGEFORMAT\s*)*$/i.exec(instr);
+  if (seq) return [{ type: 'counter', attrs: { label: seq[1]! }, content: held, ...marks }]; if (ref) return [{ type: 'crossRef', attrs: { target: ref[2]!, shows: ref[1] ? 'page' : 'label' }, content: held, ...marks }]; return held;
+}
+/** What a table of contents lists when it is not the headings. */
+const listOf = (instr: string) => { const m = /\\[ac]\s+"?([^"\\]+)"?/.exec(instr); return m ? { attrs: { of: m[1]!.trim() } } : {}; };
+
 class Importer {
   private files: Record<string, Uint8Array>;
   private main = 'word/document.xml';
@@ -123,6 +133,7 @@ class Importer {
   private charts: Map<string, string>;
   constructor(files: Record<string, Uint8Array>, charts: Map<string, string>) { this.files = files; this.charts = charts; }
 
+  private names(instr: string) { for (const m of instr.matchAll(/\b(?:PAGE)?REF\s+"?([^\s"\\]+)/g)) this.pointed.add(m[1]!); }
   private warn(code: WarningCode) { this.counts.set(code, (this.counts.get(code) ?? 0) + 1); }
   private part(path: string): El | undefined { const f = this.files[path]; return f && parseXml(strFromU8(f).replace(/^\uFEFF/, '')); }
   private rels(path: string) {
@@ -147,6 +158,7 @@ class Importer {
     const body = child(this.part(this.main), 'body');
     if (!body) throw new DocxError('This is not a Word document. It may be a spreadsheet or a presentation.');
 
+    for (const e of findAll(body, 'fldSimple')) this.names(e.attrs.instr ?? ''); for (const p of findAll(body, 'p')) if (find(p, 'instrText')) this.names(findAll(p, 'instrText').map(textOf).join(''));
     await this.loadPictures();
     this.loadTheme(); this.loadStyles(); this.loadNumbering();
     this.loadNotes('footnotes', 'footnote'); this.loadNotes('endnotes', 'endnote');
@@ -155,7 +167,7 @@ class Importer {
     const guard = child(this.related('settings'), 'documentProtection'); this.meta.fillOnly = guard?.attrs.edit === 'forms' && ['1', 'true', 'on'].includes(guard.attrs.enforcement ?? '');
     this.meta.tracking = !!on(child(this.related('settings'), 'trackRevisions'));
 
-    const content = this.blocks(body.children, this.main);
+    const content = this.blocks(body.children, this.main); this.point({ type: 'doc', content });
     if (!content.length) content.push({ type: 'paragraph' });
     // The editor needs somewhere to type after a final table or page break.
     if (!['paragraph', 'heading'].includes(content.at(-1)!.type)) content.push({ type: 'paragraph' });
@@ -261,6 +273,29 @@ class Importer {
     const made = sections.map((s) => { settings = this.page(s, settings); return { s, settings, here: val(s, 'type') === 'continuous' }; }), last = child(body, 'sectPr') ? made.pop()! : null;
     Object.assign(meta, last?.settings ?? settings);
     made.forEach((m, i) => this.ends.set(m.s, { type: 'sectionBreak', attrs: { part: m.settings, here: (made[i + 1] ?? last)?.here ?? false } }));
+  }
+  /** Names in the file that references use: which place each is, and what of it. */
+  private spots = new Map<string, { id: string; shows: Shows }>();
+  /** The labels of captions by the names Word counts them with. */
+  private series = new Map<string, string>();
+  /** Notes the bookmarks around a caption or heading, and gives the number that stands for it here. */
+  private spot(p: El, caption: boolean): string | null {
+    const open = new Map<string, { name: string; seq: boolean; before: boolean; after: boolean }>(), done: { name: string; seq: boolean; before: boolean; after: boolean }[] = []; let counted = false, instr = '', depth = 0, telling = false;
+    const seen = (what: 'seq' | 'before' | 'after') => { for (const o of open.values()) o[what] = true; }, seq = () => { counted = true; seen('seq'); };
+    const visit = (e: El) => {
+      if (e.name === 'bookmarkStart') { if (e.attrs.name) open.set(e.attrs.id ?? '', { name: e.attrs.name, seq: false, before: false, after: false }); return; } if (e.name === 'bookmarkEnd') { const o = open.get(e.attrs.id ?? ''); if (o) { open.delete(e.attrs.id ?? ''); done.push(o); } return; }
+      if (e.name === 'fldSimple' && /^\s*SEQ\b/.test(e.attrs.instr ?? '')) { seq(); return; } if (e.name === 'fldChar') { if (e.attrs.fldCharType === 'begin') { depth++; instr = ''; telling = true; } else if (e.attrs.fldCharType === 'separate') telling = false; else { depth--; telling = false; if (/^\s*SEQ\b/.test(instr)) seq(); } return; }
+      if (e.name === 'instrText') { if (telling) instr += textOf(e); return; } if (e.name === 't') { if (!depth && textOf(e).trim()) seen(counted ? 'after' : 'before'); return; } e.children.forEach(visit);
+    }; p.children.forEach(visit);
+    const id = done.map((o) => /^_Ref(\d{1,12})/.exec(o.name)?.[1]).find(Boolean) ?? (done.length || caption ? newPlaceId() : null); if (!id) return null; let any = caption;
+    for (const o of done) { const shows = !caption ? (o.before ? 'text' : null) : o.seq ? (o.after ? null : o.before ? 'label' : 'number') : o.after ? 'text' : null; if (shows && this.pointed.has(o.name)) { any = true; this.spots.set(o.name, { id, shows }); } } return any ? id : null;
+  }
+  /** The names that a reference somewhere in the text uses. */
+  private pointed = new Set<string>();
+  /** Every reference gets its place, now that all are known. One to anything else keeps the words it showed. */
+  private point(n: Node) {
+    if (!n.content) return; if (n.type === 'tableOfContents') return;
+    n.content = merge(n.content.flatMap((c) => { if (c.type === 'tableOfContents' && c.attrs?.of) c.attrs.of = this.series.get(c.attrs.of) ?? cleanLabel(String(c.attrs.of).replace(/_/g, ' ')); if (c.type !== 'crossRef') { this.point(c); return [c]; } const spot = this.spots.get(c.attrs!.target); if (!spot) return c.content ?? []; const { content: _, ...rest } = c; return [{ ...rest, attrs: { target: spot.id, shows: c.attrs!.shows === 'page' ? 'page' : spot.shows } }]; }));
   }
   private ends = new Map<El, Node>();
   /** How wide the text is, in pixels. */
@@ -378,7 +413,7 @@ class Importer {
         else if (e.name === 'tbl') flat.push({ node: this.table(e, part) });
         else if (e.name === 'sdt') {
           const gallery = find(child(e, 'sdtPr'), 'docPartGallery')?.attrs.val;
-          if (gallery === 'Table of Contents') flat.push({ node: { type: 'tableOfContents' } });
+          if (gallery === 'Table of Contents' || (find(e, 'instrText') && /^\s*TOC\b/.test(textOf(find(e, 'instrText')!)))) flat.push({ node: { type: 'tableOfContents', ...listOf(findAll(e, 'instrText').map(textOf).find((s) => /^\s*TOC\b/.test(s)) ?? '') } });
           else {
             // A field that is a whole paragraph stands around that paragraph; here it goes inside it.
             const inside = child(e, 'sdtContent')?.children ?? [], p = inside[0], pr = child(e, 'sdtPr');
@@ -393,7 +428,7 @@ class Importer {
     visit(elements);
     for (const [i, b] of flat.entries()) if (b.border) { const words = (x: Block | undefined) => (x && (x.node.type === 'paragraph' || x.node.type === 'heading') ? x : undefined), at = words(flat[i + 1]) ?? (words(flat[i - 1]) ? undefined : b); if (at) at.node.attrs = { ...at.node.attrs, ...b.border }; }
     // A table of contents written as a bare field gives one node per line; one is enough.
-    return this.gatherLists(flat.filter((b, i) => b.node.type !== 'tableOfContents' || flat[i - 1]?.node.type !== 'tableOfContents'));
+    return this.gatherLists(flat.filter((b, i) => b.node.type !== 'tableOfContents' || flat[i - 1]?.node.type !== 'tableOfContents' || flat[i - 1]!.node.attrs?.of !== b.node.attrs?.of));
   }
 
   private gatherLists(flat: Block[]): Node[] {
@@ -438,16 +473,24 @@ class Importer {
   }
 
   private paragraph(p: El, part: string): Block[] {
-    const pPr = child(p, 'pPr');
+    let pPr = child(p, 'pPr');
+    // Baobab gives numbered captions their look by itself.
+    if (pPr && this.resolved(val(pPr, 'pStyle')).chain.some((s) => /^caption$/i.test(s.name)) && (findAll(p, 'instrText').some((e) => /^\s*SEQ\b/.test(textOf(e))) || findAll(p, 'fldSimple').some((e) => /^\s*SEQ\b/.test(e.attrs.instr ?? '')))) pPr = { ...pPr, children: pPr.children.filter((c) => c.name !== 'pStyle') };
     const style = this.resolved(val(pPr, 'pStyle') ?? this.defaultStyle);
     const { props, level, inList, attrs } = this.form(pPr), change = child(pPr, 'pPrChange'), mark = child(pPr, 'rPr');
     if (change) { const was = this.form(child(change, 'pPr')), before = shapeOf(was.level ? 'heading' : 'paragraph', was.attrs); if (shapeKey(before) !== shapeKey(shapeOf(level ? 'heading' : 'paragraph', attrs))) attrs.reshaped = sign(authorOf(change), before); }
 
     const inline: Node[] = [], extra: Block[] = [], boxes: Node[] = [];
-    let toc = false;
-    const ctx = { part, style: style.run, heading: level, inline, extra, boxes, link: null as string | null, onToc: () => { toc = true; } };
+    let toc: string | undefined;
+    const ctx = { part, style: style.run, heading: level, inline, extra, boxes, link: null as string | null, onToc: (instr: string) => { toc = instr; } };
     this.inlines(p.children, ctx);
-    if (toc || (this.fields.some((f) => /^\s*TOC\b/.test(f.instr)) && this.fields.length)) return [{ node: { type: 'tableOfContents' } }];
+    const listing = toc ?? this.fields.find((f) => /^\s*TOC\b/.test(f.instr))?.instr; if (listing !== undefined) return [{ node: { type: 'tableOfContents', ...listOf(listing) } }];
+    const count = inline.findIndex((n) => n.type === 'counter'); if (count >= 0) {
+      // The word before the number belongs to it. Without such a word the number stays as it is.
+      const before = inline.slice(0, count), words = before.map((n) => n.text ?? '\u0000').join(''), label = words.replace(/\u00a0/g, ' ').trim(), c = inline[count]!, name = String(c.attrs!.label);
+      if (level || !label || cleanLabel(label) !== label || inline.some((n, i) => n.type === 'counter' && i !== count)) inline.splice(0, inline.length, ...inline.flatMap((n) => (n.type === 'counter' ? n.content! : [n])));
+      else { this.series.set(name, label); inline.splice(0, count + 1, { type: 'counter', attrs: { label, id: this.spot(p, true) }, ...(c.marks ? { marks: c.marks } : {}) }); }
+    } else if (level) { const id = this.spot(p, false); if (id) attrs.ref = id; }
 
     if (props.numId && props.numId !== '0' && level) this.warn('headingNumbers');
     if (inList && this.nums.get(props.numId!)?.get(props.level ?? 0)?.simple === false) this.warn('numbering');
@@ -478,7 +521,7 @@ class Importer {
     this.changes = [...outer.filter((m) => m.type !== type), mark]; read(); this.changes = outer;
   }
 
-  private inlines(elements: El[], ctx: { part: string; style: RunProps; heading: number; inline: Node[]; extra: Block[]; boxes: Node[]; link: string | null; onToc: () => void }) {
+  private inlines(elements: El[], ctx: { part: string; style: RunProps; heading: number; inline: Node[]; extra: Block[]; boxes: Node[]; link: string | null; onToc: (instr: string) => void }) {
     for (const e of elements) switch (e.name) {
       case 'r': this.textRun(e, ctx); break;
       case 'hyperlink': {
@@ -487,7 +530,7 @@ class Importer {
         break;
       }
       case 'fldSimple':
-        if (/^\s*TOC\b/.test(e.attrs.instr ?? '')) ctx.onToc(); else { const name = mergeName(e.attrs.instr ?? ''), inline: Node[] = []; if (!name) { this.inlines(e.children, ctx); break; } this.inlines(e.children, { ...ctx, inline }); ctx.inline.push({ type: 'field', attrs: { name }, ...(inline[0]?.marks ? { marks: inline[0].marks } : {}) }); }
+        if (/^\s*TOC\b/.test(e.attrs.instr ?? '')) ctx.onToc(e.attrs.instr!); else if (POINTS.test(e.attrs.instr ?? '')) { const inline: Node[] = []; this.inlines(e.children, { ...ctx, inline }); ctx.inline.push(...pointing(e.attrs.instr!, inline)); } else { const name = mergeName(e.attrs.instr ?? ''), inline: Node[] = []; if (!name) { this.inlines(e.children, ctx); break; } this.inlines(e.children, { ...ctx, inline }); ctx.inline.push({ type: 'field', attrs: { name }, ...(inline[0]?.marks ? { marks: inline[0].marks } : {}) }); }
         break;
       case 'ins': case 'moveTo': case 'del': case 'moveFrom': this.changed(e, () => this.inlines(e.children, ctx)); break;
       case 'sdt':
@@ -541,7 +584,7 @@ class Importer {
           const type = c.attrs.fldCharType;
           if (type === 'begin') { this.fields.push({ instr: '', showing: false, form: child(c, 'ffData'), list: ctx.inline, at: ctx.inline.length }); } else if (type === 'separate' && this.fields.at(-1)) {
             const f = this.fields.at(-1)!; f.showing = true; f.choice = ifChoice(f.instr);
-          } else if (type === 'end') { const f = this.fields.pop(); if (f && /^\s*TOC\b/.test(f.instr)) ctx.onToc(); if (f) this.oldEntry(f, ctx.inline); const name = f && mergeName(f.instr), outer = this.fields.at(-1), choice = f && (f.choice ?? (f.showing ? null : ifChoice(f.instr))); if (name && outer && !outer.showing) outer.instr += `{${name}}`; else if (this.fields.some((x) => x.choice)) { /* What another field shows. */ } else if (choice) push({ type: 'field', attrs: { ...choice }, ...(marks.length ? { marks } : {}) }); else if (name) push({ type: 'field', attrs: { name }, ...(marks.length ? { marks } : {}) }); }
+          } else if (type === 'end') { const f = this.fields.pop(); if (f && /^\s*TOC\b/.test(f.instr)) ctx.onToc(f.instr); if (f) this.oldEntry(f, ctx.inline); if (f && f.list === ctx.inline && POINTS.test(f.instr)) ctx.inline.push(...pointing(f.instr, ctx.inline.splice(f.at!))); const name = f && mergeName(f.instr), outer = this.fields.at(-1), choice = f && (f.choice ?? (f.showing ? null : ifChoice(f.instr))); if (name && outer && !outer.showing) outer.instr += `{${name}}`; else if (this.fields.some((x) => x.choice)) { /* What another field shows. */ } else if (choice) push({ type: 'field', attrs: { ...choice }, ...(marks.length ? { marks } : {}) }); else if (name) push({ type: 'field', attrs: { name }, ...(marks.length ? { marks } : {}) }); }
           continue;
         }
         if (c.name === 'instrText') { if (this.fields.at(-1)) this.fields.at(-1)!.instr += textOf(c); continue; }

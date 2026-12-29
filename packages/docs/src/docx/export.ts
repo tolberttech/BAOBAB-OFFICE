@@ -5,7 +5,7 @@ import {
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { BOX_STYLE, chartWords, cleanBox, logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
+import { AFTER_NUMBER, CAPTION, staysWith, cleanLabel, counterOf, isPlaceId, placesIn, showsOf, shownIn, BOX_STYLE, chartWords, cleanBox, logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
@@ -112,6 +112,9 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     return run as unknown as ParagraphChild;
   };
 
+  const shown = shownIn(doc), byId = new Map(placesIn(doc).filter((p) => p.id).map((p) => [p.id, p] as const).reverse()), wanted = new Map<string, Set<string>>(); for (const n of walk(doc)) if (n.type === 'crossRef') { const id = String(n.attrs?.target); wanted.set(id, (wanted.get(id) ?? new Set()).add(showsOf(n.attrs?.shows))); }
+  /** A field of Word with what it shows now. One that is stale is worked out again when Word opens the file. */
+  const fieldRuns = async (instr: string, words: string, n: Node, around: Around, stale = false): Promise<ParagraphChild[]> => { const run = (text: string) => tracked(n, new TextRun({ ...runOptions(n, around), children: text ? [printable(text)] : [] })), part = (xml: string) => tracked(n, ImportedXmlComponent.fromXmlString(`<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${xml}</w:r>`) as unknown as XmlComponent); return [part(`<w:fldChar w:fldCharType="begin"${stale ? ' w:dirty="true"' : ''}/>`), part(`<w:instrText xml:space="preserve"> ${quoted(instr)} </w:instrText>`), part('<w:fldChar w:fldCharType="separate"/>'), run(words), part('<w:fldChar w:fldCharType="end"/>')]; };
   const inline = async (nodes: Node[] | undefined, around: Around): Promise<ParagraphChild[]> => {
     const before = (nodes ?? []).map((n) => n.text ?? '').join('');
     const out: ParagraphChild[] = [];
@@ -134,6 +137,16 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       }
       else if (n.type === 'citation') { const text = sources.mark(String(n.attrs?.source?.id ?? ''), String(n.attrs?.page ?? '')); if (text) out.push(tracked(n, new TextRun({ ...runOptions(n, around), text: printable(text) }))); }
       else if (n.type === 'equation') { const part = ImportedXmlComponent.fromXmlString(ommlPart(parseMath(String(n.attrs?.source ?? '')).tree, n.attrs?.display === true, options.pdf)) as unknown as { root: XmlComponent[] } & XmlComponent; out.push(tracked(n, part.root.at(-1) as XmlComponent)); }
+      else if (n.type === 'counter') {
+        const label = cleanLabel(n.attrs?.label), id = `_Ref${n.attrs?.id}`, number = (shown.get(n) ?? '').slice(label.length + 1) || '1', field = await fieldRuns(`SEQ ${label.replace(/ /g, '_')} \\* ARABIC`, number, n, around), words = tracked(n, new TextRun({ ...runOptions(n, around), text: `${printable(label)}\u00a0` })), pointed = isPlaceId(n.attrs?.id) && (wanted.get(n.attrs.id) ?? new Set<string>());
+        out.push(...(pointed ? [new Bookmark({ id, children: [words, ...(pointed.has('number') ? [new Bookmark({ id: `${id}n`, children: field })] : field)] })] : [words, ...field]));
+        // What the caption says gets a name of its own when something repeats it.
+        if (pointed && pointed.has('text')) { const rest = nodes!.slice(nodes!.indexOf(n) + 1), first = rest[0], gap = first?.type === 'text' ? AFTER_NUMBER.exec(first.text!)?.[0] ?? '' : ''; if (gap) out.push(...await inline([{ ...first!, text: gap }], around)); const said = first && gap ? [...(first.text!.length > gap.length ? [{ ...first, text: first.text!.slice(gap.length) }] : []), ...rest.slice(1)] : rest; if (said.length) out.push(new Bookmark({ id: `${id}w`, children: await inline(said, around) })); break; }
+      }
+      else if (n.type === 'crossRef') {
+        const words = shown.get(n) ?? '', shows = showsOf(n.attrs?.shows), place = byId.get(String(n.attrs?.target)), name = place && `_Ref${place.id}${place.kind === 'caption' && shows === 'number' ? 'n' : place.kind === 'caption' && shows === 'text' ? 'w' : ''}`;
+        out.push(...(!name ? [tracked(n, new TextRun({ ...runOptions(n, around), text: words }))] : shows === 'page' && options.pdf ? [new PageReference(name, { hyperlink: true })] : await fieldRuns(`${shows === 'page' ? 'PAGEREF' : 'REF'} ${name} \\h`, words, n, around, shows === 'page')));
+      }
       else if (n.type === 'footnote') {
         const id = Object.keys(footnotes).length + 1;
         footnotes[id] = { children: String(n.attrs?.text ?? '').split('\n').map((t) => new Paragraph({ children: [new TextRun({ text: ` ${printable(t)}`, size: '9pt' })] })) };
@@ -180,6 +193,8 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       ...(who && was ? { revision: { ...by(who), ...formOptions(was, around), ...(was.type === 'heading' ? { heading: LEVELS[Number(was.attrs.level) - 1] } : {}) } } : {}),
     } as IParagraphOptions;
   };
+  // A picture stays on the page of its caption, and a caption on that of its table.
+  const held = new Set<Node>(); for (const n of walk(doc)) n.content?.forEach((c, i, all) => { const next = all[i + 1]; if (next && staysWith(c, next)) held.add(c); });
   const formOptions = (n: Node, around: Around): IParagraphOptions => {
     const a = n.attrs ?? {}, indent = Number(a.indent) || 0, first = Number(a.firstLine) || 0;
     const spacing = {
@@ -189,17 +204,21 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     return {
       ...(ALIGN[a.textAlign] ? { alignment: ALIGN[a.textAlign] } : {}), ...(Object.keys(spacing).length ? { spacing } : {}),
       ...(around.list ? { numbering: around.list } : around.depth || indent || first ? { indent: { left: twips(indent + around.depth * 18), ...(first < 0 ? { hanging: twips(-first) } : first ? { firstLine: twips(first) } : {}) } } : {}),
-      ...(around.quote ? { style: 'Quote' } : {}),
+      ...(counterOf(n) ? { style: 'Caption' } : around.quote ? { style: 'Quote' } : {}), ...(held.has(n) ? { keepNext: true } : {}),
     };
   };
 
   // LibreOffice counts pages for the reference to a bookmark, but not for the entries of a table of contents.
-  const marked = new Map(options.pdf && [...walk(doc)].some((n) => n.type === 'tableOfContents') ? [...walk(doc)].filter((n) => n.type === 'heading' && (Number(n.attrs?.level) || 1) <= 3 && plainText(n)).map((n, i) => [n, `_Toc${i + 1}`] as const) : []);
+  const marked = new Map(options.pdf && [...walk(doc)].some((n) => n.type === 'tableOfContents' && !n.attrs?.of) ? [...walk(doc)].filter((n) => n.type === 'heading' && (Number(n.attrs?.level) || 1) <= 3 && plainText(n)).map((n, i) => [n, `_Toc${i + 1}`] as const) : []);
+  const listed = [...walk(doc)].flatMap((n) => { const c = counterOf(n); return c ? [{ n, label: cleanLabel(c.attrs?.label), words: printable(plainText({ ...n, content: [{ type: 'text', text: shown.get(c)! }, ...n.content!.slice(n.content!.indexOf(c) + 1)] })) }] : []; }), lists = new Set([...walk(doc)].filter((n) => n.type === 'tableOfContents' && n.attrs?.of).map((n) => cleanLabel(n.attrs!.of))), capped = new Map(options.pdf ? listed.filter((l) => lists.has(l.label)).map((l, i) => [l.n, `_Cap${i + 1}`] as const) : []);
+  const line = (words: string, id: string, level: number, around: Around) => new Paragraph({ style: `TOC${level}`, tabStops: [{ type: TabStopType.RIGHT, position: Math.round(around.width * 15), leader: LeaderType.DOT }], children: [new InternalHyperlink({ anchor: id, children: [new TextRun({ children: [printable(words), new Tab()] }), new PageReference(id, { hyperlink: true })] })] });
+  /** The words of a paragraph, with a name around them for each list and reference that leads there. */
+  const named = async (n: Node, around: Around): Promise<ParagraphChild[]> => { let c = await inline(n.content, around); for (const id of [marked.get(n), capped.get(n), n.type === 'heading' && isPlaceId(n.attrs?.ref) && wanted.has(n.attrs.ref) && byId.get(n.attrs.ref)?.text === plainText(n) ? `_Ref${n.attrs.ref}` : undefined]) if (id) c = [new Bookmark({ id, children: c })]; return c; };
   const blocks = async (nodes: Node[] | undefined, around: Around): Promise<(Paragraph | Table | TableOfContents)[]> => {
     const out: (Paragraph | Table | TableOfContents)[] = [];
     for (const n of nodes ?? []) switch (n.type) {
-      case 'paragraph': out.push(new Paragraph({ ...paragraphOptions(n, around), children: await inline(n.content, around) })); break;
-      case 'heading': out.push(new Paragraph({ ...paragraphOptions(n, around), heading: LEVELS[(Number(n.attrs?.level) || 1) - 1], children: marked.has(n) ? [new Bookmark({ id: marked.get(n)!, children: await inline(n.content, around) })] : await inline(n.content, around) })); break;
+      case 'paragraph': out.push(new Paragraph({ ...paragraphOptions(n, around), children: await named(n, around) })); break;
+      case 'heading': out.push(new Paragraph({ ...paragraphOptions(n, around), heading: LEVELS[(Number(n.attrs?.level) || 1) - 1], children: await named(n, around) })); break;
       case 'blockquote': out.push(...await blocks(n.content, { ...around, quote: true })); break;
       case 'codeBlock':
         for (const line of (n.content ?? []).map((c) => c.text ?? '').join('').split('\n')) out.push(new Paragraph({ style: 'Code', children: [new TextRun({ children: withTabs(line) })] }));
@@ -208,8 +227,12 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       // Only between the main paragraphs does the end of a part count; elsewhere, as in a table, it is a new page.
       case 'pageBreak': case 'sectionBreak': out.push(new Paragraph({ spacing: { before: 0, after: 0 }, children: [new PageBreak()] })); break;
       case 'tableOfContents':
+        if (n.attrs?.of) {
+          const label = cleanLabel(n.attrs.of), mine = listed.filter((l) => l.label === label); if (options.pdf) for (const l of mine) out.push(line(l.words, capped.get(l.n)!, 1, around));
+          else out.push(new TableOfContents('', { hyperlink: true, captionLabelIncludingNumbers: label.replace(/ /g, '_'), cachedEntries: mine.map((l) => ({ title: l.words, level: 1 })) })); break;
+        }
         out.push(new Paragraph({ style: 'TOCHeading', children: [new TextRun('Contents')] }));
-        if (options.pdf) { for (const [h, id] of marked) out.push(new Paragraph({ style: `TOC${Number(h.attrs?.level) || 1}`, tabStops: [{ type: TabStopType.RIGHT, position: Math.round(around.width * 15), leader: LeaderType.DOT }], children: [new InternalHyperlink({ anchor: id, children: [new TextRun({ children: [printable(plainText(h)), new Tab()] }), new PageReference(id, { hyperlink: true })] })] })); break; }
+        if (options.pdf) { for (const [h, id] of marked) out.push(line(plainText(h), id, Number(h.attrs?.level) || 1, around)); break; }
         out.push(new TableOfContents('Contents', { hyperlink: true, headingStyleRange: '1-3', cachedEntries: outline(doc).filter((h) => h.level <= 3).map((h) => ({ title: printable(h.text), level: h.level })) }));
         break;
       case 'bibliography': for (const e of sources.entries) out.push(new Paragraph({ indent: { left: 480, hanging: 480 }, children: e.runs.map((r) => new TextRun({ text: printable(r.text), italics: r.italic })) })); break;
@@ -336,6 +359,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       paragraphStyles: [
         { id: 'Quote', name: 'Quote', basedOn: 'Normal', quickFormat: true, run: { italics: true, color: '4A5568' }, paragraph: { indent: { left: 480 }, border: { left: { style: BorderStyle.SINGLE, size: 18, color: '2E8B57', space: 10 } } } },
         { id: 'Code', name: 'Code', basedOn: 'Normal', quickFormat: true, run: { font: 'Courier New', size: '9.5pt' }, paragraph: { spacing: { before: 0, after: 0, line: 240 }, shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F1F5F9' } } },
+        { id: 'Caption', name: 'caption', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { italics: true, color: CAPTION.color.slice(1), size: `${CAPTION.size}pt` } },
         { id: 'TOCHeading', name: 'TOC Heading', basedOn: 'Normal', run: { bold: true }, paragraph: { spacing: { after: 60 }, keepNext: true } },
         ...[1, 2, 3].map((n) => ({ id: `TOC${n}`, name: `toc ${n}`, basedOn: 'Normal', paragraph: { spacing: { after: 60 }, indent: { left: (n - 1) * 240 } } })),
       ],

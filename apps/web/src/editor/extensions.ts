@@ -7,7 +7,7 @@ import { TextAlign } from '@tiptap/extension-text-align';
 import { TextStyleKit } from '@tiptap/extension-text-style';
 import { Plugin, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
-import { EDGES, outline, plainText, ROWS, safeLink, signed, type Node as DocNode } from '@baobab/docs';
+import { cleanLabel, isPlaceId, EDGES, outline, plainText, ROWS, safeLink, signed, type Node as DocNode } from '@baobab/docs';
 import { t } from '../i18n.ts';
 import { Deletion, Insertion, Restyled } from './changes.ts';
 import { colorNumber } from './color.ts';
@@ -15,6 +15,7 @@ import { Entry } from './entries.ts';
 import { SectionBreak } from './parts.ts';
 import { Chart } from './chart.ts';
 import { TextBox } from './textbox.ts';
+import { Counter, CrossRef, goTo, pageNumber, spotsOf } from './captions.ts';
 import { Bibliography, Citation, Equation, Field } from './fields.ts';
 import { Find } from './find.ts';
 import { FocusNow } from './focus.ts';
@@ -58,7 +59,7 @@ const ParagraphFormat = Extension.create({
       ...length('indent', 'margin-left'), ...length('firstLine', 'text-indent'), ...length('spaceBefore', 'margin-top'), ...length('spaceAfter', 'margin-bottom'),
       lineHeight: { default: null, parseHTML: (e) => { const n = Number(e.style.lineHeight); return n > 0 ? n : null; }, renderHTML: (a) => (typeof a.lineHeight === 'number' ? { style: `line-height: ${a.lineHeight}; --line: ${a.lineHeight}` } : {}) },
       ...waiting('reshaped'), ...waiting('parted'), ...waiting('joins'),
-    } }];
+    } }, { types: ['heading'], attributes: { /** The name by which references know this heading. */ ref: { default: null, keepOnSplit: false, parseHTML: (e: HTMLElement) => { const id = e.getAttribute('data-place'); return isPlaceId(id) ? id : null; }, renderHTML: (a: Record<string, unknown>) => (a.ref ? { 'data-place': a.ref } : {}) } } }];
   },
   addCommands() {
     return {
@@ -102,23 +103,27 @@ export const Footnote = Node.create({
 
 const Contents = Node.create({
   name: 'tableOfContents', group: 'block', atom: true, selectable: true,
+  /** Headings, or the captions with this label. */
+  addAttributes: () => ({ of: { default: null, parseHTML: (e) => { const l = e.getAttribute('data-of'); return l ? cleanLabel(l) : null; }, renderHTML: (a) => (a.of ? { 'data-of': a.of } : {}) } }),
   parseHTML: () => [{ tag: 'div[data-contents]' }],
-  renderHTML: () => ['div', { 'data-contents': '' }],
+  renderHTML: ({ HTMLAttributes }) => ['div', { 'data-contents': '', ...HTMLAttributes }],
   addCommands() { return { insertContents: () => ({ chain }) => chain().insertContent([{ type: 'tableOfContents' }, { type: 'paragraph' }]).run() }; },
   addNodeView() {
-    return ({ editor }) => {
-      const dom = document.createElement('div');
+    return ({ editor, node }) => {
+      const dom = document.createElement('div'), of = node.attrs.of ? cleanLabel(node.attrs.of) : null, captions = () => spotsOf(editor).filter((s) => s.kind === 'caption' && s.label === of);
       dom.className = 'contents'; dom.contentEditable = 'false';
       let shown = '';
+      const line = (text: string, level: number, page?: number) => { const p = document.createElement('p'); p.textContent = text; p.dataset.level = String(level); p.title = t('Go there'); if (page) p.dataset.page = String(page); return p; };
       const draw = () => {
+        if (of) { const items = captions().map((s) => [`${s.label} ${s.number}${s.text ? `: ${s.text}` : ''}`, pageNumber(editor, s.pos)] as const), key = JSON.stringify(items); if (key === shown) return; shown = key; dom.replaceChildren(...(items.length ? items.map(([text, page]) => line(text, 1, page)) : [Object.assign(document.createElement('p'), { textContent: t('Captions with the label “{label}” will be listed here.', { label: of }) })])); return; }
         const pages = pagesOf(editor), at: number[] = []; if (pages) editor.state.doc.descendants((n, pos) => { if (n.type.name === 'heading' && plainText(n.toJSON() as DocNode)) at.push(numberOf(pages, pageAt(pages, pos))); return !n.isTextblock; });
         const items = outline(editor.getJSON() as DocNode).map((h, i) => ({ ...h, page: at[i] })).filter((h) => h.level <= 3), key = JSON.stringify(items);
         if (key === shown) return;
         shown = key;
-        dom.replaceChildren(Object.assign(document.createElement('strong'), { textContent: t('Contents') }), ...(items.length ? items.map((h) => { const p = document.createElement('p'); p.textContent = h.text; p.dataset.level = String(h.level); p.title = t('Go there'); if (h.page) p.dataset.page = String(h.page); return p; }) : [Object.assign(document.createElement('p'), { textContent: t('Headings you add will be listed here.') })]));
+        dom.replaceChildren(Object.assign(document.createElement('strong'), { textContent: t('Contents') }), ...(items.length ? items.map((h) => line(h.text, h.level, h.page)) : [Object.assign(document.createElement('p'), { textContent: t('Headings you add will be listed here.') })]));
       };
       dom.addEventListener('click', (e) => {
-        const p = (e.target as Element).closest('p[data-level]'); if (!p) return; const n = [...dom.querySelectorAll('p')].indexOf(p as HTMLParagraphElement); let i = -1, at = -1; editor.state.doc.descendants((x, pos) => { if (at < 0 && x.type.name === 'heading' && Number(x.attrs.level) <= 3 && plainText(x.toJSON() as DocNode) && ++i === n) at = pos; return at < 0 && !x.isTextblock; });
+        const p = (e.target as Element).closest('p[data-level]'); if (!p) return; const n = [...dom.querySelectorAll('p')].indexOf(p as HTMLParagraphElement); if (of) { const s = captions()[n]; if (s) goTo(editor, s.pos); return; } let i = -1, at = -1; editor.state.doc.descendants((x, pos) => { if (at < 0 && x.type.name === 'heading' && Number(x.attrs.level) <= 3 && plainText(x.toJSON() as DocNode) && ++i === n) at = pos; return at < 0 && !x.isTextblock; });
         if (at >= 0) { editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(at + 1))).setMeta('addToHistory', false)); editor.view.focus(); (editor.view.nodeDOM(at) as HTMLElement | null)?.scrollIntoView({ block: 'start' }); }
       });
       draw();
@@ -199,5 +204,5 @@ export const documentExtensions = (picture: Partial<PictureOptions> = {}): AnyEx
   Table.extend({ addAttributes() { return { ...this.parent?.(), borders: { default: true, parseHTML: (e: HTMLElement) => e.getAttribute('data-borders') !== 'none', renderHTML: (a: Record<string, unknown>) => (a.borders === false ? { 'data-borders': 'none', class: 'no-borders' } : {}) } }; } }).configure({ resizable: true, cellMinWidth: 40 }),
   TableRow.extend({ addAttributes() { return { ...this.parent?.(), ...waitingRow('added'), ...waitingRow('gone') }; } }),
   TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }), TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }),
-  WordKeys, ParagraphFormat, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Chart, TextBox, Entry, SectionBreak, Find,
+  WordKeys, ParagraphFormat, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Chart, TextBox, Counter, CrossRef, Entry, SectionBreak, Find,
 ];

@@ -2,6 +2,8 @@
 
 import { equationText } from './math.ts';
 export * from './textbox.ts';
+export * from './captions.ts';
+import { cleanLabel, shownIn } from './captions.ts';
 export * from './math.ts';
 import { cleanEntry, entryText } from './entries.ts';
 export * from './entries.ts';
@@ -120,7 +122,7 @@ export function chartWords(data: unknown): string {
 /** The words of a document, for search and previews. */
 export function plainText(node: Node): string {
   // Pieces, joined at the end: looking at the end of one growing text again and again makes long documents slow.
-  const out: string[] = [], add = (s: string) => { if (s) out.push(s); };
+  const out: string[] = [], add = (s: string) => { if (s) out.push(s); }; let shown: Map<Node, string> | undefined;
   const visit = (n: Node) => {
     // Words someone suggested taking out no longer count.
     if (n.marks?.some((m) => m.type === 'deletion')) return;
@@ -129,6 +131,8 @@ export function plainText(node: Node): string {
     else if (n.type === 'chart') { const words = chartWords(n.attrs?.data); if (words) add(` ${words} `); }
     else if (n.type === 'entry') add(entryText(cleanEntry(n.attrs)));
     else if (n.type === 'field') add(fieldText(n.attrs));
+    // Numbers and references are known only within a whole document.
+    else if (n.type === 'counter' || n.type === 'crossRef') add(node.type === 'doc' ? (shown ??= shownIn(node)).get(n) ?? '' : n.type === 'counter' ? cleanLabel(n.attrs?.label) : '');
     else if (n.type === 'hardBreak') add('\n');
     n.content?.forEach(visit);
     if (BLOCKS.has(n.type) && !out.at(-1)?.endsWith('\n')) add('\n');
