@@ -1,12 +1,13 @@
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, BringToFront, ChartColumn, ChevronDown, Crop, Film, FlipHorizontal2, FlipVertical2, FoldVertical, Image, IndentDecrease, IndentIncrease, Italic, Layers, Link, Mic, List, ListOrdered, MoveRight, PaintBucket, PenLine, Plus, Redo2, SendToBack, Shapes, Slash, Strikethrough, Table, Trash2, Type, Underline, Undo2, UnfoldVertical, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, CornerDownRight, Spline, Workflow } from 'lucide-react';
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, BringToFront, ChartColumn, ChevronDown, Crop, Film, FlipHorizontal2, FlipVertical2, FoldVertical, Image, IndentDecrease, IndentIncrease, Italic, Layers, LayoutTemplate, Link, Mic, List, ListOrdered, MoveRight, PaintBucket, PenLine, Plus, Redo2, SendToBack, Shapes, Slash, Strikethrough, Table, Trash2, Type, Underline, Undo2, UnfoldVertical, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, CornerDownRight, Spline, Workflow } from 'lucide-react';
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { safeLink } from '@baobab/docs';
-import { CHART_KINDS, hexOf, joinAt, LAYOUT_NAMES, LAYOUTS, newSlide, outline, SHAPES, SLOTS, type ChartItem, type ChartKind, type Color, type Layout, type LineItem, type ShapeItem, type ShapeName, type Theme } from '@baobab/slides';
+import { CHART_KINDS, hexOf, joinAt, layoutsOf, newSlide, outline, SHAPES, SLOTS, type ChartItem, type ChartKind, type Color, type Layout, type LineItem, type ShapeItem, type ShapeName, type Theme } from '@baobab/slides';
 import { COLORS } from '../editor/Toolbar.tsx';
 import { FONTS } from '../fonts.ts';
 import { t } from '../i18n.ts';
+import { pageName } from './names.ts';
 import { KIND_NAMES } from '../sheets/Chart.tsx';
-import { Button, IconButton, MenuItem, Popover } from '../ui/kit.tsx';
+import { Button, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 import type { SlideDesk } from './desk.ts';
 import type { Line } from './place.ts';
 import { Thumb } from './View.tsx';
@@ -19,9 +20,10 @@ export function Colors({ theme, none, onPick }: { theme: Theme; none?: string; o
   return <div className="colors"><b>{t('Theme')}</b><div>{SLOTS.map((s, n) => <button type="button" key={s} aria-label={t(SLOT_NAMES[n]!)} title={t(SLOT_NAMES[n]!)} style={{ background: theme.colors[s] }} onClick={() => onPick(s)} />)}</div><b>{t('Other colours')}</b><div>{[...COLORS.slice(0, 9), '#ffffff'].map((c) => <button type="button" key={c} aria-label={c} title={c} style={{ background: c }} onClick={() => onPick(c as Color)} />)}</div>
     <footer>{none && <Button onClick={() => onPick(null)}>{none}</Button>}<label className="button plain">{t('Another colour')}<input type="color" aria-label={t('Another colour')} onChange={(e) => onPick(e.target.value as Color)} /></label></footer></div>;
 }
-export function Layouts({ desk, now, onPick }: { desk: SlideDesk; now?: Layout; onPick: (l: Layout) => void }) {
+export function Layouts({ desk, now, onPick, onMake }: { desk: SlideDesk; now?: Layout; onPick: (l: Layout) => void; onMake?: () => void }) {
   const show = desk.deck.read();
-  return <div className="layouts">{LAYOUTS.map((l) => <button type="button" key={l} aria-pressed={now === undefined ? undefined : now === l} onClick={() => onPick(l)}><span className="layout-thumb"><LayoutThumb layout={l} show={show} /></span><small>{t(LAYOUT_NAMES[l])}</small></button>)}</div>;
+  return <div className="layouts">{layoutsOf(show).map((l) => <button type="button" key={l} aria-pressed={now === undefined ? undefined : now === l} onClick={() => onPick(l)}><span className="layout-thumb"><LayoutThumb layout={l} show={show} /></span><small>{pageName(l, show)}</small></button>)}
+    {onMake && <Button className="wide" icon={<LayoutTemplate />} onClick={() => { onMake(); if (!desk.addLayout(t('New layout'))) toast(t('There are too many layouts in this presentation.'), { error: true }); }}>{t('Make a layout of this slide')}</Button>}</div>;
 }
 function LayoutThumb({ layout, show }: { layout: Layout; show: ReturnType<SlideDesk['deck']['read']> }) { const [s] = useState(() => { const n = newSlide(layout, show.size, show.theme, show.masters); return { ...n, items: n.items.map((i) => (i.kind === 'shape' ? { ...i, text: [{ ...i.text[0]!, runs: [{ text: i.role === 'title' ? t('Title') : t('Text') }] }] } : { ...i, kind: 'shape' as const, shape: 'rect' as const, fill: 'a2' as const, clear: 70, text: [{ runs: [] }] })) }; }); return <Thumb slide={s} show={show} file="" w={112} />; }
 

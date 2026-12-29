@@ -3,8 +3,8 @@
  * so two people can move, add and change them at the same time, also without a connection, and nothing is doubled or lost.
  */
 import * as Y from 'yjs';
-import { cleanItem, cleanMaster, cleanPresentation, cleanSize, cleanSlide, cleanTalk, cleanTheme, joinAt, layoutBack, layoutItems, isEmptyText, MAX_COLS, MAX_ITEMS, MAX_ROWS, MAX_SLIDES, newId, newSlide, type Item, type Join, type Layout, type Para, type Presentation, type Said, type ShapeItem, type Slide, type TableItem, type Theme } from './model.ts';
-import { backed, following, MASTER_PAGES, masterId, masterOf, pageOf, plainMaster, type MasterPage } from './masters.ts';
+import { cleanItem, cleanMaster, cleanPresentation, cleanSize, cleanSlide, cleanTalk, cleanTheme, isOwn, MAX_OWN, type OwnLayout, joinAt, layoutBack, layoutItems, isEmptyText, MAX_COLS, MAX_ITEMS, MAX_ROWS, MAX_SLIDES, newId, newSlide, type Item, type Join, type Layout, type Para, type Presentation, type Said, type ShapeItem, type Slide, type TableItem, type Theme } from './model.ts';
+import { backed, following, layoutFrom, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, plainMaster, type MasterPage } from './masters.ts';
 import { loosen, settle } from './lines.ts';
 import { inOrder, readItem, writeText } from './text.ts';
 
@@ -48,7 +48,7 @@ function renamed(list: (Omit<Item, 'id'> & { id?: string })[]): Item[] {
 function slideMap(s: Slide, k: string): Map {
   const m: Map = new Y.Map(), items: Map = new Y.Map(), ks = keys(s.items.length);
   m.set('k', k); m.set('layout', s.layout);
-  for (const p of ['bg', 'blend', 'plain', 'hidden', 'transition', 'wait'] as const) if (s[p]) m.set(p, s[p]);
+  for (const p of ['name', 'bg', 'blend', 'plain', 'hidden', 'transition', 'wait'] as const) if (s[p]) m.set(p, s[p]);
   m.set('notes', new Y.Text(s.notes)); m.set('items', items);
   s.items.forEach((i, n) => items.set(i.id, itemMap(i, ks[n]!)));
   // Each comment stands by itself, so that two people can write one at the same moment.
@@ -65,7 +65,7 @@ export function fillDeck(doc: Y.Doc, content: Presentation, origin: unknown = LO
     for (const id of [...slides.keys()]) slides.delete(id);
     const ks = keys(c.slides.length), seen = new Set<string>();
     c.slides.forEach((s, n) => { const id = seen.has(s.id) ? newId() : s.id; seen.add(id); slides.set(id, slideMap(s, ks[n]!)); });
-    for (const s of c.masters ?? []) slides.set(s.id, slideMap(s, 'a'));
+    const own = keys(c.masters?.length ?? 0); (c.masters ?? []).forEach((s, n) => slides.set(s.id, slideMap(s, s.name ? own[n]! : 'a')));
   }, origin);
 }
 
@@ -102,7 +102,7 @@ export class Deck {
       if (pageOf(id)) masters.push(s); else slides.push(s);
     }
     const title = this.meta.get('title');
-    return this.now = { meta: { title: typeof title === 'string' && title.trim() ? title.slice(0, 200) : 'Untitled presentation', ...(this.meta.get('loop') ? { loop: 1 as const } : {}) }, size: cleanSize(this.meta.get('size')), theme: cleanTheme(this.meta.get('theme')), slides, ...(masters.length ? { masters: MASTER_PAGES.flatMap((k) => masters.filter((s) => s.id === masterId(k))) } : {}) };
+    return this.now = { meta: { title: typeof title === 'string' && title.trim() ? title.slice(0, 200) : 'Untitled presentation', ...(this.meta.get('loop') ? { loop: 1 as const } : {}) }, size: cleanSize(this.meta.get('size')), theme: cleanTheme(this.meta.get('theme')), slides, ...(masters.length ? { masters: [...MASTER_PAGES.flatMap((k) => masters.filter((s) => s.id === masterId(k))), ...masters.filter((s) => s.name)] } : {}) };
   };
   slide(id: string): Slide | undefined { const p = this.read(); return (pageOf(id) ? p.masters : p.slides)?.find((s) => s.id === id); }
 
@@ -202,10 +202,18 @@ export class Deck {
   // ---- Master pages ------------------------------------------------------------------------------------------------------
 
   /** Makes a master page that can be changed. Until something is, it looks like it did. */
-  openMaster(k: MasterPage): string { const id = masterId(k), { size, theme, masters } = this.read(); if (!this.s(id)) this.doc.transact(() => this.slides.set(id, slideMap(plainMaster(k, size, theme, masters), 'a')), 'master'); return id; }
+  openMaster(k: MasterPage): string { const id = masterId(k); if (isOwn(k)) return id; const { size, theme, masters } = this.read(); if (!this.s(id)) this.doc.transact(() => this.slides.set(id, slideMap(plainMaster(k, size, theme, masters), 'a')), 'master'); return id; }
+  /** Makes a layout of a slide or of another layout. */
+  addLayout(from: Slide, name: string): OwnLayout | null {
+    const p = this.read(), all = ownLayouts(p); if (all.length >= MAX_OWN) return null; const id: OwnLayout = `own-${newId()}`, last = all.length ? String(this.s(masterId(all.at(-1)!))?.get('k') ?? 'a') : null;
+    const page = cleanMaster({ ...layoutFrom(from, id, name.trim().slice(0, 80) || 'Layout') }); this.run(() => this.slides.set(page.id, slideMap({ ...page, items: renamed(page.items) }, between(last, null)))); return id;
+  }
+  nameLayout(l: OwnLayout, name: string) { const m = this.s(masterId(l)), n = name.trim().slice(0, 80); if (m && n) this.run(() => m.set('name', n)); }
+  /** Takes away a layout that no slide has, and says whether it did. */
+  removeLayout(l: OwnLayout): boolean { if (this.read().slides.some((s) => s.layout === l)) return false; this.run(() => this.slides.delete(masterId(l))); return true; }
   /** Gives a layout its usual places back, also on the slides that followed it. */
   resetMaster(k: MasterPage) {
-    const p = this.read(), m = masterOf(p, k); if (!m) return; const plain = plainMaster(k, p.size, p.theme, k === 'all' ? undefined : p.masters), grounds = backed(p, k), keys = ['x', 'y', 'w', 'h', 'rot', 'size', 'color', 'font', 'bold', 'v', 'fill', 'blend', 'clear', 'line', 'lineW', 'dash', 'pad', 'shadow'];
+    const p = this.read(), m = masterOf(p, k); if (!m || isOwn(k)) return; const plain = plainMaster(k, p.size, p.theme, k === 'all' ? undefined : p.masters), grounds = backed(p, k), keys = ['x', 'y', 'w', 'h', 'rot', 'size', 'color', 'font', 'bold', 'v', 'fill', 'blend', 'clear', 'line', 'lineW', 'dash', 'pad', 'shadow'];
     const more = m.items.flatMap((i) => { const to = plain.items.find((x) => x.role && x.role === i.role) as unknown as Record<string, unknown> | undefined; return to ? following(p, k, i, Object.fromEntries(keys.map((x) => [x, to[x]]))) : []; });
     this.run(() => { for (const x of more) this.change(x.slide, { [x.id]: x.part }); this.put(grounds.filter((id) => id !== m.id), { bg: plain.bg, blend: plain.blend }); this.slides.delete(m.id); });
   }

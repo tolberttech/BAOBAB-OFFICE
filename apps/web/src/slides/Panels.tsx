@@ -6,7 +6,8 @@ import { t } from '../i18n.ts';
 import { KIND_NAMES } from '../sheets/Chart.tsx';
 import { Button, IconButton, Popover, toast } from '../ui/kit.tsx';
 import { keyOf, type SlideDesk } from './desk.ts';
-import { EverySlide, pageName } from './Masters.tsx';
+import { EverySlide } from './Masters.tsx';
+import { pageName } from './names.ts';
 import { MediaPanel } from './Media.tsx';
 import { Colors, Layouts, SHAPE_NAMES } from './Toolbar.tsx';
 import { family, nameOf } from './View.tsx';
@@ -52,8 +53,8 @@ export function DesignPanel({ desk, onLogo }: { desk: SlideDesk; onLogo: () => v
     <section><h3>{t('Theme')}</h3><div className="themes">{THEMES.map((x) => <ThemeButton key={x.id} theme={x} on={x.id === theme.id} onPick={() => desk.deck.setTheme(x)} />)}{theme.id === 'own' && <ThemeButton theme={theme} on onPick={() => {}} />}</div>
       <details><summary>{t('Change its colours and fonts')}</summary><div className="own-colors">{SLOTS.map((k) => <label key={k} title={k}><input type="color" aria-label={t('Colour {name}', { name: k })} value={theme.colors[k]} onChange={(e) => own({ colors: { ...theme.colors, [k]: e.target.value } })} /></label>)}</div><label className="field">{t('Font of titles')}<select value={theme.head} onChange={(e) => own({ head: e.target.value })}>{[...new Set([...FONTS, theme.head])].map((f) => <option key={f}>{f}</option>)}</select></label><label className="field">{t('Font of text')}<select value={theme.body} onChange={(e) => own({ body: e.target.value })}>{[...new Set([...FONTS, theme.body])].map((f) => <option key={f}>{f}</option>)}</select></label></details></section>
     <EverySlide desk={desk} onLogo={onLogo} />
-    {s && <section><h3>{page ? pageName(page) : ids.length > 1 ? t('These {n} slides', { n: ids.length }) : t('This slide')}</h3>
-      <div className="buttons"><Popover label={t('Background')} className="wide-button" button={<><i className="dot" style={{ background: hexOf(backOf(s, theme), theme) }} />{t('Background')}</>}>{(close) => <Colors theme={theme} none={t('As the theme')} onPick={(c) => { set({ bg: c ?? (page && page !== 'all' ? theme.bg : undefined), ...(c ? {} : { blend: undefined }) }); close(); }} />}</Popover>{!page && <Popover label={t('Layout')} className="wide-button" button={t('Layout')}>{(close) => <Layouts desk={desk} now={s.layout} onPick={(l) => { close(); desk.deck.run(() => { for (const id of ids) desk.deck.setLayout(id, l); }); }} />}</Popover>}</div>
+    {s && <section><h3>{page ? pageName(page, show) : ids.length > 1 ? t('These {n} slides', { n: ids.length }) : t('This slide')}</h3>
+      <div className="buttons"><Popover label={t('Background')} className="wide-button" button={<><i className="dot" style={{ background: hexOf(backOf(s, theme), theme) }} />{t('Background')}</>}>{(close) => <Colors theme={theme} none={t('As the theme')} onPick={(c) => { set({ bg: c ?? (page && page !== 'all' ? theme.bg : undefined), ...(c ? {} : { blend: undefined }) }); close(); }} />}</Popover>{!page && <Popover label={t('Layout')} className="wide-button" button={t('Layout')}>{(close) => <Layouts desk={desk} now={s.layout} onMake={close} onPick={(l) => { close(); desk.deck.run(() => { for (const id of ids) desk.deck.setLayout(id, l); }); }} />}</Popover>}</div>
       <Blending theme={theme} base={backOf(s, theme)} blend={s.blend} onChange={(blend) => set({ blend })} />
       {(page ? page !== 'all' : theme.decor !== 'none' || shared) && <label className="check"><input type="checkbox" checked={!s.plain} onChange={(e) => set({ plain: e.target.checked ? undefined : 1 })} />{page || shared ? t('Show what stands on every slide') : t('Show the stripes of the theme')}</label>}
       {!page && <label className="check"><input type="checkbox" checked={!!s.hidden} onChange={(e) => set({ hidden: e.target.checked ? 1 : undefined })} />{t('Skip while presenting')}</label>}

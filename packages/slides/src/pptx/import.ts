@@ -4,7 +4,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { imageType, mediaType, safeLink, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
 import { isDateFormat, show } from '@baobab/sheets';
-import { cleanItem, cleanPresentation, hexOf, LAYOUTS, LINE, newId, SLOTS, THEMES, TRANSITIONS, usual, type Align, type ChartGrid, type ChartKind, type Color, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
+import { cleanItem, cleanPresentation, hexOf, isOwn, LAYOUTS, LINE, MAX_OWN, newId, SLOTS, THEMES, TRANSITIONS, usual, type Align, type ChartGrid, type ChartKind, type Color, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
 import { PRESETS } from './export.ts';
 import { changedMasters, masterId, type MasterPage } from '../masters.ts';
 import { readTiming } from './timing.ts';
@@ -159,19 +159,23 @@ class Reader {
   private async readMasters(paths: string[]) {
     const used = new Map<string, number>(); for (const p of paths) { const l = this.under(p, 'slideLayout'); if (l) used.set(l, (used.get(l) ?? 0) + 1); }
     const over = new Set([...used.keys()].map((l) => this.under(l, 'slideMaster'))), top = [...over][0]; if (over.size !== 1 || !top) return;
-    const master = this.page(top), builtIn = this.theme.id !== 'own', tree = (x: Page) => child(child(x.root, 'cSld'), 'spTree'), best = new Map<Layout, { path: string; places: Item[]; page: Page }>();
+    const master = this.page(top), builtIn = this.theme.id !== 'own', tree = (x: Page) => child(child(x.root, 'cSld'), 'spTree'), best = new Map<Layout, { path: string; places: Item[]; page: Page }>(), own: { path: string; places: Item[]; page: Page }[] = [];
     for (const { type, target } of this.links(top)) if (type === 'slideLayout' && this.files[target]) {
       // Nobody needs to hear about a layout that no slide has.
-      this.quiet = !used.has(target); const page = this.page(target, master), taken = new Set<Role>(), places = (await this.tree(tree(page), page, { master, roles: { taken }, places: true })).filter((i) => i.role), k = this.layoutOf(page, taken), was = best.get(k);
+      this.quiet = !used.has(target); const page = this.page(target, master), taken = new Set<Role>(), places = (await this.tree(tree(page), page, { master, roles: { taken }, places: true })).filter((i) => i.role), k = this.layoutOf(page, taken), was = best.get(k), one = { path: target, places, page };
+      // Layouts that somebody made keep their name. A layout of a usual kind joins that kind, and the less used ones of a kind stay beside it when slides have them.
+      if (page.root.attrs.userDrawn === '1' && /^(cust)?$/.test(page.root.attrs.type ?? '')) { own.push(one); continue; }
+      if (was && used.has(target) && used.has(was.path)) own.push((used.get(target) ?? 0) > (used.get(was.path) ?? 0) ? was : one);
       if (!was || (used.get(target) ?? 0) > (used.get(was.path) ?? 0)) best.set(k, { path: target, places, page });
     }
     this.quiet = false; const ground = (x: Page) => { const b = child(child(x.root, 'cSld'), 'bg') && this.back(x); return b ? (({ color, blend }) => (blend || hexOf(color, this.theme) !== hexOf(this.theme.bg, this.theme) ? { bg: color, ...(blend ? { blend } : {}) } : {}))(this.both(b)) : null; };
     const photo = await this.photoOf(master), things = () => this.tree(tree(master), master, { behind: true, builtIn: builtIn && master.own }), add = (k: MasterPage, s: Partial<Slide>) => this.masters.push({ id: masterId(k), layout: k === 'all' ? 'blank' : k, notes: '', items: [], ...s }); this.photoBelow = photo.length > 0;
     add('all', { ...ground(master), items: [...photo, ...await things()] });
-    for (const [k, { path, places, page }] of best) {
+    const made = own.sort((a, b) => Number(used.has(b.path)) - Number(used.has(a.path))).slice(0, MAX_OWN), order = [...this.links(top)].map((l) => l.target); made.sort((a, b) => order.indexOf(a.path) - order.indexOf(b.path));
+    for (const [k, { path, places, page }] of [...best, ...made.map((x) => [`own-${newId()}`, x] as [Layout, typeof x])]) {
       this.quiet = !used.has(path); const own = await this.photoOf(page), back = ground(page), copied = findAll(page.root, 'cNvPr').some((x) => /^Every slide: /.test(x.attrs.name ?? '')), joins = copied || on(page.root.attrs.showMasterSp, true), covers = photo.length > 0 && !!back;
       // A layout with a background of its own hides a picture in that of the master, but not the rest.
-      add(k, { ...(back ?? ground(master)), ...(!joins || covers ? { plain: 1 } : {}), items: [...own, ...places.map((i) => { const { alt: _, ...x } = i; return x.kind === 'shape' ? { ...x, text: [{ ...x.text[0], runs: [] }] } : x; }), ...(joins && covers ? await things() : []), ...await this.tree(tree(page), page, { behind: true, builtIn: builtIn && page.own })] }); this.kept.add(path); this.layoutIds.set(path, masterId(k));
+      add(k, { ...(isOwn(k) ? { name: (child(page.root, 'cSld')?.attrs.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Layout' } : {}), ...(back ?? ground(master)), ...(!joins || covers ? { plain: 1 } : {}), items: [...own, ...places.map((i) => { const { alt: _, ...x } = i; return x.kind === 'shape' ? { ...x, text: [{ ...x.text[0], runs: [] }] } : x; }), ...(joins && covers ? await things() : []), ...await this.tree(tree(page), page, { behind: true, builtIn: builtIn && page.own })] }); this.kept.add(path); this.layoutIds.set(path, masterId(k));
     }
     this.quiet = false;
   }
@@ -192,7 +196,7 @@ class Reader {
     // Lines hang on a thing again when they end at the middle of one of its sides.
     for (const i of done) { const h = i.kind === 'line' && this.held.get(i.id); if (i.kind === 'line' && h) h.forEach((n, k) => { const at = ends(i)[k]!, on = done.find((x) => holds(x) && x.id === numbers.get(n ?? '')?.[0]), side = on && SIDES.find((s) => Math.hypot(sidePoint(on, s)[0] - at[0], sidePoint(on, s)[1] - at[1]) < 3); if (on && side !== undefined) i[k ? 'to' : 'from'] = { id: on.id, side }; }); }
     const talk = links.filter((l) => l.type === 'comments').flatMap((l) => this.talk(l.target, done, numbers));
-    const wait = Number(change?.attrs.advTm) / 1000; return { ...(talk.length ? { talk } : {}), ...(wait > 0 ? { wait: Math.min(3600, Math.max(0.5, Math.round(wait * 10) / 10)) } : {}), id: newId(), layout: LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && (back.blend || hex !== hexOf(this.theme.bg, this.theme)) ? (({ color, blend }) => ({ bg: color, ...(blend ? { blend } : {}) }))(this.both(back)) : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
+    const wait = Number(change?.attrs.advTm) / 1000; return { ...(talk.length ? { talk } : {}), ...(wait > 0 ? { wait: Math.min(3600, Math.max(0.5, Math.round(wait * 10) / 10)) } : {}), id: newId(), layout: isOwn(type) || LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && (back.blend || hex !== hexOf(this.theme.bg, this.theme)) ? (({ color, blend }) => ({ bg: color, ...(blend ? { blend } : {}) }))(this.both(back)) : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
   }
 
   private async tree(e: El | undefined, p: Page, o: { /** The places of a layout, not what is in them. */ places?: boolean; behind?: boolean; builtIn?: boolean; layout?: Page; master?: Page; roles?: { taken: Set<Role> }; /** Which things came from which numbered shape. */ numbers?: Map<string, string[]>; move?: Move; group?: Paint | null }): Promise<Item[]> {

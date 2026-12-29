@@ -2,13 +2,19 @@
  * Master pages: what stands on every slide, such as a logo or a number, and how the places of each layout lie and look.
  * They are kept as slides with fixed ids, so everything that works on a slide works on them too.
  */
-import { backOf, LAYOUTS, layoutBack, layoutItems, type Item, type Presentation, type ShapeItem, type Slide, type Theme } from './model.ts';
+import { backOf, isEmptyText, isOwn, LAYOUT_NAMES, LAYOUTS, layoutBack, layoutItems, type Item, type Layout, type OwnLayout, type Presentation, type Role, type ShapeItem, type Slide, type Theme } from './model.ts';
 
 export const MASTER_PAGES = ['all', ...LAYOUTS] as const;
-export type MasterPage = (typeof MASTER_PAGES)[number];
+export type MasterPage = (typeof MASTER_PAGES)[number] | OwnLayout;
 export const masterId = (k: MasterPage) => `master-${k}`;
 /** Which master page an id belongs to, or nothing for an ordinary slide. */
-export const pageOf = (id: string): MasterPage | undefined => (id.startsWith('master-') ? MASTER_PAGES.find((k) => masterId(k) === id) : undefined);
+export const pageOf = (id: string): MasterPage | undefined => (id.startsWith('master-') ? MASTER_PAGES.find((k) => masterId(k) === id) ?? (isOwn(id.slice(7)) ? (id.slice(7) as OwnLayout) : undefined) : undefined);
+/** The layouts people made, in the order in which they did. */
+export const ownLayouts = (p: Pick<Presentation, 'masters'>): OwnLayout[] => (p.masters ?? []).map((m) => m.id.slice(7)).filter(isOwn);
+/** All layouts, and with `all` also the page that stands behind every slide. */
+export const layoutsOf = (p: Pick<Presentation, 'masters'>): Layout[] => [...LAYOUTS, ...ownLayouts(p)];
+/** The name of a layout. Those that come with Baobab are in English here. */
+export const layoutName = (p: Pick<Presentation, 'masters'>, l: Layout): string => (isOwn(l) ? masterOf(p, l)?.name ?? 'Layout' : LAYOUT_NAMES[l]);
 export const masterOf = (p: Pick<Presentation, 'masters'>, k: MasterPage): Slide | undefined => p.masters?.find((s) => s.id === masterId(k));
 /** A master page as it is before anyone changed it. */
 export function plainMaster(k: MasterPage, size: Presentation['size'], t: Theme, masters?: Slide[]): Slide {
@@ -26,6 +32,23 @@ export function spoken(i: Item, show: Show, slide: Pick<Slide, 'id'>, day: strin
   if (i.kind !== 'shape' || (i.auto !== 'number' && i.auto !== 'date')) return i;
   const words = i.auto === 'date' ? day : String(numberOf(show, slide.id) ?? '#'); let m = written.get(i); if (!m) written.set(i, m = new Map());
   let x = m.get(words); if (!x) { const { runs, ...para } = i.text[0] ?? { runs: [] }, { text: _, ...look } = runs[0] ?? { text: '' }; m.set(words, x = { ...i, text: [{ ...para, runs: [{ ...look, text: words }] }] }); } return x;
+}
+/** Which places a layout can have, each once, and where a new one goes. */
+export const PLACE_ROLES = ['title', 'subtitle', 'body', 'body2', 'picture'] as const satisfies readonly Role[];
+export function placeItem(role: Role, { w, h }: Presentation['size']): Omit<Item, 'id'> {
+  const at = (x: number, y: number, wide: number, high: number) => ({ x: Math.round(x * w), y: Math.round(y * h), w: Math.round(wide * w), h: Math.round(high * h) });
+  if (role === 'picture') return { kind: 'picture', role, ...at(0.52, 0.22, 0.43, 0.65), asset: '' } as Omit<Item, 'id'>;
+  const box = role === 'title' ? at(0.055, 0.06, 0.89, 0.13) : role === 'subtitle' ? at(0.055, 0.19, 0.89, 0.09) : role === 'body' ? at(0.055, 0.22, 0.43, 0.65) : at(0.52, 0.22, 0.43, 0.65);
+  return { kind: 'shape', shape: 'rect', role, ...box, v: role === 'title' ? 'middle' : 'top', text: [{ runs: [], ...(role === 'body' || role === 'body2' ? { list: 'bullet' as const } : {}) }] } as Omit<Item, 'id'>;
+}
+/** A layout made of a slide or of another layout: places lose their words, and everything else stands behind the slides that use it. */
+export function layoutFrom(from: Slide, id: OwnLayout, name: string): Slide {
+  const had = new Set<Role>(), items = from.items.filter((i) => !i.role || (!had.has(i.role) && had.add(i.role))).map((i): Item => {
+    const x = { ...i }; if (!i.role) return x;
+    if (i.kind === 'picture') return { ...x, asset: '', crop: undefined, media: undefined, alt: undefined } as unknown as Item;
+    const { runs: _r, ...para } = (i as ShapeItem).text.find((p) => !isEmptyText([p])) ?? (i as ShapeItem).text[0] ?? { runs: [] }; return { ...x, text: [{ ...para, runs: [] }] } as unknown as Item;
+  });
+  return { id: masterId(id), layout: id, name, notes: '', items, ...(from.bg ? { bg: from.bg } : {}), ...(from.blend ? { blend: from.blend } : {}), ...(from.plain ? { plain: 1 as const } : {}) };
 }
 /** What the master pages put behind the things of a slide. */
 export function behind(show: Show, slide: Slide): Item[] {
@@ -58,4 +81,4 @@ export function footItem(kind: Foot, { w, h }: Presentation['size'], words = '')
 }
 export const footOf = (p: Pick<Presentation, 'masters'>, kind: Foot) => masterOf(p, 'all')?.items.find((i): i is ShapeItem => i.kind === 'shape' && i.auto === kind);
 /** Leaves out master pages that say nothing new. */
-export const changedMasters = (p: Presentation): Slide[] => (p.masters ?? []).filter((m) => { const bare = (s: Slide) => JSON.stringify([s.bg ?? '', s.blend ?? '', s.plain ?? '', s.items.map((i) => { const { id: _, ...x } = i as Item & Record<string, unknown>; return Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)); })]); return bare(m) !== bare(plainMaster(pageOf(m.id)!, p.size, p.theme, p.masters)); });
+export const changedMasters = (p: Presentation): Slide[] => (p.masters ?? []).filter((m) => { const bare = (s: Slide) => JSON.stringify([s.bg ?? '', s.blend ?? '', s.plain ?? '', s.items.map((i) => { const { id: _, ...x } = i as Item & Record<string, unknown>; return Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)); })]); return isOwn(m.id.slice(7)) || bare(m) !== bare(plainMaster(pageOf(m.id)!, p.size, p.theme, p.masters)); });

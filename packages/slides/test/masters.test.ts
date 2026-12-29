@@ -4,7 +4,7 @@ import * as Y from 'yjs';
 import { strFromU8, unzipSync } from 'fflate';
 import { sha256Hex } from '@baobab/docs';
 import { parseXml } from '@baobab/docs/xml';
-import { behind, cleanPresentation, Deck, emptyPresentation, fillDeck, footItem, masterOf, newSlide, spoken, THEMES, WIDE, words, type Presentation, type ShapeItem, type Slide } from '../src/index.ts';
+import { behind, cleanPresentation, Deck, emptyPresentation, fillDeck, footItem, layoutName, layoutsOf, masterId, masterOf, ownLayouts, placeItem, newSlide, spoken, THEMES, WIDE, words, type Presentation, type ShapeItem, type Slide } from '../src/index.ts';
 import { exportPptx, importPptx } from '../src/pptx/index.ts';
 
 const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR42mP8z8Dwn4EBAAwAAgABr6Y1rwAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
@@ -46,4 +46,18 @@ test('master pages go to PowerPoint and back, and its own masters are taken in',
   for (const [n, data] of Object.entries(zip)) if (/\.(xml|rels)$/.test(n)) parseXml(strFromU8(data)); const text = (n: string) => strFromU8(zip[`ppt/${n}.xml`]!);
   assert.match(text('slideMasters/slideMaster1'), /type="slidenum"/); assert.match(text('slideLayouts/slideLayout1'), /showMasterSp="0"[\s\S]*Every slide: /); assert.doesNotMatch(text('slides/slide2'), /Baobab &amp; friends/);
   for (const l of [1, 2, 3, 4, 5, 6, 7, 8]) { const ids = [...text(`slideLayouts/slideLayout${l}`).matchAll(/<p:cNvPr id="(\d+)"/g)].map((x) => x[1]); assert.equal(new Set(ids).size, ids.length); }
+});
+
+test('own layouts: made of a slide, named, followed, kept in PowerPoint files, and only taken away when no slide has them', async () => {
+  const d = open(), first = d.read().slides[0]!.id, a = d.addSlide('two', first); d.setItems(a, { [title(d.slide(a)).id]: { x: 300, size: 40 } }); d.setText(a, title(d.slide(a)).id, () => words('Our work')); d.addItems(a, [{ kind: 'shape', shape: 'ellipse', x: 20, y: 600, w: 60, h: 60, fill: 'a3', v: 'middle', text: words('') } as never]); d.setSlide([a], { bg: 'lt2' });
+  const l = d.addLayout(d.slide(a)!, ' Project ')!, m = () => masterOf(d.read(), l)!; assert.equal(m().name, 'Project'); assert.deepEqual(m().items.map((i) => i.role ?? i.kind), ['title', 'body', 'body2', 'shape']); assert.equal(title(m()).text[0]!.runs.length, 0); assert.equal(m().bg, 'lt2'); assert.deepEqual(d.read().slides.length, 2);
+  const b = d.addSlide(l, a), s = d.slide(b)!; assert.deepEqual([s.layout, s.bg, s.items.length, title(s).x, title(s).size], [l, 'lt2', 3, 300, 40]); assert.equal(behind(d.read(), s).length, 1);
+  // Slides follow their own layout too, and it can get and lose places.
+  d.setItems(masterId(l), { [title(m()).id]: { x: 200 } }); assert.equal(title(d.slide(b)).x, 200); d.addItems(masterId(l), [placeItem('picture', WIDE)]); d.setLayout(first, l); assert.deepEqual(d.slide(first)!.items.map((i) => i.role), ['title', 'body', 'body2', 'picture']);
+  const second = d.addLayout(m(), 'Second')!, third = d.addLayout(m(), 'Third')!; assert.deepEqual(ownLayouts(d.read()), [l, second, third]); d.nameLayout(second, 'Final'); assert.equal(layoutName(d.read(), second), 'Final'); assert.equal(d.removeLayout(l), false); assert.equal(d.removeLayout(third), true); d.undoer.undo(); assert.equal(layoutsOf(d.read()).length, 11); d.undoer.redo();
+  const e = new Y.Doc(); fillDeck(e, d.read()); assert.deepEqual(bare(new Deck(e).read()), bare(d.read()));
+  const { presentation: p, warnings } = await importPptx(await exportPptx(d.read(), { asset: async () => null })), [x, y] = ownLayouts(p) as [`own-${string}`, `own-${string}`]; assert.deepEqual(warnings, []); assert.deepEqual([layoutName(p, x), layoutName(p, y), ownLayouts(p).length], ['Project', 'Final', 2]); assert.deepEqual(p.slides.map((q) => q.layout), [x, 'two', x]);
+  assert.deepEqual(masterOf(p, x)!.items.map((i) => i.role ?? i.kind).sort(), ['body', 'body2', 'picture', 'shape', 'title']); assert.equal(behind(p, p.slides[2]!).length, 1); assert.equal(p.slides[2]!.items.length, 3); assert.equal(title(p.slides[2]).x, 200);
+  // A slide whose layout somebody else took away keeps what is on it.
+  const lost = cleanPresentation({ slides: [{ ...d.slide(b)!, layout: 'own-gone' }] }); assert.equal(lost.slides[0]!.items.length, 3); const f = new Deck((fillDeck(e, lost), e)); f.setLayout(f.read().slides[0]!.id, 'content'); assert.equal(f.read().slides[0]!.layout, 'content');
 });

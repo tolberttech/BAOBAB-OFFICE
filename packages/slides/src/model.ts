@@ -48,14 +48,18 @@ export interface ChartItem extends Box { kind: 'chart'; chart: ChartKind; title:
 export type Item = ShapeItem | LineItem | PictureItem | TableItem | ChartItem;
 
 export const LAYOUTS = ['title', 'content', 'two', 'section', 'picture', 'titleOnly', 'quote', 'blank'] as const;
-export type Layout = (typeof LAYOUTS)[number];
-export const LAYOUT_NAMES: Record<Layout, string> = { title: 'Title slide', content: 'Title and text', two: 'Two columns', section: 'New section', picture: 'Text and picture', titleOnly: 'Title only', quote: 'Big words', blank: 'Blank' };
+export type OwnLayout = `own-${string}`;
+export type Layout = (typeof LAYOUTS)[number] | OwnLayout;
+/** Layouts that people made. Their places are those of their master page, which also has their name. */
+export const isOwn = (l: unknown): l is OwnLayout => typeof l === 'string' && /^own-[\w-]{1,40}$/.test(l);
+export const MAX_OWN = 60;
+export const LAYOUT_NAMES: Record<(typeof LAYOUTS)[number], string> = { title: 'Title slide', content: 'Title and text', two: 'Two columns', section: 'New section', picture: 'Text and picture', titleOnly: 'Title only', quote: 'Big words', blank: 'Blank' };
 export const TRANSITIONS = ['none', 'fade', 'push', 'wipe', 'cover', 'zoom'] as const;
 export type Transition = (typeof TRANSITIONS)[number];
 /** `plain` leaves out the decoration of the theme. */
 /** A comment on a slide, on a thing on it, or an answer `to` another comment. */
 export interface Said { id: string; by: string; name: string; at: number; text: string; item?: string; to?: string; done?: 1 }
-export interface Slide { talk?: Said[]; id: string; layout: Layout; bg?: Color; blend?: Blend; plain?: 1; hidden?: 1; transition?: Transition; /** In a show that runs by itself: how many seconds it stays. */ wait?: number; notes: string; items: Item[] }
+export interface Slide { talk?: Said[]; id: string; layout: Layout; /** Only on the master page of an own layout. */ name?: string; bg?: Color; blend?: Blend; plain?: 1; hidden?: 1; transition?: Transition; /** In a show that runs by itself: how many seconds it stays. */ wait?: number; notes: string; items: Item[] }
 export interface Presentation { meta: { title: string; /** After the last slide it begins again. */ loop?: 1 }; size: { w: number; h: number }; theme: Theme; slides: Slide[]; /** Pages with fixed ids that stand behind the slides: see masters.ts. */ masters?: Slide[] }
 
 export const WIDE = { w: 1280, h: 720 }, OLD = { w: 960, h: 720 };
@@ -106,7 +110,7 @@ export function usual(item: Pick<ShapeItem, 'role' | 'size' | 'color' | 'font' |
 
 type Place = { role: Role; box: [number, number, number, number]; v?: Words['v']; align?: Align; size?: number; list?: 'bullet' };
 const TITLE: Place = { role: 'title', box: [70, 44, 1140, 92], v: 'middle' };
-const PLACES: Record<Layout, Place[]> = {
+const PLACES: Record<(typeof LAYOUTS)[number], Place[]> = {
   title: [{ role: 'title', box: [110, 190, 1060, 170], v: 'bottom', size: 48 }, { role: 'subtitle', box: [110, 380, 1060, 100], v: 'top' }],
   content: [TITLE, { role: 'body', box: [70, 160, 1140, 470], list: 'bullet' }],
   two: [TITLE, { role: 'body', box: [70, 160, 550, 470], size: 22, list: 'bullet' }, { role: 'body2', box: [660, 160, 550, 470], size: 22, list: 'bullet' }],
@@ -121,7 +125,7 @@ export function layoutItems(l: Layout, size: { w: number; h: number }, masters?:
   const own = masters?.find((s) => s.id === `master-${l}`);
   if (own) return own.items.filter((i): i is ShapeItem | PictureItem => !!i.role && (i.kind === 'shape' || i.kind === 'picture')).map(({ id: _, ...i }) => (i.kind === 'shape' ? { ...i, text: [{ ...i.text[0], runs: [] }] } : ({ ...i, asset: '', media: undefined } as object)) as Omit<ShapeItem | PictureItem, 'id'>);
   const fx = size.w / WIDE.w, fy = size.h / WIDE.h;
-  return PLACES[l].map(({ role, box: [x, y, w, h], v, align, size: pt, list }) => {
+  return (isOwn(l) ? [] : PLACES[l]).map(({ role, box: [x, y, w, h], v, align, size: pt, list }) => {
     const at = { role, x: Math.round(x * fx), y: Math.round(y * fy), w: Math.round(w * fx), h: Math.round(h * fy) };
     return role === 'picture' ? { kind: 'picture', ...at, asset: '' } : { kind: 'shape', shape: 'rect', ...at, text: [{ runs: [], ...(align ? { align } : {}), ...(list ? { list } : {}) }], v: v ?? 'top', ...(pt ? { size: pt } : {}) };
   });
@@ -256,12 +260,15 @@ export function cleanTalk(raw: unknown): Said[] | undefined {
 export const threadsOf = (s: Pick<Slide, 'talk'>): Said[][] => (s.talk ?? []).filter((x) => !x.to).map((x) => [x, ...s.talk!.filter((y) => y.to === x.id)]);
 export function cleanSlide(raw: unknown): Slide {
   const r = obj(raw);
-  return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: one(r.layout, LAYOUTS) ?? 'blank', bg: cleanColor(r.bg), blend: cleanBlend(r.blend), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), wait: typeof r.wait === 'number' && r.wait > 0 ? Math.round(num(r.wait, 0.5, 3600, 5) * 10) / 10 : undefined, notes: str(r.notes, 50_000), items: settle((Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null)), talk: cleanTalk(r.talk) }) as Slide;
+  return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: isOwn(r.layout) ? r.layout : one(r.layout, LAYOUTS) ?? 'blank', name: typeof r.id === 'string' && isOwn(r.id.slice(7)) ? str(r.name, 80).trim() || undefined : undefined, bg: cleanColor(r.bg), blend: cleanBlend(r.blend), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), wait: typeof r.wait === 'number' && r.wait > 0 ? Math.round(num(r.wait, 0.5, 3600, 5) * 10) / 10 : undefined, notes: str(r.notes, 50_000), items: settle((Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null)), talk: cleanTalk(r.talk) }) as Slide;
 }
 export const cleanSize = (raw: unknown) => { const r = obj(raw); return { w: Math.round(num(r.w, 200, 6000, WIDE.w)), h: Math.round(num(r.h, 200, 6000, WIDE.h)) }; };
 /** A master page is a slide without notes, comments and movement. */
-export const cleanMaster = (raw: unknown): Slide => { const { id, layout, bg, blend, plain, items } = cleanSlide(raw), l = LAYOUTS.find((x) => id === `master-${x}`) ?? (id === 'master-all' ? 'blank' : layout); return tidy({ id, layout: l, bg, blend, plain, notes: '', items: items.map((i) => tidy({ ...i, ...STILL, ...(id === 'master-all' ? { role: undefined } : {}) }) as Item) }) as Slide; };
-export const cleanMasters = (raw: unknown): Slide[] => ['all', ...LAYOUTS].flatMap((k) => { const s = (Array.isArray(raw) ? raw : []).slice(0, 50).find((x) => obj(x).id === `master-${k}`); return s ? [cleanMaster(s)] : []; });
+export const cleanMaster = (raw: unknown): Slide => { const { id, layout, name, bg, blend, plain, items } = cleanSlide(raw), key = id.slice(7), l = LAYOUTS.find((x) => x === key) ?? (isOwn(key) ? key : key === 'all' ? 'blank' : layout); return tidy({ id, layout: l, name: isOwn(key) ? name ?? 'Layout' : undefined, bg, blend, plain, notes: '', items: items.map((i) => tidy({ ...i, ...STILL, ...(id === 'master-all' ? { role: undefined } : {}) }) as Item) }) as Slide; };
+export function cleanMasters(raw: unknown): Slide[] {
+  const all = (Array.isArray(raw) ? raw : []).slice(0, 100), ids = all.map((x) => String(obj(x).id)), own = [...new Set(ids.filter((id) => id.startsWith('master-') && isOwn(id.slice(7))))].slice(0, MAX_OWN);
+  return [...['all', ...LAYOUTS].map((k) => `master-${k}`), ...own].flatMap((id) => { const n = ids.indexOf(id); return n < 0 ? [] : [cleanMaster(all[n])]; });
+}
 export function cleanPresentation(raw: unknown): Presentation {
   const r = obj(raw), theme = cleanTheme(r.theme), size = cleanSize(r.size), slides = (Array.isArray(r.slides) ? r.slides : []).slice(0, MAX_SLIDES).map(cleanSlide);
   for (const s of slides) if (/^master-/.test(s.id)) s.id = newId();

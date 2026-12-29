@@ -2,7 +2,7 @@
 import type { Editor } from '@tiptap/core';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
-import { assetsOf, cleanItem, cleanSlide, Deck, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, pageOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn } from '@baobab/slides';
+import { assetsOf, cleanItem, cleanSlide, Deck, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type OwnLayout, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn } from '@baobab/slides';
 import { align, around, type Line } from './place.ts';
 
 export type RunKey = 'b' | 'i' | 'u' | 's';
@@ -33,10 +33,13 @@ export class SlideDesk {
   master = false; private left: string[] = []; private pages: { of: Presentation; list: Slide[] } | null = null;
   get slides() {
     const p = this.deck.read(); if (!this.master) return p.slides;
-    if (this.pages?.of !== p) this.pages = { of: p, list: MASTER_PAGES.map((k) => masterOf(p, k) ?? plainMaster(k, p.size, p.theme, p.masters)) }; return this.pages.list;
+    if (this.pages?.of !== p) this.pages = { of: p, list: [...MASTER_PAGES, ...ownLayouts(p)].map((k) => masterOf(p, k) ?? plainMaster(k, p.size, p.theme, p.masters)) }; return this.pages.list;
   }
   enterMasters(page: MasterPage = 'all') { if (!this.editable) return; if (!this.master) this.left = this.picked; this.master = true; this.lastIndex = 0; this.go(masterId(page)); }
   leaveMasters() { if (!this.master) return; this.master = false; this.picked = this.left; this.lastIndex = 0; this.clean(); this.tell(); }
+  /** Makes a layout like the slide or the page on the stage, and shows it so that it can be changed. */
+  addLayout(name: string): boolean { const s = this.s, p = this.deck.read(); if (!s) return false; const id = this.deck.addLayout(s.id === masterId('all') ? masterOf(p, 'titleOnly') ?? plainMaster('titleOnly', p.size, p.theme, p.masters) : s, name); if (id) this.enterMasters(id); return !!id; }
+  removeLayout(l: OwnLayout): boolean { const at = this.index; if (!this.deck.removeLayout(l)) return false; this.lastIndex = Math.max(0, at - 1); this.go(this.slides[this.lastIndex]!.id); return true; }
   resetPage(page: MasterPage) { this.clean(); this.deck.resetMaster(page); this.deck.openMaster(page); this.tell(); }
   /** The slide on the stage. When somebody deletes it, the one that took its place. */
   get s(): Slide | undefined {
