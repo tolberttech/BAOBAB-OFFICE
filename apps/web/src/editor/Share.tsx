@@ -20,7 +20,7 @@ export function Share({ target, path, title, user, role, onClose }: { target: Ta
     <Dialog title={t('Share “{title}”', { title })} onClose={onClose}>
       {owner && <form className="share-form" onSubmit={(e) => { e.preventDefault(); const form = e.currentTarget, f = new FormData(form); void give(String(f.get('email')), String(f.get('role'))).then((ok) => { if (ok) { form.reset(); toast(t('Shared. It is now in their list.')); } }); }}>
         <Field label={t('Email of a Baobab user')} name="email" type="email" required autoFocus /><label className="field">{t('They can')}<select name="role" defaultValue="editor"><option value="viewer">{t('Read')}</option><option value="editor">{t('Read and change')}</option></select></label><Button type="submit" look="primary" disabled={busy}>{t('Share')}</Button></form>}
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <p className="error" role="alert">{t(error)}</p>}
       <ul className="rows people-list">{people?.map((p) => <li key={`${p.id} ${p.via ?? ''}`}><Avatar name={p.name} /><span><b>{p.name}{p.id === user.id ? ` (${t('you')})` : ''}</b><small>{p.via ? t('Through the folder {name}', { name: p.via }) : p.email}</small></span>
         {owner && p.role !== 'owner' && !p.via ? <><select aria-label={t('What {name} can do', { name: p.name })} value={p.role} disabled={busy} onChange={(e) => void give(p.email, e.target.value)}><option value="viewer">{t('Read')}</option><option value="editor">{t('Read and change')}</option></select><IconButton label={t('Stop sharing with {name}', { name: p.name })} disabled={busy} onClick={() => void run(() => api('DELETE', `${base}/people/${p.id}`))}><X /></IconButton></> : <em>{{ owner: t('Owner'), editor: t('Read and change'), viewer: t('Read') }[p.role]}</em>}</li>)}</ul>
       {'file' in target && <InChats file={target.file} title={title} user={user} role={role} />}
@@ -49,7 +49,7 @@ function PublicLink({ base, ready }: { base: string; ready: boolean }) {
   return (
     <section className="public-link" aria-label={t('Link for anyone')}>
       <h3>{t('Link for anyone')}</h3>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <p className="error" role="alert">{t(error)}</p>}
       {!link ? <div className="line"><p>{t('People without an account can read and download with a link. They cannot change anything.')}</p><Button icon={<Link />} onClick={() => void set('PUT', {})}>{t('Make a link')}</Button></div> : <>
         <div className="line"><input readOnly value={url} aria-label={t('The link')} onFocus={(e) => e.target.select()} /><Button look="primary" icon={<Copy />} onClick={() => navigator.clipboard.writeText(url).then(() => toast(t('Copied.')), () => toast(url))}>{t('Copy')}</Button><IconButton label={t('Show as a code to scan')} active={code} onClick={() => setCode(!code)}><QrCode /></IconButton></div>
         {code && <img className="qr" src={picture()} alt={t('Code to scan')} />}

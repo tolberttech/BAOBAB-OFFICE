@@ -3,7 +3,7 @@ import { ArrowLeft, Copy, Download, Link2, Lock, LockOpen, MoreHorizontal, KeyRo
 import qrcode from 'qrcode-generator';
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError, messageOf, request, type User } from '../api.ts';
-import { t, when } from '../i18n.ts';
+import { locale, t, when } from '../i18n.ts';
 import { go } from '../router.ts';
 import { ACTIONS } from '../Settings.tsx';
 import { Avatar, Button, Dialog, download, Field, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
@@ -24,14 +24,14 @@ export default function OrgPage({ user, onUser }: { user: User; onUser: (u: User
   useEffect(() => { document.title = `${t('Organisation')} · Baobab Office`; if (user.org) void load(); else setOrg(null); }, [load, user.org?.id, user.org?.role]);
   const tabs = [['people', t('People')], ['rules', t('Rules')], ['log', t('Activity')]] as const;
   return (
-    <div className="settings org">
+    <main className="settings org">
       <header><IconButton label={t('Back')} onClick={() => go('/')}><ArrowLeft /></IconButton><h1>{org?.name ?? user.org?.name ?? t('Organisation')}</h1></header>
       {problem && <p className="notice error">{problem}</p>}
       {!user.org ? <Start onDone={me} /> : org && <>
         {admin && <div className="kinds" role="group" aria-label={t('What to look at')}>{tabs.map(([id, name]) => <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{name}</button>)}</div>}
         {tab === 'people' || !admin ? <People org={org} user={user} admin={admin} load={load} me={me} setOrg={setOrg} /> : tab === 'rules' ? <RulesOf org={org} setOrg={setOrg} me={me} /> : <Log org={org} />}
       </>}
-    </div>
+    </main>
   );
 }
 
@@ -65,7 +65,7 @@ function People({ org, user, admin, load, me, setOrg }: { org: Org; user: User; 
             <MenuItem icon={<Trash2 />} onClick={() => setAsk({ what: 'remove', who: m })}>{m.managed ? t('Delete the account') : t('Take out of the organisation')}</MenuItem></>}</Popover>}
         </li>; })}</ul>{!shown.length && <p className="hint">{t('Nobody here has that name.')}</p>}
     </section>
-    {admin && !!org.invites?.length && <section><h2>{t('Invitations that still work')}</h2><ul className="rows">{org.invites.map((i) => <li key={i.id}><Link2 /><span><b>{ROLE(i.role)}</b><small>{[i.left === 1 ? t('for 1 more person') : t('for {n} more people', { n: i.left }), t('until {date}', { date: new Date(i.expires).toLocaleDateString() }), i.by].filter(Boolean).join(' · ')}</small></span><IconButton label={t('Copy the link')} onClick={() => void copy(address(i.token))}><Copy /></IconButton><IconButton label={t('End this invitation')} onClick={() => void act(() => api('DELETE', `/org/invites/${i.id}`), t('The link does not work any more.'))}><Trash2 /></IconButton></li>)}</ul></section>}
+    {admin && !!org.invites?.length && <section><h2>{t('Invitations that still work')}</h2><ul className="rows">{org.invites.map((i) => <li key={i.id}><Link2 /><span><b>{ROLE(i.role)}</b><small>{[i.left === 1 ? t('for 1 more person') : t('for {n} more people', { n: i.left }), t('until {date}', { date: new Date(i.expires).toLocaleDateString(locale) }), i.by].filter(Boolean).join(' · ')}</small></span><IconButton label={t('Copy the link')} onClick={() => void copy(address(i.token))}><Copy /></IconButton><IconButton label={t('End this invitation')} onClick={() => void act(() => api('DELETE', `/org/invites/${i.id}`), t('The link does not work any more.'))}><Trash2 /></IconButton></li>)}</ul></section>}
     {!user.org!.managed && <Leave org={org} me={me} />}
     {inviting && <InviteNew owner={owner} setOrg={setOrg} onClose={() => setInviting(false)} />}
     {ask && <Sure ask={ask} org={org} user={user} onClose={() => setAsk(null)} onDone={(password) => { const { who, what } = ask; setAsk(null); if (password) setGiven({ who, password }); else toast(what === 'mfa' ? t('{name} can sign in with the password alone.', { name: who.name }) : t('{name} is no longer in the organisation.', { name: who.name })); void load(); }} />}
@@ -86,7 +86,7 @@ function InviteNew({ owner, setOrg, onClose }: { owner: boolean; setOrg: (o: Org
     : <form onSubmit={(e) => { const v = values(e); setBusy(true); setError(''); void (async () => { try { const o = await api<Org>('POST', '/org/invites', { role: v.role ?? 'member', uses: Number(v.uses), days: Number(v.days) }); setOrg(o); setMade(o.invites![0]!); } catch (x) { setError(messageOf(x)); } finally { setBusy(false); } })(); }}>
       <p>{t('New people make an account with the link; it belongs to the organisation. Those who have an account already join with it and keep it.')}</p>
       <Field label={t('For how many people')} name="uses" type="number" min={1} max={5000} defaultValue={1} required /><label className="field">{t('How long it works')}<select name="days" defaultValue="14">{[[1, t('A day')], [7, t('A week')], [14, t('Two weeks')], [30, t('A month')], [90, t('Three months')]].map(([n, name]) => <option key={n} value={n}>{name}</option>)}</select></label>
-      {owner && <label className="field">{t('They come in as')}<select name="role" defaultValue="member"><option value="member">{t('Member')}</option><option value="admin">{t('Administrator')}</option></select></label>}{error && <p className="error" role="alert">{error}</p>}<footer><Button type="submit" look="primary" disabled={busy}>{t('Make the link')}</Button></footer></form>}</Dialog>;
+      {owner && <label className="field">{t('They come in as')}<select name="role" defaultValue="member"><option value="member">{t('Member')}</option><option value="admin">{t('Administrator')}</option></select></label>}{error && <p className="error" role="alert">{t(error)}</p>}<footer><Button type="submit" look="primary" disabled={busy}>{t('Make the link')}</Button></footer></form>}</Dialog>;
 }
 
 /** What takes a password of the one who asks. */
@@ -96,7 +96,7 @@ function Sure({ ask, org, user, onClose, onDone }: { ask: NonNullable<Ask>; org:
   const words: Record<string, [string, string, string]> = { password: [t('A new password for {name}?', { name }), t('{name} is signed out everywhere, and sees in their activity that you did this.', { name }), t('Make a new password')], mfa: [t('Reset two-step sign-in of {name}?', { name }), t('For somebody who lost their phone. {name} sees in their activity that you did this.', { name }), t('Reset')], remove: gone ? [t('Delete the account of {name}?', { name }), t('{name} can never sign in again. Their calendar and messages to themselves are deleted. This cannot be undone.', { name }), t('Delete the account')] : [t('Take {name} out?', { name }), t('{name} keeps the account and the files in it. What was shared stays shared until somebody ends it.', { name }), t('Take out')] }, [title, about, yes] = words[what]!;
   return <Dialog title={title} onClose={onClose}><form onSubmit={(e) => void send(values(e))}><p>{about}</p>
     {gone && <label className="field">{t('Who gets their files')}<select name="heir" defaultValue={user.id}>{org.members.filter((m) => m.id !== who.id && !m.suspended).map((m) => <option key={m.id} value={m.id}>{m.id === user.id ? t('{name} (you)', { name: m.name }) : m.name}</option>)}<option value="">{t('Nobody: delete the files for ever')}</option></select></label>}
-    <Field label={t('Your own password')} name="password" type="password" required autoComplete="current-password" />{user.mfa && <Field label={t('Code from your authenticator app')} name="code" required autoComplete="one-time-code" />}{error && <p className="error" role="alert">{error}</p>}
+    <Field label={t('Your own password')} name="password" type="password" required autoComplete="current-password" />{user.mfa && <Field label={t('Code from your authenticator app')} name="code" required autoComplete="one-time-code" />}{error && <p className="error" role="alert">{t(error)}</p>}
     <footer><Button onClick={onClose}>{t('Cancel')}</Button><Button type="submit" look={what === 'remove' ? 'danger' : 'primary'} disabled={busy}>{yes}</Button></footer></form></Dialog>;
 }
 
@@ -132,7 +132,7 @@ function Log({ org }: { org: Org }) {
   const table = async () => { try { download(await (await request('GET', `/org/log?format=csv${who ? `&who=${who}` : ''}`)).blob(), `${org.name} activity.csv`); } catch (e) { toast(messageOf(e), { error: true }); } };
   return <section><h2>{t('Activity')}</h2><p>{t('Signing in, sharing, deleting and what administrators do. Not what people write or read.')}</p>
     <div className="org-top"><label className="field">{t('Who')}<select value={who} onChange={(e) => setWho(e.target.value)}><option value="">{t('Everyone')}</option>{org.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label><Button icon={<Download />} onClick={() => void table()}>{t('Download as a table')}</Button></div>
-    {problem && <p className="error" role="alert">{problem}</p>}
+    {problem && <p className="error" role="alert">{t(problem)}</p>}
     <ul className="rows org-log" aria-label={t('Activity')}>{list?.map((e) => <li key={e.id}><span><b>{e.who ?? t('Somebody who is gone')}</b><span>{t(ACTIONS[e.action] ?? e.action)}{e.title && <> “{e.title}”</>}{e.with && <>: {e.with}</>}{e.role && ROLES[e.role] && ` (${t(ROLES[e.role]!)})`}</span></span><small>{when(e.at)}{e.ip && <><br />{e.ip}</>}</small></li>)}</ul>{list && !list.length && <p className="hint">{t('Nothing yet.')}</p>}{more && <Button onClick={() => void older()}>{t('Show older')}</Button>}</section>;
 }
 const ROLES: Record<string, string> = { viewer: 'can read', editor: 'can change', owner: 'Owner', admin: 'Administrator', member: 'Member' };
@@ -144,6 +144,6 @@ export function Join({ token, user, onUser }: { token: string; user: User; onUse
   const [to, setTo] = useState<{ name: string } | null>(null), [problem, setProblem] = useState(''), [busy, setBusy] = useState(false);
   useEffect(() => { document.title = `${t('Invitation')} · Baobab Office`; api<{ name: string }>('GET', `/join/${token}`).then(setTo).catch((e) => setProblem(messageOf(e))); }, [token]);
   const join = async () => { setBusy(true); try { await api('POST', `/join/${token}`); onUser((await api<{ user: User }>('GET', '/me')).user); go('/organisation', true); } catch (e) { setProblem(messageOf(e)); if (e instanceof ApiError && e.status === 0) setBusy(false); } };
-  return <main className="sorry org-join"><UserPlus />{problem ? <><h1>{t('This invitation cannot be used')}</h1><p role="alert">{problem}</p><Button look="primary" onClick={() => go('/')}>{t('Go to Home')}</Button></> : to && <><h1>{t('Join {name}?', { name: to.name })}</h1><p>{t('You join as {name}, {email}. The account and your files stay yours, and you can leave whenever you want.', { name: user.name, email: user.email })}</p>
+  return <main className="sorry org-join"><UserPlus />{problem ? <><h1>{t('This invitation cannot be used')}</h1><p role="alert">{t(problem)}</p><Button look="primary" onClick={() => go('/')}>{t('Go to Home')}</Button></> : to && <><h1>{t('Join {name}?', { name: to.name })}</h1><p>{t('You join as {name}, {email}. The account and your files stay yours, and you can leave whenever you want.', { name: user.name, email: user.email })}</p>
     <ul><li>{t('Administrators see your name, your email, when you were last here, and what you share and delete from now on.')}</li><li>{t('They cannot open your files or messages, or change your password.')}</li><li>{t('The rules of the organisation count for what you share.')}</li></ul><div className="org-top"><Button onClick={() => go('/')}>{t('Not now')}</Button><Button look="primary" disabled={busy} onClick={() => void join()}>{t('Join')}</Button></div></>}</main>;
 }

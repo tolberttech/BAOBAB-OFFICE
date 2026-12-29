@@ -330,7 +330,7 @@ export class Book {
     if (f?.ast && f.kept !== undefined) { const n = this.calc.unknown(f.ast); if (n) return `Baobab Sheets does not have the function ${n} yet. This is the result saved in the original file, and it does not change.`; }
     if (!isError(v)) return s.raw.has(s.key(r, c)) ? this.wrong(s, r, c) : null;
     if (v.code === '#NAME?') { const n = f?.ast && this.calc.unknown(f.ast); return n ? `There is no function called ${n}.` : f?.problem || 'The formula uses a name that does not exist.'; }
-    if (v.code === '#SPILL!' && f?.spill) return f.spill.why === 'edge' ? 'The result does not fit on the sheet. Add rows or columns, or move the formula.' : f.spill.why === 'other' ? 'Another formula already fills some of these cells.' : `The result needs the cells ${rangeName(f.spill.box)}, but ${this.inTheWay(s, f.spill.box, r, c)} not empty.`;
+    if (v.code === '#SPILL!' && f?.spill) return f.spill.why === 'edge' ? 'The result does not fit on the sheet. Add rows or columns, or move the formula.' : f.spill.why === 'other' ? 'Another formula already fills some of these cells.' : `The result needs the cells ${rangeName(f.spill.box)}, but ${this.inTheWay(s, f.spill.box, r, c)}.`;
     if (v.code === '#REF!' && f && /^PIVOT\(/i.test(f.kept === undefined ? (s.raw.get(f.key) as StoredFormula).f : '')) return 'A column this pivot table uses is no longer in its data.';
     return ({ '#DIV/0!': 'This divides by zero or by an empty cell.', '#N/A': 'The value looked for was not found.', '#NULL!': 'The ranges do not meet.', '#NUM!': 'The numbers here have no result, or it is too large.', '#REF!': 'The formula points to a cell that was deleted.', '#VALUE!': 'Something here is text where a number is needed, or an argument is missing.', '#CYCLE!': 'The formula depends on its own result.', '#SPILL!': 'The result has several values, and there is no room for them here.' } as Record<string, string>)[v.code] ?? null;
   }
@@ -339,8 +339,8 @@ export class Book {
   trim(s: SheetView, q: Rect): Rect { return { r1: q.r1, c1: q.c1, r2: Math.max(q.r1, Math.min(q.r2, s.used.r)), c2: Math.max(q.c1, Math.min(q.c2, s.used.c)) }; }
   /** The filled block around a cell, as Excel finds it for sorting, filters and charts. */
   private inTheWay(s: SheetView, q: Rect, r: number, c: number): string {
-    for (let y = q.r1; y <= Math.min(q.r2, s.used.r); y++) for (let x = q.c1; x <= Math.min(q.c2, s.used.c); x++) if ((y !== r || x !== c) && s.raw.has(s.key(y, x))) return `${address(y, x)} is`;
-    return 'some of them are';
+    for (let y = q.r1; y <= Math.min(q.r2, s.used.r); y++) for (let x = q.c1; x <= Math.min(q.c2, s.used.c); x++) if ((y !== r || x !== c) && s.raw.has(s.key(y, x))) return `${address(y, x)} is not empty`;
+    return 'some of them are not empty';
   }
   region(s: SheetView, r: number, c: number): Rect {
     const q = rect(r, c), filled = (a: Rect) => { for (let i = Math.max(0, a.r1); i <= Math.min(a.r2, s.rows.length - 1); i++) for (let j = Math.max(0, a.c1); j <= Math.min(a.c2, s.cols.length - 1); j++) if (this.has(s, i, j)) return true; return false; };

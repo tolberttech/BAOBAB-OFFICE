@@ -11,7 +11,7 @@ interface Props { desk: Desk; onClose: () => void }
 /** Runs something that may be refused, and gives the reason in words. */
 const reason = (work: () => void): string => { try { work(); return ''; } catch (e) { if (!(e instanceof SheetError || e instanceof FormulaSyntax)) throw e; return t(e.message); } };
 function Form({ title, onClose, onSave, action, wrong, extra, children }: { title: string; onClose: () => void; onSave: () => void; action: string; wrong?: string; extra?: ReactNode; children: ReactNode }) {
-  return <Dialog title={title} onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); onSave(); }}>{children}{wrong && <p className="error" role="alert">{wrong}</p>}<footer>{extra ?? <Button onClick={onClose}>{t('Cancel')}</Button>}<Button type="submit" look="primary">{action}</Button></footer></form></Dialog>;
+  return <Dialog title={title} onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); onSave(); }}>{children}{wrong && <p className="error" role="alert">{t(wrong)}</p>}<footer>{extra ?? <Button onClick={onClose}>{t('Cancel')}</Button>}<Button type="submit" look="primary">{action}</Button></footer></form></Dialog>;
 }
 
 const KINDS: [EntryKind | 'list', string][] = [['list', 'One of a list'], ['number', 'A number'], ['whole', 'A whole number'], ['date', 'A date'], ['length', 'A text of a certain length'], ['formula', 'What passes a formula']];

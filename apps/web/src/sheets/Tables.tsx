@@ -21,7 +21,7 @@ export function TableDialog({ desk, onClose }: { desk: Desk; onClose: () => void
     <Field label={t('Cells')} autoFocus required value={place} onChange={(e) => { setPlace(e.target.value); setWrong(''); }} />
     <label className="check"><input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} />{t('The first row is a heading')}</label>
     <Looks look={look} onPick={setLook} />
-    {wrong && <p className="error" role="alert">{wrong}</p>}<footer><Button onClick={onClose}>{t('Cancel')}</Button><Button type="submit" look="primary">{t('Make a table')}</Button></footer></form></Dialog>;
+    {wrong && <p className="error" role="alert">{t(wrong)}</p>}<footer><Button onClick={onClose}>{t('Cancel')}</Button><Button type="submit" look="primary">{t('Make a table')}</Button></footer></form></Dialog>;
 }
 function Looks({ look, onPick }: { look: TableLook; onPick: (l: TableLook) => void }) {
   return <fieldset className="table-looks"><legend>{t('Colours')}</legend>{(Object.keys(LOOKS) as TableLook[]).map((k) => <button key={k} type="button" aria-pressed={k === look} aria-label={t(LOOKS[k])} title={t(LOOKS[k])} onClick={() => onPick(k)}><i style={{ background: TABLE_LOOKS[k][0] || '#fff', boxShadow: TABLE_LOOKS[k][0] ? undefined : 'inset 0 -2px #64748b' }} /><i /><i style={{ background: TABLE_LOOKS[k][1] }} /><i /></button>)}</fieldset>;

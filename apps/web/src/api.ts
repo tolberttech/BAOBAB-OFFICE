@@ -1,3 +1,5 @@
+import { t } from './i18n.ts';
+
 export type Role = 'owner' | 'editor' | 'viewer';
 export interface User { id: string; email: string; name: string; mfa: boolean; createdAt: string; org?: { id: string; name: string; role: 'owner' | 'admin' | 'member'; /** The account was made for the organisation. */ managed: boolean } | null; /** What must be done before anything else. */ needs?: 'password' | 'mfa' | null }
 export type Made = 'document' | 'spreadsheet' | 'presentation' | 'form';
@@ -16,7 +18,7 @@ export class ApiError extends Error {
   constructor(status: number, code: string, message: string) { super(message); this.status = status; this.code = code; }
   get offline() { return this.status === 0; }
 }
-export const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const messageOf = (e: unknown) => t(e instanceof Error ? e.message : String(e));
 
 let onSignedOut = () => {}, onNeeds = () => {};
 /** The organisation asks for something before this person can go on. */

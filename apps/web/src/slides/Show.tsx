@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, CirclePause, CirclePlay, Eraser, Maximize, M
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { assetsOf, Deck, slideName, stepsOf, type Presentation, type Slide } from '@baobab/slides';
 import { OpenFile } from '../Frame.tsx';
-import { t } from '../i18n.ts';
+import { locale, t } from '../i18n.ts';
 import type { DocSession } from '../session.ts';
 import { Button, IconButton, toast } from '../ui/kit.tsx';
 import { assetUrl } from '../assets.ts';
@@ -99,7 +99,7 @@ function SpeakerDesk({ session, file }: { session: DocSession; file: string }) {
   const step = at?.step ?? 0, left = stepsOf(slide).length - step, next = left > 0 ? slide : slides[i + 1], wide = w > 860, main = Math.min((wide ? w * 0.6 : w) - 40, ((h * (wide ? 0.62 : 0.4)) * show.size.w) / show.size.h), side = Math.min((wide ? w * 0.36 : w * 0.45) - 40, 460), gone = Math.max(0, Math.floor(((paused ?? time) - (start ?? time)) / 1000)), two = (n: number) => String(n).padStart(2, '0');
   return (
     <main className="speaker">
-      <header><b role="timer" aria-label={t('Time since the start')}>{Math.floor(gone / 3600) ? `${Math.floor(gone / 3600)}:` : ''}{two(Math.floor(gone / 60) % 60)}:{two(gone % 60)}</b><IconButton label={paused ? t('Go on') : t('Pause the clock')} onClick={() => { if (paused) { setStart((s) => (s ?? 0) + Date.now() - paused); setPaused(null); } else setPaused(Date.now()); }}>{paused ? <CirclePlay /> : <CirclePause />}</IconButton><IconButton label={t('Start the clock again')} onClick={() => { setStart(Date.now()); if (paused) setPaused(Date.now()); }}><RotateCcw /></IconButton><span className="space" /><span>{new Date(time).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span></header>
+      <header><b role="timer" aria-label={t('Time since the start')}>{Math.floor(gone / 3600) ? `${Math.floor(gone / 3600)}:` : ''}{two(Math.floor(gone / 60) % 60)}:{two(gone % 60)}</b><IconButton label={paused ? t('Go on') : t('Pause the clock')} onClick={() => { if (paused) { setStart((s) => (s ?? 0) + Date.now() - paused); setPaused(null); } else setPaused(Date.now()); }}>{paused ? <CirclePlay /> : <CirclePause />}</IconButton><IconButton label={t('Start the clock again')} onClick={() => { setStart(Date.now()); if (paused) setPaused(Date.now()); }}><RotateCcw /></IconButton><span className="space" /><span>{new Date(time).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</span></header>
       {!on && <p className="notice">{t('The show is not running. Start it in the other window with Present.')}</p>}
       <section className="speaker-now" aria-label={t('On the screen now')}><h1>{at?.over ? t('The end') : t('Slide {n} of {m}', { n: i + 1, m: slides.length })}{at?.black ? ` · ${t('Black screen')}` : ''}</h1><SlideView slide={slide} show={show} file={file} scale={main / show.size.w} state={stateAt(slide, step)} />
         <footer><Button icon={<ChevronLeft />} disabled={!on} onClick={() => say({ go: 'back' })}>{t('Back')}</Button><Button look="primary" icon={<ChevronRight />} disabled={!on} onClick={() => say({ go: 'next' })}>{t('Next')}</Button><Button icon={<Moon />} disabled={!on} onClick={() => say({ go: 'black' })}>{t('Black screen')}</Button><Button icon={<X />} disabled={!on} onClick={() => say({ go: 'end' })}>{t('End')}</Button></footer></section>

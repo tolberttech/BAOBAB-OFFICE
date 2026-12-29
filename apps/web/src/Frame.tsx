@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode 
 import { importNotes } from './actions.ts';
 import { api, messageOf, request, type FileInfo, type User } from './api.ts';
 import { Share } from './editor/Share.tsx';
-import { t, when } from './i18n.ts';
+import { locale, t, when } from './i18n.ts';
 import { forget, local } from './local.ts';
 import { go } from './router.ts';
 import { DocSession, type SessionState } from './session.ts';
@@ -101,7 +101,7 @@ export function Versions<T>({ session, editable, connected, preview, restore }: 
   const goBack = async ({ version, content }: NonNullable<typeof open>) => {
     try {
       if (!(await session.whenSaved(8000))) throw new Error(t('Wait until the file is saved, then try again.'));
-      await api('POST', url, { name: t('Before going back to {date}', { date: new Date(version.at).toLocaleString() }).slice(0, 100) });
+      await api('POST', url, { name: t('Before going back to {date}', { date: new Date(version.at).toLocaleString(locale) }).slice(0, 100) });
       restore(content);
       setOpen(null); load(); toast(t('This is the file as it was. The later version is kept in the list.'));
     } catch (e) { toast(messageOf(e), { error: true }); }
@@ -110,9 +110,9 @@ export function Versions<T>({ session, editable, connected, preview, restore }: 
   return (
     <div className="versions">
       {editable && <form onSubmit={(e) => { e.preventDefault(); const f = e.currentTarget, name = String(new FormData(f).get('name')); void (async () => { try { await session.whenSaved(8000); await api('POST', url, { name }); f.reset(); load(); toast(t('Version saved.')); } catch (err) { toast(messageOf(err), { error: true }); } })(); }}><label className="field">{t('Name this version')}<input name="name" required maxLength={100} placeholder={t('For example: sent to the board')} /></label><Button type="submit">{t('Save version')}</Button></form>}
-      <ul>{list?.map((v) => <li key={v.id}><button type="button" onClick={() => look(v)}><b>{v.name ?? new Date(v.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</b><small>{[v.name && when(v.at), v.by].filter(Boolean).join(' · ')}</small></button></li>)}</ul>
+      <ul>{list?.map((v) => <li key={v.id}><button type="button" onClick={() => look(v)}><b>{v.name ?? new Date(v.at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}</b><small>{[v.name && when(v.at), v.by].filter(Boolean).join(' · ')}</small></button></li>)}</ul>
       {list && !list.length && <p className="hint">{t('Versions are saved by themselves while you work.')}</p>}
-      {open && <Dialog wide title={open.version.name ?? new Date(open.version.at).toLocaleString()} onClose={() => setOpen(null)}>{preview(open.content)}<footer><Button onClick={() => setOpen(null)}>{t('Close')}</Button>{editable && <Button look="primary" icon={<RotateCcw />} onClick={() => goBack(open)}>{t('Go back to this version')}</Button>}</footer></Dialog>}
+      {open && <Dialog wide title={open.version.name ?? new Date(open.version.at).toLocaleString(locale)} onClose={() => setOpen(null)}>{preview(open.content)}<footer><Button onClick={() => setOpen(null)}>{t('Close')}</Button>{editable && <Button look="primary" icon={<RotateCcw />} onClick={() => goBack(open)}>{t('Go back to this version')}</Button>}</footer></Dialog>}
     </div>
   );
 }

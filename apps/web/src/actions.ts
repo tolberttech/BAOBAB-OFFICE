@@ -2,9 +2,10 @@
 import type { User } from './api.ts';
 import { messageOf } from './api.ts';
 import { createDocument, createForm, createPresentation, createSpreadsheet } from './documents.ts';
-import { t } from './i18n.ts';
+import { inOwnWords, language, t } from './i18n.ts';
 import { go } from './router.ts';
 import { toast } from './ui/kit.tsx';
+import { DEFAULT_META } from '@baobab/docs';
 import { TEMPLATES, templateContent } from '@baobab/docs/templates';
 import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
 import { FORM_TEMPLATES } from '@baobab/forms/templates';
@@ -18,26 +19,26 @@ export const workingIn = () => here;
 export async function newDocument(user: User, template?: string) {
   try {
     const chosen = TEMPLATES.find((x) => x.id === template);
-    go(`/d/${await createDocument(chosen ? templateContent(chosen) : {}, { owner: user.name, folder: here })}`);
+    go(`/d/${await createDocument(chosen ? await inOwnWords(templateContent(chosen)) : language === 'en' ? {} : { meta: { ...DEFAULT_META, title: t('Untitled document') } }, { owner: user.name, folder: here })}`);
   } catch (e) { toast(messageOf(e), { error: true }); }
 }
 
 export async function newSpreadsheet(user: User, template = 'blank') {
   try {
     const chosen = SHEET_TEMPLATES.find((x) => x.id === template)!, sign = localCurrency();
-    go(`/s/${await createSpreadsheet(chosen.make(sign), { owner: user.name, folder: here })}`);
+    go(`/s/${await createSpreadsheet(await inOwnWords(chosen.make(sign)), { owner: user.name, folder: here })}`);
   } catch (e) { toast(messageOf(e), { error: true }); }
 }
 export async function newPresentation(user: User, template = 'blank') {
-  try { go(`/p/${await createPresentation(SLIDE_TEMPLATES.find((x) => x.id === template)!.make(), { owner: user.name, folder: here })}`); } catch (e) { toast(messageOf(e), { error: true }); }
+  try { go(`/p/${await createPresentation(await inOwnWords(SLIDE_TEMPLATES.find((x) => x.id === template)!.make()), { owner: user.name, folder: here })}`); } catch (e) { toast(messageOf(e), { error: true }); }
 }
 export async function newForm(user: User, template = 'blank') {
-  try { go(`/q/${await createForm(FORM_TEMPLATES.find((x) => x.id === template)!.make(), { owner: user.name, folder: here })}`); } catch (e) { toast(messageOf(e), { error: true }); }
+  try { go(`/q/${await createForm(await inOwnWords(FORM_TEMPLATES.find((x) => x.id === template)!.make()), { owner: user.name, folder: here })}`); } catch (e) { toast(messageOf(e), { error: true }); }
 }
 /** The money sign for the country this device is set to, when that is known. */
 function localCurrency(): string | undefined {
   const region = navigator.languages.map((l) => { try { return new Intl.Locale(l).region; } catch { return undefined; } }).find(Boolean);
-  return region && ({ NG: '₦', GH: 'GH₵', KE: 'KSh', UG: 'USh', TZ: 'TSh', ZA: 'R', RW: 'FRw', ZM: 'ZK', EG: 'E£', ET: 'Br', ER: 'Nfk', LR: 'L$', SL: 'Le', GB: '£', US: '$' } as Record<string, string>)[region];
+  return region && ({ NG: '₦', GH: 'GH₵', KE: 'KSh', UG: 'USh', TZ: 'TSh', ZA: 'R', RW: 'FRw', ZM: 'ZK', EG: 'E£', ET: 'Br', ER: 'Nfk', LR: 'L$', SL: 'Le', ...Object.fromEntries(['CI', 'SN', 'ML', 'BF', 'NE', 'TG', 'BJ', 'GW', 'CM', 'GA', 'CG', 'TD', 'CF', 'GQ'].map((c) => [c, 'FCFA'])), GB: '£', US: '$' } as Record<string, string>)[region];
 }
 
 /** What an import could not keep, shown once when the file opens. */

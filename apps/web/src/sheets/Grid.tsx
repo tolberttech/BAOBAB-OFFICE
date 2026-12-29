@@ -297,7 +297,7 @@ function cell(book: Book, s: SheetView, r: number, c: number, m: Rect | undefine
   const link = full && text ? linkAt(book, s, r, c) : null; if (link && !own.color) color = '#0b57a4';
   const css: CSSProperties = { left, width, ...(m ? { height, zIndex: 1 } : {}), ...(st.fill ? { background: st.fill } : {}), ...(covered.has(c) ? { borderRightColor: 'transparent' } : {}) };
   const words: CSSProperties = full ? { ...(drawn?.icon ? { paddingLeft: 21 } : {}), font: fontOf(st), fontFamily: family(st), lineHeight: LINE, justifyContent: H[h ?? 'left'], alignItems: V[st.v ?? 'bottom'], textAlign: h, left: -shift, width: room + shift - 1, ...(color ? { color } : {}), ...(st.indent ? { [h === 'right' ? 'paddingRight' : 'paddingLeft']: PAD + st.indent * 9 } : {}), ...(st.wrap ? { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } : {}), ...(st.u || st.s || link ? { textDecoration: `${st.u || link ? 'underline ' : ''}${st.s ? 'line-through' : ''}` } : {}) } : {};
-  const why = full ? book.explain(s, r, c) : null;
+  const why = full ? t(book.explain(s, r, c) ?? '') || null : null;
   return (
     <div key={s.cols[c]} {...(here ? { id: `cell-${r}-${c}` } : {})} role="gridcell" aria-colindex={c + 1} aria-label={`${address(r, c)}${text ? ` ${text.startsWith('#') && !why ? book.text(s, r, c) : text}` : ''}${why ? `. ${why}` : book.isFormula(s, r, c) ? `, ${t('formula')}` : ''}${link ? `, ${t('link')}` : ''}${drawn?.spark ? `, ${t('small chart')}` : ''}${open ? `, ${t('has a comment')}` : ''}`} className="cell" style={css}>
       {drawn && <Drawing d={drawn} />}

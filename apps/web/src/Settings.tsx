@@ -3,6 +3,7 @@ import qrcode from 'qrcode-generator';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, messageOf, request, type User } from './api.ts';
 import { t, when } from './i18n.ts';
+import { LanguageChoice } from './Language.tsx';
 import { NoticeSettings } from './Notices.tsx';
 import { go } from './router.ts';
 import { applyTheme, theme, type Theme } from './theme.ts';
@@ -29,11 +30,12 @@ export function Settings({ user, onUser, onSignOut, onDeleted }: { user: User; o
   const act = async (work: () => Promise<unknown>, done: string) => { setBusy(true); try { await work(); toast(done); load(); return true; } catch (e) { toast(messageOf(e), { error: true }); return false; } finally { setBusy(false); } };
   const code = user.mfa && <Field label={t('Code from your authenticator app')} name="code" required autoComplete="one-time-code" />;
   return (
-    <div className="settings">
+    <main className="settings">
       <header><IconButton label={t('Back')} onClick={() => go('/')}><ArrowLeft /></IconButton><h1>{t('Settings')}</h1><Button onClick={onSignOut}>{t('Sign out')}</Button></header>
       <section><h2>{t('You')}</h2>
         <form onSubmit={(e) => { const { name } = values(e); void act(async () => onUser((await api<{ user: User }>('PATCH', '/me', { name })).user), t('Saved.')); }}><Field label={t('Name')} name="name" defaultValue={user.name} required maxLength={100} hint={user.email} /><Button type="submit" disabled={busy}>{t('Save name')}</Button></form>
         <fieldset className="choices"><legend>{t('Appearance')}</legend>{([['system', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']] as const).map(([id, label]) => <label key={id}><input type="radio" name="look" checked={look === id} onChange={() => { applyTheme(id); setLook(id); }} />{t(label)}</label>)}</fieldset>
+        <LanguageChoice />
       </section>
       <NoticeSettings />
       {user.org ? <section><h2>{t('Organisation')}</h2><p>{t('You are in {name}.', { name: user.org.name })} {user.org.managed && t('Your account belongs to it: its administrators can lock it or give you a new password.')}</p><Button onClick={() => go('/organisation')}>{user.org.role === 'member' ? t('See who is in it') : t('Manage it')}</Button></section>
@@ -52,7 +54,7 @@ export function Settings({ user, onUser, onSignOut, onDeleted }: { user: User; o
       {mfa === 'on' && <MfaSetup onClose={() => setMfa(null)} onDone={() => { onUser({ ...user, mfa: true }); load(); }} />}
       {mfa === 'off' && <Dialog title={t('Turn off two-step sign-in')} onClose={() => setMfa(null)}><form onSubmit={(e) => { const v = values(e); void act(() => api('POST', '/me/mfa/off', v), t('Two-step sign-in is off.')).then((ok) => { if (ok) { setMfa(null); onUser({ ...user, mfa: false }); } }); }}><Field label={t('Password')} name="password" type="password" required autoComplete="current-password" />{code}<footer><Button type="submit" look="danger" disabled={busy}>{t('Turn off')}</Button></footer></form></Dialog>}
       {deleting && <Dialog title={t('Delete your account?')} onClose={() => setDeleting(false)}><form onSubmit={(e) => { const v = values(e); void act(() => api('POST', '/me/delete', v), t('Your account was deleted.')).then((ok) => { if (ok) onDeleted(); }); }}><p>{t('This cannot be undone. Enter your password to go ahead.')}</p><Field label={t('Password')} name="password" type="password" required autoComplete="current-password" />{code}<footer><Button onClick={() => setDeleting(false)}>{t('Keep my account')}</Button><Button type="submit" look="danger" disabled={busy}>{t('Delete everything')}</Button></footer></form></Dialog>}
-    </div>
+    </main>
   );
 }
 

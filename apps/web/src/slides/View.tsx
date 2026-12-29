@@ -4,7 +4,7 @@ import { memo, useEffect, useLayoutEffect, useId, useRef, useState, type CSSProp
 import { backOf, behind, cellLook, chartOf, decoration, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, shapePath, SLOTS, usual, type Blend, type ChartItem, type Color, type Item, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
 import { assetUrl } from '../assets.ts';
 import { FALLBACK } from '../fonts.ts';
-import { t } from '../i18n.ts';
+import { locale, t } from '../i18n.ts';
 import { DataChart } from '../sheets/Chart.tsx';
 import { MediaView } from './Media.tsx';
 
@@ -92,7 +92,7 @@ const ItemView = memo(function ItemView({ i, slide, theme, file, hide, hints, li
 const BEHIND: HTMLAttributes<HTMLDivElement> = { 'aria-hidden': true, className: 'item behind' };
 /** The slide itself, `scale` times its real size. `over` are places that differ for the moment, while something is dragged. */
 export function SlideView({ slide, show, file, scale, over, itemProps, children, state, ...extra }: Extra & { slide: Slide; show: Pick<Presentation, 'size' | 'theme'> & Partial<Pick<Presentation, 'slides' | 'masters'>>; file: string; scale: number; over?: Record<string, Partial<Item>> | null; itemProps?: (i: Item) => HTMLAttributes<HTMLDivElement>; children?: ReactNode; state?: StateOf }) {
-  const { size, theme } = show, day = new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  const { size, theme } = show, day = new Date().toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' });
   return (
     <div className="slide-frame" style={{ width: size.w * scale, height: size.h * scale }}>
       <div className="slide" style={{ ...themeVars(theme), width: size.w, height: size.h, transform: `scale(${scale})`, background: ground(backOf(slide, theme), slide.blend) }}>

@@ -303,7 +303,7 @@ function Tabs({ desk, s, onLock }: { desk: Desk; s: SheetView; onLock: () => voi
 
 function Status({ desk, s, zoom, onZoom }: { desk: Desk; s: SheetView; zoom: number; onZoom: (z: number) => void }) {
   const { q } = desk, sums = useMemo(() => desk.sums(), [desk.book.version, s, rangeName(q)]), why = desk.typing ? null : desk.book.explain(s, desk.sel.r, desk.sel.c), from = why || desk.typing ? null : desk.book.filledFrom(s, desk.sel.r, desk.sel.c), out = s.filteredOut.size;
-  return <footer className="status">{why ? <span className="why-text" role="status">{why}</span> : from ? <span role="status">{t('Filled in by the formula in {place}', { place: `${colName(from.c)}${from.r + 1}` })}</span> : out > 0 && <span>{out === 1 ? t('1 row is hidden by the filter') : t('{n} rows are hidden by the filter', { n: out })}</span>}<span className="space" />
+  return <footer className="status">{why ? <span className="why-text" role="status">{t(why)}</span> : from ? <span role="status">{t('Filled in by the formula in {place}', { place: `${colName(from.c)}${from.r + 1}` })}</span> : out > 0 && <span>{out === 1 ? t('1 row is hidden by the filter') : t('{n} rows are hidden by the filter', { n: out })}</span>}<span className="space" />
     {sums && sums.count > 1 && <>{sums.numbers > 1 && <><span>{t('Sum: {n}', { n: show(sums.sum, sums.nf).text })}</span><span>{t('Average: {n}', { n: show(sums.sum / sums.numbers, sums.nf ?? '#,##0.##########').text.replace(/\.$/, '') })}</span></>}<span>{t('Count: {n}', { n: sums.count })}</span></>}
     <label>{t('Zoom')} <select value={zoom} onChange={(e) => onZoom(Number(e.target.value))}>{[0.5, 0.75, 0.9, 1, 1.25, 1.5, 2].map((z) => <option key={z} value={z}>{Math.round(z * 100)}%</option>)}</select></label></footer>;
 }

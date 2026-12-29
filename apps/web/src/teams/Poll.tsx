@@ -14,7 +14,7 @@ export function NewPoll({ onSend, onClose }: { onSend: (question: string, poll: 
     <Field label={t('Question')} name="question" required maxLength={500} autoFocus placeholder={t('When do we meet?')} />
     <fieldset><legend>{t('Choices')}</legend>{choices.map((c, i) => <div key={c.id}><input ref={i === choices.length - 1 ? last : undefined} value={c.text} maxLength={200} aria-label={t('Choice {n}', { n: i + 1 })} onChange={(e) => setChoices(choices.map((x) => (x.id === c.id ? { ...x, text: e.target.value } : x)))} onKeyDown={(e) => { if (e.key === 'Enter' && i === choices.length - 1 && c.text.trim()) { e.preventDefault(); add(); } }} />{choices.length > 2 && <IconButton label={t('Take choice {n} away', { n: i + 1 })} onClick={() => setChoices(choices.filter((x) => x.id !== c.id))}><X /></IconButton>}</div>)}{choices.length < 12 && <Button look="quiet" icon={<Plus />} onClick={add}>{t('Another choice')}</Button>}</fieldset>
     <label className="check"><input type="checkbox" checked={many} onChange={(e) => setMany(e.target.checked)} />{t('People may choose more than one')}</label><p className="hint">{t('Everyone in the chat sees who chose what.')}</p>
-    {error && <p className="error" role="alert">{error}</p>}<footer><Button onClick={onClose}>{t('Cancel')}</Button><Button type="submit" look="primary">{t('Send')}</Button></footer></form></Dialog>;
+    {error && <p className="error" role="alert">{t(error)}</p>}<footer><Button onClick={onClose}>{t('Cancel')}</Button><Button type="submit" look="primary">{t('Send')}</Button></footer></form></Dialog>;
 }
 
 export function PollCard({ m, store }: { m: Message; store: TeamStore }) {

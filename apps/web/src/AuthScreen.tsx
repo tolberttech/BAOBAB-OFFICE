@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, messageOf, type User } from './api.ts';
 import { t } from './i18n.ts';
+import { LanguageChoice } from './Language.tsx';
 import { Button, Field, Logo } from './ui/kit.tsx';
 
 export function AuthScreen({ onUser, why, invite }: { onUser: (u: User) => void; /** What it is needed for, when that is not plain. */ why?: string; /** An invitation to an organisation. New accounts belong to it. */ invite?: string }) {
@@ -33,9 +34,10 @@ export function AuthScreen({ onUser, why, invite }: { onUser: (u: User) => void;
           <Field label={t('Email')} name="email" type="email" autoComplete="email" required maxLength={254} />
           <Field label={t('Password')} name="password" type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required minLength={mode === 'register' ? 10 : undefined} hint={mode === 'register' ? t('At least 10 characters. A few unrelated words work well.') : undefined} />
           {needCode && <Field label={t('Code from your authenticator app')} name="code" autoComplete="one-time-code" inputMode="text" required autoFocus hint={t('Lost your phone? Enter one of your recovery codes.')} />}
-          {error && <p className="error" role="alert">{error}</p>}
+          {error && <p className="error" role="alert">{t(error)}</p>}
           <Button type="submit" look="primary" disabled={busy}>{busy ? t('One moment…') : mode === 'login' ? t('Sign in') : t('Create account')}</Button>
           {(open || mode === 'register') && <p className="swap">{mode === 'login' ? t('New here?') : t('Already have an account?')} <button type="button" onClick={swap}>{mode === 'login' ? t('Create an account') : t('Sign in')}</button></p>}
+          <LanguageChoice small />
         </form>
       </section>
     </main>

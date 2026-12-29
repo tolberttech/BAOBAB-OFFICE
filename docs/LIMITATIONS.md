@@ -154,7 +154,9 @@ Not built: Mail, Grandpa AI, desktop apps, billing. They do not appear in the ap
 ## Everything else
 
 - No email of any kind: no confirmation, reset, invitation or notice. Sharing works only with people who already have an account.
-- English only. The text is ready for translation, but no language is claimed until someone has translated and tested it.
+- English and French. A test makes sure that no sentence is missing in French and a tour of the screens looks for English that is left, but **no native speaker has checked the French yet**; Settings says so.
+- In French, still English: the names of functions in Sheets and what they need, the names of picture signs, notices sent to a closed browser, and events typed in words. Cells show numbers with a point, not a comma.
+- A file is made in the language of the person who makes it, and is not translated afterwards.
 - An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, Calendar, Forms, organisations, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
 - One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.
 - No automatic backups or monitoring. [Deployment](DEPLOYMENT.md) gives a backup command that was tested.

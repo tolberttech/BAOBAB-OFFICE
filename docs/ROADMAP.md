@@ -15,7 +15,7 @@ The order is that of the brief. A phase is done when its software works, is docu
 | 8 | Collaboration and Teams | **Done for up to 8 people in a call.** Remaining: larger meetings, which need a media server. |
 | 9 | Mail, Calendar, Forms | **Calendar and Forms done.** Mail needs an email provider. |
 | 10 | Desktop apps | Needs signing certificates |
-| 11 | Organisations, roles, single sign-on, retention, languages, billing | **Organisations, roles, rules, activity log and retention done.** Single sign-on, languages and billing are open. |
+| 11 | Organisations, roles, single sign-on, retention, languages, billing | **Organisations, roles, rules, activity log, retention and French done.** Single sign-on, more languages and billing are open. |
 
 ## Next: more of Microsoft Office
 
@@ -61,5 +61,5 @@ Thirteen are met, three more with listed losses, and two are not started.
 | An email sending service | Password reset, confirming addresses, invitations |
 | A Grandpa AI key with an allowance above $0, and a yes to using it with whichever model it runs | Phase 5 |
 | The licence for this repository, and the official Baobab Office logo | The release. A simple mark stands in for the logo. |
-| Translators for each language | A language is offered only once translated and tested |
+| A native speaker to check the French, and translators for other languages | The French is complete but unchecked, and says so in Settings |
 | Apple and Microsoft signing certificates | Phase 10 |

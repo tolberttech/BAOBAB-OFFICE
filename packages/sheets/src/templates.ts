@@ -1,5 +1,5 @@
 /** Ready-made spreadsheets. Amounts start empty or as clearly marked examples, and every total is a real formula. */
-import { currencyFormat } from './values.ts';
+import { CURRENCIES, currencyFormat } from './values.ts';
 import { address, emptySheet, emptyWorkbook, type Cell, type Sheet, type Style, type Workbook } from './model.ts';
 
 export interface SheetTemplate { id: string; name: string; about: string; make(sign?: string): Workbook }
@@ -11,7 +11,7 @@ function lay(name: string, rows: (Entry[] | null)[], widths: number[], more: Par
   return { ...emptySheet(name), cells, colInfo: Object.fromEntries(widths.map((size, i) => [i, { size }])), rowInfo: { 0: { size: 36 } }, ...more };
 }
 const heads = (...t: string[]): Entry[] => t.map((x, i) => [x, { ...HEAD, h: i ? 'right' : 'left' }]);
-const money = (sign?: string) => (sign ? currencyFormat({ sign, decimals: 2 }) : '#,##0.00');
+const money = (sign?: string) => (sign ? currencyFormat(CURRENCIES.find((c) => c.sign === sign) ?? { sign, decimals: 2 }) : '#,##0.00');
 
 export const SHEET_TEMPLATES: SheetTemplate[] = [
   { id: 'blank', name: 'Blank spreadsheet', about: 'Start with empty cells', make: () => emptyWorkbook() },

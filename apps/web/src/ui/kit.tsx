@@ -72,7 +72,7 @@ const watchers = new Set<() => void>();
 const show = (list: Toast[]) => { toasts = list; watchers.forEach((f) => f()); };
 /** Says something for a few seconds. The answer takes it away sooner, for example when the work it speaks of is done. */
 export function toast(text: string, options: { error?: boolean; action?: Toast['action']; stay?: boolean } = {}): () => void {
-  const id = nextToast++;
+  const id = nextToast++; text = t(text);
   show([...toasts.filter((x) => x.text !== text), { id, text, ...options }].slice(-3));
   if (!options.stay) setTimeout(() => show(toasts.filter((x) => x.id !== id)), options.error || options.action ? 9000 : 4000);
   return () => show(toasts.filter((x) => x.id !== id));

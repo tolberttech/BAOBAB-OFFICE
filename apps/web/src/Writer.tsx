@@ -24,7 +24,7 @@ import { Comments, Outline, PageSetup, VersionPreview } from './editor/Panels.ts
 import { Toolbar } from './editor/Toolbar.tsx';
 import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Versions } from './Frame.tsx';
 import { FALLBACK } from './fonts.ts';
-import { t } from './i18n.ts';
+import { locale, t } from './i18n.ts';
 import { go } from './router.ts';
 import type { DocSession, SessionState } from './session.ts';
 import { Button, colorOf, download, IconButton, MenuItem, toast } from './ui/kit.tsx';
@@ -234,6 +234,6 @@ function Notes({ editor, editable }: { editor: Editor; editable: boolean }) {
 
 function Status({ editor, zoom, onZoom }: { editor: Editor; zoom: number; onZoom: (z: number) => void }) {
   const { words, letters } = useDocument(editor, (doc) => { const s = plainText(doc); return { words: s.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/gu)?.length ?? 0, letters: [...s.replace(/\n/g, '')].length }; });
-  return <footer className="status"><span>{words === 1 ? t('1 word') : t('{n} words', { n: words.toLocaleString() })}</span><span>{t('{n} characters', { n: letters.toLocaleString() })}</span><span className="space" />
+  return <footer className="status"><span>{words === 1 ? t('1 word') : t('{n} words', { n: words.toLocaleString(locale) })}</span><span>{t('{n} characters', { n: letters.toLocaleString(locale) })}</span><span className="space" />
     <label>{t('Zoom')} <select value={zoom} onChange={(e) => onZoom(Number(e.target.value))}>{[0.5, 0.75, 0.9, 1, 1.25, 1.5, 2].map((z) => <option key={z} value={z}>{Math.round(z * 100)}%</option>)}</select></label></footer>;
 }

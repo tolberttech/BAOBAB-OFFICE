@@ -1,0 +1,46 @@
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+
+const words = JSON.parse(await readFile(new URL('../apps/web/src/lang/fr.json', import.meta.url), 'utf8')) as Record<string, string>;
+/** The French of a sentence. A sentence that is not in the table is a mistake in the test. */
+const fr = (s: string, values: Record<string, string> = {}) => { if (!words[s]) throw new Error(`No French for “${s}”`); return words[s].replace(/\{(\w+)\}/g, (m, k: string) => values[k] ?? m); };
+/** Nothing on the screen is still English, and nothing sticks out of its button or of the page: French is longer. */
+async function french(page: Page, screen: string) {
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/fr-${screen}.png` });
+  const found = await page.evaluate((words) => {
+    const left = (s: string | null | undefined) => !!s && words[s.trim()] !== undefined && words[s.trim()] !== s.trim() && !Object.values(words).includes(s.trim()), out: string[] = [], seen = (e: Element) => e.checkVisibility() && !e.closest('[data-own], [contenteditable=true], .avatar');
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n = walk.nextNode(); n; n = walk.nextNode()) if (seen(n.parentElement!) && left(n.textContent)) out.push(`text: ${n.textContent}`);
+    for (const a of ['aria-label', 'title', 'placeholder', 'alt']) for (const e of document.querySelectorAll(`[${a}]`)) if (left(e.getAttribute(a))) out.push(`${a}: ${e.getAttribute(a)}`);
+    for (const e of document.querySelectorAll('button, [role=tab], [role=menuitem], label, h1, h2, h3')) if (seen(e) && getComputedStyle(e).overflowX === 'visible' && e.scrollWidth > e.clientWidth + 2 && e.clientWidth > 0) out.push(`sticks out: ${e.textContent!.slice(0, 60)}`);
+    for (const e of document.querySelectorAll('button, a, input, select')) { const box = e.closest('aside, nav, dialog, header, [role=dialog], main'); if (!box || !seen(e) || e.closest('.sr')) continue; let p = e.parentElement; while (p && p !== box && !/auto|scroll|hidden/.test(getComputedStyle(p).overflowX)) p = p.parentElement; if (p === box && !/auto|scroll/.test(getComputedStyle(box).overflowX) && e.getBoundingClientRect().right > box.getBoundingClientRect().right + 1 && box.getBoundingClientRect().right > 0) out.push(`past the edge: ${e.textContent!.slice(0, 60)}`); }
+    if (document.documentElement.scrollWidth > innerWidth) out.push('the page scrolls sideways'); return [...new Set(out)];
+  }, words);
+  expect.soft(found, screen).toEqual([]);
+}
+for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['phone', { width: 380, height: 760 }]] as const) test(`everything is in French, on a ${name}`, async ({ browser }) => {
+  test.setTimeout(120_000);
+  const context = await browser.newContext({ viewport, locale: 'fr-CI', reducedMotion: 'reduce' }), page = await context.newPage(), wide = name === 'desktop', shot = (s: string) => french(page, `${name}-${s}`);
+  /** Every panel at the side and every menu of a screen, one after the other. */
+  const everyPanel = async (screen: string) => {
+    const rail = page.locator('.rail button'), menus = page.locator('button[aria-expanded]:visible:enabled');
+    for (let i = 0; i < await rail.count(); i++) { await rail.nth(i).click(); await shot(`${screen}-panel-${i}`); } if (await rail.count()) await rail.last().click();
+    if (wide) for (let i = 0; i < await menus.count(); i++) { await menus.nth(i).click(); await shot(`${screen}-menu-${i}`); await page.keyboard.press('Escape'); }
+  };
+  await page.goto('/'); await expect(page.locator('html')).toHaveAttribute('lang', 'fr'); await expect(page.getByRole('heading', { name: fr('Sign in') })).toBeVisible(); await shot('sign-in');
+  // What the server says is translated as well.
+  await page.getByLabel(fr('Email')).fill('nobody@example.org'); await page.getByLabel(fr('Password')).fill('a long password 1'); await page.getByRole('button', { name: fr('Sign in'), exact: true }).click(); await expect(page.getByRole('alert')).toHaveText(fr('The email or password is not right.'));
+  await page.getByRole('button', { name: fr('Create an account') }).click(); await page.getByLabel(fr('Your name')).fill('Awa Koné'); await page.getByLabel(fr('Email')).fill(`awa-${crypto.randomUUID().slice(0, 8)}@example.org`); await page.getByLabel(fr('Password')).fill('a long password 1'); await page.getByRole('button', { name: fr('Create account') }).click();
+  await expect(page.getByRole('button', { name: fr('Blank document') })).toBeVisible(); await shot('home');
+  await page.getByRole('button', { name: fr('Project proposal') }).click(); await expect(page.getByRole('textbox', { name: fr('Document text') })).toBeVisible(); await expect(page.locator('.saved')).toHaveText(fr('Saved')); await shot('writer');
+  await everyPanel('writer');
+  await page.goto('/'); await page.getByRole('button', { name: fr('Monthly budget') }).click(); await expect(page.getByRole('grid')).toBeVisible(); await expect(page.locator('.saved')).toHaveText(fr('Saved')); await shot('sheets'); await everyPanel('sheets');
+  await page.goto('/'); await page.getByRole('button', { name: fr('Lesson') }).click(); await expect(page.locator('.saved')).toHaveText(fr('Saved')); await shot('slides'); await everyPanel('slides');
+  await page.goto('/'); await page.getByRole('button', { name: fr('Customer feedback') }).click(); await expect(page.locator('.saved')).toHaveText(fr('Saved')); await shot('forms'); await everyPanel('forms');
+  for (const path of ['files', 'trash', 'teams', 'calendar', 'settings', 'organisation']) { await page.goto(`/${path}`); await expect(page.getByRole('heading').first()).toBeVisible(); await page.waitForLoadState('networkidle').catch(() => {}); await shot(path); if (path !== 'trash') await everyPanel(path); }
+  await context.close();
+});
+test('the language is chosen in Settings, and stays', async ({ page }) => {
+  await page.goto('/'); await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible(); await page.getByLabel('Language').selectOption('fr'); await expect(page.getByRole('heading', { name: fr('Sign in') })).toBeVisible(); await page.reload(); await expect(page.getByRole('heading', { name: fr('Sign in') })).toBeVisible();
+  await page.getByRole('button', { name: fr('Create an account') }).click(); await page.getByLabel(fr('Your name')).fill('Awa Koné'); await page.getByLabel(fr('Email')).fill(`awa-${crypto.randomUUID().slice(0, 8)}@example.org`); await page.getByLabel(fr('Password')).fill('a long password 1'); await page.getByRole('button', { name: fr('Create account') }).click(); await expect(page.getByRole('button', { name: fr('Blank document') })).toBeVisible();
+  await page.goto('/settings'); await expect(page.getByLabel(fr('Language'))).toHaveValue('fr'); await page.getByLabel(fr('Language')).selectOption('en'); await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible(); await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+});

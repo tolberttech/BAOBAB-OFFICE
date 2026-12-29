@@ -40,7 +40,7 @@ export const SLIDE_TEMPLATES: SlideTemplate[] = [
     slide(t, 'two', { title: 'Risks and next steps', body: ['Risk, and what we do about it'], body2: ['Next step, who, by when'] })]); } },
   { id: 'event', name: 'Community event', about: 'Welcome people and show the programme', theme: 'savanna', make: () => { const t = T('savanna'); return deck('Community event', t, [
     slide(t, 'title', { title: 'Welcome', subtitle: '[Name of the event] · [Date]' }),
-    slide(t, 'titleOnly', { title: 'Programme', items: [table([['Time', 'What', 'Who'], ['09:00', 'Opening', ''], ['09:30', '', ''], ['11:00', 'Break', ''], ['11:30', '', '']], 70, 170, 1140)] }),
+    slide(t, 'titleOnly', { title: 'Programme', items: [table([['Time', 'What', 'Who'], ['09:00', 'Words of welcome', ''], ['09:30', '', ''], ['11:00', 'Break', ''], ['11:30', '', '']], 70, 170, 1140)] }),
     slide(t, 'section', { title: '[Next speaker]', subtitle: '[What they will talk about]' }),
     slide(t, 'quote', { title: 'Thank you for coming', subtitle: 'Next meeting: [date and place]' })]); } },
 ];

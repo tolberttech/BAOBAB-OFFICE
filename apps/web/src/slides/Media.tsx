@@ -135,7 +135,7 @@ export function Recorder({ onDone, onClose }: { onDone: (b: Blob) => void; onClo
     } catch (e) { setState('ready'); setProblem(e instanceof DOMException && e.name === 'NotFoundError' ? t('No microphone was found.') : t('The browser does not allow the microphone. Allow it for this site and try again.')); }
   };
   return <Dialog title={t('Record your voice')} onClose={onClose}>
-    <p>{t('Say what belongs to this slide. It is put on the slide as a sound.')}</p><p className="record-time" role="timer" data-on={state === 'on'}>{clock(time)}</p>{problem && <p className="notice error" role="alert">{problem}</p>}
+    <p>{t('Say what belongs to this slide. It is put on the slide as a sound.')}</p><p className="record-time" role="timer" data-on={state === 'on'}>{clock(time)}</p>{problem && <p className="notice error" role="alert">{t(problem)}</p>}
     {made && <audio src={made.url} controls aria-label={t('Your recording')} />}
     <footer className="actions">{state === 'on' ? <Button look="primary" icon={<Square />} onClick={() => rec.current?.stop()}>{t('Stop')}</Button> : <Button look={made ? 'plain' : 'primary'} icon={<Mic />} disabled={state === 'asking'} onClick={() => void start()}>{made ? t('Record again') : t('Record')}</Button>}{made && <Button look="primary" onClick={() => onDone(made.blob)}>{t('Put it on the slide')}</Button>}</footer>
   </Dialog>;

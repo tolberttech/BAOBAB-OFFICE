@@ -26,6 +26,7 @@ What works today:
 - Organisations: for a school, a clinic or a company. People come in with a link or a code on a screen; owners and administrators lock accounts, give new passwords, and hand over the files of somebody who goes. Rules for sharing outside, two-step sign-in and how long things are kept, and an activity log that can be downloaded.
 - Finding a time when all guests are free, from the busy times that people allow their teams to see.
 - Forms: eight kinds of question, parts, different ways on by answer, pictures, tests with marks, templates, questions pasted from text, two people making one form at once. Answers by an address or a code to scan, without an account and also without a connection; or only from accounts, once each, with or without names. Results together, one by one and as a table, filtered with a click, and to Sheets, Excel and CSV. The form on paper as Word or PDF.
+- Languages: English and French, also in the ready-made files and in what the server says. It follows the browser, or is chosen in Settings. The French still waits for a check by a native speaker.
 - Notices also while Baobab is closed: messages, calls, reminders, invitations, shared files and form answers. Each device chooses what, with quiet hours, and without words on a locked screen if wanted.
 - Version history: automatic and named versions, preview and restore.
 - Search inside files, light and dark theme, phone to desktop, installable as a web app.

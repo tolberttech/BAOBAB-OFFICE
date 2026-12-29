@@ -103,3 +103,12 @@ flowchart LR
 | Pictures and uploaded files are in the database. | Backups become slow, or the disk grows past some hundreds of GB. | S3-compatible storage behind `putPart` and `bytes` in `drive.ts`. |
 
 No load test has been run, so there is no claim here about how many people one server can hold.
+
+## Languages
+
+Sentences are written in English where they are used, inside `t()`. A language is one table from those sentences to its own (`apps/web/src/lang/fr.json`), fetched before the app itself so that no screen flashes in English, and kept for work offline.
+
+- `scripts/words.mjs` reads the code and finds every sentence, including those of the server and the file packages. It also reports text that looks like a sentence but never reaches `t()` directly. `apps/web/test/languages.test.ts` fails when a language misses one, keeps an old one or changes the names and numbers in it.
+- The server speaks English only and does not need to know who reads. The browser translates its messages; `{0}` in the table stands for a name or number in them.
+- Ready-made files have a table of their own (`files.fr.json`) and are translated once, when they are made.
+- To add a language: add it to `LANGUAGES` in `i18n.ts`, write both tables, and run the tour in `e2e/languages.spec.ts` for it. Set `checked` once a native speaker has read it.
