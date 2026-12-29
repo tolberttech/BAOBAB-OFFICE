@@ -1,14 +1,14 @@
 /** One task with everything about it, in the panel at the side. */
-import { ArrowDown, ArrowUp, Check, Copy, Paperclip, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Copy, Paperclip, CircleCheck, Hourglass, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { COLORS, MAX_STEPS, PRIORITIES, UNITS, type Priority, type State, type Task } from '@baobab/plans';
+import { COLORS, daysBetween, addDays, MAX_AFTER, MAX_STEPS, mayWait, PRIORITIES, tooEarly, UNITS, type Priority, type State, type Task } from '@baobab/plans';
 import { api, pathOf, type FileInfo } from '../api.ts';
 import { language, t, when } from '../i18n.ts';
 import { go } from '../router.ts';
 import { PickFiles } from '../teams/parts.tsx';
 import { COLOR_NAMES } from '../ui/colors.ts';
 import { Avatar, Button, colorOf, IconButton, toast } from '../ui/kit.tsx';
-import { labelName, listName, repeatWords, STATE_NAMES, Tick, type Desk } from './parts.tsx';
+import { labelName, listName, repeatWords, shortDue, STATE_NAMES, Tick, type Desk } from './parts.tsx';
 
 /** A text that is kept while it is written. What others write meanwhile appears when this person has stopped. */
 function Words({ value, onText, area, ...rest }: { value: string; onText: (s: string) => void; area?: boolean; 'aria-label': string; placeholder?: string; maxLength: number; className?: string; disabled?: boolean }) {
@@ -17,6 +17,16 @@ function Words({ value, onText, area, ...rest }: { value: string; onText: (s: st
   return <textarea ref={box} rows={area ? 3 : 1} {...rest} value={text} onFocus={() => { busy.current = true; }} onBlur={() => { busy.current = false; setText(value); }} onChange={(e) => { const s = area ? e.target.value : e.target.value.replace(/\s*\n\s*/g, ' '); setText(s); onText(s); }} onKeyDown={(e) => { if (!area && e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }} />;
 }
 
+/** What must be finished before this task, and what waits for it. */
+function Before({ desk: d, task: x }: { desk: Desk; task: Task }) {
+  const { plan, live, editable } = d, first = x.after.map((id) => plan.tasks.find((y) => y.id === id)).filter((y) => y !== undefined), next = plan.tasks.filter((y) => y.after.includes(x.id)), early = tooEarly(plan, x), may = editable && first.length < MAX_AFTER ? plan.tasks.filter((y) => y.id !== x.id && !x.after.includes(y.id) && y.state !== 'done' && mayWait(plan, x.id, y.id)) : [];
+  if (!editable && !first.length && !next.length) return null; const name = (y: Task) => y.title || t('No name');
+  const later = () => { const n = daysBetween(x.start ?? x.due!, early!); live.change(x.id, { ...(x.start ? { start: addDays(x.start, n) } : {}), ...(x.due ? { due: addDays(x.due, n) } : {}) }); };
+  return <section><h3>{t('Waits for')}</h3>{first.length > 0 && <ul className="plan-before">{first.map((y) => <li key={y.id} data-done={y.state === 'done' || undefined}>{y.state === 'done' ? <CircleCheck role="img" aria-label={t('Finished')} /> : <Hourglass role="img" aria-label={t('Not finished yet')} />}<button type="button" className="link" onClick={() => d.open(y.id)}>{name(y)}</button>{editable && <IconButton label={t('No longer wait for “{name}”', { name: name(y) })} onClick={() => live.wait(x.id, y.id, false)}><X /></IconButton>}</li>)}</ul>}
+    {early && <p className="hint plan-early">{t('This task is planned before what it waits for is due.')} {editable && <button type="button" className="link" onClick={later}>{t('Begin on {day}', { day: shortDue(early) })}</button>}</p>}
+    {may.length > 0 && <select aria-label={t('Wait for a task')} value="" onChange={(e) => { if (e.target.value) live.wait(x.id, e.target.value, true); }}><option value="">{t('Wait for a task…')}</option>{plan.lists.map((l) => { const of = may.filter((y) => y.list === l.id); return of.length > 0 && <optgroup key={l.id} label={listName(plan, l.id)}>{of.map((y) => <option key={y.id} value={y.id}>{name(y)}</option>)}</optgroup>; })}</select>}
+    {next.length > 0 && <p className="hint">{t('Waiting for this one:')} {next.map((y, i) => <span key={y.id}>{i > 0 && ', '}<button type="button" className="link" onClick={() => d.open(y.id)}>{name(y)}</button></span>)}</p>}</section>;
+}
 export function TaskPanel({ desk: d, task: x }: { desk: Desk; task: Task }) {
   const { live, editable } = d, off = !editable, [step, setStep] = useState(''), [said, setSaid] = useState(''), [picking, setPicking] = useState(false), done = x.steps.filter((s) => s.done).length, set = (part: Parameters<typeof live.change>[1]) => live.change(x.id, part);
   const visit = async (f: { id: string }) => { try { go(pathOf(await api<FileInfo>('GET', `/files/${f.id}`))); } catch { toast(t('This file is not shared with you, or it was deleted.'), { error: true }); } };
@@ -32,6 +42,7 @@ export function TaskPanel({ desk: d, task: x }: { desk: Desk; task: Task }) {
     {x.repeat && <p className="hint">{t('When you finish it, the next one is made by itself.')}</p>}
     <section><h3>{t('Who does it')}</h3><ul className="plan-who">{x.people.map((p) => <li key={p.id}><Avatar decorative name={p.name} color={colorOf(p.id)} />{p.name}{editable && <IconButton label={t('Take {name} off', { name: p.name })} onClick={() => live.person(x.id, p, false)}><X /></IconButton>}</li>)}</ul>
       {editable && (rest.length > 0 && <select aria-label={t('Give it to')} value="" onChange={(e) => { const p = rest.find((q) => q.id === e.target.value); if (p) live.person(x.id, p, true); }}><option value="">{t('Give it to…')}</option>{rest.map((p) => <option key={p.id} value={p.id}>{p.id === d.me.id ? t('Me') : p.name}</option>)}</select>)}{editable && d.people.length < 2 && <p className="hint">{t('Share the plan first, to give tasks to others.')}</p>}</section>
+    <Before desk={d} task={x} />
     <section><h3>{t('Steps')}{x.steps.length > 0 && <small> {t('{a} of {b}', { a: done, b: x.steps.length })}</small>}</h3>{x.steps.length > 0 && <progress value={done} max={x.steps.length} aria-label={t('Steps done')} />}
       <ul className="plan-steps">{x.steps.map((s, i) => <li key={s.id} data-done={s.done || undefined}><input type="checkbox" aria-label={t('Finished: {title}', { title: s.text })} checked={s.done} disabled={off} onChange={(e) => live.step(x.id, s.id, { done: e.target.checked })} /><Words aria-label={t('Step {n}', { n: i + 1 })} maxLength={300} value={s.text} disabled={off} onText={(text) => live.step(x.id, s.id, { text })} />{editable && <span className="plan-step-more"><IconButton label={t('Move up')} disabled={!i} onClick={() => live.moveStep(x.id, s.id, -1)}><ArrowUp /></IconButton><IconButton label={t('Move down')} disabled={i === x.steps.length - 1} onClick={() => live.moveStep(x.id, s.id, 1)}><ArrowDown /></IconButton><IconButton label={t('Take the step out')} onClick={() => live.step(x.id, s.id, null)}><X /></IconButton></span>}</li>)}</ul>
       {editable && x.steps.length < MAX_STEPS && <form className="plan-step-new" onSubmit={(e) => { e.preventDefault(); addStep(); }}><input aria-label={t('Add a step')} placeholder={t('Add a step')} maxLength={300} value={step} onChange={(e) => setStep(e.target.value)} onBlur={addStep} /><IconButton label={t('Add the step')} type="submit" disabled={!step.trim()}><Plus /></IconButton></form>}</section>

@@ -6,7 +6,9 @@ import type { Notebook, Page } from './model.ts';
 export const SIGNS: Record<Tag, string> = { todo: '☐', done: '☑', important: '★', question: '?', idea: '✧', remember: '!', contact: '☎' };
 /** Marks become signs in the text, and headings make room for those above them. */
 function plainer(n: Node, deeper: number): Node {
-  const { tag, ...attrs } = n.attrs ?? {}, sign = SIGNS[tag as Tag], out: Node = { ...n, ...(n.attrs ? { attrs } : {}) }; if (n.type === 'heading') out.attrs = { ...attrs, level: Math.min(HEADINGS.length, (Number(attrs.level) || 1) + deeper) };
+  // A sound cannot be heard on paper. It says that there is one.
+  if (n.type === 'sound') { const s = Number(n.attrs?.seconds) || 0; return { type: 'paragraph', content: [{ type: 'text', text: `♪ ${String(n.attrs?.name || 'Sound')} (${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')})` }] }; }
+  const { tag, heard: _, ...attrs } = n.attrs ?? {}, sign = SIGNS[tag as Tag], out: Node = { ...n, ...(n.attrs ? { attrs } : {}) }; if (n.type === 'heading') out.attrs = { ...attrs, level: Math.min(HEADINGS.length, (Number(attrs.level) || 1) + deeper) };
   if (n.content) out.content = n.content.map((x) => plainer(x, deeper)); if (sign) out.content = [{ type: 'text', text: `${sign} ` }, ...(out.content ?? [])]; return out;
 }
 const text = (s: string): Node[] => (s ? [{ type: 'text', text: s }] : []), heading = (level: number, s: string): Node => ({ type: 'heading', attrs: { level: Math.min(HEADINGS.length, level) }, content: text(s) });

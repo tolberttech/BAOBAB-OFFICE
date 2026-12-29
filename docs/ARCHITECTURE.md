@@ -110,7 +110,7 @@ flowchart LR
 | A document's state is limited to 30 MB. Yjs keeps traces of deleted text. | Very old, heavily edited documents. | Compact from a version when nobody has it open. |
 | Pictures and uploaded files are in the database. | Backups become slow, or the disk grows past some hundreds of GB. | S3-compatible storage behind `putPart` and `bytes` in `drive.ts`. |
 
-No load test has been run, so there is no claim here about how many people one server can hold.
+Baobab runs as one server process. People who write together, chats and calls meet in its memory, so two processes on one database would not tell each other what happens. No load test has been run, so there is no claim here about how many people one server can hold.
 
 ## Languages
 

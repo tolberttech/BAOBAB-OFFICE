@@ -17,6 +17,7 @@ import { download, IconButton, MenuItem, toast } from '../ui/kit.tsx';
 import { PaperStyle } from '../Writer.tsx';
 import Look from './Look.tsx';
 import { pageName, PageView } from './Page.tsx';
+import { RecordBar, useRecorder } from './Recorder.tsx';
 import { Side } from './Side.tsx';
 import { CHOICES, TAG_NAMES, tagIcon } from './tags.ts';
 
@@ -33,7 +34,7 @@ function useReaders(session: DocSession) {
 }
 
 function Workspace({ live, session, state, user, at }: Props & { live: LiveNotebook }) {
-  const shape = useSyncExternalStore(live.subscribe, live.read), { file } = session, { role, info, meta, connected } = state, editable = role !== 'viewer', key = `baobab-notes-${file}`, page = at ? shape.pages.find((p) => p.id === at) ?? null : null, body = page && live.body(page.id), [chosen, setChosen] = useState<string | null>(null), section = shape.sections.find((s) => s.id === (page?.section ?? chosen)) ?? shape.sections[0]!, [panel, setPanel] = useState<'marks' | 'look' | 'versions' | null>(null), [find, setFind] = useState(false), [making, setMaking] = useState(false), [editor, setEditor] = useState<Editor | null>(null), [wanted, setWanted] = useState<number | null>(null), here = useReaders(session);
+  const shape = useSyncExternalStore(live.subscribe, live.read), { file } = session, { role, info, meta, connected } = state, editable = role !== 'viewer', key = `baobab-notes-${file}`, page = at ? shape.pages.find((p) => p.id === at) ?? null : null, body = page && live.body(page.id), [chosen, setChosen] = useState<string | null>(null), section = shape.sections.find((s) => s.id === (page?.section ?? chosen)) ?? shape.sections[0]!, [panel, setPanel] = useState<'marks' | 'look' | 'versions' | null>(null), [find, setFind] = useState(false), [making, setMaking] = useState(false), [editor, setEditor] = useState<Editor | null>(null), [wanted, setWanted] = useState<number | null>(null), here = useReaders(session), rec = useRecorder(live, file);
   const open = useCallback((id: string | null) => { setFind(false); if (small()) setPanel(null); go(id ? `/n/${file}/${id}` : `/n/${file}`, !small()); }, [file]);
   useEffect(() => { document.title = `${page ? `${pageName(page)} · ` : ''}${meta.title} · Baobab Notes`; }, [meta.title, page?.title]); useEffect(() => { session.awareness.setLocalStateField('page', page?.id ?? null); session.awareness.setLocalStateField('who', user.id); if (page) localStorage.setItem(key, page.id); }, [session, page?.id, user.id, key]);
   // When the open page goes away, its section stays.
@@ -56,7 +57,8 @@ function Workspace({ live, session, state, user, at }: Props & { live: LiveNoteb
     {!editable && <ReadingNotice info={info} />}
     <div className="desk"><Side live={live} shape={shape} section={section} page={page} editable={editable} by={user.name} here={here} onSection={turn} onPage={open} />
       <main className="note-main">{page && <button type="button" className="note-back" onClick={() => open(null)}><ArrowLeft />{section.name || t('Pages')}</button>}
-        {page && body ? <PageView key={`${page.id} ${(body as unknown as { _item: { id: { client: number; clock: number } } | null })._item?.id.clock}`} live={live} body={body} page={page} file={file} user={user} session={session} editable={editable} find={find} onFind={setFind} onEditor={setEditor} /> : <div className="note-none"><BookOpen /><p>{shape.pages.some((p) => p.section === section.id) ? t('Choose a page.') : t('This section has no page yet.')}</p></div>}</main>
+        {rec.now && <RecordBar rec={rec.now} name={shape.pages.find((p) => p.id === rec.now!.page)?.title || t('Untitled page')} onPage={rec.now.page === page?.id ? null : () => open(rec.now!.page)} />}
+        {page && body ? <PageView key={`${page.id} ${(body as unknown as { _item: { id: { client: number; clock: number } } | null })._item?.id.clock}`} live={live} body={body} page={page} file={file} user={user} session={session} editable={editable} find={find} onFind={setFind} onEditor={setEditor} rec={rec.now} onRecord={(e) => void rec.start(page.id, e)} /> : <div className="note-none"><BookOpen /><p>{shape.pages.some((p) => p.section === section.id) ? t('Choose a page.') : t('This section has no page yet.')}</p></div>}</main>
       {panel && <aside className="panel-side"><header><h2>{{ marks: t('Marked in this notebook'), look: t('How it looks'), versions: t('Versions') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
         {panel === 'marks' && <Marked live={live} onGo={(p, n) => { open(p); setWanted(n); }} />}
         {panel === 'versions' && <Versions<Notebook> session={session} editable={editable} connected={connected} preview={(c) => <Look file={file} content={c} />} restore={(c) => fillNotebook(session.doc, cleanNotebook(c), HERE)} />}

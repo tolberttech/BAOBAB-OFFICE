@@ -1,5 +1,5 @@
 /** Everything one person has to do, from all plans they can open. */
-import { ArrowLeft, CloudOff, ListTodo } from 'lucide-react';
+import { ArrowLeft, CloudOff, Hourglass, ListTodo } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { addDays, late, LivePlan, today, type Task } from '@baobab/plans';
 import { PLAN_TEMPLATES } from '@baobab/plans/templates';
@@ -13,7 +13,7 @@ import { teamStore } from '../teams/store.ts';
 import { Button, IconButton, toast } from '../ui/kit.tsx';
 import { Due, NewTask, Prio, Tick } from './parts.tsx';
 
-export interface Mine { file: string; plan: string; role: 'owner' | 'editor' | 'viewer'; id: string; title: string; list: string; start: string | null; due: string | null; doneOn: string | null; priority: 0 | 1 | 2 | 3; state: Task['state']; steps: number; stepsDone: number; others: number; mine: boolean }
+export interface Mine { file: string; plan: string; role: 'owner' | 'editor' | 'viewer'; id: string; title: string; list: string; start: string | null; due: string | null; doneOn: string | null; priority: 0 | 1 | 2 | 3; state: Task['state']; steps: number; stepsDone: number; others: number; mine: boolean; waits?: number }
 const KEY = 'tasks', LAST = 'baobab-tasks-plan';
 
 let working = 0; const stay = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -35,7 +35,7 @@ export function useMine(user: User) {
 }
 /** A task just written here has this name until its plan has it. */
 const fresh = (x: Mine) => x.id.startsWith('new ');
-export const MineRow = ({ x, onState }: { x: Mine; onState: (s: Task['state']) => void }) => <li data-done={x.state === 'done' || undefined}><Tick task={x} disabled={x.role === 'viewer' || fresh(x)} onState={onState} /><button type="button" className="plan-open" disabled={fresh(x)} onClick={() => go(`/t/${x.file}/${x.id}`)}>{x.title || t('No name')}</button><Prio of={x.priority} />{x.steps > 0 && <small>{t('{a} of {b} steps', { a: x.stepsDone, b: x.steps })}</small>}<small className="plan-from">{fresh(x) ? t('Saving…') : x.plan}{x.list && ` › ${x.list}`}</small><Due task={{ due: x.due ?? undefined, start: undefined, state: x.state }} /></li>;
+export const MineRow = ({ x, onState }: { x: Mine; onState: (s: Task['state']) => void }) => <li data-done={x.state === 'done' || undefined}><Tick task={x} disabled={x.role === 'viewer' || fresh(x)} onState={onState} /><button type="button" className="plan-open" disabled={fresh(x)} onClick={() => go(`/t/${x.file}/${x.id}`)}>{x.title || t('No name')}</button><Prio of={x.priority} />{x.steps > 0 && <small>{t('{a} of {b} steps', { a: x.stepsDone, b: x.steps })}</small>}{!!x.waits && <small className="plan-waits"><Hourglass aria-hidden="true" />{t('Waits for {n}', { n: x.waits })}</small>}<small className="plan-from">{fresh(x) ? t('Saving…') : x.plan}{x.list && ` › ${x.list}`}</small><Due task={{ due: x.due ?? undefined, start: undefined, state: x.state }} /></li>;
 
 export default function MyTasks({ user }: { user: User }) {
   const { list, offline, load, setList, finish } = useMine(user), now = today(), [into, setInto] = useState(() => localStorage.getItem(LAST) ?? ''); useEffect(() => { document.title = `${t('My tasks')} · Baobab Office`; }, []);

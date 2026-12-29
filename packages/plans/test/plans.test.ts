@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as Y from 'yjs';
-import { addDays, addUnits, between, cleanPlan, fillPlan, fits, fromText, HERE, late, LivePlan, MAX_TASKS, nextTime, planText, readPlan, today, type Plan, type Task } from '../src/index.ts';
+import { mayWait, tooEarly, waiting, addDays, addUnits, between, cleanPlan, fillPlan, fits, fromText, HERE, late, LivePlan, MAX_TASKS, nextTime, planText, readPlan, today, type Plan, type Task } from '../src/index.ts';
 import { planBook } from '../src/table.ts';
 import { PLAN_TEMPLATES } from '../src/templates.ts';
 
-const T = (id: string, more: Partial<Task> = {}): Task => ({ id, list: 'a', title: id, note: '', priority: 2, state: 'new', people: [], labels: [], steps: [], comments: [], files: [], ...more }), P = (tasks: Task[]): Plan => cleanPlan({ meta: { title: 'P' }, lists: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], tasks }), ama = { id: '11111111-1111-4111-8111-111111111111', name: 'Ama' }, kofi = { id: '22222222-2222-4222-8222-222222222222', name: 'Kofi' };
+const T = (id: string, more: Partial<Task> = {}): Task => ({ id, list: 'a', title: id, note: '', priority: 2, state: 'new', people: [], labels: [], steps: [], comments: [], files: [], after: [], ...more }), P = (tasks: Task[]): Plan => cleanPlan({ meta: { title: 'P' }, lists: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], tasks }), ama = { id: '11111111-1111-4111-8111-111111111111', name: 'Ama' }, kofi = { id: '22222222-2222-4222-8222-222222222222', name: 'Kofi' };
 const two = (p: Plan) => { const a = new Y.Doc(), b = new Y.Doc(), sync = () => { Y.applyUpdate(b, Y.encodeStateAsUpdate(a)); Y.applyUpdate(a, Y.encodeStateAsUpdate(b)); }; fillPlan(a, p); sync(); return { x: new LivePlan(a), y: new LivePlan(b), sync }; }, ids = (l: LivePlan, list = 'a') => l.read().tasks.filter((t) => t.list === list).map((t) => t.id);
 
 test('every template survives writing, reading and cleaning unchanged', () => { for (const t of PLAN_TEMPLATES) { const p = t.make(), d = new Y.Doc(); fillPlan(d, p); assert.deepEqual(readPlan(d), p, t.id); assert.deepEqual(cleanPlan(p), p, t.id); } });
@@ -24,6 +24,17 @@ test('a finished task that repeats makes the next one, only once also when two f
   assert.deepEqual([all[0]!.state, all[0]!.doneOn, all[0]!.repeat], ['done', now, undefined]); assert.deepEqual([all[1]!.id, all[1]!.state, all[1]!.start, all[1]!.due, all[1]!.steps[0]!.done, all[1]!.people.length], ['r~1', 'new', addDays(now, 6), addDays(now, 8), false, 1]);
   x.change('r', { state: 'new' }); assert.equal(x.read().tasks[0]!.doneOn, undefined); x.change('r', { state: 'done' }); assert.equal(x.read().tasks.length, 2);
   assert.equal(nextTime(T('m', { due: '2026-01-31', repeat: { every: 1, unit: 'month' } }), '2026-02-01')!.due, '2026-02-28'); assert.equal(nextTime(T('m', { due: '2026-01-31', repeat: { every: 1, unit: 'month' } }), '2026-03-15')!.due, '2026-03-31'); assert.equal(addUnits('2028-02-29', { every: 1, unit: 'year' }), '2029-02-28'); assert.equal(nextTime(T('n'), now), null);
+});
+test('a task waits for others, never in a circle, and can be begun when they are finished', () => {
+  const { x, y, sync } = two(P([T('1', { due: '2026-05-10' }), T('2', { start: '2026-05-05', due: '2026-05-12' }), T('3'), T('r', { repeat: { every: 1, unit: 'week' } })])), at = (id: string) => x.read().tasks.find((t) => t.id === id)!, w = (id: string) => waiting(x.read(), at(id)).map((t) => t.id);
+  assert.ok(x.wait('2', '1', true)); assert.ok(y.wait('3', '2', true)); sync(); assert.deepEqual(x.read(), y.read()); assert.deepEqual([w('2'), w('3'), w('1')], [['1'], ['2'], []]); assert.equal(mayWait(x.read(), '1', '3'), false); assert.equal(x.wait('1', '3', true), false); assert.equal(x.wait('1', '1', true), false); assert.equal(x.wait('1', 'gone', true), false); assert.deepEqual(at('1').after, []);
+  assert.equal(tooEarly(x.read(), at('2')), '2026-05-11'); assert.equal(tooEarly(x.read(), at('3')), null); const free = () => x.read().tasks.filter((t) => fits(t, { free: true }, undefined, x.read())).map((t) => t.id); assert.deepEqual(free(), ['1', 'r']); x.change('1', { state: 'done' }); assert.deepEqual([w('2'), tooEarly(x.read(), at('2')), free()], [[], null, ['2', 'r']]);
+  // One that is deleted holds up nobody, and undo ties them together again.
+  x.remove('2'); assert.deepEqual(at('3').after, []); x.undo.undo(); assert.deepEqual(w('3'), ['2']); x.wait('3', '2', false); assert.deepEqual(w('3'), []);
+  // Finishing one that repeats is enough. Its next time is a task of its own.
+  x.wait('3', 'r', true); x.wait('r', '2', true); x.change('r', { state: 'done' }); assert.deepEqual(w('3'), []); assert.deepEqual(at('r~1').after, []);
+  // Two people who tie a circle at the same moment do no harm.
+  x.wait('1', '3', true); y.wait('3', '1', true); sync(); assert.deepEqual(x.read(), y.read()); assert.equal(mayWait(x.read(), '1', '3'), false); assert.deepEqual(cleanPlan({ lists: [], tasks: [{ ...T('q'), after: ['q', 'nobody', 7, 'q2', 'q2'] }, T('q2')] }).tasks[0]!.after, ['q2']);
 });
 test('days stay in order, and undo takes back one thing at a time', () => {
   const { x } = two(P([T('1', { start: '2026-05-01', due: '2026-05-10' })])); x.change('1', { due: '2026-04-20' }); assert.equal(x.read().tasks[0]!.start, '2026-04-20'); x.change('1', { start: '2026-06-01' }); assert.equal(x.read().tasks[0]!.due, '2026-06-01'); x.undo.undo(); assert.equal(x.read().tasks[0]!.due, '2026-04-20'); x.undo.undo(); assert.equal(x.read().tasks[0]!.due, '2026-05-10'); x.change('1', { due: null }); assert.equal(x.read().tasks[0]!.due, undefined);

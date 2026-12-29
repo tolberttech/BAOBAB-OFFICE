@@ -4,7 +4,7 @@ import { Extension } from '@tiptap/core';
 import { Collaboration } from '@tiptap/extension-collaboration';
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import { CheckSquare, FileSymlink, Paperclip, PenLine, Tag as TagIcon } from 'lucide-react';
+import { CheckSquare, FileSymlink, Mic, Paperclip, PenLine, Tag as TagIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type * as Y from 'yjs';
 import { DEFAULT_META } from '@baobab/docs';
@@ -20,6 +20,8 @@ import { go } from '../router.ts';
 import type { DocSession } from '../session.ts';
 import { PickFiles } from '../teams/parts.tsx';
 import { Button, colorOf, Dialog, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
+import type { Recording } from './Recorder.tsx';
+import { recordingHere, Sounds } from './sounds.ts';
 import { Sketch } from './Sketch.tsx';
 import { CHOICES, TAG_NAMES, tagIcon, Tags } from './tags.ts';
 
@@ -28,15 +30,16 @@ export const pageName = (p: Pick<PageInfo, 'title'>) => p.title || t('Untitled p
 const inside = (href: string | null): string | null => { try { const u = new URL(href ?? ''); return u.origin === location.origin && /^\/[ndspqtf]\//.test(u.pathname) ? u.pathname : null; } catch { return null; } };
 const Brackets = Extension.create<{ ask: () => void }>({ name: 'brackets', addOptions: () => ({ ask: () => {} }), addInputRules() { return [new InputRule({ find: /\[\[$/, handler: ({ state, range }) => { state.tr.delete(range.from, range.to); setTimeout(this.options.ask); } })]; } });
 
-export function PageView({ live, body, page, file, user, session, editable, find, onFind, onEditor }: { live: LiveNotebook; body: Y.XmlFragment; page: PageInfo; file: string; user: User; session: DocSession; editable: boolean; find: boolean; onFind: (on: boolean) => void; onEditor: (e: Editor | null) => void }) {
+export function PageView({ live, body, page, file, user, session, editable, find, onFind, onEditor, rec, onRecord }: { rec: Recording | null; onRecord: (e: Editor) => void; live: LiveNotebook; body: Y.XmlFragment; page: PageInfo; file: string; user: User; session: DocSession; editable: boolean; find: boolean; onFind: (on: boolean) => void; onEditor: (e: Editor | null) => void }) {
   const now = useRef({ editable }), [linking, setLinking] = useState(false), [attaching, setAttaching] = useState(false), [sketch, setSketch] = useState<{ asset: string; pos: number } | 'new' | null>(null), sheet = useRef<HTMLElement>(null); now.current.editable = editable;
   const addPictures = useCallback(async (files: File[], editor: Editor, at?: number) => { for (const f of files) try { const { bytes, width } = await preparePicture(f), asset = await keepAsset(file, bytes); editor.chain().focus().insertContentAt(at ?? editor.state.selection, { type: 'image', attrs: { asset, alt: '', width: Math.min(width, 480) } }).run(); } catch (e) { toast(messageOf(e), { error: true }); } }, [file]);
   const editor = useEditor({
-    extensions: [...documentExtensions({ load: (a) => assetUrl(file, a), add: (f, e, at) => { if (now.current.editable) void addPictures(f, e, at); }, claim: (a) => void claimAsset(file, a) }), Tags, Brackets.configure({ ask: () => setLinking(true) }), Collaboration.configure({ fragment: body }), CollaborationCaret.configure({ provider: { awareness: session.awareness }, user: { name: user.name, color: colorOf(user.id) } })],
+    extensions: [...documentExtensions({ load: (a) => assetUrl(file, a), add: (f, e, at) => { if (now.current.editable) void addPictures(f, e, at); }, claim: (a) => void claimAsset(file, a) }), Tags, Sounds.configure({ load: (a) => assetUrl(file, a) }), Brackets.configure({ ask: () => setLinking(true) }), Collaboration.configure({ fragment: body }), CollaborationCaret.configure({ provider: { awareness: session.awareness }, user: { name: user.name, color: colorOf(user.id) } })],
     editable, shouldRerenderOnTransaction: false,
     editorProps: { attributes: { 'aria-label': t('Text of the page'), role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true', class: 'text' }, handleClick: (_v, _p, e) => { const a = (e.target as Element).closest('a'), to = inside(a?.href ?? null); if (!a) return false; if (to) { go(to); return true; } if (e.ctrlKey || e.metaKey) { window.open(a.href, '_blank', 'noopener,noreferrer'); return true; } return false; } },
   }, [body]);
   useEffect(() => { if (editor.isEditable !== editable) editor.setEditable(editable, false); }, [editor, editable]); useEffect(() => { onEditor(editor); return () => onEditor(null); }, [editor, onEditor]);
+  useEffect(() => { recordingHere(editor, rec && rec.page === page.id ? rec : null); }, [editor, rec, page.id]);
   // A double click on what was drawn by hand opens it to draw on.
   useEffect(() => { const el = sheet.current; if (!el || !editable) return; const f = (e: MouseEvent) => { const p = (e.target as Element).closest('.picture'); if (!p) return; const pos = editor.view.posAtDOM(p, 0), at = [pos, pos - 1].find((x) => editor.state.doc.nodeAt(x)?.type.name === 'image'), asset = at === undefined ? null : editor.state.doc.nodeAt(at)!.attrs.asset as string; if (asset && live.drawing(asset)) { e.preventDefault(); setSketch({ asset, pos: at! }); } }; el.addEventListener('dblclick', f); return () => el.removeEventListener('dblclick', f); }, [editor, editable, live]);
   const saveSketch = async ({ bytes, width }: { bytes: Uint8Array; width: number }, strokes: string) => {
@@ -44,7 +47,7 @@ export function PageView({ live, body, page, file, user, session, editable, find
   };
   const link = (text: string, path: string) => { const { empty } = editor.state.selection, href = `${location.origin}${path}`; if (empty) editor.chain().focus().insertContent([{ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }, { type: 'text', text: ' ' }]).run(); else editor.chain().focus().setLink({ href }).run(); };
   return <>
-    {editable && <><Equations editor={editor} /><Toolbar editor={editor} meta={DEFAULT_META} onPictures={(f) => void addPictures(f, editor)} onFind={() => onFind(true)} extra={<><Marks editor={editor} /><IconButton label={t('Draw')} onClick={() => setSketch('new')}><PenLine /></IconButton><IconButton label={t('Link to a page')} onClick={() => setLinking(true)}><FileSymlink /></IconButton><IconButton label={t('Attach a file')} onClick={() => setAttaching(true)}><Paperclip /></IconButton></>} /></>}
+    {editable && <><Equations editor={editor} /><Toolbar editor={editor} meta={DEFAULT_META} onPictures={(f) => void addPictures(f, editor)} onFind={() => onFind(true)} extra={<><Marks editor={editor} /><IconButton label={t('Draw')} onClick={() => setSketch('new')}><PenLine /></IconButton>{!!window.MediaRecorder && <IconButton label={t('Record a sound')} disabled={!!rec} onClick={() => onRecord(editor)}><Mic /></IconButton>}<IconButton label={t('Link to a page')} onClick={() => setLinking(true)}><FileSymlink /></IconButton><IconButton label={t('Attach a file')} onClick={() => setAttaching(true)}><Paperclip /></IconButton></>} /></>}
     <div className="scroll">{find && <FindBar editor={editor} editable={editable} onClose={() => { onFind(false); editor.commands.focus(); }} />}
       <article className="paper note-sheet" ref={sheet} data-paper={page.paper} onMouseDown={(e) => { if (e.target === sheet.current && editable) { e.preventDefault(); editor.commands.focus('end'); } }}>
         <Title page={page} editable={editable} onText={(title) => live.change(page.id, { title }, true)} onDone={() => editor.commands.focus('start')} />

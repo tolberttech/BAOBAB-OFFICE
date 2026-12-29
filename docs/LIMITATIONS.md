@@ -130,14 +130,15 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 
 - Text goes from top to bottom like in a document. It cannot be put anywhere on the page as in OneNote.
 - Drawings are made in a window and stand in the text as pictures. Handwriting is not turned into text.
-- No sound recordings, no comments on pages, and no password for a section.
+- A recording has two hours at most, and stops when a phone locks its screen or closes the browser. Until it is stopped it is only in the memory of the browser. Words are not made from what is said. In Word and PDF only the name of a sound appears.
+- No comments on pages, and no password for a section.
 - Several people can write at once, but rights are given for the whole notebook, not for a section.
 - Notebooks of OneNote cannot be opened. A page can be pasted, or brought in through Word.
 - In Word and PDF the marks become signs before the text, and the lines or squares of the paper are left out.
 
 ## Planner
 
-- A task cannot wait for another one, and has no hours or costs.
+- A task has no hours or costs. One that waits for others can still be finished before them: the plan says so, and forbids nothing. Moving a task does not move those that wait for it, but the timeline shows in red what no longer fits.
 - A task can be given only to people who can open the plan. Taking a person out of the plan does not take their name off its tasks.
 - In "My tasks", a plan nobody has opened on this device cannot be changed without a connection.
 - "What is due" comes between 7 and 11 in the morning, at the time of the device, and only while there is something due or late.

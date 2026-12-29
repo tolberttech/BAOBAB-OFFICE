@@ -1,7 +1,7 @@
 /** What all views of a plan share: names, days in words, writing a new task, and moving things with a mouse, a finger or the keyboard. */
-import { CalendarDays, Check, ChevronsUp, ChevronUp, Circle, CircleCheck, Contrast, Minus, ArrowDown, Plus } from 'lucide-react';
+import { CalendarDays, Check, ChevronsUp, ChevronUp, Circle, CircleCheck, Contrast, Hourglass, Minus, ArrowDown, Plus } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
-import { late, PRIORITIES, today, type Color, type LivePlan, type Plan, type Priority, type Repeat, type State, type Task } from '@baobab/plans';
+import { late, PRIORITIES, today, waiting, type Color, type LivePlan, type Plan, type Priority, type Repeat, type State, type Task } from '@baobab/plans';
 import { readQuick } from '../calendar/quick.ts';
 import { near, say } from '../calendar/say.ts';
 import { language, t } from '../i18n.ts';
@@ -27,6 +27,8 @@ export function Tick({ task, onState, disabled }: { task: Pick<Task, 'title' | '
 export const Due = ({ task, now = today() }: { task: Pick<Task, 'due' | 'state' | 'start'>; now?: string }) => task.due ? <span className="plan-due" data-late={late(task, now) || undefined} data-today={(task.state !== 'done' && task.due === now) || undefined}><CalendarDays aria-hidden="true" />{late(task, now) && <span className="sr">{t('Late:')} </span>}{shortDue(task.due, now)}</span> : null;
 export const Prio = ({ of, words }: { of: Priority; words?: boolean }) => (of === 2 && !words ? null : <span className="plan-prio" data-p={of} title={t(PRIORITIES[of])}>{PRIORITY_ICONS[of]}<span className={words ? '' : 'sr'}>{t(PRIORITIES[of])}</span></span>);
 export const Faces = ({ people }: { people: Someone[] }) => people.length ? <span className="plan-faces">{people.slice(0, 3).map((p) => <Avatar key={p.id} name={p.name} color={colorOf(p.id)} />)}{people.length > 3 && <small aria-label={t('{n} more people', { n: people.length - 3 })}>+{people.length - 3}</small>}</span> : null;
+/** That something else comes first, and what. */
+export const Waits = ({ task, plan }: { task: Task; plan: Plan }) => { const all = waiting(plan, task); return all.length ? <span className="plan-waits" title={`${t('Waits for')}: ${all.map((x) => x.title).join(', ')}`}><Hourglass aria-hidden="true" />{t('Waits for {n}', { n: all.length })}</span> : null; };
 export const Labels = ({ task, plan }: { task: Pick<Task, 'labels'>; plan: Pick<Plan, 'labels'> }) => task.labels.length ? <span className="plan-labels">{task.labels.map((c) => <i key={c} data-color={c}>{labelName(plan, c)}</i>)}</span> : null;
 
 /** Reads "Buy seed tomorrow" as a task with a day. What is written stays when a time or a place is in it, because a task has none. */

@@ -163,7 +163,7 @@ A plan is a file of the kind `plan`, edited live like the others. What it holds 
 
 | Request | Notes |
 | --- | --- |
-| `GET /tasks` | → `{ tasks }`: what was given to this person in any plan they can open, and what nobody has yet in their own plans. Finished ones for some days. |
+| `GET /tasks` | → `{ tasks }`: what was given to this person in any plan they can open, and what nobody has yet in their own plans. Finished ones for some days. `waits` is how many unfinished tasks stand before it. |
 
 The live connection says `{ t: "tasks", file }` to people whose list may have changed.
 

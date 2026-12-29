@@ -1,19 +1,19 @@
 /** The live, shared plan. Tasks and lists are kept by id with a sorting key; people, labels, steps and comments are entries of their own, so that several people can change one task at the same time. */
 import * as Y from 'yjs';
 import { between, entries, map, order, spot, type Entry, type Map } from './keys.ts';
-import { cleanPlan, cleanTask, MAX_COMMENTS, MAX_LISTS, MAX_TASKS, newId, nextTime, today, type Color, type List, type Plan, type Step, type Task } from './model.ts';
+import { cleanPlan, cleanTask, mayWait, MAX_COMMENTS, MAX_LISTS, MAX_TASKS, newId, nextTime, today, type Color, type List, type Plan, type Step, type Task } from './model.ts';
 
 export const HERE = Symbol('changed here');
 const PLAIN = ['list', 'title', 'note', 'start', 'due', 'priority', 'state', 'doneOn', 'repeat'] as const;
 /** A task as the entries of its map. */
 function parts(t: Task): Record<string, unknown> {
-  const m: Record<string, unknown> = {}; for (const k of PLAIN) if (t[k] !== undefined) m[k] = t[k]; for (const p of t.people) m[`p:${p.id}`] = p.name; for (const l of t.labels) m[`l:${l}`] = true; for (const f of t.files) m[`f:${f.id}`] = f.title;
+  const m: Record<string, unknown> = {}; for (const k of PLAIN) if (t[k] !== undefined) m[k] = t[k]; for (const p of t.people) m[`p:${p.id}`] = p.name; for (const l of t.labels) m[`l:${l}`] = true; for (const f of t.files) m[`f:${f.id}`] = f.title; for (const a of t.after) m[`a:${a}`] = true;
   let last: string | null = null; for (const s of t.steps) { last = between(last, null); m[`s:${s.id}`] = { k: last, text: s.text, done: s.done }; } for (const { id, ...c } of t.comments) m[`c:${id}`] = c; return m;
 }
 function task(id: string, m: Map): Task | null {
-  const o: Record<string, unknown> = { id }, people: unknown[] = [], labels: string[] = [], steps: { k: string; id: string }[] = [], comments: unknown[] = [], files: unknown[] = [];
-  for (const [k, v] of m.entries()) { const what = k.slice(0, 2), key = k.slice(2); if (what === 'p:') people.push({ id: key, name: v }); else if (what === 'l:') labels.push(key); else if (what === 'f:') files.push({ id: key, title: v }); else if (what === 's:') steps.push({ ...v, k: String(v?.k), id: key }); else if (what === 'c:') comments.push({ ...v, id: key }); else o[k] = v; }
-  people.sort((a: any, b: any) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1)); steps.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.id < b.id ? -1 : 1)); return cleanTask({ ...o, people, labels, steps, comments, files });
+  const o: Record<string, unknown> = { id }, people: unknown[] = [], labels: string[] = [], steps: { k: string; id: string }[] = [], comments: unknown[] = [], files: unknown[] = [], after: string[] = [];
+  for (const [k, v] of m.entries()) { const what = k.slice(0, 2), key = k.slice(2); if (what === 'p:') people.push({ id: key, name: v }); else if (what === 'l:') labels.push(key); else if (what === 'a:') after.push(key); else if (what === 'f:') files.push({ id: key, title: v }); else if (what === 's:') steps.push({ ...v, k: String(v?.k), id: key }); else if (what === 'c:') comments.push({ ...v, id: key }); else o[k] = v; }
+  people.sort((a: any, b: any) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1)); steps.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.id < b.id ? -1 : 1)); return cleanTask({ ...o, people, labels, steps, comments, files, after: after.sort() });
 }
 
 /** Makes the shared plan say what `p` says: for a new plan, and to go back to a version. */
@@ -74,6 +74,8 @@ export class LivePlan {
   person(id: string, p: { id: string; name: string }, on: boolean) { const m = this.at(id); if (m) this.run(() => { if (on) m.set(`p:${p.id}`, p.name); else m.delete(`p:${p.id}`); }); }
   label(id: string, c: Color, on: boolean) { const m = this.at(id); if (m) this.run(() => { if (on) m.set(`l:${c}`, true); else m.delete(`l:${c}`); }); }
   attach(id: string, f: { id: string; title: string }, on: boolean) { const m = this.at(id); if (m) this.run(() => { if (on) m.set(`f:${f.id}`, f.title); else m.delete(`f:${f.id}`); }); }
+  /** Puts a task after another one. A circle, in which nothing could ever begin, is refused. */
+  wait(id: string, other: string, on: boolean): boolean { const m = this.at(id); if (!m || (on && (!this.at(other) || !mayWait(this.read(), id, other)))) return false; this.run(() => { if (on) m.set(`a:${other}`, true); else m.delete(`a:${other}`); }); return true; }
   addStep(id: string, text: string): string | null { const m = this.at(id); if (!m) return null; const step = newId(), last = [...m.entries()].filter(([k]) => k.startsWith('s:')).map(([, v]) => String(v?.k)).sort().at(-1) ?? null; this.run(() => m.set(`s:${step}`, { k: between(last, null), text: text.slice(0, 300), done: false })); return step; }
   step(id: string, step: string, part: Partial<Step> | null) { const m = this.at(id), was = m?.get(`s:${step}`); if (!m || !was) return; this.run(() => { if (part) m.set(`s:${step}`, { ...was, ...part, k: was.k }); else m.delete(`s:${step}`); }, !!part && part.text !== undefined); }
   moveStep(id: string, step: string, by: 1 | -1) { const m = this.at(id), t = m && task(id, m); if (!m || !t) return; const i = t.steps.findIndex((s) => s.id === step), other = t.steps[i + by]; if (i < 0 || !other) return; this.run(() => { const a = m.get(`s:${step}`), b = m.get(`s:${other.id}`); m.set(`s:${step}`, { ...a, k: b.k }); m.set(`s:${other.id}`, { ...b, k: a.k }); }); }

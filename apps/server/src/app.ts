@@ -202,7 +202,7 @@ export async function createApp(config: Config, db: Db) {
   // ---- Tasks -------------------------------------------------------------------------------------------------------
 
   app.get('/api/tasks', async (r) => ({ tasks: await myTasks(db, (await me(r)).user.id) }));
-  files.onTasks = (x) => { void (async () => { const open = await canOpen(db, x.file, x.touched); hub.tell([...open], { t: 'tasks', file: x.file }); if (x.given.length) { const by = x.by ? (await db.query('SELECT name FROM users WHERE id = $1', [x.by]))[0]?.name : null; for (const user of new Set(x.given.map((g) => g.user))) if (open.has(user)) notices.given(user, by ?? null, x.plan, x.given.filter((g) => g.user === user), x.file); } })().catch((e) => app.log.error(e)); };
+  files.onTasks = (x) => { void (async () => { const open = await canOpen(db, x.file, x.touched); hub.tell([...open], { t: 'tasks', file: x.file }); if (x.given.length) { const by = x.by ? (await db.query('SELECT name FROM users WHERE id = $1', [x.by]))[0]?.name : null; for (const user of new Set(x.given.map((g) => g.user))) if (open.has(user)) notices.given(user, by ?? null, x.plan, x.given.filter((g) => g.user === user), x.file); } for (const user of new Set(x.ready.map((g) => g.user))) if (open.has(user)) notices.ready(user, x.plan, x.ready.filter((g) => g.user === user), x.file); })().catch((e) => app.log.error(e)); };
 
   // ---- Files -------------------------------------------------------------------------------------------------------
 
