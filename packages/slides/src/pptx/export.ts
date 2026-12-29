@@ -1,9 +1,8 @@
 /** Writes a presentation as a PowerPoint file. Everything a slide shows is written on the slide itself, so it looks the same whatever the program does with layouts. */
 import { strToU8, zipSync } from 'fflate';
 import { imageType, MEDIA_TYPES, mediaType } from '@baobab/docs';
-import { bookOf, cleanLook, emptySheet, type Cell } from '@baobab/sheets';
-import { chartXml, exportXlsx } from '@baobab/sheets/xlsx';
-import { backOf, cellLook, decoration, HANG, INDENT, isOwn, joinAt, layoutItems, SLOTS, slideName, usual, type Blend, type ChartItem, type Color, type DiagramItem, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
+import { chartPart } from '@baobab/sheets/xlsx';
+import { backOf, cellLook, decoration, HANG, INDENT, isOwn, joinAt, layoutItems, SLOTS, slideName, usual, type Blend, type Color, type DiagramItem, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
 import { changedMasters, layoutName, layoutsOf, masterOf, plainMaster } from '../masters.ts';
 import { axesOf, ends, lineOf } from '../lines.ts';
 import { placed } from '../diagram.ts';
@@ -165,11 +164,6 @@ function tableXml(i: TableItem, s: Slide, t: Theme): string {
   const none = ['L', 'R', 'T'].map((e) => `<a:ln${e} w="0"><a:noFill/></a:ln${e}>`).join('');
   const rows = i.rows.map((row, r) => { const look = cellLook(i, r, s, t); return `<a:tr h="${emu(row.h)}">${row.cells.map((c, k) => `<a:tc${spans(i, r, k)}><a:txBody><a:bodyPr/><a:lstStyle/>${c.split('\n').map((v) => paragraph({ runs: v ? [{ text: v, ...(look.b ? { b: 1 as const } : {}) }] : [] }, { size: i.size ?? 16, color: look.color }, s, t, () => '')).join('')}</a:txBody><a:tcPr marL="95250" marR="95250" marT="47625" marB="47625" anchor="ctr">${none}<a:lnB w="9525">${solid('a1', t, 50)}</a:lnB>${solid(look.fill, t)}</a:tcPr></a:tc>`).join('')}</a:tr>`; }).join('');
   return `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr${i.head ? ' firstRow="1"' : ''} bandRow="1"/><a:tblGrid>${i.cols.map((w) => `<a:gridCol w="${emu(w)}"/>`).join('')}</a:tblGrid>${rows}</a:tbl></a:graphicData>`;
-}
-function chartPart(i: ChartItem): { xml: string; workbook: Uint8Array } {
-  const cells: Record<string, Cell> = {}, name = (c: number) => String.fromCharCode(65 + c); i.grid.forEach((r, n) => r.forEach((v, c) => { const x = v ?? (n === 0 && c > 0 ? `Series ${c}` : null); if (x !== null) cells[`${name(c)}${n + 1}`] = { v: n === 0 || (c === 0 && i.chart !== 'scatter') ? String(x) : x }; }));
-  const book = bookOf({ meta: { title: 'Chart' }, names: {}, sheets: [{ ...emptySheet('Sheet1'), cells }] }), q = { r1: 0, c1: 0, r2: i.grid.length - 1, c2: i.grid[0]!.length - 1 };
-  return { workbook: exportXlsx(book), xml: chartXml(book, book.order[0]!, q, { id: 'c', kind: i.chart, title: i.title, range: '', x: 0, y: 0, w: 0, h: 0, ...cleanLook(i) }, { back: 'FFFFFF', workbook: 'rId1' }).replace(/^<\?xml[^>]*\?>\s*/, '') };
 }
 
 // ---- Theme, master, layouts, notes ---------------------------------------------------------------------------------------

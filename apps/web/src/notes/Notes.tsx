@@ -8,7 +8,7 @@ import { cleanNotebook, COLORS, fillNotebook, HERE, LiveNotebook, PAPERS, readNo
 import { bookPaper, pagePaper } from '@baobab/notes/paper';
 import { ApiError, messageOf, request, type User } from '../api.ts';
 import { assetBytes } from '../assets.ts';
-import { createDocument, createNotebook } from '../documents.ts';
+import { chartOut, createDocument, createNotebook } from '../documents.ts';
 import { Comments } from '../editor/Panels.tsx';
 import { FileBar, OpenFile, ReadingNotice, Splash, Versions } from '../Frame.tsx';
 import { t } from '../i18n.ts';
@@ -51,7 +51,7 @@ function Workspace({ live, session, state, user, at }: Props & { live: LiveNoteb
 
   const whole = (id?: string) => { const n = live.whole(); return id ? { ...pagePaper(n.pages.find((p) => p.id === id)!, t('Untitled page')), comments: comments.filter((c) => c.page === id) } : { ...bookPaper(n), comments: comments.filter((c) => n.pages.some((p) => p.id === c.page)) }; }, name = (id?: string) => (id && page ? pageName(page) : meta.title);
   const run = async (work: () => Promise<void>) => { setMaking(true); try { await work(); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); } };
-  const word = (id?: string) => run(async () => { const { exportDocx } = await import('@baobab/docs/docx'); let missing = 0; const bytes = await exportDocx(whole(id), { asset: async (h) => { const b = await assetBytes(file, h); if (!b) missing++; return b; }, author: user.name }); download(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${name(id)}.docx`); if (missing) toast(t('{n} pictures are not on this device, so the file has a note in their place. Download it again when you are online.', { n: missing }), { error: true }); });
+  const word = (id?: string) => run(async () => { const { exportDocx } = await import('@baobab/docs/docx'); let missing = 0; const bytes = await exportDocx(whole(id), { asset: async (h) => { const b = await assetBytes(file, h); if (!b) missing++; return b; }, chart: chartOut, author: user.name }); download(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${name(id)}.docx`); if (missing) toast(t('{n} pictures are not on this device, so the file has a note in their place. Download it again when you are online.', { n: missing }), { error: true }); });
   const pdf = (id?: string) => run(async () => { if (!(await session.whenSaved(connected ? 8000 : 0))) throw new ApiError(0, 'offline', t('Making a PDF needs a connection. You can also use Print and choose “Save as PDF”.')); download(await (await request('GET', `/files/${file}/export?format=pdf${id ? `&page=${id}` : ''}`)).blob(), `${name(id)}.pdf`); });
   const toDocument = () => run(async () => { const d = whole(page!.id), assets = new Map<string, Uint8Array>(); for (const h of new Set(JSON.stringify(d.doc).match(/(?<="asset":")[0-9a-f]{64}/g) ?? [])) { const b = await assetBytes(file, h); if (b) assets.set(h, b); } go(`/d/${await createDocument(d, { assets, owner: user.name })}`); });
   const toggle = (p: typeof panel) => setPanel(panel === p ? null : p);

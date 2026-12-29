@@ -5,7 +5,7 @@
  * The caller keeps the original file, so nothing is ever truly lost.
  */
 import { unzipSync, strFromU8 } from 'fflate';
-import { numberPlace, otherSide, type Zones, zonesText, shapeKey, shapeOf, sign, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
+import { chartWords, numberPlace, otherSide, type Zones, zonesText, shapeKey, shapeOf, sign, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
 import { readOmml } from './omml.ts';
 import { mathSource } from '../math.ts';
@@ -26,7 +26,8 @@ const LIMIT_BYTES = 200 * 1024 * 1024, LIMIT_ENTRIES = 5000;
 const WARNINGS = {
   tracked: 'Tracked changes to single cells and columns of tables were accepted. Other changes are still marked.',
   textbox: 'Text boxes were moved into the body text.',
-  chart: 'Charts and diagrams could not be brought in.',
+  chart: 'Some charts and diagrams could not be brought in.',
+  chartStyle: 'Charts keep their numbers and kind, but not their colours and fonts.',
   picture: 'Some pictures use a format browsers cannot show (such as EMF or WMF) and were left out.',
   floating: 'Pictures that floated beside text now sit in line with it.',
   equation: 'Some signs or frames in equations were left out.',
@@ -69,7 +70,8 @@ function resolvePath(base: string, target: string): string {
   return parts.join('/');
 }
 
-export async function importDocx(bytes: Uint8Array, fileName = 'document.docx'): Promise<ImportResult> {
+export interface ImportOptions { /** Turns the drawing of a chart into the text a document keeps it as, or into nothing when it cannot. */ chart?: (root: El | undefined) => Promise<string | null> }
+export async function importDocx(bytes: Uint8Array, fileName = 'document.docx', options: ImportOptions = {}): Promise<ImportResult> {
   let files: Record<string, Uint8Array>;
   try {
     let total = 0, entries = 0;
@@ -85,7 +87,8 @@ export async function importDocx(bytes: Uint8Array, fileName = 'document.docx'):
     throw new DocxError('This is not a Word document, or it is damaged.');
   }
   try {
-    return await new Importer(files).run(fileName);
+    const charts = new Map<string, string>(); if (options.chart) for (const at of Object.keys(files).filter((f) => /(^|\/)charts\/chart[^/]*\.xml$/.test(f)).slice(0, 300)) { const made = await options.chart(parseXml(strFromU8(files[at]!).replace(/^\uFEFF/, ''))); if (made) charts.set(at, made); }
+    return await new Importer(files, charts).run(fileName);
   } catch (error) {
     if (error instanceof DocxError) throw error;
     throw new DocxError('This document could not be read. It may be damaged.', { cause: error });
@@ -117,7 +120,8 @@ class Importer {
   private meta: Meta = { ...DEFAULT_META };
   private relations = new Map<string, Map<string, { type: string; target: string; external: boolean }>>();
 
-  constructor(files: Record<string, Uint8Array>) { this.files = files; }
+  private charts: Map<string, string>;
+  constructor(files: Record<string, Uint8Array>, charts: Map<string, string>) { this.files = files; this.charts = charts; }
 
   private warn(code: WarningCode) { this.counts.set(code, (this.counts.get(code) ?? 0) + 1); }
   private part(path: string): El | undefined { const f = this.files[path]; return f && parseXml(strFromU8(f).replace(/^\uFEFF/, '')); }
@@ -586,7 +590,9 @@ class Importer {
       this.warn('textbox');
       for (const node of this.blocks(box.children, ctx.part)) ctx.extra.push({ node });
     }
-    if (find(d, 'chart') || find(d, 'relIds')) this.warn('chart');
+    const chart = find(d, 'chart'), link = chart && this.rels(ctx.part).get(chart.attrs.id ?? ''), made = link && !link.external ? this.charts.get(link.target) : undefined;
+    if (made) { const box = find(d, 'extent')?.attrs, px = (v: string | undefined, usual: number) => Math.round(Math.max(60, Math.min(2000, Number(v) / 9525 || usual))); const alt = find(d, 'docPr')?.attrs.descr ?? ''; /* Those Baobab wrote lose nothing. */ if (!/^rIdChart\d+$/.test(chart!.attrs.id!)) this.warn('chartStyle'); if (child(d, 'anchor')) this.warn('floating'); ctx.inline.push({ type: 'chart', attrs: { data: made, width: px(box?.cx, 560), height: px(box?.cy, 320), alt: alt === chartWords(made) ? '' : alt.slice(0, 1000) } }); return; }
+    if (chart || find(d, 'relIds')) this.warn('chart');
     if (find(d, 'OLEObject')) this.warn('embedded');
     const anchored = !!child(d, 'anchor'), extent = find(d, 'extent')?.attrs, alt = find(d, 'docPr')?.attrs.descr;
     const refs = [...findAll(d, 'blip').map((b) => b.attrs.embed), ...findAll(d, 'imagedata').map((i) => i.attrs.id)];

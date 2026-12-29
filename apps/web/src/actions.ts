@@ -1,6 +1,6 @@
 /** Things that can be started from several places: the home page, the command window and the editor. */
 import { api, ApiError, messageOf, request, type User } from './api.ts';
-import { createDocument, createForm, createNotebook, createPlan, createPresentation, createSpreadsheet } from './documents.ts';
+import { chartIn, createDocument, createForm, createNotebook, createPlan, createPresentation, createSpreadsheet } from './documents.ts';
 import { endOf } from './drive.ts';
 import { inOwnWords, language, t } from './i18n.ts';
 import { go } from './router.ts';
@@ -66,7 +66,7 @@ export async function importFile(user: User, file: File, folder = here) {
     let bytes = new Uint8Array(await file.arrayBuffer()), name = file.name; if (old) { const made = await request('POST', `/newer?from=${type}`, new Blob([bytes])).catch((e) => { throw e instanceof ApiError && e.offline ? new Error(t('Files of older programs need a connection to be opened.')) : e; }); type = made.headers.get('content-type')!.includes('wordprocessing') ? 'docx' : made.headers.get('content-type')!.includes('spreadsheet') ? 'xlsx' : 'pptx'; bytes = new Uint8Array(await made.arrayBuffer()); name = name.replace(/\.[^.]+$/, `.${type}`); }
     const done = (id: string, path: string, warnings: { code: string; message: string }[]) => { if (old) warnings = [{ code: 'older', message: 'This file came from an older or another program and was turned into a new one first. Look through it once.' }, ...warnings]; if (warnings.length) importNotes.set(id, warnings); go(path); };
     if (type === 'docx') {
-      const { importDocx } = await import('@baobab/docs/docx'), { warnings, assets, ...content } = await importDocx(bytes, name), id = await createDocument(content, { assets, original: file, owner: user.name, folder });
+      const { importDocx } = await import('@baobab/docs/docx'), { warnings, assets, ...content } = await importDocx(bytes, name, { chart: chartIn }), id = await createDocument(content, { assets, original: file, owner: user.name, folder });
       return done(id, `/d/${id}`, warnings);
     }
     if (type.startsWith('xls')) {

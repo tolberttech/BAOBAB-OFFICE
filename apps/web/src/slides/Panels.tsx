@@ -1,13 +1,12 @@
 import './look.css';
 import { ArrowDown, ArrowUp, Link2, PenLine, Play, RefreshCw, Timer, Trash2, Unlock } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { chartOf, backOf, contrast, decoration, ends, facing, FIELDS, hexOf, holds, isEmptyText, masterOf, OLD, PACE, pageOf, SHADOWS, SLOTS, THEMES, TRANSITIONS, underOf, usual, WIDE, type Blend, type ChartItem, type Color, type Does, type Enter, type LineItem, type Part, type Shadow, type Stress, type Theme, type Transition, type Way } from '@baobab/slides';
+import { backOf, contrast, decoration, ends, facing, FIELDS, hexOf, holds, isEmptyText, masterOf, OLD, PACE, pageOf, SHADOWS, SLOTS, THEMES, TRANSITIONS, underOf, usual, WIDE, type Blend, type Color, type Does, type Enter, type LineItem, type Part, type Shadow, type Stress, type Theme, type Transition, type Way } from '@baobab/slides';
 import { FONTS } from '../fonts.ts';
 import { t } from '../i18n.ts';
-import { KIND_NAMES } from '../sheets/Chart.tsx';
+import { ChartEdit, Text } from '../sheets/GridEdit.tsx';
 import { Button, IconButton, Popover, toast } from '../ui/kit.tsx';
 import { keyOf, type SlideDesk } from './desk.ts';
-import { ChartOptions } from '../sheets/ChartOptions.tsx';
 import { DiagramEdit, FromList } from './Diagram.tsx';
 import { EverySlide } from './Masters.tsx';
 import { pageName } from './names.ts';
@@ -16,10 +15,6 @@ import { Colors, Layouts, SHAPE_NAMES } from './Toolbar.tsx';
 import { family, nameOf } from './View.tsx';
 
 /** A field that changes the slide when it is left, not at every letter. */
-export function Text({ label, value, onChange, area }: { label: string; value: string; onChange: (s: string) => void; area?: boolean }) {
-  const [text, setText] = useState(value); useEffect(() => setText(value), [value]); const done = () => { if (text !== value) onChange(text); }, more = { value: text, maxLength: 1000, onBlur: done, onChange: (e: { target: { value: string } }) => setText(e.target.value) };
-  return <label className="field">{label}{area ? <textarea rows={3} {...more} /> : <input {...more} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />}</label>;
-}
 function Num({ label, value, onChange, min = -20_000 }: { label: string; value: number; onChange: (n: number) => void; min?: number }) {
   const said = String(Math.round(value * 10) / 10), [text, setText] = useState(said); useEffect(() => setText(said), [said]);
   const done = () => { const n = Number(text.replace(',', '.')); if (text.trim() && Number.isFinite(n) && n >= min && text !== said) onChange(n); else setText(said); };
@@ -87,15 +82,6 @@ export function FormatPanel({ desk, onReplace, onPoster }: { desk: SlideDesk; on
 /** Says so when words are hard to read on their colour. */
 function Contrast({ desk }: { desk: SlideDesk }) { const now = desk.look(), i = desk.one, s = desk.s; if (!now || !s || i?.kind !== 'shape') return null; const { theme } = desk.deck.read(), c = contrast(hexOf(now.color, theme), underOf(i, s, theme)); return c >= (now.size >= 24 || (now.b && now.size >= 18.5) ? 3 : 4.5) ? null : <p className="notice error">{t('These words are hard to read on this colour. Choose a darker or lighter one.')}</p>; }
 
-function ChartEdit({ item, onChange }: { item: ChartItem; onChange: (part: object) => void }) {
-  const [grid, setGrid] = useState(() => item.grid.map((r) => r.map((v) => (v === null ? '' : String(v))))), now = JSON.stringify(item.grid); useEffect(() => setGrid((JSON.parse(now) as ChartItem['grid']).map((r) => r.map((v) => (v === null ? '' : String(v))))), [now]);
-  const value = (s: string, r: number, c: number) => { const x = s.trim(), n = Number(x.replace(/\s/g, '').replace(/,(?=\d{3}\b)/g, '').replace(',', '.')); return !x ? null : r && (c || item.chart === 'scatter') && Number.isFinite(n) ? n : x; };
-  const save = (g: string[][]) => { const next = g.map((r, y) => r.map((v, x) => value(v, y, x))); if (JSON.stringify(next) !== now) onChange({ grid: next }); }, w = grid[0]!.length, put = (r: number, c: number, v: string) => setGrid((g) => g.map((x, y) => (y === r ? x.map((o, k) => (k === c ? v : o)) : x)));
-  const paste = (e: React.ClipboardEvent, r: number, c: number) => { const rows = e.clipboardData.getData('text/plain').replace(/\r/g, '').replace(/\n$/, '').split('\n').map((x) => x.split('\t')); if (rows.length < 2 && rows[0]!.length < 2) return; e.preventDefault(); const H = Math.min(200, Math.max(grid.length, r + rows.length)), W = Math.min(26, Math.max(w, c + Math.max(...rows.map((x) => x.length)))), g = Array.from({ length: H }, (_, y) => Array.from({ length: W }, (_, x) => rows[y - r]?.[x - c] ?? grid[y]?.[x] ?? '')); setGrid(g); save(g); };
-  return <section><label className="field">{t('Kind of chart')}<select value={item.chart} onChange={(e) => onChange({ chart: e.target.value })}>{Object.entries(KIND_NAMES).map(([k, n]) => <option key={k} value={k}>{t(n)}</option>)}</select></label><Text label={t('Title')} value={item.title} onChange={(title) => onChange({ title })} /><ChartOptions kind={item.chart} look={item} names={chartOf(item).series.map((x) => x.name)} onChange={onChange} />
-    <h3>{t('Numbers')}</h3><div className="chart-grid" tabIndex={-1}><table><tbody>{grid.map((r, y) => <tr key={y}>{r.map((v, x) => <td key={x}><input aria-label={t('Row {r}, column {c}', { r: y + 1, c: x + 1 })} value={v} placeholder={!y && !x ? '' : !y ? t('Name') : !x ? t('Name') : ''} onChange={(e) => put(y, x, e.target.value)} onBlur={() => save(grid)} onPaste={(e) => paste(e, y, x)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const all = [...e.currentTarget.closest('table')!.querySelectorAll('input')]; all[(y + 1) * w + x]?.focus(); if (y === grid.length - 1) save(grid); } }} /></td>)}</tr>)}</tbody></table></div>
-    <div className="buttons"><Button onClick={() => save([...grid, new Array<string>(w).fill('').with(0, `${t('New')} ${grid.length}`)])}>{t('Add row')}</Button><Button onClick={() => save(grid.map((r, y) => [...r, y ? '' : `${t('New')} ${w}`]))}>{t('Add column')}</Button><Button disabled={grid.length < 3} onClick={() => save(grid.slice(0, -1))}>{t('Remove row')}</Button><Button disabled={w < 3} onClick={() => save(grid.map((r) => r.slice(0, -1)))}>{t('Remove column')}</Button></div><p className="hint">{t('You can paste cells from a spreadsheet here.')}</p></section>;
-}
 
 const COMES: Record<Enter, string> = { appear: 'Appear', fade: 'Fade in', fly: 'Fly in', zoom: 'Grow', wipe: 'Wipe' }, STANDS: Record<Stress, string> = { pulse: 'Beat like a heart', spin: 'Turn around', shake: 'Shake', grow: 'Become larger', dim: 'Step back, pale' }, GOES: Record<Enter, string> = { appear: 'Disappear', fade: 'Fade out', fly: 'Fly out', zoom: 'Shrink away', wipe: 'Wipe away' }, GONE: Record<Way, string> = { line: 'Straight', bow: 'In a bow', circle: 'Round in a circle', free: 'The way I draw' }, HOW_GONE: Record<Way, string> = { line: 'Goes straight', bow: 'Goes in a bow', circle: 'Goes round in a circle', free: 'Goes its drawn way' };
 const wordOf = (p: Part) => t(p.does === 'in' ? COMES[p.item.enter!] : p.does === 'on' ? STANDS[p.item.stress!] : p.does === 'go' ? HOW_GONE[p.item.go!] : GOES[p.item.out!]);

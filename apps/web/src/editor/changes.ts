@@ -229,7 +229,7 @@ export function changesOf(doc: Node): Change[] {
     if (!isLeaf(n)) return true;
     for (const kind of ['deletion', 'insertion', 'restyled'] as const) {
       const m = markOf(n, kind); if (!m) continue;
-      add({ from: pos, to: pos + n.nodeSize, kind }, { author: String(m.attrs.author), authorId: m.attrs.authorId, at: String(m.attrs.at) }, n.isText ? n.text! : n.type.name === 'image' ? '🖼' : n.type.name === 'footnote' ? '¹' : ' ', kind === 'restyled' ? lookChange(styleBefore(m.attrs.before), styleBefore(styleKey(looks(n)))) : undefined);
+      add({ from: pos, to: pos + n.nodeSize, kind }, { author: String(m.attrs.author), authorId: m.attrs.authorId, at: String(m.attrs.at) }, n.isText ? n.text! : n.type.name === 'image' ? '🖼' : n.type.name === 'chart' ? '📊' : n.type.name === 'footnote' ? '¹' : ' ', kind === 'restyled' ? lookChange(styleBefore(m.attrs.before), styleBefore(styleKey(looks(n)))) : undefined);
     }
     return false;
   });

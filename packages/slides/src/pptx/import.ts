@@ -3,9 +3,8 @@ import { ends, holds, lineOf, sidePoint, SIDES } from '../lines.ts';
 import { strFromU8, unzipSync } from 'fflate';
 import { imageType, mediaType, safeLink, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
-import { isDateFormat, show, type ChartLook } from '@baobab/sheets';
-import { readLook } from '@baobab/sheets/xlsx';
-import { cleanItem, cleanPresentation, hexOf, isOwn, LAYOUTS, LINE, MAX_OWN, newId, plain, SLOTS, THEMES, TRANSITIONS, usual, type Align, type ChartGrid, type ChartKind, type Color, type DiagramItem, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
+import { readChart } from '@baobab/sheets/xlsx';
+import { cleanItem, cleanPresentation, hexOf, isOwn, LAYOUTS, LINE, MAX_OWN, newId, plain, SLOTS, THEMES, TRANSITIONS, usual, type Align, type Color, type DiagramItem, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
 import { PRESETS } from './export.ts';
 import { partsOf } from '../diagram.ts';
 import { changedMasters, masterId, type MasterPage } from '../masters.ts';
@@ -379,13 +378,7 @@ class Reader {
   }
   /** The drawing of a SmartArt is numbered like its data. */
   private near(p: Page, data: El, l: Link): boolean { const dm = find(data, 'relIds')?.attrs.dm, d = p.links.find((x) => x.id === dm)?.target; return !!d && /(\d+)\.xml$/.exec(d)?.[1] === /(\d+)\.xml$/.exec(l.target)?.[1]; }
-  private chart(path: string): { chart: ChartKind; title: string; grid: ChartGrid } & ChartLook | null {
-    const root = this.part(path), read = readLook(root); if (!read?.series.length) return null; const { kind, series, look } = read;
-    const points = (e: El | undefined): (string | number | null)[] => { const c = find(e, 'numCache') ?? find(e, 'strCache') ?? find(e, 'numLit') ?? find(e, 'strLit') ?? find(find(e, 'multiLvlStrCache'), 'lvl'), out: (string | number | null)[] = []; if (!c) return out; const nf = child(c, 'formatCode'), dates = nf && isDateFormat(textOf(nf)); for (const x of all(c, 'pt')) { const i = Number(x.attrs.idx); if (!(i >= 0 && i < 199)) continue; const v = textOf(child(x, 'v') ?? x), n = Number(v); out[i] = /^num/.test(c.name) && Number.isFinite(n) ? (dates ? show(n, textOf(nf!)).text : n) : v; } return Array.from(out, (v) => v ?? null); };
-    const names = series.map((s, i) => { const t = child(s, 'tx'), v = t && (points(t)[0] ?? (find(t, 'v') ? textOf(find(t, 'v')!) : null)); return v === null || v === undefined || v === '' ? `Series ${i + 1}` : String(v); }), labels = points(child(series[0], kind === 'scatter' ? 'xVal' : 'cat')), values = series.map((s) => points(child(s, kind === 'scatter' ? 'yVal' : 'val'))), n = Math.max(labels.length, ...values.map((v) => v.length)); if (!values.some((v) => v.some((x) => typeof x === 'number'))) return null;
-    const title = child(find(root, 'chart'), 'title'), words = title ? findAll(title, 't').map(textOf).join('') : series.length === 1 && !on(val(find(root, 'chart'), 'autoTitleDeleted')) ? names[0]! : '';
-    return { chart: kind, title: words, ...look, grid: [['', ...names], ...Array.from({ length: n }, (_, i) => [labels[i] ?? String(i + 1), ...values.map((v) => v[i] ?? null)])] };
-  }
+  private chart(path: string) { return readChart(this.part(path)); }
 }
 
 // ---- Changing colours the way the format describes -----------------------------------------------------------------------------------

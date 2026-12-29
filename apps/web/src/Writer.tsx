@@ -14,11 +14,12 @@ import { assetBytes, assetUrl, claimAsset, keepAsset, loadAsset, preparePicture 
 import { createDocument } from './documents.ts';
 import { Changes, type View } from './editor/Changes.tsx';
 import { changesOf, TrackChanges } from './editor/changes.ts';
+import { chartIn, chartOut } from './documents.ts';
 import { documentExtensions } from './editor/extensions.ts';
 import { showFields } from './editor/fields.ts';
 import { FindBar } from './editor/FindBar.tsx';
 import { Choices } from './editor/Condition.tsx';
-import { Equations } from './editor/Equation.tsx';
+import { ChartWindow, Equations } from './editor/Equation.tsx';
 import { openFields } from './editor/entries.ts';
 import { FormBar, FormFields } from './editor/Forms.tsx';
 import { goToPage, lookOf, numberOf, pageAt, Pages, showPages, type Logo, type PageInfo } from './editor/pages.ts';
@@ -123,7 +124,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
     try {
       const { exportDocx } = await import('@baobab/docs/docx');
       let missing = 0;
-      const bytes = await exportDocx(content(), { asset: async (h) => { const b = await assetBytes(file, h); if (!b) missing++; return b; }, author: user.name });
+      const bytes = await exportDocx(content(), { asset: async (h) => { const b = await assetBytes(file, h); if (!b) missing++; return b; }, chart: chartOut, author: user.name });
       download(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${meta.title}.docx`);
       if (missing) toast(t('{n} pictures are not on this device, so the file has a note in their place. Download it again when you are online.', { n: missing }), { error: true });
     } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
@@ -145,7 +146,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
   const compareWith = async () => {
     const f = await pickFile('.docx'); if (!f) return;
     try {
-      const { importDocx } = await import('@baobab/docs/docx'), old = await importDocx(new Uint8Array(await f.arrayBuffer()), f.name), assets = new Map(old.assets);
+      const { importDocx } = await import('@baobab/docs/docx'), old = await importDocx(new Uint8Array(await f.arrayBuffer()), f.name, { chart: chartIn }), assets = new Map(old.assets);
       for (const a of assetsOf(editor.getJSON() as Node, meta)) { const b = await assetBytes(file, a); if (b) assets.set(a, b); }
       go(`/d/${await createDocument({ doc: compare(old.doc, editor.getJSON() as Node, { author: user.name, at: new Date().toISOString() }), meta: { ...meta, title: t('{title}, compared with {other}', { title: meta.title, other: f.name.replace(/\.docx$/i, '') }).slice(0, 200) } }, { assets, owner: user.name })}`);
     } catch (e) { toast(messageOf(e), { error: true }); }
@@ -159,7 +160,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       <FileBar session={session} state={state} user={user} usual={DEFAULT_META.title} making={making} downloads={<>
         <MenuItem icon={<FileText />} onClick={saveDocx}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
-      {editable && <><Equations editor={editor} /><Choices editor={editor} list={list} /><FormFields editor={editor} /></>}
+      {editable && <><Equations editor={editor} /><ChartWindow editor={editor} /><Choices editor={editor} list={list} /><FormFields editor={editor} /></>}
       {locked ? <FormBar editor={editor} onUnlock={() => session.setMeta({ fillOnly: false })} /> : editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => setFind(true)} onPanel={setPanel} onLock={() => session.setMeta({ fillOnly: true })} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} />
       <div className="desk">

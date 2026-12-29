@@ -1,10 +1,11 @@
 import './look.css';
-import { ChevronDown, ChevronUp, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Copy, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { bookOf, chartData, CHART_KINDS, FormulaSyntax, FUNCTIONS, inputIn, limitOut, parseRange, rangeName, SheetError, type IconSet, type RuleKind, type Style, type Workbook } from '@baobab/sheets';
+import { bookOf, chartData, CHART_KINDS, cleanLook, FormulaSyntax, FUNCTIONS, inputIn, limitOut, parseRange, rangeName, SheetError, type IconSet, type RuleKind, type Style, type Workbook } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { putSlicer } from './Slicers.tsx';
-import { Button, Dialog, Field, IconButton } from '../ui/kit.tsx';
+import { Button, Dialog, Field, IconButton, toast } from '../ui/kit.tsx';
+import { copyChart, gridOf } from './copychart.ts';
 import { KIND_NAMES } from './Chart.tsx';
 import { Desk, type Found } from './desk.ts';
 import { Drawing, Grid } from './Grid.tsx';
@@ -23,6 +24,7 @@ export function ChartPanel({ desk }: { desk: Desk }) {
       <Field label={t('Cells')} value={range} error={wrong ? t('Write a place such as A1:C9.') : undefined} hint={c.on !== s ? t('On the sheet {name}', { name: c.on.name }) : undefined} onChange={(e) => { setRange(e.target.value.toUpperCase()); const q = parseRange(e.target.value.replaceAll('$', '')); if (q && q.r2 < c.on.rows.length && q.c2 < c.on.cols.length) { setWrong(false); set({ q }); } else setWrong(true); }} />
       <label className="check"><input type="checkbox" checked={!!c.byRow} onChange={(e) => set({ byRow: e.target.checked ? 1 : undefined })} />{t('Each row is a series')}</label>
       <ChartOptions key={`${c.id}-options`} kind={c.kind} look={c} names={c.q ? chartData(desk.book, c.on, c.q, c).series.map((x) => x.name) : []} onChange={set} />
+      <Button icon={<Copy />} disabled={!c.q || !chartData(desk.book, c.on, c.q, c).series.length} onClick={() => { const { kind, title, w, h, ...look } = c; copyChart({ chart: kind, title, ...cleanLook(look), grid: gridOf(chartData(desk.book, c.on, c.q!, c)) }, w, h).then(() => toast(t('The chart is copied with its numbers. Paste it into a document or a presentation.')), () => toast(t('The browser does not allow this button to copy.'), { error: true })); }}>{t('Copy the chart')}</Button>
       <Button icon={<Trash2 />} onClick={() => { desk.run(() => desk.book.removeChart(s, c.id)); desk.pickChart(null); }}>{t('Delete chart')}</Button>
     </fieldset>
   );

@@ -7,7 +7,7 @@ import { t } from '../i18n.ts';
 import { Button, toast } from '../ui/kit.tsx';
 import { pageName } from './names.ts';
 import type { SlideDesk } from './desk.ts';
-import { Text } from './Panels.tsx';
+import { Text } from '../sheets/GridEdit.tsx';
 import { SlideView } from './View.tsx';
 
 export function MasterThumbs({ desk, show }: { desk: SlideDesk; show: Presentation }) {

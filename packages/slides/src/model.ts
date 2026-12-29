@@ -4,6 +4,8 @@
  */
 import { DIAGRAMS, type DiagramForm } from './diagram.ts';
 import { cleanLook, type ChartLook } from '@baobab/sheets/look';
+import { cleanGrid, type ChartGrid } from '@baobab/sheets/gridchart';
+export { cleanGrid, type ChartGrid };
 import { cleanActing, STILL, type Acting } from './acts.ts';
 import { settle, SIDES, type Axes, type Side } from './lines.ts';
 import { cleanFont, isAssetId, safeLink } from '@baobab/docs';
@@ -26,8 +28,6 @@ export const ROLES = ['title', 'subtitle', 'body', 'body2', 'caption', 'picture'
 export type Role = (typeof ROLES)[number];
 export const CHART_KINDS = ['column', 'bar', 'line', 'area', 'pie', 'doughnut', 'scatter', 'radar'] as const;
 export type ChartKind = (typeof CHART_KINDS)[number];
-/** The first row names the series, the first column the points. */
-export type ChartGrid = (string | number | null)[][];
 
 interface Box extends Acting { id: string; x: number; y: number; w: number; h: number; /** Degrees, clockwise. */ rot?: number; flipH?: 1; flipV?: 1; role?: Role; /** What it shows, for people who cannot see it. */ alt?: string; /** Part of the background: it stays where it is until someone sets it free. */ fixed?: 1; }
 /** A colour that slowly becomes another one. `dir` is where to, in degrees: 0 is to the right, 90 is down. */
@@ -67,7 +67,7 @@ export interface Slide { talk?: Said[]; id: string; layout: Layout; /** Only on 
 export interface Presentation { meta: { title: string; /** After the last slide it begins again. */ loop?: 1 }; size: { w: number; h: number }; theme: Theme; slides: Slide[]; /** Pages with fixed ids that stand behind the slides: see masters.ts. */ masters?: Slide[] }
 
 export const WIDE = { w: 1280, h: 720 }, OLD = { w: 960, h: 720 };
-export const MAX_SLIDES = 1000, MAX_ITEMS = 500, MAX_ROWS = 100, MAX_COLS = 26, MAX_CHART = 200;
+export const MAX_SLIDES = 1000, MAX_ITEMS = 500, MAX_ROWS = 100, MAX_COLS = 26;
 
 const theme = (id: string, name: string, colors: string, head: string, body: string, decor: Decor, bg: Slot = 'lt1', headBold?: 1): Theme => ({ id, name, colors: Object.fromEntries(colors.split(' ').map((c, i) => [SLOTS[i]!, `#${c}`])) as Record<Slot, string>, head, body, decor, bg, ...(headBold ? { headBold } : {}) });
 export const THEMES: Theme[] = [
@@ -210,11 +210,6 @@ export function cleanPara(raw: unknown): Para {
 export const cleanText = (raw: unknown): Para[] => { const p = Array.isArray(raw) ? raw.slice(0, 2000).map(cleanPara) : []; return p.length ? p : [{ runs: [] }]; };
 /** Only moves, lines and curves with plain numbers: this text goes into a picture on the page. */
 export const cleanPath = (v: unknown) => (typeof v === 'string' && v.length < 200_000 && /^(?:[MLCZ](?: ?-?\d+(?:\.\d+)?)*)+$/.test(v) ? v : undefined);
-export const cleanGrid = (v: unknown): ChartGrid => {
-  const rows = (Array.isArray(v) ? v : []).slice(0, MAX_CHART).filter(Array.isArray), w = Math.min(MAX_COLS, Math.max(2, ...rows.map((r) => r.length)));
-  while (rows.length < 2) rows.push([]);
-  return rows.map((r) => Array.from({ length: w }, (_, i) => (typeof r[i] === 'number' && Number.isFinite(r[i]) ? r[i] : typeof r[i] === 'string' && r[i] ? r[i].slice(0, 200) : null)));
-};
 export function cleanMedia(v: unknown): Media | undefined {
   const m = obj(v); if (!isAssetId(m.asset)) return undefined; const time = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x > 0 && x < 360_000 ? Math.round(x * 1000) / 1000 : undefined);
   const sound = flag(m.sound), len = time(m.len), whole = (time(m.from) ?? 0) + (time(m.cut) ?? 0) >= (len ?? Infinity);

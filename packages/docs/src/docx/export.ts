@@ -5,13 +5,15 @@ import {
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
+import { chartWords, logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
   /** Finds a picture's bytes by its id. */
   asset: (id: string) => Promise<Uint8Array | null>;
   author?: string;
+  /** Makes the parts of a chart from the text it is kept as. Without it a chart is only named. */
+  chart?: (data: string) => Promise<{ xml: string; workbook: Uint8Array }>;
   /** The file is only made to become a PDF with LibreOffice. */
   pdf?: boolean;
 }
@@ -72,6 +74,7 @@ interface Around { list?: { reference: string; level: number }; depth: number; q
 
 export async function exportDocx({ doc, meta, comments }: DocumentContent, options: ExportOptions): Promise<Uint8Array> {
   const numbering: { reference: string; levels: ILevelsOptions[] }[] = [];
+  const charts: { xml: string; workbook: Uint8Array }[] = [];
   const footnotes: Record<string, { children: Paragraph[] }> = {};
   const pictures = new Map<string, Uint8Array | null>();
   const threads = comments.filter((c) => !c.parent), number = new Map(threads.map((c, i) => [c.id, i]));
@@ -135,6 +138,11 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         const id = Object.keys(footnotes).length + 1;
         footnotes[id] = { children: String(n.attrs?.text ?? '').split('\n').map((t) => new Paragraph({ children: [new TextRun({ text: ` ${printable(t)}`, size: '9pt' })] })) };
         out.push(tracked(n, new FootnoteReferenceRun(id)));
+      } else if (n.type === 'chart') {
+        const made = await options.chart?.(String(n.attrs?.data ?? '')), words = printable(String(n.attrs?.alt || chartWords(n.attrs?.data)));
+        if (!made) { out.push(tracked(n, new TextRun({ text: `[Chart: ${words}]`, italics: true }))); continue; }
+        charts.push(made); const wide = Number(n.attrs?.width) || 560, w = Math.min(wide, around.width), emu = (px: number) => Math.round(px * 9525), name = `Chart ${charts.length}`;
+        out.push(tracked(n, (ImportedXmlComponent.fromXmlString(`<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${emu(w)}" cy="${emu((Number(n.attrs?.height) || 320) * w / wide)}"/><wp:docPr id="${90_000 + charts.length}" name="${name}" descr="${quoted(words)}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rIdChart${charts.length}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`) as unknown as { root: XmlComponent[] }).root.at(-1)!));
       } else if (n.type === 'image') {
         const id = String(n.attrs?.asset ?? '');
         if (!pictures.has(id)) pictures.set(id, await options.asset(id));
@@ -324,7 +332,15 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     ...(threads.length ? { comments: { children: threads.map((c, i) => ({ id: i, author: printable(c.author), date: new Date(c.at), initials: c.author.slice(0, 2).toUpperCase(), children: [c.text, ...replies(c.id).map((r) => `${r.author}: ${r.text}`)].flatMap((t) => t.split('\n')).map((t) => new Paragraph({ children: [new TextRun(printable(t))] })) })) } } : {}),
     sections,
   });
-  const bytes = new Uint8Array(await Packer.toArrayBuffer(file)); if (!meta.fillOnly || options.pdf) return bytes;
-  // The library has no way to say that only the form may be filled in.
-  const files = unzipSync(bytes), at = 'word/settings.xml'; files[at] = strToU8(strFromU8(files[at]!).replace('<w:defaultTabStop', '<w:documentProtection w:edit="forms" w:enforcement="1"/><w:defaultTabStop')); return zipSync(files, { level: 6 });
+  const bytes = new Uint8Array(await Packer.toArrayBuffer(file)), locked = meta.fillOnly && !options.pdf; if (!locked && !charts.length) return bytes;
+  const files = unzipSync(bytes), change = (at: string, from: string, to: string) => { files[at] = strToU8(strFromU8(files[at]!).replace(from, () => to)); };
+  // The library has no way to say that only the form may be filled in, and none to hold charts.
+  if (locked) change('word/settings.xml', '<w:defaultTabStop', '<w:documentProtection w:edit="forms" w:enforcement="1"/><w:defaultTabStop');
+  if (charts.length) {
+    const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', KIND = 'application/vnd.openxmlformats-officedocument';
+    charts.forEach(({ xml, workbook }, i) => { files[`word/charts/chart${i + 1}.xml`] = strToU8(HEAD + xml); files[`word/embeddings/chart${i + 1}.xlsx`] = new Uint8Array(workbook); files[`word/charts/_rels/chart${i + 1}.xml.rels`] = strToU8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/package" Target="../embeddings/chart${i + 1}.xlsx"/></Relationships>`); });
+    change('word/_rels/document.xml.rels', '</Relationships>', `${charts.map((_, i) => `<Relationship Id="rIdChart${i + 1}" Type="${REL}/chart" Target="charts/chart${i + 1}.xml"/>`).join('')}</Relationships>`);
+    change('[Content_Types].xml', '</Types>', `<Default Extension="xlsx" ContentType="${KIND}.spreadsheetml.sheet"/>${charts.map((_, i) => `<Override PartName="/word/charts/chart${i + 1}.xml" ContentType="${KIND}.drawingml.chart+xml"/>`).join('')}</Types>`);
+  }
+  return zipSync(files, { level: 6 });
 }

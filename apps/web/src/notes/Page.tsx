@@ -13,7 +13,7 @@ import { DEFAULT_META } from '@baobab/docs';
 import type { LiveNotebook, PageInfo } from '@baobab/notes';
 import { messageOf, pathOf, type User } from '../api.ts';
 import { assetUrl, claimAsset, keepAsset, preparePicture } from '../assets.ts';
-import { Equations } from '../editor/Equation.tsx';
+import { ChartWindow, Equations } from '../editor/Equation.tsx';
 import { documentExtensions } from '../editor/extensions.ts';
 import { FindBar } from '../editor/FindBar.tsx';
 import { Toolbar } from '../editor/Toolbar.tsx';
@@ -51,7 +51,7 @@ export function PageView({ live, body, page, file, user, session, editable, find
   useEffect(() => { const f = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'm') { e.preventDefault(); comment(); } }; addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, [comment]);
   const link = (text: string, path: string) => { const { empty } = editor.state.selection, href = `${location.origin}${path}`; if (empty) editor.chain().focus().insertContent([{ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }, { type: 'text', text: ' ' }]).run(); else editor.chain().focus().setLink({ href }).run(); };
   return <>
-    {editable && <><Equations editor={editor} /><Toolbar editor={editor} meta={DEFAULT_META} onPictures={(f) => void addPictures(f, editor)} onFind={() => onFind(true)} onComment={comment} extra={<><Marks editor={editor} /><IconButton label={t('Draw')} onClick={() => setSketch('new')}><PenLine /></IconButton>{!!window.MediaRecorder && <IconButton label={t('Record a sound')} disabled={!!rec} onClick={() => onRecord(editor)}><Mic /></IconButton>}<IconButton label={t('Link to a page')} onClick={() => setLinking(true)}><FileSymlink /></IconButton><IconButton label={t('Attach a file')} onClick={() => setAttaching(true)}><Paperclip /></IconButton></>} /></>}
+    {editable && <><Equations editor={editor} /><ChartWindow editor={editor} /><Toolbar editor={editor} meta={DEFAULT_META} onPictures={(f) => void addPictures(f, editor)} onFind={() => onFind(true)} onComment={comment} extra={<><Marks editor={editor} /><IconButton label={t('Draw')} onClick={() => setSketch('new')}><PenLine /></IconButton>{!!window.MediaRecorder && <IconButton label={t('Record a sound')} disabled={!!rec} onClick={() => onRecord(editor)}><Mic /></IconButton>}<IconButton label={t('Link to a page')} onClick={() => setLinking(true)}><FileSymlink /></IconButton><IconButton label={t('Attach a file')} onClick={() => setAttaching(true)}><Paperclip /></IconButton></>} /></>}
     <div className="scroll">{find && <FindBar editor={editor} editable={editable} onClose={() => { onFind(false); editor.commands.focus(); }} />}
       <article className="paper note-sheet" ref={sheet} data-paper={page.paper} onMouseDown={(e) => { if (e.target === sheet.current && editable) { e.preventDefault(); editor.commands.focus('end'); } }}>
         <Title page={page} editable={editable} onText={(title) => live.change(page.id, { title }, true)} onDone={() => editor.commands.focus('start')} />

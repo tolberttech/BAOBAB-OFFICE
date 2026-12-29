@@ -13,6 +13,7 @@ import { planBook } from '@baobab/plans/table';
 import { fillDoc } from '@baobab/sheets';
 import { z } from 'zod';
 import { exportDocx } from '@baobab/docs/docx';
+import { wordChart } from '@baobab/sheets/xlsx';
 import { formPaper } from '@baobab/forms/paper';
 import { readForm } from '@baobab/forms';
 import { readDeck } from '@baobab/slides';
@@ -156,14 +157,14 @@ export async function createApp(config: Config, db: Db) {
   app.post('/api/me/notices/test', async (r) => { const s = await me(r); limiter.hit(`notices-test:${s.user.id}`, 20, 3600); return { sent: await notices.test(s.id) }; });
   app.get('/api/me/activity', async (r) => accounts.activity((await me(r)).user.id));
 
-  const docx = async (file: string, doc: Y.Doc, author: string, pdf = false) => exportDocx(readDocument(doc), { asset: async (h) => (await files.asset(file, h))?.data ?? null, author, pdf });
+  const docx = async (file: string, doc: Y.Doc, author: string, pdf = false) => exportDocx(readDocument(doc), { asset: async (h) => (await files.asset(file, h))?.data ?? null, chart: async (d) => wordChart.write(d), author, pdf });
   const picture = (file: string) => async (h: string) => (await files.asset(file, h))?.data ?? null;
   /** Any file in the form Microsoft Office reads, or with `pdf` in the form that makes the best PDF. */
   const office = async (f: { id: string; kind: Made }, doc: Y.Doc, author: string, pdf = false, /** Only this page of a notebook. */ page?: string): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array }> => {
     if (f.kind === 'spreadsheet') return { type: 'xlsx', data: await sheets.write(doc, pdf ? 'pdf' : 'xlsx', { asset: picture(f.id) }) };
     if (f.kind === 'presentation') return { type: 'pptx', data: await exportPptx(readDeck(doc), { asset: async (h) => (await files.asset(f.id, h))?.data ?? null, author, still: pdf }) };
     if (f.kind === 'plan') { const d = new Y.Doc(); fillDoc(d, planBook(readPlan(doc))); return { type: 'xlsx', data: await sheets.write(d, pdf ? 'pdf' : 'xlsx') }; }
-    if (f.kind === 'notebook') { const n = readNotebook(doc), one = page && n.pages.find((p) => p.id === page); if (page && !one) throw new UserError(404, 'not_found', 'This page does not exist.'); return { type: 'docx', data: await exportDocx(one ? pagePaper(one) : bookPaper(n), { asset: picture(f.id), author, pdf }) }; }
+    if (f.kind === 'notebook') { const n = readNotebook(doc), one = page && n.pages.find((p) => p.id === page); if (page && !one) throw new UserError(404, 'not_found', 'This page does not exist.'); return { type: 'docx', data: await exportDocx(one ? pagePaper(one) : bookPaper(n), { asset: picture(f.id), chart: async (d) => wordChart.write(d), author, pdf }) }; }
     if (f.kind === 'form') return { type: 'docx', data: await exportDocx(formPaper(readForm(doc)), { asset: picture(f.id), author, pdf }) };
     return { type: 'docx', data: await docx(f.id, doc, author, pdf) };
   };

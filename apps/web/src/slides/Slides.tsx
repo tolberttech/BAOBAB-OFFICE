@@ -7,6 +7,7 @@ import { pickFile } from '../actions.ts';
 import { ApiError, messageOf, request, type User } from '../api.ts';
 import { assetBytes, claimAsset, keepAsset, loadAsset, preparePicture } from '../assets.ts';
 import { createPresentation } from '../documents.ts';
+import { chartHtml, chartsFrom } from '../sheets/copychart.ts';
 import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Splash, Versions } from '../Frame.tsx';
 import { t } from '../i18n.ts';
 import type { DocSession, SessionState } from '../session.ts';
@@ -104,6 +105,7 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
   const onCopy = (e: React.ClipboardEvent, cut: boolean) => { if (typing(e.target)) return; const slides = !!(e.target as Element).closest('.thumbs'), o = slides ? desk.copySlides(cut && editable) : desk.copyItems(cut && editable); if (!o) return; e.preventDefault(); e.clipboardData.setData('text/plain', o.text); e.clipboardData.setData('text/html', pack(o)); };
   const takeIn = (html: string, text: string, files: File[]): void => {
     const pictures = files.filter((f) => f.type.startsWith('image/')), m = new RegExp(`${MARK}="([^"]*)"`).exec(html); if (m) { try { if (desk.paste(JSON.parse(decodeURIComponent(m[1]!)))) return; } catch { /* Not ours after all. */ } }
+    const charts = m ? [] : chartsFrom(html); if (charts.length) { desk.add(charts.map(({ chart, w, h, alt }) => { const k = Math.min(1.5, 1100 / w, 560 / h); return { kind: 'chart', ...chart, alt, ...desk.place(Math.round(w * k), Math.round(h * k)) } as Omit<Slide['items'][number], 'id'>; })); return; }
     const films = files.filter((f) => /^(video|audio)\//.test(f.type)); if (films.length) { void (async () => { for (const f of films) await putMedia(f); })(); return; }
     if (pictures.length) { for (const f of pictures) void putPicture(f); return; } desk.pasteText(text);
   };
@@ -169,7 +171,7 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
   );
 }
 const typing = (e: EventTarget) => !!(e as Element).closest?.('input, textarea, select, [contenteditable=true]');
-const pack = (o: { clip: object; text: string }) => `<div ${MARK}="${encodeURIComponent(JSON.stringify(o.clip))}">${o.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').split('\n').map((l) => `<p>${l}</p>`).join('')}</div>`;
+const pack = (o: { clip: { items?: Slide['items'] }; text: string }) => `<div ${MARK}="${encodeURIComponent(JSON.stringify(o.clip))}">${(o.clip.items ?? []).map((i) => (i.kind === 'chart' ? `<p>${chartHtml(i, Math.min(620, i.w), Math.min(620, i.w) * i.h / i.w, i.alt)}</p>` : '')).join('')}${o.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').split('\n').map((l) => `<p>${l}</p>`).join('')}</div>`;
 
 function useOthers(session: DocSession): Other[] {
   const [list, setList] = useState<Other[]>([]);

@@ -1,7 +1,7 @@
 /** Equations: how they are drawn in the text, and the window in which they are written. */
 import './look.css';
 import '@fontsource/stix-two-math/400.css';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Editor } from '@tiptap/core';
 import { yUndoPluginKey } from '@tiptap/y-tiptap';
@@ -53,6 +53,12 @@ export function EquationDialog({ source, display, fresh, onSave, onClose }: { so
   );
 }
 
+const Charts = lazy(() => import('./ChartDialog.tsx'));
+/** Opens the window of a chart. It comes only when somebody wants one. */
+export function ChartWindow({ editor }: { editor: Editor }) {
+  const [now, setNow] = useState<{ pos: number | null } | null>(null); useEffect(() => { const f = (e: { pos: number | null }) => { if (editor.isEditable) setNow(e); }; editor.on('chart', f); return () => { editor.off('chart', f); }; }, [editor]);
+  return now && <Suspense><Charts editor={editor} pos={now.pos} onClose={() => setNow(null)} /></Suspense>;
+}
 /** Opens the window when a new equation is wanted or one in the text is to be changed. */
 export function Equations({ editor }: { editor: Editor }) {
   const [now, setNow] = useState<{ pos: number | null; source: string; display: boolean } | null>(null);

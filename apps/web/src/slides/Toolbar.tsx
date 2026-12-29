@@ -2,12 +2,13 @@ import './look.css';
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, BringToFront, ChartColumn, ChevronDown, Crop, Film, FlipHorizontal2, FlipVertical2, FoldVertical, Image, IndentDecrease, IndentIncrease, Italic, Layers, LayoutTemplate, Link, Mic, List, ListOrdered, MoveRight, Network, PaintBucket, PenLine, Plus, Redo2, SendToBack, Shapes, Slash, Strikethrough, Table, Trash2, Type, Underline, Undo2, UnfoldVertical, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, CornerDownRight, Spline, Workflow } from 'lucide-react';
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { safeLink } from '@baobab/docs';
-import { CHART_KINDS, hexOf, joinAt, layoutsOf, newSlide, outline, SHAPES, SLOTS, type ChartItem, type ChartKind,  type Color, type Layout, type LineItem, type ShapeItem, type ShapeName, type Theme } from '@baobab/slides';
+import { CHART_KINDS, hexOf, joinAt, layoutsOf, newSlide, outline, SHAPES, SLOTS, type ChartItem, type Color, type Layout, type LineItem, type ShapeItem, type ShapeName, type Theme } from '@baobab/slides';
 import { COLORS } from '../editor/Toolbar.tsx';
 import { FONTS } from '../fonts.ts';
 import { t } from '../i18n.ts';
 import { pageName } from './names.ts';
 import { KIND_NAMES } from '../sheets/Chart.tsx';
+import { examples } from '../sheets/GridEdit.tsx';
 import { Button, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 import type { SlideDesk } from './desk.ts';
 import { addDiagram, DiagramPick } from './Diagram.tsx';
@@ -29,7 +30,6 @@ export function Layouts({ desk, now, onPick, onMake }: { desk: SlideDesk; now?: 
 }
 function LayoutThumb({ layout, show }: { layout: Layout; show: ReturnType<SlideDesk['deck']['read']> }) { const [s] = useState(() => { const n = newSlide(layout, show.size, show.theme, show.masters); return { ...n, items: n.items.map((i) => (i.kind === 'shape' ? { ...i, text: [{ ...i.text[0]!, runs: [{ text: i.role === 'title' ? t('Title') : t('Text') }] }] } : { ...i, kind: 'shape' as const, shape: 'rect' as const, fill: 'a2' as const, clear: 70, text: [{ runs: [] }] })) }; }); return <Thumb slide={s} show={show} file="" w={112} />; }
 
-export const examples: Record<ChartKind, ChartItem['grid']> = Object.fromEntries(CHART_KINDS.map((k) => [k, k === 'pie' || k === 'doughnut' ? [[null, t('Part of the whole')], [t('First'), 45], [t('Second'), 30], [t('Third'), 25]] : k === 'scatter' ? [[null, t('Result')], [1, 12], [2, 19], [3, 23], [4, 31]] : [[null, t('This year'), t('Last year')], [t('First'), 30, 24], [t('Second'), 42, 35], [t('Third'), 38, 40], ...(k === 'radar' ? [[t('Fourth'), 34, 28], [t('Fifth'), 40, 33]] : [])]])) as Record<ChartKind, ChartItem['grid']>;
 
 export function Toolbar({ desk, onPicture, onMedia, onRecord, onLink, onDiagram }: { desk: SlideDesk; onDiagram: () => void; onPicture: () => void; onMedia: () => void; onRecord: () => void; onLink: () => void }) {
   const { theme } = desk.deck.read(), now = desk.look(), items = desk.items, one = desk.one, shapes = desk.textItems, table = one?.kind === 'table' ? one : null, line = items.find((i): i is LineItem => i.kind === 'line'), first = shapes[0], none = !desk.s;

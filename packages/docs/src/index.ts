@@ -111,6 +111,11 @@ export function* walk(node: Node): Generator<Node> {
 }
 
 const BLOCKS = new Set(['paragraph', 'heading', 'codeBlock', 'tableRow', 'pageBreak', 'sectionBreak', 'horizontalRule', 'tableOfContents']);
+/** The words of a chart: its title, its series and its points. */
+export function chartWords(data: unknown): string {
+  let c: { title?: unknown; grid?: unknown } | null = null; try { c = typeof data === 'string' && data.length < 1_000_000 ? JSON.parse(data) : null; } catch { /* Then it has no words. */ }
+  const rows = (Array.isArray(c?.grid) ? c.grid : []).filter(Array.isArray) as unknown[][]; return [c?.title, ...(rows[0] ?? []), ...rows.slice(1).map((r) => r[0])].filter((s): s is string => typeof s === 'string' && !!s.trim()).join(' ').slice(0, 5000);
+}
 /** The words of a document, for search and previews. */
 export function plainText(node: Node): string {
   // Pieces, joined at the end: looking at the end of one growing text again and again makes long documents slow.
@@ -120,6 +125,7 @@ export function plainText(node: Node): string {
     if (n.marks?.some((m) => m.type === 'deletion')) return;
     if (n.text) add(n.text);
     else if (n.type === 'equation') add(equationText(n.attrs?.source));
+    else if (n.type === 'chart') { const words = chartWords(n.attrs?.data); if (words) add(` ${words} `); }
     else if (n.type === 'entry') add(entryText(cleanEntry(n.attrs)));
     else if (n.type === 'field') add(fieldText(n.attrs));
     else if (n.type === 'hardBreak') add('\n');

@@ -6,7 +6,7 @@ import { fieldsOf, letterFor, merge, peopleOf, picks, valueOf, type RowPick, typ
 import { pickFile } from '../actions.ts';
 import { api, messageOf, request, type FileInfo, type User } from '../api.ts';
 import { assetBytes } from '../assets.ts';
-import { createDocument } from '../documents.ts';
+import { chartOut, createDocument } from '../documents.ts';
 import { t } from '../i18n.ts';
 import { go } from '../router.ts';
 import { Button, Dialog, download, IconButton, toast } from '../ui/kit.tsx';
@@ -36,7 +36,7 @@ export function Merge({ editor, file, user, content, list, onList, person, onPer
   });
   const apart = () => work(async () => {
     if (people.length > FILES) throw new Error(t('At most {n} separate files can be made at once.', { n: FILES })); const c = content(), { exportDocx } = await import('@baobab/docs/docx'), { zipSync } = await import('fflate'), out: Record<string, Uint8Array> = {};
-    for (const [i, p] of people.entries()) { const name = `${String(i + 1).padStart(3, '0')} ${(p[list!.columns[0]!] ?? '').replace(/[\\/:*?"<>|\p{Cc}]/gu, ' ').trim().slice(0, 80)}`.trim(); out[`${name}.docx`] = await exportDocx({ ...c, doc: letterFor(c.doc, p), comments: [] }, { asset: (h) => assetBytes(file, h), author: user.name }); if (i % 10 === 9) await new Promise((r) => setTimeout(r)); }
+    for (const [i, p] of people.entries()) { const name = `${String(i + 1).padStart(3, '0')} ${(p[list!.columns[0]!] ?? '').replace(/[\\/:*?"<>|\p{Cc}]/gu, ' ').trim().slice(0, 80)}`.trim(); out[`${name}.docx`] = await exportDocx({ ...c, doc: letterFor(c.doc, p), comments: [] }, { asset: (h) => assetBytes(file, h), chart: chartOut, author: user.name }); if (i % 10 === 9) await new Promise((r) => setTimeout(r)); }
     download(new Blob([zipSync(out, { level: 0 }) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `${c.meta.title}.zip`);
   });
   const now = person === null ? null : people[person];
