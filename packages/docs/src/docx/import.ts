@@ -4,6 +4,7 @@
  * Whatever cannot be represented is reported in `warnings`, so the person can decide before relying on the result.
  * The caller keeps the original file, so nothing is ever truly lost.
  */
+import { lookIn } from './picturexml.ts';
 import { pictureAttrs } from '../picture.ts';
 import { bulletOf, HEADING_FORMS, type HeadingNumbers } from '../lists.ts';
 import { cleanStops, frameText } from '../frame.ts';
@@ -700,10 +701,10 @@ class Importer {
     if (find(d, 'OLEObject')) this.warn('embedded');
     const anchored = !!child(d, 'anchor'), extent = find(d, 'extent')?.attrs, alt = find(d, 'docPr')?.attrs.descr;
     const refs = [...findAll(d, 'blip').map((b) => b.attrs.embed), ...findAll(d, 'imagedata').map((i) => i.attrs.id)];
-    const pic = find(d, 'pic'), sp = child(pic, 'spPr'), form = child(sp, 'xfrm'), size = Number(child(form, 'ext')?.attrs.cx) || Number(extent?.cx), cut = find(pic, 'srcRect')?.attrs, edge = child(sp, 'ln'), prst = child(sp, 'prstGeom')?.attrs.prst, on = (v: string | undefined) => v === '1' || v === 'true';
+    const pic = find(d, 'pic'), size = Number(child(child(child(pic, 'spPr'), 'xfrm'), 'ext')?.attrs.cx) || Number(extent?.cx);
     const spot = find(d, 'positionH'), across = (Number(extent?.cx) || 0) / 9525, far = child(spot, 'posOffset'), from = far ? Number(textOf(far)) / 9525 - (spot!.attrs.relativeFrom === 'page' ? 96 : 0) : 0, how = child(spot, 'align') ? textOf(child(spot, 'align')!).trim() : null, wraps = ['wrapSquare', 'wrapTight', 'wrapThrough'].some((w) => find(d, w));
     const side = !anchored || !wraps || across > this.room * 0.9 ? null : how === 'right' || how === 'outside' || (!how && from + across / 2 > this.room / 2) ? 'right' : 'left', placed = side && how !== 'center' && (how || Math.min(Math.abs(from), Math.abs(from + across - this.room)) < 20);
-    const look = pictureAttrs({ side, crop: cut && ['l', 't', 'r', 'b'].map((k) => Number(cut[k] ?? 0) / 100_000), turn: Number(form?.attrs.rot ?? 0) / 60_000, flip: `${on(form?.attrs.flipH) ? 'h' : ''}${on(form?.attrs.flipV) ? 'v' : ''}`, line: edge && !child(edge, 'noFill') ? this.paint(child(edge, 'solidFill')) : null, lineWidth: Math.round(((Number(edge?.attrs.w) || 9525) / 12700) * 100) / 100, form: prst === 'ellipse' ? 'oval' : prst === 'roundRect' ? 'round' : null });
+    const look = { ...pictureAttrs({ side }), ...lookIn(pic, (f) => this.paint(f)) };
     for (const ref of refs) {
       const rel = this.rels(ctx.part).get(ref ?? '');
       const picture = rel && !rel.external ? this.pictures.get(rel.target) : null;

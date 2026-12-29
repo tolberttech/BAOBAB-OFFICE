@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { unzipSync } from 'fflate';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { bookOf, emptySheet, emptyWorkbook, type Workbook } from '../packages/sheets/src/index.ts';
@@ -257,6 +257,16 @@ test('pictures: added, moved, described, and carried through an Excel file', asy
   await page.getByRole('button', { name: 'Download' }).click(); const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /Excel/ }).click()]), bytes = await readFile((await file.path())!); expect(Object.keys(unzipSync(new Uint8Array(bytes)))).toContain('xl/media/image1.png');
   await page.goto('/'); const [open] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Open an Office file' }).click()]); await open.setFiles({ name: 'again.xlsx', mimeType: XLSX, buffer: bytes }); await expect(page.getByRole('img', { name: 'A dot' })).toBeVisible();
   await page.getByRole('button', { name: 'Change the picture A dot' }).focus(); await page.keyboard.press('Enter'); await page.getByRole('button', { name: 'Delete picture' }).click(); await expect(box).toHaveCount(0);
+});
+
+test('a picture on a sheet is cut, turned, mirrored and framed, also in the Excel file', async ({ page }) => {
+  await register(page); await start(page); await go(page, 'B3'); const box = page.locator('.on-sheet'), side = page, size = async () => { const b = (await box.boundingBox())!; return [Math.round(b.width), Math.round(b.height)]; };
+  const drawn = Buffer.from(await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 300; c.height = 100; const g = c.getContext('2d')!; for (const [i, x] of ['#1b63d1', '#d69e2e', '#1c7c4a'].entries()) { g.fillStyle = x; g.fillRect(i * 100, 0, 100, 100); g.fillStyle = '#fff'; g.font = '60px sans-serif'; g.fillText('ABC'[i]!, i * 100 + 28, 72); } return c.toDataURL('image/png').split(',')[1]!; }), 'base64');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('toolbar').getByRole('button', { name: 'Picture', exact: true }).click()]); await chooser.setFiles({ name: 'abc.png', mimeType: 'image/png', buffer: drawn }); await expect(box.locator('img')).toBeVisible(); const [w, h] = await size();
+  await side.getByRole('button', { name: 'Cut…' }).click(); const says = page.getByRole('dialog', { name: 'Cut the edges' }); await says.getByLabel('Left').fill('0'); await says.getByLabel('Right').fill('33.33'); await says.getByRole('button', { name: 'Save' }).click(); await expect.poll(async () => Math.abs((await size())[0]! - w! * 0.6667)).toBeLessThan(2); expect((await size())[1]).toBe(h);
+  const [cw, ch] = await size(); await side.getByRole('button', { name: 'Turn to the right' }).click(); await expect.poll(size).toEqual([ch, cw]); await side.getByRole('button', { name: 'Rounded' }).click(); await side.getByRole('button', { name: 'Black' }).click(); await expect(box.locator('.cut-picture > span')).toHaveCSS('outline-color', 'rgb(26, 32, 44)'); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/sheetpic.png` }); await saved(page);
+  await page.getByRole('button', { name: 'Download' }).click(); const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /Excel/ }).click()]), bytes = await readFile((await file.path())!); if (process.env.SHOTS) await writeFile(`${process.env.SHOTS}/sheetpic.xlsx`, bytes); const xml = Buffer.from(unzipSync(new Uint8Array(bytes))['xl/drawings/drawing1.xml']!).toString(); expect(xml).toContain('rot="5400000"'); expect(xml).toMatch(/<a:srcRect l="0" t="0" r="333\d0" b="0"\/>/);
+  await page.getByRole('button', { name: 'Undo' }).click(); await expect(box.locator('.cut-picture > span')).not.toHaveCSS('outline-color', 'rgb(26, 32, 44)');
 });
 
 test('a locked sheet can only be filled in where that is meant', async ({ page }) => {

@@ -5,7 +5,7 @@
  * columns as lists of permanent ids, and its cells under "row:column" ids, so that people who changed the same sheet without a
  * connection do not push each other's work into the wrong cells.
  */
-import { isAssetId } from '@baobab/docs';
+import { isAssetId, pictureAttrs, type PictureLook } from '@baobab/docs';
 import * as Y from 'yjs';
 import { Calculator, isFormula, SheetData, type Raw, type StoredFormula } from './calc.ts';
 import { attempt, compare, criterion, FUNCTIONS, type Grid } from './functions.ts';
@@ -41,6 +41,8 @@ interface SavedLine { size?: number; hidden?: 1; level?: number; look?: string }
 export interface Group { level: number; from: number; to: number; shut: boolean }
 export const DEEPEST = 7;
 interface SavedNote { sheet: string; cell: string; by: string; name: string; at: number; text: string; done?: 1 }
+/** A picture on a sheet has no side: it stands where it was put. */
+const lookOnly = (p: object): Partial<Omit<PictureLook, 'side'>> => { const { side: _s, ...look } = pictureAttrs(p as Record<string, unknown>); return look; };
 type SavedPicture = Omit<Picture, 'id'> & { sheet: string };
 /** `col` and `pivot` are ids, so that the buttons stay with their column and their pivot table. */
 interface SavedSlicer { sheet: string; x: number; y: number; w: number; h: number; col?: string; pivot?: string; field?: string }
@@ -706,7 +708,7 @@ export class Book {
   // Pictures
   picturesOf(s: SheetView): Picture[] {
     const n = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
-    return [...this.pictures].filter(([, p]) => p && typeof p === 'object' && p.sheet === s.id && isAssetId(p.asset)).map(([id, p]) => ({ id, asset: p.asset, x: n(p.x, 0, 0, 1e6), y: n(p.y, 0, 0, 1e7), w: n(p.w, 200, 8, 4000), h: n(p.h, 200, 8, 4000), alt: String(p.alt ?? '').slice(0, 1000) })).sort((a, b) => (a.id < b.id ? -1 : 1));
+    return [...this.pictures].filter(([, p]) => p && typeof p === 'object' && p.sheet === s.id && isAssetId(p.asset)).map(([id, p]) => ({ id, asset: p.asset, x: n(p.x, 0, 0, 1e6), y: n(p.y, 0, 0, 1e7), w: n(p.w, 200, 8, 4000), h: n(p.h, 200, 8, 4000), alt: String(p.alt ?? '').slice(0, 1000), ...lookOnly(p) })).sort((a, b) => (a.id < b.id ? -1 : 1));
   }
   addPicture(s: SheetView, p: Omit<Picture, 'id'>): string { this.allow(s); const id = newId(); this.change(() => this.pictures.set(id, { ...p, sheet: s.id })); return id; }
   updatePicture(id: string, part: Partial<Omit<Picture, 'id'>>) { const old = this.pictures.get(id), s = old && this.sheet(old.sheet); if (s) this.allow(s); if (old) this.change(() => this.pictures.set(id, { ...old, ...part })); }

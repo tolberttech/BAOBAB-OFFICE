@@ -1,5 +1,5 @@
 import { CropDialog, PictureTools } from './PictureTools.tsx';
-import { changePicture, pictureOf, type Chosen } from './picture.ts';
+import { changePicture, cutScale, pictureOf, type Chosen } from './picture.ts';
 import { ListMenu } from './ListMenu.tsx';
 import { FramePanel, ParagraphDialog } from './ParagraphLook.tsx';
 import './look.css';
@@ -84,7 +84,7 @@ export function Toolbar({ editor, meta, onPictures, onComment, onFind, onPanel, 
         {extra}
         <IconButton label={t('Find and replace')} onClick={onFind}><Search /></IconButton>
       </span>
-      {s.picture && tools !== null && <span className="group"><Popover label={t('Picture')} className="wide-button on" button={<><Image />{t('Picture')}</>}>{(close) => <PictureTools editor={editor} now={s.picture!} onClose={close} onCrop={() => setCutting(s.picture)} onReplace={() => void swap(s.picture!)} />}</Popover></span>}{cutting && <CropDialog editor={editor} now={cutting} src={(editor.view.nodeDOM(cutting.pos) as HTMLElement | null)?.querySelector('img')?.src || null} onClose={() => { setCutting(null); editor.commands.focus(); }} />}
+      {s.picture && tools !== null && <span className="group"><Popover label={t('Picture')} className="wide-button on" button={<><Image />{t('Picture')}</>}>{(close) => <PictureTools editor={editor} now={s.picture!} onClose={close} onCrop={() => setCutting(s.picture)} onReplace={() => void swap(s.picture!)} />}</Popover></span>}{cutting && <CropDialog was={cutting.crop} onSave={(crop) => changePicture(editor, { crop, ...(cutting.width ? { width: Math.max(24, Math.round(cutting.width * cutScale(cutting.crop, crop)[0])) } : {}) })} src={(editor.view.nodeDOM(cutting.pos) as HTMLElement | null)?.querySelector('img')?.src || null} onClose={() => { setCutting(null); editor.commands.focus(); }} />}
       {s.box && <span className="group"><Popover label={t('Text box')} className="wide-button on" button={<><TextSelect />{t('Text box')}</>}>{(close) => <div className="box-tools"><div role="group" aria-label={t('Where the box stands')}>{([['left', 'Left'], ['full', 'Across the page'], ['right', 'Right']] as const).map(([v, l]) => <Button key={v} look={s.box!.side === v ? 'primary' : undefined} aria-pressed={s.box!.side === v} onClick={() => editor.commands.changeTextBox({ side: v })}>{t(l)}</Button>)}</div>
         {s.box!.side !== 'full' && <label className="field">{t('Width')}<select value={s.box!.width} onChange={(e) => editor.commands.changeTextBox({ width: Number(e.target.value) })}>{[...new Set([20, 25, 33, 40, 50, 60, 70, s.box!.width])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}%</option>)}</select></label>}
         <div className="box-looks" role="group" aria-label={t('Look')}>{BOX_LOOKS.map((l) => <button type="button" key={l.name} aria-label={t(l.name)} title={t(l.name)} aria-pressed={s.box!.fill === l.fill && s.box!.line === l.line} style={{ background: l.fill ?? '#fff', borderColor: l.line ?? l.fill ?? '#fff' }} onClick={() => editor.commands.changeTextBox({ fill: l.fill, line: l.line })}>Aa</button>)}</div>

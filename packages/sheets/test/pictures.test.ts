@@ -1,3 +1,4 @@
+import { strFromU8, unzipSync } from 'fflate';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sha256Hex } from '@baobab/docs';
@@ -22,6 +23,9 @@ test('pictures survive an Excel file, beside charts and comments, and are kept o
   const file = exportXlsx(b, { assets: new Map([[asset, PNG]]) }), { workbook, warnings, assets } = await importXlsx(file, 'x'), n = bookOf(workbook), o = n.order[0]!;
   assert.deepEqual(warnings.map((w) => w.code), ['chartStyle']); assert.deepEqual([...assets.keys()], [asset]); assert.deepEqual(assets.get(asset), PNG); assert.equal(n.charts(o).length, 1); assert.equal(n.notesAt(o, 0, 0).length, 1);
   assert.deepEqual(n.picturesOf(o).map(({ id: _i, ...p }) => p).sort((x, y) => x.x - y.x), [{ asset, x: 130, y: 50, w: 100, h: 80, alt: 'A "red" dot & more' }, { asset, x: 400, y: 300, w: 33, h: 44, alt: '' }]);
+  // Cut, turned, mirrored and framed ones as well. One on its side keeps the place it takes on the sheet.
+  const look = { crop: [0.1, 0, 0.2, 0.05] as [number, number, number, number], turn: 90, flip: 'h' as const, line: '#1b63d1', lineWidth: 2.25, form: 'oval' as const }; b.updatePicture(b.picturesOf(s).find((p) => p.alt)!.id, look); const xml = strFromU8(unzipSync(exportXlsx(b, { assets: new Map([[asset, PNG]]) }))['xl/drawings/drawing1.xml']!); assert.match(xml, /<a:srcRect l="10000" t="0" r="20000" b="5000"\/>/); assert.match(xml, new RegExp(`rot="5400000" flipH="1"><a:off x="0" y="0"/><a:ext cx="${80 * 9525}" cy="${100 * 9525}"`));
+  const second = bookOf((await importXlsx(exportXlsx(b, { assets: new Map([[asset, PNG]]) }), 'x')).workbook); assert.deepEqual(second.picturesOf(second.order[0]!).filter((p) => p.alt).map(({ id: _i, ...p }) => p), [{ asset, x: 130, y: 50, w: 100, h: 80, alt: 'A "red" dot & more', ...look }]);
   // Without the bytes the file is still whole.
   assert.equal((await importXlsx(exportXlsx(b), 'x')).workbook.sheets[0]!.pictures, undefined);
 });

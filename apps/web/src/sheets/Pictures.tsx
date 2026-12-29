@@ -1,17 +1,24 @@
 /** Pictures over the cells, and their panel. */
 import './look.css';
-import { ImageOff, RefreshCw, Trash2 } from 'lucide-react';
+import { cleanPicture, cornersOf, onSide, type Cut } from '@baobab/docs';
+import { cutScale } from '../editor/picture.ts';
+import { CropDialog, PictureFrame } from '../editor/PictureTools.tsx';
+import { Crop, FlipHorizontal2, FlipVertical2, ImageOff, RefreshCw, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Book, Picture, SheetView } from '@baobab/sheets';
 import { assetBytes, assetUrl, keepAsset, preparePicture } from '../assets.ts';
 import { pickFile } from '../actions.ts';
 import { t } from '../i18n.ts';
-import { Button, Field, toast } from '../ui/kit.tsx';
+import { Button, Field, IconButton, toast } from '../ui/kit.tsx';
 import type { Desk } from './desk.ts';
 
 export function PictureView({ file, p }: { file: string; p: Picture }) {
   const [url, setUrl] = useState<string | null | undefined>(undefined);
   useEffect(() => { let on = true; void assetUrl(file, p.asset).then((u) => { if (on) setUrl(u); }); return () => { on = false; }; }, [file, p.asset]);
+  const look = cleanPicture({ ...p }); if (url && (look.crop || look.turn || look.flip || look.line || look.form)) {
+    const [l, top, r, b] = look.crop ?? [0, 0, 0, 0], side = onSide(look.turn), part = (v: number) => `${v * 100}%`;
+    return <span className="cut-picture" style={{ aspectRatio: `${p.w} / ${p.h}` }}><span style={{ borderRadius: side ? cornersOf(look.form, p.h, p.w) : cornersOf(look.form, p.w, p.h), width: part(side ? p.h / p.w : 1), height: part(side ? p.w / p.h : 1), transform: `translate(-50%, -50%) rotate(${look.turn}deg) scale(${look.flip?.includes('h') ? -1 : 1}, ${look.flip?.includes('v') ? -1 : 1})`, ...(look.line ? { outline: `${look.lineWidth}pt solid ${look.line}`, outlineOffset: `${-look.lineWidth / 2}pt` } : {}) }}><img src={url} alt={p.alt} draggable={false} style={{ width: part(1 / (1 - l - r)), height: part(1 / (1 - top - b)), left: part(-l / (1 - l - r)), top: part(-top / (1 - top - b)) }} /></span></span>;
+  }
   return url ? <img src={url} alt={p.alt} draggable={false} /> : url === null ? <span className="no-picture" role="img" aria-label={p.alt || t('Picture')}><ImageOff /><small>{t('This picture is not on this device yet.')}</small></span> : null;
 }
 const TYPES = 'image/png,image/jpeg,image/gif,image/webp';
@@ -33,14 +40,20 @@ export async function pictureBytes(book: Book, file: string): Promise<Map<string
 }
 
 export function PicturePanel({ desk, file }: { desk: Desk; file: string }) {
-  const s = desk.s as SheetView, p = desk.book.picturesOf(s).find((x) => x.id === desk.chart), [alt, setAlt] = useState(''), [w, setW] = useState('');
+  const s = desk.s as SheetView, p = desk.book.picturesOf(s).find((x) => x.id === desk.chart), [cutting, setCutting] = useState<string | null>(null), [alt, setAlt] = useState(''), [w, setW] = useState('');
   useEffect(() => setAlt(p?.alt ?? ''), [p?.id, p?.alt]); useEffect(() => setW(p ? String(Math.round(p.w)) : ''), [p?.id, p?.w]);
   if (!p) return <div className="versions"><p className="hint">{t('Click a picture to change it. You can also paste a picture, or drop one on the sheet.')}</p>{desk.editable && <Button look="primary" onClick={() => void choosePicture(desk, file)}>{t('Add a picture')}</Button>}</div>;
   const size = () => { const n = Number(w); if (!Number.isFinite(n) || n < 8 || n > 4000) setW(String(Math.round(p.w))); else if (Math.round(p.w) !== n) desk.run(() => desk.book.updatePicture(p.id, { w: n, h: Math.max(8, Math.round((p.h * n) / p.w)) })); };
+  const look = cleanPicture({ ...p }), change = (x: Partial<Omit<Picture, 'id'>>) => { desk.run(() => desk.book.updatePicture(p.id, x)); };
+  // A picture that is laid on its side takes as much room as before, only the other way round, about the same middle.
+  const turn = (by: number) => { const to = (look.turn + by + 360) % 360, flat = onSide(to) !== onSide(look.turn); change({ turn: to, ...(flat ? { w: p.h, h: p.w, x: Math.max(0, p.x + (p.w - p.h) / 2), y: Math.max(0, p.y + (p.h - p.w) / 2) } : {}) }); }, mirror = (k: 'h' | 'v') => { const next = ['h', 'v'].filter((x) => (look.flip ?? '').includes(x) !== (x === k)).join('') as 'h'; change({ flip: next || null }); };
+  const cut = (crop: Cut | null) => { const [w1, h1] = cutScale(look.crop, crop), [a, b] = onSide(look.turn) ? [h1, w1] : [w1, h1]; change({ crop, w: Math.max(8, p.w * a), h: Math.max(8, p.h * b) }); };
   return (
     <fieldset className="page-setup" disabled={!desk.editable}>
       <Field label={t('What the picture shows')} value={alt} maxLength={1000} hint={t('Read aloud to people who cannot see it')} onChange={(e) => setAlt(e.target.value)} onBlur={() => { if (alt !== p.alt) desk.run(() => desk.book.updatePicture(p.id, { alt })); }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
       <Field label={t('Width')} inputMode="numeric" value={w} hint={t('The height follows')} onChange={(e) => setW(e.target.value)} onBlur={size} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+      <div className="box-tools picture-tools in-panel"><div className="picture-row"><IconButton label={t('Turn to the left')} onClick={() => turn(-90)}><RotateCcw /></IconButton><IconButton label={t('Turn to the right')} onClick={() => turn(90)}><RotateCw /></IconButton><IconButton label={t('Mirror left and right')} active={!!look.flip?.includes('h')} onClick={() => mirror('h')}><FlipHorizontal2 /></IconButton><IconButton label={t('Mirror top and bottom')} active={!!look.flip?.includes('v')} onClick={() => mirror('v')}><FlipVertical2 /></IconButton><Button icon={<Crop />} onClick={() => void assetUrl(file, p.asset).then(setCutting)}>{t('Cut…')}</Button></div><PictureFrame now={look} set={change} /></div>
+      {cutting && <CropDialog was={look.crop} src={cutting} onSave={cut} onClose={() => setCutting(null)} />}
       <Button icon={<RefreshCw />} onClick={() => void choosePicture(desk, file, p)}>{t('Choose another picture')}</Button>
       <Button icon={<Trash2 />} onClick={() => { desk.run(() => desk.book.removePicture(p.id)); desk.pickChart(null); }}>{t('Delete picture')}</Button>
     </fieldset>

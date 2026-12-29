@@ -22,6 +22,7 @@ export interface Cell { v?: Scalar; f?: string; c?: Scalar; s?: Style }
 /** `level` is how deep the row or column lies in groups that fold away, 1 to 7. */
 export interface Line { size?: number; hidden?: 1; level?: number; s?: Style }
 
+import type { PictureLook } from '@baobab/docs';
 import type { ChartKind, ChartLook } from './look.ts';
 export * from './look.ts';
 /** `range` is a place such as `A1:C9` on `sheet`. Position and size are in pixels on the sheet at 100%. */
@@ -46,7 +47,7 @@ export interface ListRule {
 export interface Filter { range: string; keep: Record<number, string[]> }
 
 /** A picture over the cells. Its bytes are kept apart, named by their contents. */
-export interface Picture { id: string; asset: string; x: number; y: number; w: number; h: number; /** What it shows, for people who cannot see it. */ alt: string }
+export interface Picture extends Partial<Omit<PictureLook, 'side'>> { id: string; asset: string; x: number; y: number; w: number; h: number; /** What it shows, for people who cannot see it. */ alt: string }
 
 /** Filter buttons over the cells: for a column of the sheet's filter, or for a field of the pivot table whose formula stands at `pivot`, such as `Sheet2!A1`. */
 export interface Slicer { id: string; x: number; y: number; w: number; h: number; column?: number; pivot?: string; field?: string }

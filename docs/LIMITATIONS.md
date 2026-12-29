@@ -35,7 +35,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 
 ## Sheets
 
-- No macros. The button of a folded group always stands after it, below or to the right. Pictures cannot be cut, turned or framed.
+- No macros. The button of a folded group always stands after it, below or to the right.
 - Locking a sheet guards against mistakes, not against people: everyone who may change the file can unlock it, there is no password, and comments stay possible. Sharing as “can read” is the way to stop changes, and the server enforces that.
 - A table always has a heading row, and a sheet has one filter, so only one table on a sheet can be filtered at a time. An address such as `B2:B9` in a formula does not grow with a table; `Sales[Qty]` does.
 - A pivot table is a formula, `=PIVOT(…)`, so it is always up to date. Your own calculations in it use the sums of columns with + - * / ^ and brackets, not the functions of Sheets.
@@ -53,7 +53,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 ## Excel files
 
 - Opens `.xlsx`, `.xlsm` (without its macros), `.csv` and `.tsv` itself; `.xls`, `.xlsb` and `.ods` by way of LibreOffice, as described under Word files.
-- These are changed or left out on opening, and the person is told each time: shapes, text boxes, pictures of kinds that browsers cannot show, the cut edges of pictures, pivot tables (their last results stay, as ordinary cells), the exact colours of tables, tables without a heading, chart colours, kinds of chart not listed above, links on cells that hold a formula, the passwords of locked sheets, macros, and cells with several styles of text. The original file can always be downloaded again.
+- These are changed or left out on opening, and the person is told each time: shapes, text boxes, pictures of kinds that browsers cannot show, pivot tables (their last results stay, as ordinary cells), the exact colours of tables, tables without a heading, chart colours, kinds of chart not listed above, links on cells that hold a formula, the passwords of locked sheets, macros, and cells with several styles of text. The original file can always be downloaded again.
 - A Baobab pivot table is saved to Excel as its results, because Excel has no such formula. Replies to a comment are saved as separate lines in one old-style note, and a finished conversation comes back as an open one.
 - The tests use files made by LibreOffice and one laid out as Excel writes it. A file made by XlsxWriter was tried by hand. **Not tested in Microsoft Excel itself**, which was not available. Try it with your own files before relying on it.
 

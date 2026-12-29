@@ -2,6 +2,7 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { imageType, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
+import { lookIn } from '@baobab/docs/picturexml';
 import '../arrays.ts';
 import { FUNCTIONS } from '../functions.ts';
 import { encode, parse, plainPlaces, shift, tokens, visit } from '../formula.ts';
@@ -25,7 +26,6 @@ const WARNINGS = {
   charts: 'Some charts are of a kind Baobab Sheets cannot draw. They were left out.',
   chartStyle: 'Charts keep their data and kind, but not their colours and fonts.',
   pictures: 'Shapes, text boxes and some pictures were left out.',
-  crop: 'A picture that was cut to a part of it shows whole.',
   pivot: 'Pivot tables became plain cells.',
   tables: 'A table without a heading row became plain cells.',
   rich: 'Cells with several styles of text now have one style.',
@@ -356,7 +356,7 @@ class Reader {
       if (!chart && (!image || !bytes || !imageType(bytes) || bytes.length > 10 * 1024 * 1024)) { this.warn('pictures'); continue; }
       const from = child(a, 'from'), to = child(a, 'to'), ext = child(a, 'ext'), pos = child(a, 'pos'), x = from ? left(num(from, 'col')) + px(num(from, 'colOff')) : px(Number(pos?.attrs.x ?? 0)), y = from ? top(num(from, 'row')) + px(num(from, 'rowOff')) : px(Number(pos?.attrs.y ?? 0));
       const w = to && from ? left(num(to, 'col'), wide) + px(num(to, 'colOff')) - left(num(from, 'col'), wide) - px(num(from, 'colOff')) : px(Number(ext?.attrs.cx ?? 0)), h = to && from ? top(num(to, 'row'), tall) + px(num(to, 'rowOff')) - top(num(from, 'row'), tall) - px(num(from, 'rowOff')) : px(Number(ext?.attrs.cy ?? 0));
-      if (!chart) { if (Object.values(find(pic, 'srcRect')?.attrs ?? {}).some((v) => Number(v))) this.warn('crop'); (sheet.pictures ??= []).push({ id: `p${sheet.pictures.length + 1}`, asset: image!, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(8, w || 200), h: Math.max(8, h || 200), alt: find(pic, 'cNvPr')?.attrs.descr ?? '' }); continue; }
+      if (!chart) { (sheet.pictures ??= []).push({ id: `p${sheet.pictures.length + 1}`, asset: image!, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(8, w || 200), h: Math.max(8, h || 200), alt: find(pic, 'cNvPr')?.attrs.descr ?? '', ...lookIn(pic, (f) => { const own = child(f, 'srgbClr')?.attrs.val, named = child(f, 'schemeClr')?.attrs.val, i = ['bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'].indexOf(named?.replace('lt', 'bg').replace('dk', 'tx') ?? ''); const hex = own ?? this.theme[i]; return hex && /^[0-9a-f]{6}$/i.test(hex) ? `#${hex.toLowerCase()}` : named ? '#000000' : null; }) }); continue; }
       const made = this.chart(chart.target, sheet.name); if (!made) { this.warn('charts'); continue; }
       this.warn('chartStyle');
       sheet.charts.push({ ...made, id: `c${sheet.charts.length + 1}`, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(200, w || 460), h: Math.max(140, h || 280) });

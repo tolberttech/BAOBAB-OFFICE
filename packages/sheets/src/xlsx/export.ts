@@ -1,6 +1,7 @@
 /** Writes Excel files, with the results of formulas, so that programs which do not calculate can show them too. */
 import { strToU8, zipSync } from 'fflate';
 import { imageType } from '@baobab/docs';
+import { lookOut } from '@baobab/docs/picturexml';
 import { type Book, type Group, type SheetView } from '../book.ts';
 import { CHART_COLORS, chartData } from '../chart.ts';
 import { tablesAs, tableText, tokens } from '../formula.ts';
@@ -198,7 +199,7 @@ function placed(c: { x: number; y: number; w: number; h: number }, view: SheetVi
   return `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>${col}</xdr:col><xdr:colOff>${dx}</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>${dy}</xdr:rowOff></xdr:from><xdr:to><xdr:col>${col2}</xdr:col><xdr:colOff>${dx2}</xdr:colOff><xdr:row>${row2}</xdr:row><xdr:rowOff>${dy2}</xdr:rowOff></xdr:to>${inner}<xdr:clientData/></xdr:twoCellAnchor>`;
 }
 const anchor = (c: Chart, view: SheetView, n: number) => placed(c, view, `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${n + 1}" name="Chart ${n}" descr="${esc(c.title)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${REL}" r:id="rId${n}"/></a:graphicData></a:graphic></xdr:graphicFrame>`);
-const pictureXml = (p: Picture, view: SheetView, n: number) => placed(p, view, `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n + 1}" name="Picture ${n}" descr="${esc(p.alt)}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="${REL}" r:embed="rId${n}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${Math.round(p.w * 9525)}" cy="${Math.round(p.h * 9525)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>`);
+const pictureXml = (p: Picture, view: SheetView, n: number) => { const { cut, shape } = lookOut({ ...p }, p.w, p.h); return placed(p, view, `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n + 1}" name="Picture ${n}" descr="${esc(p.alt)}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="${REL}" r:embed="rId${n}"/>${cut}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>${shape}</xdr:spPr></xdr:pic>`); };
 
 /** A chart as Office files keep it. `more` is for charts outside a spreadsheet: their own background, and the workbook that holds the numbers. */
 export function chartXml(book: Book, s: SheetView, q: Rect, c: Chart, more: { back?: string; workbook?: string } = {}): string {

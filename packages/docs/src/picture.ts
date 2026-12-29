@@ -17,3 +17,7 @@ export function cleanPicture(a: Record<string, unknown> | undefined): PictureLoo
 export const pictureAttrs = (a: Record<string, unknown> | undefined): Partial<PictureLook> => { const l = cleanPicture(a); return Object.fromEntries(Object.entries(l).filter(([k, v]) => (k === 'lineWidth' ? l.line !== null && v !== 1 : v))) as Partial<PictureLook>; };
 /** The room a turned picture takes, for one that is `w` wide and `h` high. */
 export const roomOf = (w: number, h: number, turn: number): [w: number, h: number] => { const r = (turn * Math.PI) / 180, c = Math.abs(Math.cos(r)), s = Math.abs(Math.sin(r)); return [w * c + h * s, w * s + h * c]; };
+/** Whether a turn stands a picture on its side. Excel then keeps the place of a picture as high as it is wide. */
+export const onSide = (turn: number): boolean => { const t = ((turn % 180) + 180) % 180; return t >= 45 && t < 135; };
+/** The corners of a picture, for a style sheet: as round as in Word, a sixth of its shorter side. */
+export const cornersOf = (form: PictureLook['form'], w: number, h: number): string => (form === 'oval' ? '50%' : form === 'round' && w > 0 && h > 0 ? `${((100 / 6) * Math.min(1, h / w)).toFixed(2)}% / ${((100 / 6) * Math.min(1, w / h)).toFixed(2)}%` : '');
