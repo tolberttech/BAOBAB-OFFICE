@@ -31,7 +31,6 @@ const WARNINGS = {
   headingNumbers: 'Automatic heading numbers were left out.',
   tabs: 'Custom tab stops were replaced by standard ones.',
   headerFooter: 'Headers and footers keep their text, but not pictures, tables or formatting.',
-  headerVariants: 'Different headers for first or even pages were left out.',
   form: 'Some form fields became plain text.',
   embedded: 'Embedded files were left out.',
 } as const;
@@ -262,19 +261,23 @@ class Importer {
     out.pageSize = Math.abs(Math.min(w, h) - 612) < Math.abs(Math.min(w, h) - 595) ? 'Letter' : 'A4';
     const mm = (v: string | undefined, d: number) => { const p = points(v); return p === undefined ? d : Math.round(Math.abs(p) * 0.352778 * 10) / 10; };
     out.marginTop = mm(mar?.top, 25.4); out.marginBottom = mm(mar?.bottom, 25.4); out.marginLeft = mm(mar?.left, 25.4); out.marginRight = mm(mar?.right, 25.4);
-    for (const kind of ['header', 'footer'] as const) {
-      const refs = all(s, `${kind}Reference`);
-      if (refs.some((r) => r.attrs.type === 'first' || r.attrs.type === 'even')) this.warn('headerVariants');
-      const ref = refs.find((r) => (r.attrs.type ?? 'default') === 'default');
+    // Unlike the words themselves, these are not taken from the part before.
+    out.firstOwn = !!on(child(s, 'titlePg')); out.evenOwn = !!on(child(this.related('settings'), 'evenAndOddHeaders')); const from = child(s, 'pgNumType')?.attrs.start; out.pageFrom = from !== undefined && Number.isFinite(Number(from)) ? Number(from) : null;
+    for (const [kind, which, words] of [['header', 'default', 'header'], ['header', 'first', 'firstHeader'], ['header', 'even', 'evenHeader'], ['footer', 'default', 'footer'], ['footer', 'first', 'firstFooter'], ['footer', 'even', 'evenFooter']] as const) {
+      if ((which === 'first' && !out.firstOwn) || (which === 'even' && !out.evenOwn)) continue;
+      const ref = all(s, `${kind}Reference`).find((r) => (r.attrs.type ?? 'default') === which);
       const rel = ref && this.rels(this.main).get(ref.attrs.id ?? '');
       const xml = rel && this.part(rel.target);
       if (!xml) continue;
-      if (kind === 'footer') out.pageNumbers = 'none';
+      if (kind === 'footer') { if (which === 'default') { out.pageNumbers = 'none'; out.pageTotal = false; } else if (which === 'first') out.firstNumber = false; }
       if (find(xml, 'drawing') || find(xml, 'pict') || find(xml, 'tbl')) this.warn('headerFooter');
       const lines: string[] = [];
       for (const p of findAll(xml, 'p')) {
-        const hasPage = findAll(p, 'instrText').some((i) => /^\s*PAGE\b/.test(textOf(i))) || findAll(p, 'fldSimple').some((f) => /^\s*PAGE\b/.test(f.attrs.instr ?? ''));
+        const has = (name: RegExp) => findAll(p, 'instrText').some((i) => name.test(textOf(i))) || findAll(p, 'fldSimple').some((f) => name.test(f.attrs.instr ?? '')), hasPage = has(/^\s*PAGE\b/);
+        if (hasPage && which === 'first') { if (kind === 'footer') out.firstNumber = true; continue; }
+        if (hasPage && which === 'even') continue;
         if (hasPage) {
+          out.pageTotal = has(/^\s*NUMPAGES\b/);
           const jc = child(child(p, 'pPr'), 'jc')?.attrs.val ?? this.resolved(val(child(p, 'pPr'), 'pStyle')).para.align;
           out.pageNumbers = jc === 'center' ? 'center' : jc === 'right' || jc === 'end' ? 'right' : 'left';
           continue;
@@ -282,7 +285,7 @@ class Importer {
         const text = findAll(p, 'r').map((r) => r.children.map((c) => (c.name === 't' ? textOf(c) : c.name === 'tab' ? '  ' : '')).join('')).join('').trim();
         if (text) lines.push(text);
       }
-      out[kind] = lines.join(' ').slice(0, 500);
+      out[words] = lines.join(' ').slice(0, 500);
     }
     return partOf(out);
   }

@@ -72,6 +72,10 @@ TURN_ONLY=true      # optional: everything goes through the relay, so that peopl
 
 A call between two people with cameras uses about 1 GB an hour through a relay. Without these settings calls work mainly inside one network. This part was written from coturn's documentation and tested only up to the passwords; make one call between two networks before you rely on it.
 
+## Files of older programs
+
+`.doc`, `.xls`, `.ppt`, OpenDocument and similar files are opened by a program of its own. With docker compose it runs already, closed off from the internet and the database. Without docker, start `node apps/server/src/opener.ts` as another user, best in a container or on a machine without a network, and give the server its address in `OPENER`. It has no password: only the server may be able to reach it. Without `OPENER`, such files are kept in Drive but cannot be edited.
+
 ## Calendars from your own network
 
 People can follow calendars on the internet, so the server must be able to call web addresses itself. Addresses inside your own network are refused. If your school or office has a calendar there, set `CALENDARS_FROM_OWN_NETWORK=true`, and only when you trust everybody who has an account.

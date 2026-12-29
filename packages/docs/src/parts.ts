@@ -3,7 +3,9 @@
  */
 import { cleanMeta, PAGE_MM, type Meta, type Node } from './index.ts';
 
-export const PART_KEYS = ['pageSize', 'landscape', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft', 'header', 'footer', 'pageNumbers', 'columns'] as const;
+export const PART_KEYS = ['pageSize', 'landscape', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft', 'header', 'footer', 'pageNumbers', 'pageTotal', 'pageFrom', 'firstOwn', 'firstHeader', 'firstFooter', 'firstNumber', 'evenOwn', 'evenHeader', 'evenFooter', 'columns'] as const;
+/** Where the number stands on left pages: outside, as on right pages. */
+export const otherSide = (p: Meta['pageNumbers']): Meta['pageNumbers'] => (p === 'left' ? 'right' : p === 'right' ? 'left' : p);
 export type PartSettings = Pick<Meta, (typeof PART_KEYS)[number]>;
 export const partOf = (raw: unknown): PartSettings => { const all = cleanMeta((typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>); return Object.fromEntries(PART_KEYS.map((k) => [k, all[k]])) as unknown as PartSettings; };
 /** `here`: the part goes on where the last one ended, instead of on a new page. */

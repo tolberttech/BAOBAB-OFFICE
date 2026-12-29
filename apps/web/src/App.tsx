@@ -13,6 +13,8 @@ import { t } from './i18n.ts';
 import { pendingCount, useOwner, wipe } from './local.ts';
 import { sendAll, startOutbox } from './outbox.ts';
 import { checkNotices, forget } from './notices.ts';
+import { askOlder, newDocument, newForm, newPresentation, newSpreadsheet } from './actions.ts';
+import { Arrivals } from './Arrivals.tsx';
 import { go, usePath } from './router.ts';
 import { badge, tell, tellCall, tellNews } from './teams/notify.ts';
 import { endTeams, teamStore, type TeamStore } from './teams/store.ts';
@@ -70,7 +72,9 @@ function Office({ path }: { path: string }) {
   }, [setUser]);
   const id = user && !user.needs ? user.id : undefined, name = user?.name;
   useEffect(() => { if (!id) { endCalendar(); endTeams(); return; } void checkNotices(); const store = teamStore({ id, name: name ?? '' }); store.onNews = (m, c) => tellNews(store, m, c); store.onAnswered = (file, title) => { if (document.visibilityState !== 'visible' || !document.hasFocus()) tell('forms', t('New answers'), { body: title, tag: file, data: { path: `/q/${file}` } }, t('New answers to a form')); }; store.onRing = (call, c) => tellCall(store, call, c); calendarStore({ id, name: name ?? '' }, store).onRemind = ({ id: tag, what: w }) => { if (document.visibilityState !== 'visible' || !document.hasFocus()) tell('events', w.title || t('Event'), { body: [w.allDay ? '' : clock(localTime(w.from, here)), w.place].filter(Boolean).join(', '), tag, data: { path: `/calendar/${w.event.id}` } }, t('A reminder')); }; let last = -1; return store.subscribe(() => { if (store.unread !== last) badge(last = store.unread); }); }, [id, name]);
-  useEffect(() => { if (id) { startOutbox(); void sendAll(); /* Work kept here should outlast a full disk. The browser decides. */ void navigator.storage?.persist?.().catch(() => {}); } }, [id]);
+  // From the icon of the installed app: something new at once.
+  useEffect(() => { const make = user && !user.needs && /^\/new\/(document|spreadsheet|presentation|form)$/.exec(path)?.[1]; if (!make || location.pathname !== path) return; go('/', true); void ({ document: newDocument, spreadsheet: newSpreadsheet, presentation: newPresentation, form: newForm } as Record<string, (u: User) => Promise<void>>)[make]!(user); }, [path, user]);
+  useEffect(() => { if (id) { askOlder(); startOutbox(); void sendAll(); /* Work kept here should outlast a full disk. The browser decides. */ void navigator.storage?.persist?.().catch(() => {}); } }, [id]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
     addEventListener('keydown', key);
@@ -97,6 +101,7 @@ function Office({ path }: { path: string }) {
         {doc ? (kind === 'f' ? <Viewer key={doc} file={doc} user={user} /> : kind === 'q' ? <Forms key={doc} file={doc} user={user} /> : kind === 's' ? <Sheets key={doc} file={doc} user={user} /> : kind === 'p' ? (speaker ? <Speaker key={doc} file={doc} /> : <Slides key={doc} file={doc} user={user} />) : <Writer key={doc} file={doc} user={user} />) : /^\/calendar(\/|$)/.test(path) ? <Calendar user={user} path={path} /> : /^\/teams(\/|$)/.test(path) ? <Teams user={user} path={path} /> : invite ? <Join token={invite} user={user} onUser={setUser} /> : path === '/organisation' ? <Org user={user} onUser={setUser} /> : path === '/settings' ? <Settings user={user} onUser={setUser} onSignOut={signOut} onDeleted={leave} /> : <Home user={user} view={path.slice(1)} onSignOut={signOut} onSearch={() => setPalette(true)} />}
       </Suspense></div>
       {!speaker && <><CallHere store={teamStore(user)} /><Reminders store={calendarStore(user, teamStore(user))} teams={teamStore(user)} /></>}
+      <Arrivals user={user} path={path} />
       {palette && <CommandPalette user={user} onClose={() => setPalette(false)} onSignOut={signOut} />}
       {leaving > 0 && (
         <Dialog title={t('Some work is only on this device')} onClose={() => setLeaving(0)}>

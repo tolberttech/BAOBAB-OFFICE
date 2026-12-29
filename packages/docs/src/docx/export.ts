@@ -5,7 +5,7 @@ import {
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { cleanEntry, hintOf, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, outline, parseMath, safeLink, type DocumentContent, type Node } from '../index.ts';
+import { cleanEntry, hintOf, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, safeLink, type DocumentContent, type Node } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
@@ -233,10 +233,12 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
   };
 
   const parts = partsOf(doc, meta), sections: ISectionOptions[] = [];
-  const pageLine = (p: PartSettings) => new Paragraph({ alignment: ALIGN[p.pageNumbers] ?? AlignmentType.LEFT, spacing: { after: 0 }, children: [new TextRun({ children: [PageNumber.CURRENT], size: '9pt' })] });
+  const pageLine = (p: PartSettings, where: PartSettings['pageNumbers']) => new Paragraph({ alignment: ALIGN[where] ?? AlignmentType.LEFT, spacing: { after: 0 }, children: [new TextRun({ children: p.pageTotal ? [PageNumber.CURRENT, ' / ', PageNumber.TOTAL_PAGES] : [PageNumber.CURRENT], size: '9pt' })] });
   const small = (text: string) => new Paragraph({ spacing: { after: 0 }, children: [new TextRun({ text: printable(text), size: '9pt', color: '4A5568' })] });
   // Word repeats the last part's header where a part has none, so an empty one is written.
-  const heads = parts.some((p) => p.settings.header), feet = parts.some((p) => p.settings.footer || p.settings.pageNumbers !== 'none');
+  const even: boolean = parts.some((p) => p.settings.evenOwn), any = (...keys: (keyof PartSettings)[]) => parts.some((p) => keys.some((k) => p.settings[k])), firsts = any('firstOwn');
+  const heads = any('header', 'firstHeader', 'evenHeader') || firsts || even, feet = heads || any('footer', 'firstFooter', 'evenFooter') || parts.some((p) => p.settings.pageNumbers !== 'none');
+  const top = (words: string) => new Header({ children: [small(words)] }), bottom = (p: PartSettings, words: string, where: PartSettings['pageNumbers']) => new Footer({ children: [...(words || where === 'none' ? [small(words)] : []), ...(where !== 'none' ? [pageLine(p, where)] : [])] });
   for (const { settings: p, here, content } of parts) {
     const children = await blocks(content, { depth: 0, width: textWidth(p) }), [shortSide, longSide] = PAGE_MM[p.pageSize]; if (children.at(-1) instanceof Table) children.push(new Paragraph({}));
     sections.push({
@@ -244,15 +246,17 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         // The library swaps width and height itself for landscape pages.
         size: { width: mm(shortSide), height: mm(longSide), orientation: p.landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
         margin: { top: mm(p.marginTop), right: mm(p.marginRight), bottom: mm(p.marginBottom), left: mm(p.marginLeft), header: mm(Math.min(12.5, p.marginTop / 2)), footer: mm(Math.min(12.5, p.marginBottom / 2)) },
-      }, ...(p.columns > 1 ? { column: { count: p.columns, space: 720, equalWidth: true } } : {}) },
-      ...(heads ? { headers: { default: new Header({ children: [small(p.header)] }) } } : {}),
-      ...(feet ? { footers: { default: new Footer({ children: [...(p.footer || p.pageNumbers === 'none' ? [small(p.footer)] : []), ...(p.pageNumbers !== 'none' ? [pageLine(p)] : [])] }) } } : {}),
+        ...(p.pageFrom !== null ? { pageNumbers: { start: p.pageFrom } } : {}),
+      }, ...(p.firstOwn ? { titlePage: true } : {}), ...(p.columns > 1 ? { column: { count: p.columns, space: 720, equalWidth: true } } : {}) },
+      ...(heads ? { headers: { default: top(p.header), ...(firsts ? { first: top(p.firstOwn ? p.firstHeader : p.header) } : {}), ...(even ? { even: top(p.evenOwn ? p.evenHeader : p.header) } : {}) } } : {}),
+      ...(feet ? { footers: { default: bottom(p, p.footer, p.pageNumbers), ...(firsts ? { first: p.firstOwn ? bottom(p, p.firstFooter, p.firstNumber ? p.pageNumbers : 'none') : bottom(p, p.footer, p.pageNumbers) } : {}), ...(even ? { even: p.evenOwn ? bottom(p, p.evenFooter, otherSide(p.pageNumbers)) : bottom(p, p.footer, p.pageNumbers) } : {}) } } : {}),
       children,
     });
   }
   const replies = (id: string) => comments.filter((c) => c.parent === id);
 
   const file = new Document({
+    evenAndOddHeaderAndFooters: even,
     title: printable(meta.title), creator: options.author ?? 'Baobab Office', lastModifiedBy: options.author ?? 'Baobab Office', description: '',
     features: { updateFields: false, trackRevisions: meta.tracking },
     styles: {

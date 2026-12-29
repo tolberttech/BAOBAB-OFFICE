@@ -47,7 +47,7 @@ Phase 5, Grandpa AI, needs a key with an allowance, so it waits. Until then the 
 | 13 | Grandpa AI changes authorised documents | Not started | Phase 5 |
 | 14 | Work offline | **Met** for Writer, Sheets and Slides | `writer.spec.ts`, `sheets.spec.ts`, `slides.spec.ts`: offline |
 | 15 | Sync on return | **Met** for Writer, Sheets and Slides | same tests; `files.test.ts`: two people offline |
-| 16 | Desktop apps | Not started. Installable from the browser. | Phase 10 |
+| 16 | Desktop apps | Installable from the browser: opens Office files from the desktop, takes what phones share. Programs to download need certificates. | Phase 10 |
 | 17 | Recover earlier versions | **Met** | `writer.spec.ts`, `sheets.spec.ts`: versions |
 | 18 | Export your data | **Met** | `files.test.ts`: export |
 

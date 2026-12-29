@@ -4,7 +4,7 @@ import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { Download, FilePenLine, FileText, History, ListTree, MessageSquare, Printer, Settings2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { assetsOf, compare, DEFAULT_META, HEADINGS, paperOf, PARAGRAPH, partOf, type PartSettings, plainText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
+import { assetsOf, compare, DEFAULT_META, HEADINGS, otherSide, paperOf, PARAGRAPH, partOf, type PartSettings, plainText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
 import { pickFile } from './actions.ts';
 import { ApiError, messageOf, request, type User } from './api.ts';
 import { assetBytes, assetUrl, claimAsset, keepAsset, preparePicture } from './assets.ts';
@@ -149,10 +149,10 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
         <div className="scroll">
           {find && <FindBar editor={editor} editable={editable} onClose={() => { setFind(false); editor.commands.focus(); }} />}
           <article className={`paper show-${view}`} style={{ zoom }}>
-            <div className="page-head" aria-hidden={!(breaks[0]?.part ?? meta).header}>{(breaks[0]?.part ?? meta).header}</div>
+            <div className="page-head" aria-hidden={!topOf(breaks[0]?.part ?? meta)}>{topOf(breaks[0]?.part ?? meta)}</div>
             <EditorContent editor={editor} />
             <Notes editor={editor} editable={editable} />
-            <div className={`page-foot ${meta.pageNumbers}`}><span>{meta.footer}</span>{meta.pageNumbers !== 'none' && <span title={t('Real page numbers appear in PDF and print')}>1</span>}</div>
+            <div className={`page-foot ${meta.pageNumbers}`}><span>{meta.footer}</span>{meta.pageNumbers !== 'none' && <span title={t('Real page numbers appear in PDF and print')}>{meta.pageTotal ? '1 / 1' : '1'}</span>}</div>
           </article>
         </div>
         {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), changes: t('Changes'), outline: t('Outline'), versions: t('Versions'), page: t('Page setup'), merge: t('Mail merge'), sources: t('Sources') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
@@ -191,20 +191,28 @@ function useComments(session: DocSession): Comment[] {
   return list;
 }
 
+/** What stands above the text on screen: the header of the first page. */
+const topOf = (p: PartSettings) => (p.firstOwn ? p.firstHeader : p.header);
+
 /** The page's size, margins and text style, and the same settings for printing. */
 function PaperStyle({ meta, breaks, resolved }: { meta: Meta; breaks: Break[]; resolved: string[] }) {
   const css = useMemo(() => {
     const [paper, h] = paperOf(meta), parts = [...breaks.map((b, i) => ({ settings: b.part, here: i > 0 && breaks[i - 1]!.here })), { settings: partOf(meta), here: breaks.at(-1)?.here ?? false }], w = breaks.length ? Math.round(widest(parts.map((p) => p.settings)) + meta.marginLeft + meta.marginRight) : paper, quote = (s: string) => `"${s.replace(/[\\"<]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `).replace(/\s+/g, ' ')}"`;
     const font = `"${meta.font}", ${FALLBACK[meta.font] ?? 'sans-serif'}`;
-    const page = (p: PartSettings) => { const [pw, ph] = paperOf(p), where = p.pageNumbers; return `{size:${pw}mm ${ph}mm;margin:${p.marginTop}mm ${p.marginRight}mm ${p.marginBottom}mm ${p.marginLeft}mm;
-@top-left{content:${p.header ? quote(p.header) : 'none'};font:9pt ${font};color:#4a5568}${p.footer ? `@bottom-${where === 'left' ? 'right' : 'left'}{content:${quote(p.footer)};font:9pt ${font};color:#4a5568}` : ''}${where !== 'none' ? `@bottom-${where}{content:counter(page);font:9pt ${font}}` : ''}}`; };
+    const page = (p: PartSettings) => { const [pw, ph] = paperOf(p); return `{size:${pw}mm ${ph}mm;margin:${p.marginTop}mm ${p.marginRight}mm ${p.marginBottom}mm ${p.marginLeft}mm;
+${around(p, p.header, p.footer, p.pageNumbers)}}`; };
+    // The browser counts pages from one. Another first number is a way of writing them: “1” is written “5”, “2” is written “6”.
+    const from = parts[0]!.settings.pageFrom, number = from === null || from === 1 ? 'counter(page)' : 'counter(page,own)';
+    /** Every place is named each time, because a first or left page would otherwise keep what the others have there. */
+    const around = (p: PartSettings, head: string, foot: string, where: PartSettings['pageNumbers']) => { const words = where === 'left' ? 'right' : 'left', put = (at: string, what: string) => `@${at}{content:${what};font:9pt ${font};color:#4a5568}`; return put('top-left', head ? quote(head) : 'none') + (['left', 'center', 'right'] as const).map((at) => put(`bottom-${at}`, at === where ? (p.pageTotal ? `${number} " / " counter(pages)` : number) : at === words && foot ? quote(foot) : 'none')).join(''); };
+    const pages = (name: string, p: PartSettings, first: boolean) => `@page ${name}${page(p)}${p.evenOwn ? `\n@page ${name}:left{${around(p, p.evenHeader, p.evenFooter, otherSide(p.pageNumbers))}}` : ''}${first && p.firstOwn ? `\n@page ${name}:first{${around(p, p.firstHeader, p.firstFooter, p.firstNumber ? p.pageNumbers : 'none')}}` : ''}`;
     return `.paper{--w:${w}mm;--h:${h}mm;--mt:${meta.marginTop}mm;--mr:${meta.marginRight}mm;--mb:${meta.marginBottom}mm;--ml:${meta.marginLeft}mm}
 .text,.version-text .tiptap{font-family:${font};font-size:${meta.fontSize}pt;line-height:${PARAGRAPH.line}}
 .text p,.version-text p{margin:0 0 ${PARAGRAPH.after}pt}
 ${HEADINGS.map((x, i) => `.tiptap h${i + 1}{font-size:${x.size}pt;color:${x.color};margin:${x.before}pt 0 ${x.after}pt${x.italic ? ';font-style:italic' : ''}}`).join('\n')}
 ${meta.columns > 1 && !breaks.length ? `.text,.version-text .tiptap{column-count:${meta.columns};column-gap:12.7mm}.text .page-break{column-span:all}` : ''}
 ${resolved.filter((r) => /^[\w-]+$/.test(r)).map((r) => `.commented[data-comment="${r}"]{background:none;border:0}`).join('')}
-${breaks.length ? [...new Map(pageNames(parts).map((n, i) => [n, page(parts[i]!.settings)] as const))].map(([n, css]) => `@page ${n}${css}`).join('\n') : `@page${page(partOf(meta))}`}`;
+${number.includes('own') ? `@counter-style own{system:fixed;symbols:${Array.from({ length: 2000 }, (_, i) => `"${from! + i}"`).join(' ')};suffix:""}\n` : ''}${breaks.length ? [...new Map(pageNames(parts).map((n, i) => [n, pages(n, parts[i]!.settings, !i)] as const)).values()].join('\n') : pages('', partOf(meta), true)}`;
   }, [meta, breaks, resolved.join()]);
   return <style>{css}</style>;
 }

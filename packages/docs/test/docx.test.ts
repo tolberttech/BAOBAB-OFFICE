@@ -257,3 +257,11 @@ test('parts with their own page go to Word and back, with headers that Word woul
   assert.deepEqual(partsOf(said.doc, said.meta).map((x) => [x.settings.header, x.settings.landscape, x.settings.columns, x.here, plainText({ type: 'doc', content: x.content })]), [['Top', true, 1, false, 'one'], ['Top', false, 2, true, 'two']]);
   const letters = partsOf(merge(doc, [{ a: '1' }, { a: '2' }], meta), meta); assert.deepEqual(letters.map((x) => x.settings.landscape), [false, true, false, false, true, false]);
 });
+
+test('a cover, left pages, a first number and the number of all pages go to Word and back', async () => {
+  const p = (text: string): Node => ({ type: 'paragraph', content: [{ type: 'text', text }] }), page = { header: 'Right', footer: 'Foot', pageNumbers: 'right' as const, pageTotal: true, pageFrom: 5, firstOwn: true, firstHeader: 'Cover', firstFooter: '', firstNumber: true, evenOwn: true, evenHeader: 'Left', evenFooter: 'Left foot' };
+  for (const own of [page, { ...page, firstNumber: false, evenOwn: false, evenHeader: '', evenFooter: '', pageFrom: 0 }, { firstOwn: true }, { evenOwn: true, pageNumbers: 'center' as const }]) { const meta = { ...DEFAULT_META, ...own }, back = await importDocx(await exportDocx({ doc: { type: 'doc', content: [p('one')] }, meta, comments: [] }, { asset: async () => null }), 'x.docx'); assert.deepEqual(partOf(back.meta), partOf(meta)); assert.deepEqual(back.warnings, []); }
+  // A cover in the second part only: the first part keeps its own words on every page.
+  const plain = partOf({ ...DEFAULT_META, header: 'Letters', pageNumbers: 'left' }), doc: Node = { type: 'doc', content: [p('one'), { type: 'sectionBreak', attrs: { part: plain, here: false } }, p('two')] }, meta = { ...DEFAULT_META, ...page };
+  const back = await importDocx(await exportDocx({ doc, meta, comments: [] }, { asset: async () => null }), 'x.docx'); assert.deepEqual(partOf(back.meta), partOf(meta)); const first = partsOf(back.doc, back.meta)[0]!.settings; assert.deepEqual([first.header, first.firstOwn, first.pageNumbers], ['Letters', false, 'left']);
+});

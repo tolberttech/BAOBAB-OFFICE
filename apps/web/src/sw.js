@@ -9,8 +9,18 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(caches.keys().then((names) => Promise.all(names.filter((n) => n.startsWith('baobab-') && n !== CACHE).map((n) => caches.delete(n)))).then(() => self.clients.claim()));
 });
 self.addEventListener('message', (event) => { if (event.data === 'update') self.skipWaiting(); });
+/* Things that another app shares with Baobab come as a form. They wait here until the page has asked what to do with them. */
+async function arrive(request) {
+  try {
+    const form = await request.formData(); await caches.delete('shared'); const box = await caches.open('shared'), files = form.getAll('files').filter((f) => typeof f !== 'string' && (f.size || f.name)).slice(0, 50);
+    await Promise.all(files.map((f, i) => box.put(`/shared/${i}`, new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name) } }))));
+    await box.put('/shared/text', new Response(JSON.stringify({ title: form.get('title'), text: form.get('text'), url: form.get('url') })));
+  } catch { /* the page says that nothing arrived */ }
+  return Response.redirect('/share', 303);
+}
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
+  if (event.request.method === 'POST' && url.origin === location.origin && url.pathname === '/share') { event.respondWith(arrive(event.request)); return; }
   if (event.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
   const key = event.request.mode === 'navigate' ? '/' : event.request;
   event.respondWith(caches.open(CACHE).then((cache) => cache.match(key)).then((hit) => hit ?? fetch(event.request).then((answer) => {

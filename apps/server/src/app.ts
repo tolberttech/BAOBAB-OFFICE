@@ -32,6 +32,7 @@ import { isZone } from '@baobab/calendar';
 import { Notices } from './notices.ts';
 import { Orgs } from './orgs.ts';
 import { orgRoutes } from './orgs-routes.ts';
+import { newKind } from './opener.ts';
 import { PdfMaker } from './pdf.ts';
 import { SheetWorker } from './sheets.ts';
 import { Teams } from './teams.ts';
@@ -114,7 +115,7 @@ export async function createApp(config: Config, db: Db) {
   // ---- Accounts ----------------------------------------------------------------------------------------------------
 
   app.get('/api/health', async () => { await db.query('SELECT 1'); return { ok: true }; });
-  app.get('/api/info', async () => ({ registration: config.allowRegistration, pdf: pdf.available }));
+  app.get('/api/info', async () => ({ registration: config.allowRegistration, pdf: pdf.available, older: !!config.opener }));
   app.post('/api/register', async (r, reply) => {
     if (!config.allowRegistration) throw new UserError(403, 'closed', 'New accounts are closed on this server. Ask its administrator.');
     const { token, user } = await accounts.register(z.object({ email, name: text(100), password }).parse(r.body), client(r));
@@ -246,6 +247,15 @@ export async function createApp(config: Config, db: Db) {
     return reply.header('Content-Type', a.type).send(a.data);
   });
   app.put('/api/files/:id/original', { bodyLimit: MAX_ORIGINAL }, async (r) => { await files.putOriginal((await me(r)).user.id, fileId(r), text(255).parse((r.query as { name?: string }).name), raw(r)); return { ok: true }; });
+  /** A file of an older or another program comes back as one that Baobab reads. Nothing is kept here. */
+  app.post('/api/newer', { bodyLimit: MAX_ORIGINAL }, async (r, reply) => {
+    const { user } = await me(r), { from } = z.object({ from: z.string().regex(/^[a-z]{3,5}$/) }).parse(r.query), to = newKind(from), data = raw(r); if (!to) throw new UserError(400, 'wrong_format', 'Baobab does not know this kind of file.');
+    if (!config.opener) throw new UserError(501, 'no_older', 'This server cannot open files of older programs. Save the file as .docx, .xlsx or .pptx first.'); limiter.hit(`newer:${user.id}`, 60, 3600); await drive.check(data);
+    const answer = await fetch(`${config.opener}/${from}`, { method: 'POST', body: new Uint8Array(data), signal: AbortSignal.timeout(180_000), redirect: 'error' }).catch(() => null);
+    if (answer?.status === 422) throw new UserError(422, 'not_readable', 'This file could not be opened. It may be damaged, or locked with a password.');
+    if (!answer?.ok) { app.log.error(`The opener of older files answered ${answer?.status ?? 'nothing'}`); throw new UserError(503, 'busy', 'Files of older programs cannot be opened right now. Try again in a minute.'); }
+    return reply.header('Content-Type', TYPES[to]).send(Buffer.from(await answer.arrayBuffer()));
+  });
   app.get('/api/files/:id/original', async (r, reply) => {
     const f = await files.access((await me(r)).user.id, fileId(r), 'viewer'), o = await files.original(f.id);
     if (!o) throw new UserError(404, 'not_found', 'This file was not imported from a file.');

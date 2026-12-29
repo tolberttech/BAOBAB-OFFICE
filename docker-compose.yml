@@ -11,7 +11,9 @@ services:
     restart: unless-stopped
     init: true
     depends_on: { db: { condition: service_healthy } }
+    networks: [default, opener]
     environment:
+      OPENER: "http://opener:4200"
       DATABASE_URL: "postgres://baobab:${POSTGRES_PASSWORD}@db:5432/baobab"
       SECRET_KEY: "${SECRET_KEY:?set it in .env}"
       PUBLIC_URL: "https://${DOMAIN:?set it in .env}"
@@ -26,6 +28,21 @@ services:
       TURN_ONLY: "${TURN_ONLY:-false}"
       STORAGE_LIMIT_MB: "${STORAGE_LIMIT_MB:-1024}"
       LOG_LEVEL: "${LOG_LEVEL:-info}"
+  # Opens files of older programs (.doc, .xls, .ppt, .odt …). They come from strangers, so this has no internet, no database, no secrets, and nothing it writes stays.
+  opener:
+    build: .
+    restart: unless-stopped
+    init: true
+    command: ["node", "--disable-warning=ExperimentalWarning", "apps/server/src/opener.ts"]
+    environment: { PORT: "4200", HOST: "0.0.0.0" }
+    networks: [opener]
+    read_only: true
+    tmpfs: ["/tmp:size=1g,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1500m
+    pids_limit: 200
+    healthcheck: { test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4200/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"], interval: 30s }
   proxy:
     image: caddy:2
     restart: unless-stopped
@@ -34,3 +51,4 @@ services:
     ports: ["80:80", "443:443"]
     volumes: ["certificates:/data"]
 volumes: { db: {}, certificates: {} }
+networks: { opener: { internal: true } }

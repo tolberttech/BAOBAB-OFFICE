@@ -4,6 +4,8 @@
 
 Not built: Mail, Grandpa AI, desktop apps, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
 
+The installed app: opening files from the desktop works in Chrome and Edge on computers, and sharing to Baobab in Chrome and others on Android; Safari and Firefox do not offer either. Both were tested in Chromium by doing what the system does, not yet through a real desktop or phone. A file opened this way becomes a copy in Baobab; the one on the desktop is not changed.
+
 ## Writer
 
 - Tracked changes cover words, pictures and footnotes. Changes to formatting, new and joined paragraphs, and table rows and columns are made right away. Accepting or rejecting removes a paragraph that loses all its words.
@@ -18,12 +20,12 @@ Not built: Mail, Grandpa AI, desktop apps, billing. They do not appear in the ap
 - To keep a title above the columns, start a part behind it on the same page. In a document with one part, columns on screen run the length of the document; in PDF, Word and print they run page by page.
 - Mail merge takes up to 2000 people, or 300 for separate files. The list is read from the first sheet and is not stored in the document. It does not send email. There are no labels, envelopes or conditions.
 - Citations follow five styles for books, articles, web pages and reports; check them against your school's own rules. In Word files they are ordinary text, not Word's own citations.
-- Each part has one header and one footer; the first page and even pages have no other ones.
+- Headers and footers are plain text. When a document is printed from the browser, only the very first page can be a cover, a first number counts only when the first part has it, and left pages are the second, fourth and so on. In PDF and Word all of this works in every part, and pages with even numbers are left pages.
 
 ## Word files
 
-- Opens `.docx` only, not `.doc` or `.odt`.
-- These are changed or left out on opening, and the person is told each time: tracked formatting, text boxes, charts, custom numbering, tab stops, embedded files, pictures in EMF or WMF, and headers that differ by page. The original file can always be downloaded again.
+- Opens `.docx` itself. `.doc`, `.odt`, `.rtf`, templates, Works and WordPerfect files go through LibreOffice on the server first, which needs a connection; what LibreOffice does not understand is lost. Tested with `.doc`, `.odt` and `.rtf` files that LibreOffice wrote, not with ones from old versions of Word. Files with a password cannot be opened. Saving in the old forms is not possible.
+- These are changed or left out on opening, and the person is told each time: tracked formatting, text boxes, charts, custom numbering, tab stops, embedded files, and pictures in EMF or WMF. The original file can always be downloaded again.
 - Tested with a file built on Word's template, a LibreOffice file, files made for the tests, and exports opened in LibreOffice. **Not tested in Microsoft Word itself**, which was not available. Try it with your own files before relying on it.
 
 ## Sheets
@@ -42,7 +44,7 @@ Not built: Mail, Grandpa AI, desktop apps, billing. They do not appear in the ap
 
 ## Excel files
 
-- Opens `.xlsx`, `.xlsm` (without its macros), `.csv` and `.tsv`, not `.xls` or `.ods`.
+- Opens `.xlsx`, `.xlsm` (without its macros), `.csv` and `.tsv` itself; `.xls`, `.xlsb` and `.ods` by way of LibreOffice, as described under Word files.
 - These are changed or left out on opening, and the person is told each time: shapes, text boxes, pictures of kinds that browsers cannot show, the cut edges of pictures, pivot tables (their last results stay, as ordinary cells), the exact colours of tables, tables without a heading, chart colours, kinds of chart not listed above, links on cells that hold a formula, the passwords of locked sheets, macros, and cells with several styles of text. The original file can always be downloaded again.
 - A Baobab pivot table is saved to Excel as its results, because Excel has no such formula. Replies to a comment are saved as separate lines in one old-style note, and a finished conversation comes back as an open one.
 - The tests use files made by LibreOffice and one laid out as Excel writes it. A file made by XlsxWriter was tried by hand. **Not tested in Microsoft Excel itself**, which was not available. Try it with your own files before relying on it.
@@ -63,7 +65,7 @@ Not built: Mail, Grandpa AI, desktop apps, billing. They do not appear in the ap
 
 ## PowerPoint files
 
-- Opens `.pptx`, `.pptm` (without its macros), `.ppsx` and `.potx`, not `.ppt` or `.odp`.
+- Opens `.pptx`, `.pptm` (without its macros), `.ppsx` and `.potx` itself; `.ppt`, `.pps` and `.odp` by way of LibreOffice, as described under Word files.
 - These are changed or left out on opening, and the person is told each time: animations of other kinds, sound and video, effects other than shadows, colours that change more than once or in rings, SmartArt (it becomes shapes), chart and table styles, embedded files, equations and macros. The original file can always be downloaded again.
 - Tested with a file on PowerPoint's own template made by python-pptx, and by going through LibreOffice and back. **Not tested in Microsoft PowerPoint itself**, which was not available. Try it with your own files before relying on it.
 

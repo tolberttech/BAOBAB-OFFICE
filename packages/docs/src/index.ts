@@ -23,6 +23,14 @@ export interface Meta {
   header: string;
   footer: string;
   pageNumbers: PageNumbers;
+  /** “1 / 12” instead of “1”. */
+  pageTotal: boolean;
+  /** The number of the first page of a part, or null when it goes on from the part before. */
+  pageFrom: number | null;
+  /** The first page has its own header and footer: a cover, often with neither. */
+  firstOwn: boolean; firstHeader: string; firstFooter: string; firstNumber: boolean;
+  /** So have the left pages of something printed on both sides. Their page numbers stand on the other side. */
+  evenOwn: boolean; evenHeader: string; evenFooter: string;
   /** New changes are recorded as suggestions until someone accepts them. */
   tracking: boolean;
   /** The text is finished: only its form fields can be filled in. */
@@ -38,7 +46,7 @@ export interface Meta {
 export const DEFAULT_META: Meta = {
   title: 'Untitled document', pageSize: 'A4', landscape: false,
   marginTop: 25.4, marginRight: 25.4, marginBottom: 25.4, marginLeft: 25.4,
-  header: '', footer: '', pageNumbers: 'none', tracking: false, fillOnly: false, columns: 1, citationStyle: 'apa', font: 'Calibri', fontSize: 11,
+  header: '', footer: '', pageNumbers: 'none', pageTotal: false, pageFrom: null, firstOwn: false, firstHeader: '', firstFooter: '', firstNumber: false, evenOwn: false, evenHeader: '', evenFooter: '', tracking: false, fillOnly: false, columns: 1, citationStyle: 'apa', font: 'Calibri', fontSize: 11,
 };
 
 /** A comment, or a reply when `parent` is set. The commented text carries a `comment` mark with the same id. */
@@ -80,6 +88,9 @@ export function cleanMeta(raw: Record<string, unknown>): Meta {
     marginBottom: num(raw.marginBottom, 0, 100, d.marginBottom), marginLeft: num(raw.marginLeft, 0, 80, d.marginLeft),
     header: str(raw.header, 500, ''), footer: str(raw.footer, 500, ''),
     pageNumbers: (['none', 'left', 'center', 'right'] as const).find((p) => p === raw.pageNumbers) ?? 'none',
+    pageTotal: raw.pageTotal === true, pageFrom: typeof raw.pageFrom === 'number' ? Math.round(num(raw.pageFrom, 0, 9999, 1)) : null,
+    firstOwn: raw.firstOwn === true, firstHeader: str(raw.firstHeader, 500, ''), firstFooter: str(raw.firstFooter, 500, ''), firstNumber: raw.firstNumber === true,
+    evenOwn: raw.evenOwn === true, evenHeader: str(raw.evenHeader, 500, ''), evenFooter: str(raw.evenFooter, 500, ''),
     tracking: raw.tracking === true, fillOnly: raw.fillOnly === true, columns: Math.round(num(raw.columns, 1, 3, 1)), citationStyle: CITE_STYLES.find((s) => s === raw.citationStyle) ?? 'apa',
     font: cleanFont(raw.font) ?? d.font,
     fontSize: num(raw.fontSize, 6, 72, d.fontSize),

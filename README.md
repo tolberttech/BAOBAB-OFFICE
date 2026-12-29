@@ -33,7 +33,7 @@ What works today:
 
 ## Run it on your computer
 
-Needs Node 22.18 or newer. LibreOffice is optional and adds PDF download.
+Needs Node 22.18 or newer. LibreOffice is optional and adds PDF download and opening files of older programs (`.doc`, `.xls`, `.ppt`, `.odt` and others).
 
 ```sh
 npm install

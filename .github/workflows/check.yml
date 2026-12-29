@@ -47,3 +47,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t baobab-office .
+      # The program for files of older programs, closed off as in docker-compose.yml: without a network, without a disk to write on.
+      - run: |
+          docker compose config --quiet
+          docker run -d --name opener --network none --read-only --tmpfs /tmp:size=1g,mode=1777 --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 200 -m 1500m -e PORT=4200 baobab-office node --disable-warning=ExperimentalWarning apps/server/src/opener.ts
+          sleep 3
+          docker exec opener node -e "fetch('http://127.0.0.1:4200/doc',{method:'POST',body:'{\\\\rtf1 Good morning}'}).then(async r=>{const b=Buffer.from(await r.arrayBuffer());console.log(r.status,b.length);process.exit(r.status===200&&b.subarray(0,2).toString()==='PK'?0:1)})" || { docker logs opener; exit 1; }
+        env: { DOMAIN: office.example.org, POSTGRES_PASSWORD: test, SECRET_KEY: test }

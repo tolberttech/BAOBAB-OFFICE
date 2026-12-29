@@ -358,3 +358,15 @@ test('on a slow computer no letters are lost after a button or a dialog', async 
   const form = page.getByRole('dialog'); await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: 'Form field…' }).click(); await form.getByLabel('Name of the field').fill('Your name'); await form.getByRole('button', { name: 'Insert', exact: true }).click(); await page.keyboard.type('please');
   await page.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name: /^Bold/ }).click(); await page.keyboard.type(' now'); await expect(text(page)).toContainText('please now'); await expect(text(page).locator('strong')).toHaveText(' now');
 });
+
+test('a cover without header, left pages with their own, and pages counted from five', async ({ page }) => {
+  await register(page); await blank(page); await title(page, 'Book'); await text(page).click(); for (const [i, s] of ['Cover', 'Second', 'Third'].entries()) { if (i) await page.keyboard.press('Control+Enter'); await page.keyboard.type(s); }
+  await page.getByRole('button', { name: 'Page setup' }).click(); const side = page.locator('.page-setup'); await side.getByLabel('Header').fill('My book'); await side.getByLabel('Page numbers').selectOption('right'); await side.getByLabel('With the number of all pages').check(); await side.getByLabel('The first number is').fill('5');
+  await side.getByLabel('The first page is different').check(); await expect(page.locator('.page-head')).toHaveText(''); await side.getByLabel('First page: at the bottom').fill('Accra 2027'); await side.getByLabel('Left and right pages are different').check(); await side.getByLabel('Left pages: at the top').fill('Chapter one'); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/cover.png` }); await saved(page);
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs'), read = async (data: Uint8Array) => { const pdf = await getDocument({ data, verbosity: 0 }).promise, out: string[] = []; for (let n = 1; n <= pdf.numPages; n++) out.push((await (await pdf.getPage(n)).getTextContent()).items.map((x) => ('str' in x ? x.str : '')).join(' ').replace(/\s+/g, ' ').trim()); return out; };
+  // Once as the browser prints it, and once as the server makes it.
+  for (const pages of [await read(new Uint8Array(await page.pdf({ preferCSSPageSize: true }))), await read(new Uint8Array(await (await page.request.get(`/api/files/${page.url().split('/').pop()}/export?format=pdf`)).body()))]) {
+    expect(pages).toHaveLength(3); expect(pages[0]).toContain('Accra 2027'); expect(pages[0]).not.toContain('My book'); expect(pages[0]).not.toMatch(/\b5\b/); const [left, right] = /Chapter one/.test(pages[1]!) ? [pages[1]!, pages[2]!] : [pages[2]!, pages[1]!];
+    expect(left).toContain('Chapter one'); expect(left).not.toContain('My book'); expect(right).toContain('My book'); expect(pages[1]).toContain('6 / 3'); expect(pages[2]).toContain('7 / 3');
+  }
+});

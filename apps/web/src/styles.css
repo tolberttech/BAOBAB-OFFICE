@@ -420,3 +420,5 @@ math { font-family: 'STIX Two Math', 'Cambria Math', math; } .equation { display
 
 /* The language */
 .language.small { display: flex; align-items: center; gap: 8px; color: var(--soft); justify-self: center; } .language.small select { width: auto; } .language > small { color: var(--soft); max-width: 46ch; }
+.arrived { margin: 0 0 14px; overflow-wrap: anywhere; } blockquote.arrived { padding: 10px 14px; border-inline-start: 3px solid var(--line-strong); background: var(--hover); border-radius: 0 8px 8px 0; white-space: pre-wrap; max-height: 180px; overflow: auto; } .arrived-ways { display: grid; gap: 8px; }
+.own-page { display: grid; gap: 10px; margin-inline-start: 9px; padding-inline-start: 14px; border-inline-start: 2px solid var(--line); }

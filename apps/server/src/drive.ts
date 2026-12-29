@@ -155,6 +155,11 @@ export class Drive {
     if (data.length !== Math.min(c.part_size, Number(c.size) - n * c.part_size)) throw new UserError(400, 'wrong_size', 'A part of this file was damaged on the way. Try again.');
     await this.db.query('INSERT INTO parts (content_id, n, data) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [id, n, data]);
   }
+  /** For a file that is only passed through. */
+  async check(data: Buffer) {
+    if (!this.scanner) return; let found: string | null; try { found = await scan(this.scanner, (async function* () { yield data; })()); } catch { throw new UserError(503, 'scanner_away', 'Files cannot be checked for viruses right now. Try again later.'); }
+    if (found) throw new UserError(422, 'virus', `This file was refused, because it contains a virus (${found}).`);
+  }
   async finish(user: string, file: string, id: string) {
     await this.files.access(user, file, 'editor');
     if (this.scanner) {

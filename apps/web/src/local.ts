@@ -72,6 +72,7 @@ export async function forget(file: string) {
   indexedDB.deleteDatabase(docStore(file));
 }
 export async function wipe() {
+  await globalThis.caches?.delete('shared').catch(() => {});
   if (!db) return;
   const known = (await (await db).getAllKeys('files')).map(docStore), start = `${prefix()}-doc-`;
   const found = await indexedDB.databases?.().then((all) => all.map((x) => x.name ?? '').filter((n) => n.startsWith(start))).catch(() => []) ?? [];

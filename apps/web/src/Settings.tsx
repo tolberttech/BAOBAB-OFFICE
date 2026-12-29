@@ -1,8 +1,9 @@
-import { ArrowLeft, Download } from 'lucide-react';
+import { ArrowLeft, Download, MonitorDown } from 'lucide-react';
 import qrcode from 'qrcode-generator';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, messageOf, request, type User } from './api.ts';
 import { t, when } from './i18n.ts';
+import { install, useInstall } from './install.ts';
 import { LanguageChoice } from './Language.tsx';
 import { NoticeSettings } from './Notices.tsx';
 import { go } from './router.ts';
@@ -38,6 +39,7 @@ export function Settings({ user, onUser, onSignOut, onDeleted }: { user: User; o
         <LanguageChoice />
       </section>
       <NoticeSettings />
+      <AsApp />
       {user.org ? <section><h2>{t('Organisation')}</h2><p>{t('You are in {name}.', { name: user.org.name })} {user.org.managed && t('Your account belongs to it: its administrators can lock it or give you a new password.')}</p><Button onClick={() => go('/organisation')}>{user.org.role === 'member' ? t('See who is in it') : t('Manage it')}</Button></section>
         : <section><h2>{t('Organisation')}</h2><p>{t('For a school, a clinic or a company: invite people, and decide together how things are shared.')}</p><Button onClick={() => go('/organisation')}>{t('Start one')}</Button></section>}
       <section><h2>{t('Two-step sign-in')}</h2><p>{user.mfa ? t('On. Signing in needs your password and a code from your phone.') : t('Off. Turn it on so that a stolen password is not enough to get in.')}</p><Button look={user.mfa ? 'plain' : 'primary'} onClick={() => setMfa(user.mfa ? 'off' : 'on')}>{user.mfa ? t('Turn off') : t('Turn on')}</Button></section>
@@ -72,4 +74,8 @@ export function MfaSetup({ onClose, onDone }: { onClose: () => void; onDone: () 
           : <form onSubmit={(e) => { const v = values(e); void run(async () => setSetup(await api('POST', '/me/mfa', v))); }}><Field label={t('Your password')} name="password" type="password" required autoComplete="current-password" autoFocus error={error || undefined} /><footer><Button type="submit" look="primary">{t('Continue')}</Button></footer></form>}
     </Dialog>
   );
+}
+function AsApp() {
+  const state = useInstall(), says = { here: t('You are using it as an app now.'), done: t('Baobab is installed. Its icon is with your other apps.'), offer: t('Baobab gets its own icon and window, and opens without a connection.'), apple: t('In Safari, touch Share and then “Add to Home Screen”. Baobab gets its own icon and window, and opens without a connection.'), menu: t('Look for “Install” or “Add to Home screen” in the menu of your browser. Baobab gets its own icon and window, and opens without a connection.') }[state];
+  return <section aria-labelledby="as-app"><h2 id="as-app">{t('Baobab as an app')}</h2><p>{says}</p>{state !== 'apple' && <p className="hint">{t('On a computer it can then open Word, Excel, PowerPoint, CSV and PDF files. On a phone with Android it is in the list when you share something.')}</p>}{state === 'offer' && <Button look="primary" icon={<MonitorDown />} onClick={() => void install()}>{t('Install Baobab')}</Button>}</section>;
 }

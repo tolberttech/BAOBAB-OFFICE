@@ -1,7 +1,7 @@
 /** Things that can be started from several places: the home page, the command window and the editor. */
-import type { User } from './api.ts';
-import { messageOf } from './api.ts';
+import { api, ApiError, messageOf, request, type User } from './api.ts';
 import { createDocument, createForm, createPresentation, createSpreadsheet } from './documents.ts';
+import { endOf } from './drive.ts';
 import { inOwnWords, language, t } from './i18n.ts';
 import { go } from './router.ts';
 import { toast } from './ui/kit.tsx';
@@ -43,25 +43,30 @@ function localCurrency(): string | undefined {
 
 /** What an import could not keep, shown once when the file opens. */
 export const importNotes = new Map<string, { code: string; message: string }[]>();
-export const IMPORTS = '.docx,.xlsx,.xlsm,.pptx,.pptm,.ppsx,.potx,.csv,.tsv';
+/** Files of older and other programs. The server turns them into new ones first. */
+const OLDER = 'doc dot docm dotx dotm odt ott fodt rtf wps wpd xls xlt xltx xltm xlsb ods ots fods ppt pps pot potm ppsm odp otp fodp'.split(' '), DIRECT = 'docx xlsx xlsm pptx pptm ppsx potx csv tsv'.split(' '); let older = true;
+/** Some servers cannot; there such files are kept as they are. */
+export const askOlder = () => void api<{ older: boolean }>('GET', '/info').then((i) => { older = i.older; }).catch(() => {});
+export const IMPORTS = [...DIRECT, ...OLDER].map((e) => `.${e}`).join(',');
 export async function importFile(user: User, file: File, folder = here) {
   let opened = () => {};
   try {
-    const type = /\.(docx|xlsx|xlsm|pptx|pptm|ppsx|potx|csv|tsv)$/i.exec(file.name)?.[1]?.toLowerCase();
-    if (!type) throw new Error(t('Baobab opens Word documents (.docx), Excel spreadsheets (.xlsx), PowerPoint presentations (.pptx) and tables of text (.csv).'));
+    let type = endOf(file.name); const old = OLDER.includes(type);
+    if (!old && !DIRECT.includes(type)) throw new Error(t('Baobab opens files of Word, Excel, PowerPoint and LibreOffice, and tables of text (.csv).'));
     if (file.size > 50 * 1024 * 1024) throw new Error(t('This file is larger than 50 MB.'));
     opened = toast(t('Opening {name}…', { name: file.name }), { stay: true });
-    const bytes = new Uint8Array(await file.arrayBuffer()), done = (id: string, path: string, warnings: { code: string; message: string }[]) => { if (warnings.length) importNotes.set(id, warnings); go(path); };
+    let bytes = new Uint8Array(await file.arrayBuffer()), name = file.name; if (old) { const made = await request('POST', `/newer?from=${type}`, new Blob([bytes])).catch((e) => { throw e instanceof ApiError && e.offline ? new Error(t('Files of older programs need a connection to be opened.')) : e; }); type = made.headers.get('content-type')!.includes('wordprocessing') ? 'docx' : made.headers.get('content-type')!.includes('spreadsheet') ? 'xlsx' : 'pptx'; bytes = new Uint8Array(await made.arrayBuffer()); name = name.replace(/\.[^.]+$/, `.${type}`); }
+    const done = (id: string, path: string, warnings: { code: string; message: string }[]) => { if (old) warnings = [{ code: 'older', message: 'This file came from an older or another program and was turned into a new one first. Look through it once.' }, ...warnings]; if (warnings.length) importNotes.set(id, warnings); go(path); };
     if (type === 'docx') {
-      const { importDocx } = await import('@baobab/docs/docx'), { warnings, assets, ...content } = await importDocx(bytes, file.name), id = await createDocument(content, { assets, original: file, owner: user.name, folder });
+      const { importDocx } = await import('@baobab/docs/docx'), { warnings, assets, ...content } = await importDocx(bytes, name), id = await createDocument(content, { assets, original: file, owner: user.name, folder });
       return done(id, `/d/${id}`, warnings);
     }
     if (type.startsWith('xls')) {
-      const { importXlsx } = await import('@baobab/sheets/xlsx'), { workbook, warnings, assets } = await importXlsx(bytes, file.name), id = await createSpreadsheet(workbook, { assets, original: file, owner: user.name, folder });
+      const { importXlsx } = await import('@baobab/sheets/xlsx'), { workbook, warnings, assets } = await importXlsx(bytes, name), id = await createSpreadsheet(workbook, { assets, original: file, owner: user.name, folder });
       return done(id, `/s/${id}`, warnings);
     }
     if (type.startsWith('p')) {
-      const { importPptx } = await import('@baobab/slides/pptx'), { presentation, assets, warnings } = await importPptx(bytes, file.name), id = await createPresentation(presentation, { assets, original: file, owner: user.name, folder });
+      const { importPptx } = await import('@baobab/slides/pptx'), { presentation, assets, warnings } = await importPptx(bytes, name), id = await createPresentation(presentation, { assets, original: file, owner: user.name, folder });
       return done(id, `/p/${id}`, warnings);
     }
     // Older programs save CSV in the Windows alphabet; text that is not valid UTF-8 is read that way.
@@ -70,7 +75,7 @@ export async function importFile(user: User, file: File, folder = here) {
     done(id, `/s/${id}`, []);
   } catch (e) { toast(messageOf(e), { error: true }); } finally { opened(); }
 }
-export const isOffice = (name: string) => /\.(docx|xlsx|xlsm|pptx|pptm|ppsx|potx|csv|tsv)$/i.test(name);
+export const isOffice = (name: string) => { const e = endOf(name); return DIRECT.includes(e) || (older && OLDER.includes(e)); };
 export function pickFile(accept: string): Promise<File | null> {
   return new Promise((done) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => done(i.files?.[0] ?? null); i.oncancel = () => done(null); i.click(); });
 }
