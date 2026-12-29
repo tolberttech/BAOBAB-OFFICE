@@ -1,13 +1,13 @@
 import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
-import { Check, RotateCcw, Trash2 } from 'lucide-react';
-import { type ReactNode, useMemo, useState } from 'react';
-import { compare, outline, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
+import { Check, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { type ChangeEvent, type ReactNode, useMemo, useRef, useState } from 'react';
+import { compare, type EdgeField as Field, outline, zonesOf, zonesText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
 import type { User } from '../api.ts';
 import { assetUrl } from '../assets.ts';
 import { t, when } from '../i18n.ts';
 import type { DocSession } from '../session.ts';
-import { Avatar, Button, IconButton } from '../ui/kit.tsx';
+import { Avatar, Button, IconButton, MenuItem, Popover } from '../ui/kit.tsx';
 import { useDocument } from '../Writer.tsx';
 import { documentExtensions } from './extensions.ts';
 import { FONTS } from '../fonts.ts';
@@ -52,9 +52,18 @@ export function Outline({ editor }: { editor: Editor }) {
   return items.length ? <ul className="outline">{items.map((h, i) => <li key={i}><button type="button" style={{ paddingInlineStart: `${h.level * 12}px` }} onClick={() => show(i)}>{h.text}</button></li>)}</ul> : <p className="hint">{t('Use heading styles and the parts of your document will be listed here.')}</p>;
 }
 
+const EDGE_NAMES: [Field, string][] = [['page', 'Page number'], ['pages', 'Number of all pages'], ['title', 'Title of the document'], ['date', 'Today’s date']];
+/** A header or footer: words on the left, in the centre and on the right, and what changes by itself. */
+function EdgeField({ name, label, value, onChange }: { name: string; label: string; value: string; onChange: (v: string) => void }) {
+  const zones = zonesOf(value), boxes = useRef<(HTMLInputElement | null)[]>([]), last = useRef(0), set = (i: number, s: string) => onChange(zonesText(zones.with(i, s.replaceAll('\t', ' '))).slice(0, 500));
+  const box = (i: number) => ({ ref: (e: HTMLInputElement | null) => { boxes.current[i] = e; }, value: zones[i]!, maxLength: 300, onFocus: () => { last.current = i; }, onChange: (e: ChangeEvent<HTMLInputElement>) => set(i, e.target.value) });
+  const put = (f: Field) => { const b = boxes.current[last.current]!; b.setRangeText(`{${f}}`, b.selectionStart ?? b.value.length, b.selectionEnd ?? b.value.length, 'end'); set(last.current, b.value); setTimeout(() => b.focus()); };
+  return <div className="edge-field"><label className="field">{label}<input name={name} {...box(0)} placeholder={t('Left')} /></label><Popover menu align="right" label={t('Put in: {name}', { name: label })} button={<Plus />}>{() => EDGE_NAMES.map(([f, n]) => <MenuItem key={f} hint={`{${f}}`} onClick={() => put(f)}>{t(n)}</MenuItem>)}</Popover>
+    <input {...box(1)} aria-label={t('{name}, in the centre', { name: label })} placeholder={t('Centre')} /><input {...box(2)} aria-label={t('{name}, on the right', { name: label })} placeholder={t('Right')} /></div>;
+}
 export function PageSetup({ meta, editable, onChange, children }: { children?: ReactNode; meta: Meta; editable: boolean; onChange: (m: Partial<Meta>) => void }) {
   const margin = (key: 'marginTop' | 'marginRight' | 'marginBottom' | 'marginLeft', label: string) => <label className="field">{label}<input type="number" min={0} max={80} step={0.1} value={meta[key]} onChange={(e) => { const n = e.target.valueAsNumber; if (n >= 0 && n <= 80) onChange({ [key]: n }); }} /></label>;
-  const own = (key: 'firstHeader' | 'firstFooter' | 'evenHeader' | 'evenFooter', label: string) => <label className="field">{label}<input value={meta[key]} maxLength={500} onChange={(e) => onChange({ [key]: e.target.value })} /></label>;
+  const own = (key: 'header' | 'footer' | 'firstHeader' | 'firstFooter' | 'evenHeader' | 'evenFooter', label: string) => <EdgeField name={key} label={label} value={meta[key]} onChange={(v) => onChange({ [key]: v })} />;
   return (
     <fieldset className="page-setup" disabled={!editable}>
       {children}
@@ -62,13 +71,16 @@ export function PageSetup({ meta, editable, onChange, children }: { children?: R
       <label className="field">{t('Direction')}<select value={meta.landscape ? 'l' : 'p'} onChange={(e) => onChange({ landscape: e.target.value === 'l' })}><option value="p">{t('Upright')}</option><option value="l">{t('Sideways')}</option></select></label>
       <div className="four"><span>{t('Margins (mm)')}</span>{margin('marginTop', t('Top'))}{margin('marginBottom', t('Bottom'))}{margin('marginLeft', t('Left'))}{margin('marginRight', t('Right'))}</div>
       <label className="field">{t('Columns')}<select value={meta.columns} onChange={(e) => onChange({ columns: Number(e.target.value) })}><option value={1}>{t('One')}</option><option value={2}>{t('Two')}</option><option value={3}>{t('Three')}</option></select></label>
-      <label className="field">{t('Header')}<input name="header" value={meta.header} maxLength={500} onChange={(e) => onChange({ header: e.target.value })} /></label><label className="field">{t('Footer')}<input name="footer" value={meta.footer} maxLength={500} onChange={(e) => onChange({ footer: e.target.value })} /></label>
+      {own('header', t('Header'))}{own('footer', t('Footer'))}
       <label className="field">{t('Page numbers')}<select value={meta.pageNumbers} onChange={(e) => onChange({ pageNumbers: e.target.value as Meta['pageNumbers'] })}><option value="none">{t('None')}</option><option value="left">{t('Bottom left')}</option><option value="center">{t('Bottom centre')}</option><option value="right">{t('Bottom right')}</option></select></label>
       {meta.pageNumbers !== 'none' && <><label className="check"><input type="checkbox" checked={meta.pageTotal} onChange={(e) => onChange({ pageTotal: e.target.checked })} />{t('With the number of all pages')}</label><label className="field">{t('The first number is')}<input type="number" min={0} max={9999} placeholder={t('as counted')} value={meta.pageFrom ?? ''} onChange={(e) => { const n = e.target.valueAsNumber; onChange({ pageFrom: Number.isNaN(n) ? null : Math.min(9999, Math.max(0, Math.round(n))) }); }} /></label></>}
       <label className="check"><input type="checkbox" checked={meta.firstOwn} onChange={(e) => onChange({ firstOwn: e.target.checked })} />{t('The first page is different')}</label>
       {meta.firstOwn && <div className="own-page">{own('firstHeader', t('First page: at the top'))}{own('firstFooter', t('First page: at the bottom'))}{meta.pageNumbers !== 'none' && <label className="check"><input type="checkbox" checked={meta.firstNumber} onChange={(e) => onChange({ firstNumber: e.target.checked })} />{t('It shows its number')}</label>}</div>}
       <label className="check"><input type="checkbox" checked={meta.evenOwn} onChange={(e) => onChange({ evenOwn: e.target.checked })} />{t('Left and right pages are different')}</label>
       {meta.evenOwn && <div className="own-page">{own('evenHeader', t('Left pages: at the top'))}{own('evenFooter', t('Left pages: at the bottom'))}<p className="hint">{t('For printing on both sides, like a book. Pages 2, 4, 6 … are left pages.')}</p></div>}
+      <details className="edge-look"><summary>{t('Look of headers and footers')}</summary><div>
+        <label className="check"><input type="checkbox" checked={meta.edgeBold} onChange={(e) => onChange({ edgeBold: e.target.checked })} />{t('Bold')}</label><label className="check"><input type="checkbox" checked={meta.edgeItalic} onChange={(e) => onChange({ edgeItalic: e.target.checked })} />{t('Italic')}</label><label className="check"><input type="checkbox" checked={meta.edgeLine} onChange={(e) => onChange({ edgeLine: e.target.checked })} />{t('A line between them and the text')}</label>
+        <div className="pair"><label className="field">{t('Size')}<input type="number" min={6} max={36} step={0.5} value={meta.edgeSize} onChange={(e) => { const n = e.target.valueAsNumber; if (n >= 6 && n <= 36) onChange({ edgeSize: n }); }} /></label><label className="field">{t('Colour')}<input type="color" value={meta.edgeColor} onChange={(e) => onChange({ edgeColor: e.target.value })} /></label></div></div></details>
       <label className="field">{t('Document font')}<select value={meta.font} onChange={(e) => onChange({ font: e.target.value })}>{[...new Set([...FONTS, meta.font])].map((f) => <option key={f}>{f}</option>)}</select></label>
       <label className="field">{t('Text size')}<input type="number" min={6} max={72} step={0.5} value={meta.fontSize} onChange={(e) => { const n = e.target.valueAsNumber; if (n >= 6 && n <= 72) onChange({ fontSize: n }); }} /></label>
       <label className="check"><input type="checkbox" checked={meta.fillOnly} onChange={(e) => onChange({ fillOnly: e.target.checked })} />{t('Only the form fields can be filled in')}</label>

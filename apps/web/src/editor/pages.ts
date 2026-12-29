@@ -7,10 +7,10 @@ import { Extension, type Editor } from '@tiptap/core';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
-import { otherSide, paperOf, partOf, type Meta, type PartSettings } from '@baobab/docs';
+import { edgeWords, footZones, otherSide, paperOf, partOf, zonesOf, type Meta, type PartSettings, type Zones } from '@baobab/docs';
 
 /** What stands at the edges of a page. */
-interface Edges { head: string; foot: string; side: PartSettings['pageNumbers']; number: number; total: boolean }
+interface Edges { head: Zones; foot: Zones; number: number }
 interface Gap { pos: number; kind: 'block' | 'line' | 'row'; before: Edges; after: Edges; /** Height of the text on the page that ends, its margin below, and the margin above on the next, in pixels. */ room: number; foot: number; head: number }
 /** `starts` are the places where the pages after the first begin, `notes` how far down each footnote stands. */
 export interface PageInfo { count: number; starts: number[]; notes: { top: number; first: boolean }[]; last: Edges; first: Edges }
@@ -28,10 +28,10 @@ export function goToPage(editor: Editor, info: PageInfo, page: number) {
   const scroll = editor.view.dom.closest('.scroll'), band = editor.view.dom.querySelectorAll('.gap-band')[n - 2]; if (scroll) scroll.scrollTop = n === 1 ? 0 : scroll.scrollTop + (band?.getBoundingClientRect().top ?? 0) - scroll.getBoundingClientRect().top;
 }
 function draw(g: Gap): HTMLElement {
-  const box = document.createElement('div'), all = document.createElement('div'), part = (name: string, height: number, e?: Edges, words?: string) => {
-    const d = document.createElement('div'); d.className = `${name}${e && name === 'gap-foot' ? ` ${e.side}` : ''}`; d.style.height = `${height}px`; const put = (s: string, c = '') => { const x = document.createElement('span'); x.dataset.words = s; if (c) x.className = c; d.append(x); }; if (e) { put(words!); if (name === 'gap-foot' && e.side !== 'none') put(String(e.number), `gap-number${e.total ? ' of' : ''}`); } all.append(d);
+  const box = document.createElement('div'), all = document.createElement('div'), part = (name: string, height: number, words?: Zones) => {
+    const d = document.createElement('div'); d.className = name; d.style.height = `${height}px`; if (words?.some(Boolean)) { const line = document.createElement('div'); line.className = 'edge'; for (const s of words) { const x = document.createElement('span'); x.dataset.words = s; line.append(x); } d.append(line); } all.append(d);
   };
-  box.className = 'page-gap'; box.contentEditable = 'false'; box.setAttribute('aria-hidden', 'true'); part('gap-foot', g.foot, g.before, g.before.foot); part('gap-band', BAND); part('gap-head', g.head, g.after, g.after.head); box.append(all); box.dataset.room = String(g.room); box.dataset.edge = String(g.foot + BAND + g.head);
+  box.className = 'page-gap'; box.contentEditable = 'false'; box.setAttribute('aria-hidden', 'true'); part('gap-foot', g.foot, g.before.foot); part('gap-band', BAND); part('gap-head', g.head, g.after.head); box.append(all); box.dataset.room = String(g.room); box.dataset.edge = String(g.foot + BAND + g.head);
   if (g.kind !== 'row') return box; const tr = document.createElement('tr'), td = document.createElement('td'); tr.className = 'page-row'; tr.contentEditable = 'false'; td.colSpan = 1000; td.append(box); tr.append(td); return tr;
 }
 
@@ -56,16 +56,16 @@ function unitsOf(view: EditorView, y: (e: HTMLElement) => { top: number; bottom:
   view.state.doc.forEach((n, pos) => visit(n, pos, pos)); return out;
 }
 
-export interface Look { meta: Meta; parts: { settings: PartSettings; here: boolean }[] }
+export interface Look { meta: Meta; /** Today, as it is written in headers. */ date: string; parts: { settings: PartSettings; here: boolean }[] }
 /** Whether this document can be shown in pages: not with columns, which stand below each other on screen. */
 export const canPage = (look: Look) => look.parts.every((p) => p.settings.columns < 2);
 
-function plan(view: EditorView, { parts }: Look): { gaps: Gap[]; last: Edges; first: Edges; room: number; noteOn: number[] } {
+function plan(view: EditorView, { parts, meta, date }: Look): { gaps: Gap[]; last: Edges; first: Edges; room: number; noteOn: number[] } {
   const dom = view.dom, zoom = zoomOf(dom), base = dom.getBoundingClientRect().top, down = (v: number) => (v - base) / zoom, y = (e: HTMLElement) => { const b = e.getBoundingClientRect(); return { top: down(b.top), bottom: down(b.bottom) }; };
   const units = unitsOf(view, y), marks = [...dom.querySelectorAll('.footnote')].map((e) => down((e.getBoundingClientRect().top + e.getBoundingClientRect().bottom) / 2));
   let part = 0, start = 0, opened = 0, page = 1; const from = parts[0]!.settings.pageFrom ?? 1, gaps: Gap[] = [], noteOn: number[] = [];
   const sizes = (p: PartSettings) => ({ room: (paperOf(p)[1] - p.marginTop - p.marginBottom) * MM, foot: p.marginBottom * MM, head: p.marginTop * MM });
-  const edges = (): Edges => { const p = parts[part]!.settings, number = page - 1 + from, own = page === opened + 1 && p.firstOwn, even = !own && p.evenOwn && number % 2 === 0; return { head: own ? p.firstHeader : even ? p.evenHeader : p.header, foot: own ? p.firstFooter : even ? p.evenFooter : p.footer, side: own && !p.firstNumber ? 'none' : even ? otherSide(p.pageNumbers) : p.pageNumbers, number, total: p.pageTotal }; };
+  const edges = (): Edges => { const p = parts[part]!.settings, number = page - 1 + from, own = page === opened + 1 && p.firstOwn, even = !own && p.evenOwn && number % 2 === 0; const said = (z: Zones) => z.map((s) => edgeWords(s, { page: String(number), title: meta.title, date })) as Zones; return { head: said(zonesOf(own ? p.firstHeader : even ? p.evenHeader : p.header)), foot: said(footZones(own ? p.firstFooter : even ? p.evenFooter : p.footer, own && !p.firstNumber ? 'none' : even ? otherSide(p.pageNumbers) : p.pageNumbers, p.pageTotal)), number }; };
   const first = edges(); let now = first, size = sizes(parts[0]!.settings);
   const fits = (bottom: number) => { const n = marks.filter((m) => m >= start && m < bottom).length; return bottom - start + (n ? n * NOTE + LINE : 0) <= size.room + 0.5; };
   const turn = (pos: number, kind: Gap['kind'], at: number, fresh = false) => { for (let n = noteOn.length; n < marks.length && marks[n]! < at; n++) noteOn.push(page); const old = size, before = now; if (fresh) opened = page; page++; now = edges(); size = sizes(parts[part]!.settings); gaps.push({ pos, kind, before, after: now, room: old.room, foot: old.foot, head: size.head }); start = at; };
@@ -84,6 +84,8 @@ function plan(view: EditorView, { parts }: Look): { gaps: Gap[]; last: Edges; fi
       turn(lineStart(view, u, lines[cut]! * zoom + base), 'line', lines[cut]!); from0 = cut;
     }
   });
+  // How many pages there are is known only now.
+  const pages = String(gaps.length + 1), count = (e: Edges) => { for (const z of [e.head, e.foot]) z.forEach((s, i) => { z[i] = edgeWords(s, { pages }); }); }; for (const g of gaps) { count(g.before); count(g.after); } count(first); count(now);
   while (noteOn.length < marks.length) noteOn.push(page); return { gaps, last: now, first, room: size.room, noteOn };
 }
 const zoomOf = (dom: HTMLElement) => { const paper = dom.closest<HTMLElement>('.paper'); return paper ? paper.getBoundingClientRect().width / (parseFloat(getComputedStyle(paper).width) || 1) || 1 : 1; };
@@ -112,7 +114,7 @@ export function showPages(editor: Editor, look: () => Look, tell: (info: PageInf
     // The gaps are made exactly as high as the rest of their page needs.
     const zoom = zoomOf(dom), top = dom.getBoundingClientRect().top, boxes = [...dom.querySelectorAll<HTMLElement>('.page-gap')], places = boxes.map((b) => b.getBoundingClientRect()); let start = 0, shift = 0; const ends: number[] = [];
     boxes.forEach((b, i) => { const at0 = (places[i]!.top - top) / zoom + shift, room = Number(b.dataset.room), edge = Number(b.dataset.edge), height = Math.max(edge * 0.6, start + room - at0 + edge), old = places[i]!.height / zoom; ends.push(start + room); if (Math.abs(height - old) > 0.5) b.style.height = `${height}px`; const h = Math.abs(height - old) > 0.5 ? height : old; shift += h - old; start = at0 + h; });
-    ends.push(start + p.room); paper.style.setProperty('--text', `${start + p.room}px`); paper.style.setProperty('--pages', `" / ${boxes.length + 1}"`);
+    ends.push(start + p.room); paper.style.setProperty('--text', `${start + p.room}px`);
     if (scroll) { const move = held?.isConnected ? held.getBoundingClientRect().top - was0 : 0; if (Math.abs(move) > 1) scroll.scrollTop += move; void scroll.offsetHeight; scroll.style.overflowAnchor = ''; }
     const per = p.noteOn.map((n) => p.noteOn.filter((m) => m === n).length), notes = p.noteOn.map((n, i) => { const nth = p.noteOn.slice(0, i).filter((m) => m === n).length; return { top: Math.round(ends[n - 1]! - (per[i]! - nth) * NOTE), first: nth === 0 }; });
     const info: PageInfo = { count: p.gaps.length + 1, starts: p.gaps.map((g) => g.pos), notes, last: p.last, first: p.first }, text = JSON.stringify(info); known.set(editor, info); if (text !== said) { said = text; tell(info); editor.emit('fields', {}); }
@@ -122,4 +124,4 @@ export function showPages(editor: Editor, look: () => Look, tell: (info: PageInf
   const wait = (ms: number, f: () => void) => { clearTimeout(timer); timer = window.setTimeout(f, ms); }, later = () => wait(Math.max(120, Math.min(1500, cost * 4)), run), typed = () => { if (cost < 40) later(); else wait(200, () => { if (ended) return; if (outlineOf() === shape) wait(5000, run); else later(); }); }, sized = new ResizeObserver(later); sized.observe(dom); editor.on('update', typed); narrow.addEventListener('change', later); addEventListener('afterprint', later); void document.fonts.ready.then(() => { if (!ended) later(); }); run();
   return { refresh: later, end: () => { ended = true; clearTimeout(timer); sized.disconnect(); editor.off('update', typed); narrow.removeEventListener('change', later); removeEventListener('afterprint', later); if (!editor.isDestroyed) off(); } };
 }
-export const lookOf = (meta: Meta, breaks: { part: PartSettings; here: boolean }[]): Look => ({ meta, parts: [...breaks.map((b, i) => ({ settings: b.part, here: i > 0 && breaks[i - 1]!.here })), { settings: partOf(meta), here: breaks.at(-1)?.here ?? false }] });
+export const lookOf = (meta: Meta, breaks: { part: PartSettings; here: boolean }[], date: string): Look => ({ meta, date, parts: [...breaks.map((b, i) => ({ settings: b.part, here: i > 0 && breaks[i - 1]!.here })), { settings: partOf(meta), here: breaks.at(-1)?.here ?? false }] });

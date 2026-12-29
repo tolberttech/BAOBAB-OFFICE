@@ -5,7 +5,7 @@
  * The caller keeps the original file, so nothing is ever truly lost.
  */
 import { unzipSync, strFromU8 } from 'fflate';
-import { styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
+import { numberPlace, otherSide, type Zones, zonesText, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
 import { readOmml } from './omml.ts';
 import { mathSource } from '../math.ts';
@@ -36,7 +36,7 @@ const WARNINGS = {
   numbering: 'Custom list numbering was simplified.',
   headingNumbers: 'Automatic heading numbers were left out.',
   tabs: 'Custom tab stops were replaced by standard ones.',
-  headerFooter: 'Headers and footers keep their text, but not pictures, tables or formatting.',
+  headerFooter: 'Headers and footers keep their words and one look for all of them, but not pictures and tables.',
   form: 'Some form fields became plain text.',
   embedded: 'Embedded files were left out.',
 } as const;
@@ -277,23 +277,46 @@ class Importer {
       if (!xml) continue;
       if (kind === 'footer') { if (which === 'default') { out.pageNumbers = 'none'; out.pageTotal = false; } else if (which === 'first') out.firstNumber = false; }
       if (find(xml, 'drawing') || find(xml, 'pict') || find(xml, 'tbl')) this.warn('headerFooter');
-      const lines: string[] = [];
-      for (const p of findAll(xml, 'p')) {
-        const has = (name: RegExp) => findAll(p, 'instrText').some((i) => name.test(textOf(i))) || findAll(p, 'fldSimple').some((f) => name.test(f.attrs.instr ?? '')), hasPage = has(/^\s*PAGE\b/);
-        if (hasPage && which === 'first') { if (kind === 'footer') out.firstNumber = true; continue; }
-        if (hasPage && which === 'even') continue;
-        if (hasPage) {
-          out.pageTotal = has(/^\s*NUMPAGES\b/);
-          const jc = child(child(p, 'pPr'), 'jc')?.attrs.val ?? this.resolved(val(child(p, 'pPr'), 'pStyle')).para.align;
-          out.pageNumbers = jc === 'center' ? 'center' : jc === 'right' || jc === 'end' ? 'right' : 'left';
-          continue;
-        }
-        const text = findAll(p, 'r').map((r) => r.children.map((c) => (c.name === 't' ? textOf(c) : c.name === 'tab' ? '  ' : '')).join('')).join('').trim();
-        if (text) lines.push(text);
+      const zones = this.edge(xml, kind), number = (place: number, total?: boolean) => { const m = place < 0 ? null : /^\{page\}( \/ \{pages\})?$/.exec(zones[place]!); if (!m || (total !== undefined && !!m[1] !== total)) return false; zones[place] = ''; if (!place && !zones[1]) { zones[0] = zones[2]; zones[2] = ''; } return true; };
+      // A number that stands alone at its place is the page number of the document. Anywhere else it is part of the words.
+      if (kind === 'footer') {
+        if (which === 'default') { const total = zones.includes('{page} / {pages}'), at = zones.findIndex((z) => z === '{page}' || z === '{page} / {pages}'); if (at >= 0 && number(at)) { out.pageNumbers = (['left', 'center', 'right'] as const)[at]!; out.pageTotal = total; } }
+        else if (which === 'first') out.firstNumber = number(numberPlace(out.pageNumbers), out.pageTotal);
+        else number(numberPlace(otherSide(out.pageNumbers)), out.pageTotal);
       }
-      out[words] = lines.join(' ').slice(0, 500);
+      out[words] = zonesText(zones).slice(0, 500);
     }
     return partOf(out);
+  }
+
+  private edgeSeen = false;
+  /** The words of a header or footer by their place in the line. The look of the first words becomes that of all. */
+  private edge(xml: El, kind: 'header' | 'footer'): Zones {
+    const zones: Zones = ['', '', ''], NAMES: [RegExp, string][] = [[/^\s*PAGE\b/i, '{page}'], [/^\s*(NUMPAGES|SECTIONPAGES)\b/i, '{pages}'], [/^\s*TITLE\b/i, '{title}'], [/^\s*(DATE|TIME)\b/i, '{date}']], named = (instr: string) => NAMES.find(([re]) => re.test(instr))?.[1];
+    for (const p of findAll(xml, 'p')) {
+      const pPr = child(p, 'pPr'), base = this.resolved(val(pPr, 'pStyle')), jc = child(pPr, 'jc')?.attrs.val ?? base.para.align, stops = all(child(pPr, 'tabs'), 'tab').map((x) => x.attrs.val), line: Zones = ['', '', ''], fields: { instr: string; showing: boolean; name?: string | undefined }[] = []; let at = jc === 'center' ? 1 : jc === 'right' || jc === 'end' ? 2 : 0;
+      const put = (s: string, rPr?: El) => {
+        if (fields.some((f) => !f.showing || f.name)) return; line[at] += s; if (this.edgeSeen || !s.trim()) return; this.edgeSeen = true;
+        const look: RunProps = Object.assign({}, base.run, ...this.chain(val(rPr, 'rStyle')).map((x) => x.run), this.runProps(rPr)); this.meta.edgeBold = !!look.bold; this.meta.edgeItalic = !!look.italic; this.meta.edgeSize = Math.min(36, Math.max(6, look.size ?? this.meta.fontSize)); this.meta.edgeColor = /^#[0-9a-f]{6}$/i.test(look.color ?? '') ? look.color!.toLowerCase() : '#000000'; this.meta.edgeLine = !!child(child(pPr, 'pBdr'), kind === 'header' ? 'bottom' : 'top');
+      };
+      const visit = (e: El, rPr?: El) => {
+        for (const c of e.children) switch (c.name) {
+          case 'r': visit(c, child(c, 'rPr')); break;
+          case 'p': case 'pPr': case 'rPr': case 'del': case 'drawing': case 'pict': case 'AlternateContent': break;
+          case 'fldSimple': { const name = named(c.attrs.instr ?? ''); if (name) put(name, child(find(c, 'r'), 'rPr')); else visit(c); break; }
+          case 'fldChar': { const type = c.attrs.fldCharType, f = fields.at(-1); if (type === 'begin') fields.push({ instr: '', showing: false }); else if (f && type === 'separate') { f.showing = true; f.name = named(f.instr); } else if (f && type === 'end') { fields.pop(); const name = f.name ?? named(f.instr); if (name) put(name, rPr); } break; }
+          case 'instrText': { const f = fields.at(-1); if (f) f.instr += textOf(c); break; }
+          case 't': put(textOf(c), rPr); break;
+          case 'noBreakHyphen': put('\u2011', rPr); break;
+          case 'br': case 'cr': put(' ', rPr); break;
+          case 'tab': if (!fields.some((f) => !f.showing || f.name)) at = !at && stops.includes('right') && !stops.includes('center') ? 2 : Math.min(2, at + 1); break;
+          case 'ptab': at = c.attrs.alignment === 'right' ? 2 : c.attrs.alignment === 'center' ? 1 : 0; break;
+          default: visit(c, rPr);
+        }
+      };
+      visit(p); line.forEach((w, i) => { const s = w.replace(/[\t\n]/g, ' ').trim(); if (s) zones[i] = zones[i] ? `${zones[i]} ${s}` : s; });
+    }
+    return zones;
   }
 
   // ---- Properties --------------------------------------------------------------------------------------------------

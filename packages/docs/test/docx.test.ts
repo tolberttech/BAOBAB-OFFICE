@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { deflateSync } from 'node:zlib';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { compare, partOf, partsOf, cleanEntry, cleanMeta, type Mark, DEFAULT_META, plainText, sha256Hex, walk, type Comment, type DocumentContent, type Node } from '../src/index.ts';
+import { edgeWords, footZones, zonesOf, zonesText, compare, partOf, partsOf, cleanEntry, cleanMeta, type Mark, DEFAULT_META, plainText, sha256Hex, walk, type Comment, type DocumentContent, type Node } from '../src/index.ts';
 import { merge } from '../src/merge.ts';
 import { exportDocx, importDocx } from '../src/docx/index.ts';
 
@@ -272,4 +272,18 @@ test('words with a new look keep the old one in Word and back', async () => {
   const { doc, warnings } = await importDocx(file), marks = doc.content![0]!.content![0]!.marks!; assert.deepEqual(marks.map((m) => m.type), ['italic', 'restyled']); assert.deepEqual(JSON.parse(marks[1]!.attrs!.before), JSON.parse(before)); assert.equal(marks[1]!.attrs!.author, 'Ama'); assert.deepEqual(warnings, []);
   assert.doesNotMatch(strFromU8(unzipSync(await exportDocx(content, { asset: async () => null, pdf: true }))['word/document.xml']!), /rPrChange/);
   const p = (...content: Node[]): Node => ({ type: 'doc', content: [{ type: 'paragraph', content }] }), both = compare(p({ type: 'text', text: 'The rent is due' }), p({ type: 'text', text: 'The ' }, { type: 'text', text: 'rent', marks: [{ type: 'bold' }] }, { type: 'text', text: ' is due' }), { author: 'B', at: '' }); assert.deepEqual(both.content![0]!.content!.map((n) => [n.text, (n.marks ?? []).map((m) => m.type).join()]), [['The ', ''], ['rent', 'bold,restyled'], [' is due', '']]);
+});
+
+test('headers and footers with three places, fields and a look of their own go to Word and back', async () => {
+  assert.deepEqual(zonesOf('a\tb\tc'), ['a', 'b', 'c']); assert.equal(zonesText(['a', '', '']), 'a'); assert.equal(zonesText(['', '', 'c']), '\t\tc');
+  assert.deepEqual(footZones('Words', 'left', true), ['{page} / {pages}', '', 'Words']); assert.deepEqual(footZones('a\tb', 'center', false), ['a', 'b  {page}', '']); assert.deepEqual(footZones('a', 'none', false), ['a', '', '']);
+  assert.equal(edgeWords('Page {page} of {pages}, {other}', { page: '2' }), 'Page 2 of {pages}, {other}');
+  const meta = { ...DEFAULT_META, title: 'Harvest', header: '{title}\t{date}\tMinistry', footer: 'Page {page} of {pages}\t\tAccra', evenOwn: true, evenHeader: '\tLeft', evenFooter: '\t\t{page} –', edgeBold: true, edgeItalic: true, edgeSize: 12, edgeColor: '#0b1a33', edgeLine: true };
+  const file = await exportDocx({ doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'one' }] }] }, meta, comments: [] }, { asset: async () => null }), back = await importDocx(file, 'Harvest.docx');
+  assert.deepEqual(back.meta, cleanMeta(meta as unknown as Record<string, unknown>)); assert.deepEqual(back.warnings, []);
+  // As Word itself writes it: a field in pieces, tabs by place, and a line of its own in the centre with the number alone.
+  const word1 = await importDocx(word('<w:p><w:r><w:t>x</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="p0"/><w:footerReference w:type="default" r:id="p1"/></w:sectPr>', {
+    header: '<w:p><w:r><w:rPr><w:b/><w:color w:val="C00000"/><w:sz w:val="28"/></w:rPr><w:t>Top</w:t></w:r><w:r><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/></w:r><w:r><w:t xml:space="preserve">Page </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PA</w:instrText></w:r><w:r><w:instrText>GE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>7</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>',
+    footer: '<w:p><w:r><w:t>Foot</w:t></w:r></w:p><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:fldSimple w:instr=" PAGE "><w:r><w:t>7</w:t></w:r></w:fldSimple></w:p>' }), 'x.docx');
+  assert.deepEqual([word1.meta.header, word1.meta.footer, word1.meta.pageNumbers, word1.meta.edgeBold, word1.meta.edgeColor, word1.meta.edgeSize], ['Top\t\tPage {page}', 'Foot', 'center', true, '#c00000', 14]);
 });
