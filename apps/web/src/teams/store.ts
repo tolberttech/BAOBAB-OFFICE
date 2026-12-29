@@ -62,9 +62,15 @@ export class TeamStore {
 
   /** Something in a calendar is new, or the connection is back. */
   onCalendar: () => void = () => {};
+  /** Somebody answered a form of this person. */
+  onAnswered: (file: string, title: string) => void = () => {};
+  /** Open forms that want to know when their answers or settings change. */
+  forms = new Set<(file: string, changed: boolean) => void>();
   private hear(e: { t: string } & Record<string, any>) {
     if (e.t === 'ready') { this.attempt = 0; void this.refresh().then(() => { this.online = true; this.tell(); this.line.back(); void sendAll(); }).catch(() => this.ws?.close()); this.onCalendar(); }
     else if (e.t === 'calendar') this.onCalendar();
+    else if (e.t === 'form') { for (const f of this.forms) f(e.file, !!e.changed); }
+    else if (e.t === 'answered') this.onAnswered(e.file, e.title);
     else if (e.t === 'call') { this.newer.add(e.chat); if (e.call) this.calls.set(e.chat, e.call); else this.calls.delete(e.chat); this.tell(); this.line.changed(e.chat); }
     else if (['joined', 'signal', 'call-refused', 'call-moved', 'declined'].includes(e.t)) this.line.hear(e);
     else if (e.t === 'message') { if (e.pins) this.pins++; this.take(e.message as Message, true); this.tell(); }

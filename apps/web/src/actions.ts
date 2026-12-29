@@ -1,12 +1,13 @@
 /** Things that can be started from several places: the home page, the command window and the editor. */
 import type { User } from './api.ts';
 import { messageOf } from './api.ts';
-import { createDocument, createPresentation, createSpreadsheet } from './documents.ts';
+import { createDocument, createForm, createPresentation, createSpreadsheet } from './documents.ts';
 import { t } from './i18n.ts';
 import { go } from './router.ts';
 import { toast } from './ui/kit.tsx';
 import { TEMPLATES, templateContent } from '@baobab/docs/templates';
 import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
+import { FORM_TEMPLATES } from '@baobab/forms/templates';
 import { SLIDE_TEMPLATES } from '@baobab/slides/templates';
 
 /** The folder that is open on the home page. What is made from there is made in it. */
@@ -29,6 +30,9 @@ export async function newSpreadsheet(user: User, template = 'blank') {
 }
 export async function newPresentation(user: User, template = 'blank') {
   try { go(`/p/${await createPresentation(SLIDE_TEMPLATES.find((x) => x.id === template)!.make(), { owner: user.name, folder: here })}`); } catch (e) { toast(messageOf(e), { error: true }); }
+}
+export async function newForm(user: User, template = 'blank') {
+  try { go(`/q/${await createForm(FORM_TEMPLATES.find((x) => x.id === template)!.make(), { owner: user.name, folder: here })}`); } catch (e) { toast(messageOf(e), { error: true }); }
 }
 /** The money sign for the country this device is set to, when that is known. */
 function localCurrency(): string | undefined {

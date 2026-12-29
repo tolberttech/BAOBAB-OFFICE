@@ -8,6 +8,8 @@ import { strToU8 } from 'fflate';
 import type * as Y from 'yjs';
 import { z } from 'zod';
 import { exportDocx } from '@baobab/docs/docx';
+import { formPaper } from '@baobab/forms/paper';
+import { readForm } from '@baobab/forms';
 import { readDeck } from '@baobab/slides';
 import { exportPptx } from '@baobab/slides/pptx';
 import { Accounts, record, type Session } from './accounts.ts';
@@ -15,11 +17,13 @@ import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { Drive, PART, type Content } from './drive.ts';
 import { UserError } from './errors.ts';
-import { Files, MAX_MEDIA, MAX_ORIGINAL, readContent, readDocument, type FileInfo, type Made, type View } from './files.ts';
+import { Files, MAX_MEDIA, MAX_ORIGINAL, readContent, readDocument, readOpen, type FileInfo, type Made, type View } from './files.ts';
 import { Limiter } from './limits.ts';
 import { calendarRoutes } from './calendar-routes.ts';
 import { Calendars } from './calendar.ts';
 import { Calls } from './calls.ts';
+import { Forms } from './forms.ts';
+import { answersBook, answersXlsx, formsRoutes } from './forms-routes.ts';
 import { Hub } from './hub.ts';
 import { CLOSE, Live } from './live.ts';
 import { PdfMaker } from './pdf.ts';
@@ -34,7 +38,7 @@ const password = z.string().min(10, 'Use at least 10 characters for your passwor
 const anyPassword = z.string().min(1).max(200), code = z.string().max(40).optional();
 const id = z.uuid();
 
-const FORMATS: Record<FileInfo['kind'], string[]> = { file: [], document: ['docx', 'pdf'], spreadsheet: ['xlsx', 'csv', 'pdf'], presentation: ['pptx', 'pdf'] };
+const FORMATS: Record<FileInfo['kind'], string[]> = { file: [], document: ['docx', 'pdf'], spreadsheet: ['xlsx', 'csv', 'pdf'], presentation: ['pptx', 'pdf'], form: ['docx', 'pdf'] };
 const TYPES = { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', csv: 'text/csv; charset=utf-8', pdf: 'application/pdf' };
 /** What the browser may show itself. Never web pages or SVG pictures: they can hold programs. */
 const SHOWN: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac' };
@@ -46,7 +50,7 @@ const SECURITY = {
 };
 
 export async function createApp(config: Config, db: Db) {
-  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), calendars = new Calendars(db, teams, config.secretKey), hub = new Hub();
+  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), calendars = new Calendars(db, teams, config.secretKey), forms = new Forms(db, files, live, config.secretKey), hub = new Hub();
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 1024 * 1024, logger: config.logLevel === 'silent' ? false : { level: config.logLevel, redact: ['req.headers.cookie', 'req.headers.authorization'] }, forceCloseConnections: true });
   const COOKIE = config.production ? '__Host-baobab' : 'baobab';
   await app.register(cookie);
@@ -136,13 +140,14 @@ export async function createApp(config: Config, db: Db) {
   const office = async (f: { id: string; kind: Made }, doc: Y.Doc, author: string, pdf = false): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array }> => {
     if (f.kind === 'spreadsheet') return { type: 'xlsx', data: await sheets.write(doc, pdf ? 'pdf' : 'xlsx', { asset: picture(f.id) }) };
     if (f.kind === 'presentation') return { type: 'pptx', data: await exportPptx(readDeck(doc), { asset: async (h) => (await files.asset(f.id, h))?.data ?? null, author, still: pdf }) };
+    if (f.kind === 'form') return { type: 'docx', data: await exportDocx(formPaper(readForm(doc)), { asset: picture(f.id), author, pdf }) };
     return { type: 'docx', data: await docx(f.id, doc, author, pdf) };
   };
   /** A file as it goes into a zip: Office files in their Office format, others as they were uploaded. With `all` also as open JSON, and the file it was imported from. */
   async function* entries(f: { id: string; kind: FileInfo['kind']; title: string }, author: string, at: string, name: (s: string) => string, all = false): AsyncGenerator<Entry> {
     if (f.kind === 'file') { const c = await drive.content(f.id); if (c) { const end = /\.[a-z0-9]{1,8}$/i.exec(c.name)?.[0] ?? '', title = safeName(f.title); yield { name: name(at + (title.toLowerCase().endsWith(end.toLowerCase()) ? title : title + end)), data: drive.bytes(c) }; } return; }
     const doc = await live.current(f.id), made = await office({ id: f.id, kind: f.kind }, doc, author), base = name(`${at}${safeName(f.title)}.${made.type}`); yield { name: base, data: made.data }; if (!all) return;
-    yield { name: name(`${base.slice(0, -5)}.json`), data: strToU8(JSON.stringify(readContent(f.kind, doc), null, 1)) }; const original = await files.original(f.id); if (original) yield { name: name(`${base.slice(0, -5)} (as imported)${/\.[a-z]{3,4}$/i.exec(original.name)?.[0] ?? ''}`), data: original.data };
+    yield { name: name(`${base.slice(0, -5)}.json`), data: strToU8(JSON.stringify(readContent(f.kind, doc), null, 1)) }; if (f.kind === 'form') { const a = await answersBook(forms, live, f.id); if (a.count) yield { name: name(`${base.slice(0, -5)} (answers).xlsx`), data: await answersXlsx(sheets, a.title, a.rows) }; } const original = await files.original(f.id); if (original) yield { name: name(`${base.slice(0, -5)} (as imported)${/\.[a-z]{3,4}$/i.exec(original.name)?.[0] ?? ''}`), data: original.data };
   }
   const sendZip = (reply: FastifyReply, title: string, list: AsyncIterable<Entry>) => reply.header('Content-Type', 'application/zip').header('Content-Disposition', disposition('attachment', `${title}.zip`)).send(zipStream(list));
   /** Everything the person owns: each file in its Office format and as open JSON, its pictures and the file it came from. */
@@ -154,6 +159,7 @@ export async function createApp(config: Config, db: Db) {
     return sendZip(reply, 'Baobab Office export', (async function* () {
       yield { name: 'account.json', data: strToU8(JSON.stringify({ user, exportedAt: new Date().toISOString(), activity }, null, 1)) };
       yield { name: 'chats.json', data: strToU8(JSON.stringify(chats, null, 1)) };
+      const given = await forms.mine(user.id); if (given.length) yield { name: 'form answers.json', data: strToU8(JSON.stringify(given, null, 1)) };
       for (const [n, c] of (await calendars.export(user.id)).entries()) yield { name: `calendars/${n + 1} ${c.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')}.ics`, data: strToU8(c.data) };
       for (const f of rows) for await (const e of entries({ id: f.id, kind: f.kind, title: f.title }, user.name, `${f.trashed_at ? 'Trash' : 'Files'}/${f.path ? `${(f.path as string).split('/').map(safeName).join('/')}/` : ''}`, name, true)) yield e;
     })());
@@ -177,7 +183,7 @@ export async function createApp(config: Config, db: Db) {
     if (q.offset || q.q) return found; if (at) { const folder = await drive.folder(user.id, at, 'viewer'); return { ...found, folder, path: await drive.path(user.id, at), folders: await drive.list(user.id, 'mine', at) }; }
     return { ...found, folders: q.view === 'mine' && at === null ? await drive.list(user.id, 'mine') : q.view === 'shared' || q.view === 'trash' ? await drive.list(user.id, q.view) : [] };
   });
-  app.put('/api/files/:id', async (r) => { const { user } = await me(r); const b = z.object({ title: text(200), kind: z.enum(['document', 'spreadsheet', 'presentation', 'file']).default('document'), folder: id.nullish() }).parse(r.body); return files.create(user.id, fileId(r), b.title, b.kind, b.folder ?? null); });
+  app.put('/api/files/:id', async (r) => { const { user } = await me(r); const b = z.object({ title: text(200), kind: z.enum(['document', 'spreadsheet', 'presentation', 'form', 'file']).default('document'), folder: id.nullish() }).parse(r.body); return files.create(user.id, fileId(r), b.title, b.kind, b.folder ?? null); });
   app.get('/api/files/:id', async (r) => { const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'); await files.opened(user.id, f.id); return f; });
   app.patch('/api/files/:id', async (r) => {
     const { user } = await me(r), file = fileId(r), b = z.object({ starred: z.boolean().optional(), trashed: z.boolean().optional(), folder: id.nullable().optional(), title: text(200).optional() }).parse(r.body);
@@ -297,7 +303,7 @@ export async function createApp(config: Config, db: Db) {
   app.get('/api/open/:token', async (r) => { const at = await visitor(r); await drive.counted(token(r)); return { owner: at.owner, folder: at.folder, file: at.file ? await drive.linkedFile(at, at.file) : null }; });
   app.get('/api/open/:token/folders/:id', async (r) => drive.linkedFolder(await visitor(r), folderId(r)));
   const linked = async (r: FastifyRequest) => drive.linkedFile(await visitor(r), fileId(r));
-  app.get('/api/open/:token/files/:id', async (r) => { const f = await linked(r); return { ...f, body: f.kind === 'file' ? null : readContent(f.kind, await live.current(f.id)) }; });
+  app.get('/api/open/:token/files/:id', async (r) => { const f = await linked(r); return { ...f, body: f.kind === 'file' ? null : readOpen(f.kind, await live.current(f.id)) }; });
   app.get('/api/open/:token/files/:id/assets/:hash', async (r, reply) => { const f = await linked(r), a = await files.asset(f.id, (r.params as { hash: string }).hash); if (!a) throw new UserError(404, 'not_found', 'This picture does not exist.'); return reply.header('Content-Type', a.type).send(a.data); });
   app.get('/api/open/:token/files/:id/content', async (r, reply) => { const f = await linked(r), c = await drive.content(f.id); if (!c) throw new UserError(404, 'not_found', 'This file has not been uploaded completely yet.'); return sendContent(r, reply, c, f.title); });
   app.get('/api/open/:token/files/:id/export', async (r, reply) => {
@@ -307,6 +313,7 @@ export async function createApp(config: Config, db: Db) {
 
   const calls = new Calls(hub, teams, config.relay, async (m) => hub.tell(await teams.people(m.chat), { t: 'message', message: m }));
   calendarRoutes(app, { me, limiter, calendars, hub });
+  formsRoutes(app, { me, maybe: async (r) => accounts.session(r.cookies[COOKIE]), limiter, forms, hub, live, sheets, download });
   teamsRoutes(app, { me, limiter, teams, hub, live, files, calls });
 
   // ---- Live editing ------------------------------------------------------------------------------------------------

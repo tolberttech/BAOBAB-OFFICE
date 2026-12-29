@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { t } from '../i18n.ts';
 
-type Look = 'plain' | 'primary' | 'green' | 'blue' | 'gold' | 'danger' | 'quiet';
+type Look = 'plain' | 'primary' | 'green' | 'blue' | 'gold' | 'danger' | 'quiet' | 'purple';
 export function Button({ look = 'plain', icon, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { look?: Look; icon?: ReactNode }) {
   return <button type="button" {...rest} className={`button ${look} ${rest.className ?? ''}`}>{icon}{children}</button>;
 }

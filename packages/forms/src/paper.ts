@@ -1,0 +1,18 @@
+/** The form on paper: a document to print, for people without a phone. The right answers are not in it. */
+import { DEFAULT_META, type DocumentContent, type Node } from '@baobab/docs';
+import { asks, type FormContent, type Question } from './model.ts';
+
+const bits = (text: string, ...marks: string[]): Node[] => (text ? [{ type: 'text', text, ...(marks.length ? { marks: marks.map((type) => ({ type })) } : {}) }] : []), p = (...content: Node[]): Node => ({ type: 'paragraph', content }), line = '_'.repeat(60);
+export function formPaper(f: FormContent): DocumentContent {
+  const body: Node[] = [{ type: 'heading', attrs: { level: 1 }, content: bits(f.meta.title) }], numbers = new Map(f.questions.filter(asks).map((q, i) => [q.id, i + 1])); for (const x of f.about.split('\n')) if (x.trim()) body.push(p(...bits(x)));
+  const to = (id: string | undefined) => { if (!id) return ''; if (id === 'end') return '  → You have finished.'; const n = f.questions.findIndex((q) => q.id === id), q = f.questions[n]; if (!q) return ''; const next = f.questions.slice(n).find(asks); return next ? `  → Go on with question ${numbers.get(next.id)}.` : '  → You have finished.'; }, picture = (x: { picture?: Question['picture'] }): Node[] => (x.picture ? [{ type: 'image', attrs: { asset: x.picture.hash, alt: x.picture.alt, width: 320 } }] : []);
+  for (const q of f.questions) {
+    if (q.type === 'section') { body.push({ type: 'heading', attrs: { level: 2 }, content: bits(q.title || 'Next part') }); if (q.about) body.push(p(...bits(q.about))); body.push(...picture(q)); continue; }
+    body.push(p(...bits(`${numbers.get(q.id)}. ${q.title || 'Question'}${q.required ? ' *' : ''}`, 'bold'), ...bits(q.points && f.quiz ? `  (${q.points === 1 ? '1 mark' : `${q.points} marks`})` : ''))); if (q.about) body.push(p(...bits(q.about, 'italic'))); body.push(...picture(q)); const box = q.many ? '☐' : '○';
+    if (q.type === 'choice') { if (q.many) body.push(p(...bits(q.least && q.most ? `Choose ${q.least === q.most ? q.least : `${q.least} to ${q.most}`}.` : q.most ? `Choose at most ${q.most}.` : q.least ? `Choose at least ${q.least}.` : 'Choose all that apply.', 'italic'))); for (const c of q.choices!) body.push(p(...bits(`${box}  ${c.text}${q.many ? '' : to(c.next)}`))); if (q.other) body.push(p(...bits(`${box}  Other: ${line.slice(0, 40)}`))); }
+    else if (q.type === 'rank') { body.push(p(...bits('Write 1 beside the first, 2 beside the second, and so on.', 'italic'))); for (const c of q.choices!) body.push(p(...bits(`____  ${c.text}`))); }
+    else if (q.type === 'grid') { const cell = (type: string, text: string): Node => ({ type, content: [p(...bits(text))] }); body.push({ type: 'table', content: [{ type: 'tableRow', content: [cell('tableHeader', ''), ...q.cols!.map((c) => cell('tableHeader', c.text))] }, ...q.choices!.map((l): Node => ({ type: 'tableRow', content: [cell('tableCell', l.text), ...q.cols!.map(() => cell('tableCell', box))] }))] }, p()); }
+    else if (q.type === 'rating' || q.type === 'nps') { const from = q.type === 'nps' ? 0 : 1, to = q.type === 'nps' ? 10 : q.steps!; body.push(p(...bits(`${q.low ? `${q.low}   ` : ''}${Array.from({ length: to - from + 1 }, (_, i) => `○ ${from + i}`).join('   ')}${q.high ? `   ${q.high}` : ''}`))); }
+    else for (let i = 0; i < (q.long ? 5 : 1); i++) body.push(p(...bits(q.type === 'date' ? (q.what === 'time' ? 'Time: ____ : ____' : `Day: ____  Month: ____  Year: ________${q.what === 'both' ? '   Time: ____ : ____' : ''}`) : line))); if (q.next) body.push(p(...bits(to(q.next).trim(), 'italic')));
+  } return { doc: { type: 'doc', content: body }, meta: { ...DEFAULT_META, title: f.meta.title, pageNumbers: 'center' }, comments: [] };
+}

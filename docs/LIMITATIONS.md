@@ -2,7 +2,7 @@
 
 ## The product
 
-Not built: Mail, Forms, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
+Not built: Mail, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
 
 ## Writer
 
@@ -95,6 +95,19 @@ Not built: Mail, Forms, Grandpa AI, desktop apps, organisations, billing. They d
 - Events typed in words are understood in English only.
 - When two people change the same part of one event, the later change stays.
 
+## Forms
+
+- No files can be sent as an answer, and a form cannot be shown inside another website.
+- "Once each" and names need Baobab accounts. Without accounts anyone with the address can answer many times.
+- Answers without names are kept without a link to the account. With "once each" a keyed code remembers that someone answered; whoever runs the server and has its key could test a person against it.
+- Whoever can open the file of a test, also only to read, can see the right answers. Pupils should get the address.
+- With marks shown after sending, the right answers can be passed on, or the test taken again unless it is once each.
+- Two people typing in the same title at the same moment: the later letter wins for the whole title. Different questions, and different parts of one question, never disturb each other.
+- Tables in Sheets are a copy of the moment. They do not grow with new answers.
+- No emails about new answers. Notices come while Baobab is open.
+- 300 questions, 200 choices, 50,000 answers or 100 MB of answers in a form. Answers do not count towards the storage shown to a person.
+- Answers waiting on a device are in that browser only. Deleting its data deletes them.
+
 ## Teams
 
 - A call has at most 8 people, because everyone sends to everyone. Larger meetings need a media server.
@@ -122,6 +135,6 @@ Not built: Mail, Forms, Grandpa AI, desktop apps, organisations, billing. They d
 
 - No email of any kind: no confirmation, reset, invitation or notice. Sharing works only with people who already have an account.
 - English only. The text is ready for translation, but no language is claimed until someone has translated and tested it.
-- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, Calendar, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
+- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, Calendar, Forms, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
 - One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.
 - No automatic backups or monitoring. [Deployment](DEPLOYMENT.md) gives a backup command that was tested.

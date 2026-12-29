@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { cleanMeta, imageType, isAssetId, mediaType, plainText, sha256Hex, Y_BODY, Y_COMMENTS, Y_META, type Comment, type DocumentContent } from '@baobab/docs';
 import { Book, typedText, type Workbook } from '@baobab/sheets';
+import { formText, openForm, readForm, type FormContent } from '@baobab/forms';
 import { readDeck, type Presentation } from '@baobab/slides';
 import { deckText } from '@baobab/slides/text';
 import { yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap';
@@ -12,7 +13,7 @@ import { forbidden, notFound, UserError } from './errors.ts';
 
 export type Role = 'owner' | 'editor' | 'viewer';
 /** What is edited in Baobab. */
-export type Made = 'document' | 'spreadsheet' | 'presentation';
+export type Made = 'document' | 'spreadsheet' | 'presentation' | 'form';
 /** `file` is anything else: it is kept as it was uploaded. */
 export type Kind = Made | 'file';
 export interface FileInfo { /** The folder it is in, when this person can open that folder. */ folder: string | null; /** The bytes of an upload, and its name when it was uploaded. */ size: number | null; content: string | null; name: string | null; linked: boolean; id: string; kind: Kind; title: string; preview: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null }
@@ -32,7 +33,9 @@ const info = (r: Row, me: string): FileInfo => ({
 });
 
 /** The whole content in plain form, as versions keep it. */
-export const readContent = (kind: Made, doc: Y.Doc): DocumentContent | Workbook | Presentation => (kind === 'spreadsheet' ? new Book(doc, { still: true }).toWorkbook() : kind === 'presentation' ? readDeck(doc) : readDocument(doc));
+export const readContent = (kind: Made, doc: Y.Doc): DocumentContent | Workbook | Presentation | FormContent => (kind === 'form' ? readForm(doc) : kind === 'spreadsheet' ? new Book(doc, { still: true }).toWorkbook() : kind === 'presentation' ? readDeck(doc) : readDocument(doc));
+/** The same for people with only a link: which answers of a quiz are right is not for them. */
+export const readOpen = (kind: Made, doc: Y.Doc) => (kind === 'form' ? openForm(readForm(doc)) : readContent(kind, doc));
 export function readDocument(doc: Y.Doc): DocumentContent {
   const json = yXmlFragmentToProsemirrorJSON(doc.getXmlFragment(Y_BODY)) as DocumentContent['doc'];
   if (!json.content?.length) json.content = [{ type: 'paragraph' }];
@@ -176,7 +179,7 @@ export class Files {
       if (r.state) Y.applyUpdate(doc, r.state, 'store');
       const state = Buffer.from(Y.encodeStateAsUpdate(doc));
       if (state.length > MAX_STATE) throw new UserError(413, 'too_large', 'This file has grown too large to save.');
-      const body = r.kind === 'spreadsheet' ? typedText(doc) : r.kind === 'presentation' ? deckText(doc) : plainText(readDocument(doc).doc).slice(0, 200_000), title = doc.getMap(Y_META).get('title');
+      const body = r.kind === 'form' ? formText(readForm(doc)).slice(0, 200_000) : r.kind === 'spreadsheet' ? typedText(doc) : r.kind === 'presentation' ? deckText(doc) : plainText(readDocument(doc).doc).slice(0, 200_000), title = doc.getMap(Y_META).get('title');
       await q.query('UPDATE files SET state = $2, title = coalesce($3, title), body = $4, updated_at = now(), updated_by = coalesce($5, updated_by) WHERE id = $1', [file, state, typeof title === 'string' && title.trim() ? clean(title.trim().slice(0, 200)) : null, clean(body), by]);
       const [last] = await q.query(`SELECT 1 FROM versions WHERE file_id = $1 AND created_at > now() - interval '${AUTO_VERSION_MINUTES} minutes' LIMIT 1`, [file]);
       if (!last) await this.addVersion(q, file, r.kind, doc, by, null);
@@ -204,7 +207,7 @@ export class Files {
     await this.access(user, file, 'viewer');
     return (await this.db.query('SELECT v.id, v.name, v.created_at, u.name AS by FROM versions v LEFT JOIN users u ON u.id = v.created_by WHERE v.file_id = $1 ORDER BY v.created_at DESC', [file])).map((r) => ({ id: r.id, name: r.name, at: r.created_at, by: r.by }));
   }
-  async version(user: string, file: string, id: string): Promise<DocumentContent | Workbook | Presentation> {
+  async version(user: string, file: string, id: string): Promise<DocumentContent | Workbook | Presentation | FormContent> {
     await this.access(user, file, 'viewer');
     const [r] = await this.db.query('SELECT content FROM versions WHERE file_id = $1 AND id = $2', [file, id]);
     if (!r) throw notFound();

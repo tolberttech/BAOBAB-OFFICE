@@ -1,0 +1,18 @@
+{
+  "name": "@baobab/forms",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.ts",
+    "./templates": "./src/templates.ts",
+    "./table": "./src/table.ts",
+    "./paper": "./src/paper.ts"
+  },
+  "dependencies": {
+    "@baobab/docs": "^0.1.0",
+    "@baobab/sheets": "^0.1.0",
+    "yjs": "^13.6.33"
+  }
+}

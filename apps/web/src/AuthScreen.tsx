@@ -3,7 +3,7 @@ import { api, ApiError, messageOf, type User } from './api.ts';
 import { t } from './i18n.ts';
 import { Button, Field, Logo } from './ui/kit.tsx';
 
-export function AuthScreen({ onUser }: { onUser: (u: User) => void }) {
+export function AuthScreen({ onUser, why }: { onUser: (u: User) => void; /** What it is needed for, when that is not plain. */ why?: string }) {
   const [mode, setMode] = useState<'login' | 'register'>('login'), [needCode, setNeedCode] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false), [open, setOpen] = useState(true);
   useEffect(() => { api<{ registration: boolean }>('GET', '/info').then((i) => setOpen(i.registration)).catch(() => {}); }, []);
   const submit = async (e: FormEvent<HTMLFormElement>) => {
@@ -27,6 +27,7 @@ export function AuthScreen({ onUser }: { onUser: (u: User) => void }) {
       </section>
       <section className="auth-form">
         <form onSubmit={submit}>
+          {why && <p className="notice">{why}</p>}
           <h2>{mode === 'login' ? t('Sign in') : t('Create your account')}</h2>
           {mode === 'register' && <Field label={t('Your name')} name="name" autoComplete="name" required maxLength={100} autoFocus />}
           <Field label={t('Email')} name="email" type="email" autoComplete="email" required maxLength={254} />

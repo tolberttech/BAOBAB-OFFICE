@@ -13,6 +13,7 @@
     "@baobab/docs": "^0.1.0",
     "@baobab/sheets": "^0.1.0",
     "@baobab/slides": "^0.1.0",
+    "@baobab/forms": "^0.1.0",
     "@fontsource/stix-two-math": "^6.0.0",
     "@tiptap/core": "^3.35.3",
     "@tiptap/extension-collaboration": "^3.35.3",

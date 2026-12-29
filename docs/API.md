@@ -115,6 +115,23 @@ Times are written as people say them, `2027-01-05T09:00`, with a `zone` such as 
 
 The live connection says `{ t: "calendar" }` when something is new.
 
+## Forms
+
+A form is a file of the kind `form`, edited live like the others. What it holds is in `packages/forms/src/model.ts`. Everything about answers needs the right to change the form.
+
+| Request | Notes |
+| --- | --- |
+| `GET`, `PUT /files/:id/form` | `{ open, signed, once, named, opens, closes, most, notify, fresh }`, any of them → `{ form: { settings, token, answers } }`. `fresh` makes a new address and ends the old one. |
+| `GET /files/:id/answers?since=` | → `{ asked, answers, more, count }`, 1000 at a time after the number `since`. `asked` are the questions as they were when answered. |
+| `GET /files/:id/answers/export?format=xlsx or csv&zone=` | `zone` in minutes from world time |
+| `PATCH /files/:id/answers/:answer` | `{ given: { question: marks or null } }` |
+| `POST /files/:id/answers/delete` | `{ ids }`, or `null` for all → owner |
+| `GET /answer/:token` | No account. → `{ state: "open", form, … }` or `closed`, `early`, `full`, `account`, `done`. Right answers are not in it. |
+| `GET /answer/:token/pictures/:hash` | Pictures of an open form |
+| `POST /answer/:token` | `{ id, seconds, data }`. The id is made on the device, so sending again keeps one. → `{ thanks, marks, right, again }` |
+
+The live connection says `{ t: "form", file }` to everyone who may read the answers, and `{ t: "answered", file, title }` to the owner.
+
 `WS /api/live` sends JSON: `ready`, `beat` every 30 seconds, `message` with the whole message, `chats` when lists changed, `here`, `read`, and `typing`, which a page sends too.
 
 ## Live editing
