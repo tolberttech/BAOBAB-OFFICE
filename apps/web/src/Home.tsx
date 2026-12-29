@@ -1,4 +1,4 @@
-import { Clock, CloudOff, FilePlus2, FileSpreadsheet, FolderOpen, LogOut, Menu, Presentation, Search, Settings as Gear, Star, Trash2, Upload, Users } from 'lucide-react';
+import { Clock, CloudOff, FilePlus2, FileSpreadsheet, FolderOpen, LogOut, Menu, MessagesSquare, Presentation, Search, Settings as Gear, Star, Trash2, Upload, Users } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { TEMPLATES } from '@baobab/docs/templates';
 import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
@@ -11,6 +11,7 @@ import { Files, Uploads, useFiles } from './Files.tsx';
 import { size, t } from './i18n.ts';
 import { outbox } from './outbox.ts';
 import { go } from './router.ts';
+import { teamStore } from './teams/store.ts';
 import { Avatar, Button, IconButton, Logo, MenuItem, Popover, toast } from './ui/kit.tsx';
 
 type Kinds = 'all' | 'document' | 'spreadsheet' | 'presentation';
@@ -22,6 +23,7 @@ const VIEWS: { id: View; label: string; icon: ReactNode; empty: string }[] = [
 
 export function Home({ user, view: path, onSignOut, onSearch }: { user: User; view: string; onSignOut: () => void; onSearch: () => void }) {
   const at = /^folder\/([0-9a-f-]{36})$/.exec(path)?.[1] ?? null, view = VIEWS.find((v) => v.id === (at ? 'mine' : path)) ?? VIEWS[0]!, listing = useFiles(view.id, at), { files, offline, load } = listing;
+  const teams = teamStore(user), called = useSyncExternalStore(teams.subscribe, () => teams.unread);
   const pending = useSyncExternalStore(outbox.subscribe, outbox.pending), problem = useSyncExternalStore(outbox.subscribe, outbox.problem);
   const [storage, setStorage] = useState<{ used: number; limit: number } | null>(null), [nav, setNav] = useState(false), [kinds, setKinds] = useState<Kinds>(() => (localStorage.getItem('baobab-templates') as Kinds | null) ?? 'all'), [over, setOver] = useState(false);
   useEffect(() => { workIn(at); return () => workIn(null); }, [at]);
@@ -40,7 +42,7 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
       <nav className={nav ? 'side open' : 'side'} aria-label={t('Main')}>
         <Logo />
         <div className="make"><Button look="gold" icon={<FilePlus2 />} onClick={() => newDocument(user)}>{t('New document')}</Button><Button look="green" icon={<FileSpreadsheet />} onClick={() => newSpreadsheet(user)}>{t('New spreadsheet')}</Button><Button look="blue" icon={<Presentation />} onClick={() => newPresentation(user)}>{t('New presentation')}</Button></div>
-        <ul>{VIEWS.map((v) => <li key={v.id}><a href={v.id === 'recent' ? '/' : `/${v.id}`} aria-current={v === view && !(at && listing.folder && listing.folder.role !== 'owner') ? 'page' : undefined} onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go(v.id === 'recent' ? '/' : `/${v.id}`); setNav(false); } }}>{v.icon}{t(v.label)}</a></li>)}</ul>
+        <ul>{VIEWS.map((v) => <li key={v.id}><a href={v.id === 'recent' ? '/' : `/${v.id}`} aria-current={v === view && !(at && listing.folder && listing.folder.role !== 'owner') ? 'page' : undefined} onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go(v.id === 'recent' ? '/' : `/${v.id}`); setNav(false); } }}>{v.icon}{t(v.label)}</a></li>)}<li className="apart"><a href="/teams" onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go('/teams'); } }}><MessagesSquare />{t('Teams')}{called > 0 && <span className="news-count" aria-label={t('{n} new', { n: called })}>{called > 99 ? '99+' : called}</span>}</a></li></ul>
         {storage && <div className="storage"><meter min={0} max={storage.limit} high={storage.limit * 0.9} value={storage.used} aria-label={t('Storage used')} /><small>{t('{used} of {limit} used', { used: size(storage.used), limit: size(storage.limit) })}</small></div>}
       </nav>
       {nav && <button type="button" className="scrim" aria-label={t('Close menu')} onClick={() => setNav(false)} />}
@@ -51,7 +53,7 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
           <Popover menu align="right" label={t('Account')} button={<Avatar decorative name={user.name} />}>{() => <><div className="who"><b>{user.name}</b><small>{user.email}</small></div><MenuItem icon={<Gear />} onClick={() => go('/settings')}>{t('Settings')}</MenuItem><MenuItem icon={<LogOut />} onClick={onSignOut}>{t('Sign out')}</MenuItem></>}</Popover>
         </header>
         <main>
-          {(offline || pending > 0) && <p className="notice"><CloudOff />{offline ? t('You are offline. Files you have opened on this device still work.') : pending === 1 ? t('1 file is waiting to reach the server.') : t('{n} files are waiting to reach the server.', { n: pending })}</p>}
+          {(offline || pending > 0) && <p className="notice"><CloudOff />{offline ? t('You are offline. Files you have opened on this device still work.') : pending === 1 ? t('1 change is waiting to reach the server.') : t('{n} changes are waiting to reach the server.', { n: pending })}</p>}
           {problem && <p className="notice error">{problem}</p>}
           {view.id === 'recent' && (
             <><div className="kinds" role="group" aria-label={t('What to start')}>{([['all', t('All')], ['document', t('Documents')], ['spreadsheet', t('Spreadsheets')], ['presentation', t('Presentations')]] as [Kinds, string][]).map(([k, name]) => <button key={k} type="button" aria-pressed={kinds === k} onClick={() => { localStorage.setItem('baobab-templates', k); setKinds(k); }}>{name}</button>)}</div>

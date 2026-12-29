@@ -67,6 +67,8 @@ flowchart LR
 
 **Access.** Every read and write passes through `Files.access`. Open connections are checked again every 30 seconds, and closed at once when sharing changes.
 
+**Teams.** Every new, changed or deleted message gets the next number of one sequence for the whole server, given under a lock so that numbers appear in order. A device remembers the last number it saw and asks for what came after, so nothing is missed after a pause. One WebSocket for each open page carries messages, who is here and who is writing. A message gets its id on the device, so sending twice is harmless. Files sent in a chat are not copied: `shares_of` adds the chat's right to those given by name.
+
 **Documents.** The live state is a Yjs update in `files.state`; its text is indexed for search. Versions are plain JSON of the same model, so history does not depend on Yjs.
 
 **Spreadsheets.** Only what people typed is shared: results are worked out on each device, when someone looks at them, and a change recalculates only what depends on it. A pivot table is one formula whose result spreads over cells, not a separate object, so it recalculates, syncs, undoes and keeps versions like any formula. The server calculates only to export.

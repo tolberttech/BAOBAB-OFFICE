@@ -2,7 +2,7 @@
 
 ## The product
 
-Not built: Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
+Not built: Mail, Calendar, Forms, calls and meetings, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
 
 ## Writer
 
@@ -83,6 +83,17 @@ Not built: Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations
 - Letters outside Western European alphabets are put in as a sharp picture, because the built-in PDF font lacks them. They look and print right, but cannot be searched.
 - When pages from another PDF are added, its form fields are not.
 
+## Teams
+
+- No calls, meetings or screen sharing yet. No pinned messages, polls or planned messages.
+- News arrives while Baobab is open, also behind other windows. Nothing arrives while it is closed: that needs a push service.
+- A file sent in a chat opens for its people while the message exists. This holds for files of the person who sends it. A file of someone else opens only for people who may already see it.
+- People who are added to a chat can read everything written before. The app says so when they are added.
+- Messages are not end-to-end encrypted: whoever runs the server can read them.
+- On a device the newest messages of a chat that was opened there can be read offline. Changing, deleting, reacting and searching need a connection.
+- Search finds whole words, and the beginning of the last word typed. It knows no word forms.
+- A person counts as online while Baobab is open somewhere. Nobody can choose to look away yet.
+
 ## Offline
 
 - A file must have been opened on the device, or chosen with "Keep on this device", before it can be opened offline.
@@ -94,6 +105,6 @@ Not built: Mail, Calendar, Teams, Forms, Grandpa AI, desktop apps, organisations
 
 - No email of any kind: no confirmation, reset, invitation or notice. Sharing works only with people who already have an account.
 - English only. The text is ready for translation, but no language is claimed until someone has translated and tested it.
-- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
+- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
 - One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.
 - No automatic backups or monitoring. [Deployment](DEPLOYMENT.md) gives a backup command that was tested.

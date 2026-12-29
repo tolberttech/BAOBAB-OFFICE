@@ -1,0 +1,63 @@
+/** The addresses of Teams, and what the live connection says after each change. */
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import type { Session } from './accounts.ts';
+import { notFound } from './errors.ts';
+import type { Files } from './files.ts';
+import type { Hub } from './hub.ts';
+import type { Limiter } from './limits.ts';
+import type { Live } from './live.ts';
+import type { Message, Teams } from './teams.ts';
+
+const id = z.uuid(), person = z.union([id, z.string().trim().max(254).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Enter a complete email address.')]), people = z.array(person).max(200).default([]), name = z.string().trim().max(80), about = z.string().trim().max(500);
+const said = z.object({ body: z.string().max(8000, 'A message can have 8000 letters. Send a document for more.'), mentions: z.array(id).max(200).default([]), everyone: z.boolean().default(false) });
+/** One picture sign, also those made of several parts, such as flags and skin tones. */
+const emoji = z.string().max(32).regex(/^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3)[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\u{E0020}-\u{E007F}]*$/u, 'Choose a picture sign.');
+
+export function teamsRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) => Promise<Session>; limiter: Limiter; teams: Teams; hub: Hub; live: Live; files: Files }) {
+  const { me, limiter, teams, hub, live, files } = o, at = (r: FastifyRequest, key: string) => { const p = id.safeParse((r.params as Record<string, string>)[key]); if (!p.success) throw notFound('This chat does not exist, or you are not in it.'); return p.data; };
+  const tell = async (chat: string, event: object, also: string[] = []) => hub.tell([...await teams.people(chat), ...also], event), tellMessage = async (m: Message) => { await tell(m.chat, { t: 'message', message: m }); return m; };
+  /** Those who can no longer see a file through a chat lose their open connection to it at once. */
+  const close = async (list: string[], user?: string) => { for (const f of list) await live.kick(f, user); };
+
+  hub.onSaid = (user, s) => { if (s.t !== 'typing' || !id.safeParse(s.chat).success) return; const chat = String(s.chat); void teams.inChat(user, chat).then(async (ok) => { if (ok) hub.tell((await teams.people(chat)).filter((p) => p !== user), { t: 'typing', chat, user }); }).catch(() => {}); };
+  hub.onHere = (user, on) => { void teams.known(user).then((all) => hub.tell(all, { t: 'here', user, on })).catch(() => {}); };
+
+  app.get('/api/chats', async (r) => {
+    const { user } = await me(r), { since } = z.object({ since: z.coerce.number().int().min(0).optional() }).parse(r.query), rev = await teams.rev(), news = since === undefined ? null : await teams.since(user.id, since);
+    return { rev, messages: news ?? [], fresh: news === null, chats: await teams.overview(user.id), teams: await teams.teams(user.id), here: (await teams.known(user.id)).filter((p) => hub.here(p)) };
+  });
+  app.post('/api/chats', async (r) => {
+    const { user } = await me(r), b = z.object({ id, kind: z.enum(['direct', 'group', 'channel']), people, name: name.default(''), team: id.nullable().default(null), closed: z.boolean().default(false) }).parse(r.body); limiter.hit(`chats:${user.id}`, 100, 3600);
+    const chat = await teams.create(user.id, b); await tell(chat, { t: 'chats' }); return teams.chat(user.id, chat);
+  });
+  app.get('/api/chats/search', async (r) => { const { user } = await me(r), q = z.object({ q: z.string().max(200), chat: id.optional() }).parse(r.query); return teams.search(user.id, q.q, q.chat); });
+  app.get('/api/chats/activity', async (r) => teams.activity((await me(r)).user.id));
+  app.get('/api/people', async (r) => { const { user } = await me(r); limiter.hit(`people:${user.id}`, 300, 600); return teams.find(user.id, z.object({ q: z.string().max(254).default('') }).parse(r.query).q); });
+  app.get('/api/chats/:id', async (r) => teams.chat((await me(r)).user.id, at(r, 'id')));
+  app.patch('/api/chats/:id', async (r) => { const { user } = await me(r), chat = at(r, 'id'), b = z.object({ name: name.optional(), about: about.optional(), muted: z.boolean().optional(), pinned: z.boolean().optional(), blocked: z.boolean().optional() }).parse(r.body); await teams.change(user.id, chat, b); if (b.name !== undefined || b.about !== undefined) await tell(chat, { t: 'chats' }); else hub.tell([user.id], { t: 'chats' }); return teams.chat(user.id, chat); });
+  app.delete('/api/chats/:id', async (r) => { const { user } = await me(r), chat = at(r, 'id'), all = await teams.people(chat), open = await teams.filesOf([chat]); await teams.removeChannel(user.id, chat); hub.tell(all, { t: 'chats' }); await close(open); return { ok: true }; });
+  app.post('/api/chats/:id/people', async (r) => { const { user } = await me(r), chat = at(r, 'id'); limiter.hit(`chats:${user.id}`, 100, 3600); await teams.addPeople(user.id, chat, z.object({ people }).parse(r.body).people); await tell(chat, { t: 'chats' }); return teams.chat(user.id, chat); });
+  app.delete('/api/chats/:id/people/:user', async (r) => { const { user } = await me(r), chat = at(r, 'id'), other = at(r, 'user'), open = await teams.filesOf([chat]); await teams.removePerson(user.id, chat, other); await tell(chat, { t: 'chats' }, [other]); await close(open, other); return { ok: true }; });
+  app.get('/api/chats/:id/files', async (r) => teams.files((await me(r)).user.id, at(r, 'id')));
+
+  app.get('/api/chats/:id/messages', async (r) => teams.messages((await me(r)).user.id, at(r, 'id'), z.object({ before: z.coerce.number().optional() }).parse(r.query).before ?? null));
+  app.put('/api/chats/:id/messages/:message', async (r) => {
+    const { user } = await me(r), b = said.extend({ replyTo: id.nullable().default(null), files: z.array(z.object({ id, role: z.enum(['viewer', 'editor']).default('viewer') })).max(20).default([]) }).refine((x) => x.body.trim() || x.files.length, 'Write something first.').parse(r.body); limiter.hit(`say:${user.id}`, 120, 60);
+    const m = await teams.post(user.id, at(r, 'id'), at(r, 'message'), b); for (const f of b.files) await live.flush(f.id).catch(() => {}); return tellMessage(m);
+  });
+  app.patch('/api/chats/:id/messages/:message', async (r) => { const { user } = await me(r); return tellMessage(await teams.edit(user.id, at(r, 'id'), at(r, 'message'), said.parse(r.body))); });
+  app.delete('/api/chats/:id/messages/:message', async (r) => { const { user } = await me(r), done = await teams.remove(user.id, at(r, 'id'), at(r, 'message')); await close(done.files); return tellMessage(done.message); });
+  app.post('/api/chats/:id/messages/:message/reactions', async (r) => { const { user } = await me(r), b = z.object({ emoji, on: z.boolean() }).parse(r.body); limiter.hit(`say:${user.id}`, 120, 60); return tellMessage(await teams.react(user.id, at(r, 'id'), at(r, 'message'), b.emoji, b.on)); });
+  app.post('/api/chats/:id/read', async (r) => { const { user } = await me(r), chat = at(r, 'id'), { n } = z.object({ n: z.number().min(0) }).parse(r.body); await teams.read(user.id, chat, n); await tell(chat, { t: 'read', chat, user: user.id, n }); return { ok: true }; });
+
+  const refresh = async (team: string, also: string[] = []) => hub.tell([...await teams.teamPeople(team), ...also], { t: 'chats' });
+  app.put('/api/teams/:id', async (r) => { const { user } = await me(r), team = at(r, 'id'), b = z.object({ name: name.min(1, 'Give the team a name.'), about: about.default(''), people, first: name.min(1).default('General') }).parse(r.body); limiter.hit(`chats:${user.id}`, 100, 3600); await teams.createTeam(user.id, team, b.name, b.about, b.people, b.first); await refresh(team); return { ok: true }; });
+  app.patch('/api/teams/:id', async (r) => { const { user } = await me(r), team = at(r, 'id'); await teams.changeTeam(user.id, team, z.object({ name: name.min(1, 'Give the team a name.').optional(), about: about.optional() }).parse(r.body)); await refresh(team); return { ok: true }; });
+  app.delete('/api/teams/:id', async (r) => { const { user } = await me(r), team = at(r, 'id'), all = await teams.teamPeople(team), open = await teams.filesOf(await teams.chatsOf(team)); await teams.removeTeam(user.id, team); hub.tell(all, { t: 'chats' }); await close(open); return { ok: true }; });
+  app.post('/api/teams/:id/people', async (r) => { const { user } = await me(r), team = at(r, 'id'); limiter.hit(`chats:${user.id}`, 100, 3600); await teams.addToTeam(user.id, team, z.object({ people }).parse(r.body).people); await refresh(team); return { ok: true }; });
+  app.patch('/api/teams/:id/people/:user', async (r) => { const { user } = await me(r), team = at(r, 'id'); await teams.setTeamRole(user.id, team, at(r, 'user'), z.object({ role: z.enum(['owner', 'member']) }).parse(r.body).role); await refresh(team); return { ok: true }; });
+  app.delete('/api/teams/:id/people/:user', async (r) => { const { user } = await me(r), team = at(r, 'id'), other = at(r, 'user'), open = await teams.filesOf(await teams.chatsOf(team)); await teams.leaveTeam(user.id, team, other); await refresh(team, [other]); await close(open, other); return { ok: true }; });
+
+  app.get('/api/files/:id/chats', async (r) => { const f = await files.access((await me(r)).user.id, at(r, 'id'), 'owner'); return teams.chatsWith(f.id); });
+}

@@ -94,16 +94,21 @@ function sendContents(): Promise<void> {
   })().catch(() => { /* the timer tries again */ }).finally(() => { sending = null; void countPending(); }));
 }
 
+/** Messages go after the files they carry have been made known. */
+let messages: (() => Promise<void>) | null = null;
+export const whenSending = (f: typeof messages) => { messages = f; };
 let running: Promise<void> | null = null;
 let again = false;
 export function sendAll(): Promise<void> {
   if (running) { again = true; return running; }
   running = (async () => {
-    try { do { again = false; await sendCreates(); void sendContents(); await sendUploads(); await sendDocuments(); } while (again); } catch { /* still offline: the timer tries again */ }
+    try { do { again = false; await sendCreates(); await messages?.(); void sendContents(); await sendUploads(); await sendDocuments(); } while (again); } catch { /* still offline: the timer tries again */ }
     await countPending();
   })().finally(() => { running = null; });
   return running;
 }
+/** Only the messages, which do not wait for a large document that is being saved. */
+export const sendMessages = () => sendCreates().then(() => messages?.()).catch(() => { /* the next time everything is sent */ });
 let timer = 0;
 export function startOutbox() {
   if (timer) return;

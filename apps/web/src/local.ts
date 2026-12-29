@@ -4,6 +4,7 @@
  */
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { FileInfo, Folder, Kind } from './api.ts';
+import type { Chat, Message, Out } from './teams/store.ts';
 
 export interface Upload { key: string; file: string; kind: 'asset' | 'original' | /** The bytes of an uploaded file. `hash` is then the number of the upload. */ 'content'; hash: string; name: string }
 interface Schema extends DBSchema {
@@ -17,6 +18,11 @@ interface Schema extends DBSchema {
   folders: { key: string; value: Folder };
   /** Files this person wants on this device, with the state that is here. */
   kept: { key: string; value: { id: string; at: string; content: string | null } };
+  chats: { key: string; value: Chat };
+  messages: { key: string; value: Message; indexes: { chat: string } };
+  /** Messages written here that the server does not have yet. */
+  sends: { key: string; value: Out };
+  meta: { key: string; value: { key: string; value: unknown } };
 }
 
 let db: Promise<IDBPDatabase<Schema>> | null = null, owner = '';
@@ -27,8 +33,8 @@ export function useOwner(user: string) {
   if (owner === user) return;
   owner = user;
   void db?.then((d) => d.close());
-  db = openDB<Schema>(prefix(), 2, {
-    upgrade(d) { for (const [name, key] of [['files', 'id'], ['creates', 'id'], ['uploads', 'key'], ['blobs', 'hash'], ['unsent', 'id'], ['folders', 'id'], ['kept', 'id']] as const) if (!d.objectStoreNames.contains(name)) d.createObjectStore(name, { keyPath: key }); },
+  db = openDB<Schema>(prefix(), 3, {
+    upgrade(d) { for (const [name, key] of [['files', 'id'], ['creates', 'id'], ['uploads', 'key'], ['blobs', 'hash'], ['unsent', 'id'], ['folders', 'id'], ['kept', 'id'], ['chats', 'id'], ['sends', 'id'], ['meta', 'key']] as const) if (!d.objectStoreNames.contains(name)) d.createObjectStore(name, { keyPath: key }); if (!d.objectStoreNames.contains('messages')) d.createObjectStore('messages', { keyPath: 'id' }).createIndex('chat', 'chat'); },
     // Another tab has a newer version of the app: it must not wait for this one.
     blocking(_a, _b, event) { (event.target as IDBDatabase).close(); location.reload(); },
   });
@@ -50,7 +56,7 @@ export async function keepInfo(files: FileInfo[]): Promise<FileInfo[]> {
 
 export async function pendingCount(): Promise<number> {
   const d = await local();
-  return new Set([...(await d.getAllKeys('unsent')), ...(await d.getAllKeys('creates')), ...(await d.getAll('uploads')).map((u) => u.file)]).size;
+  return new Set([...(await d.getAllKeys('unsent')), ...(await d.getAllKeys('creates')), ...(await d.getAll('uploads')).map((u) => u.file), ...(await d.getAllKeys('sends'))]).size;
 }
 /** Forgets one file on this device. */
 export async function forget(file: string) {

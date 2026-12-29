@@ -73,6 +73,28 @@ A `file` holds uploaded bytes. They are sent in parts, so that a broken connecti
 | `GET /open/:token`, `POST /open/:token` | For visitors, without signing in. POST `{ password }` answers `{ pass }`, sent along as `?pass=`. |
 | `GET /open/:token/folders/:id`, `/open/:token/files/:id`, and under a file `/content`, `/assets/:hash`, `/export?format=office` or `pdf` | Only what the link covers |
 
+## Chats and teams
+
+A chat is `direct`, `group` or `channel` (of a team). Chats one is not in answer 404.
+
+| Request | Notes |
+| --- | --- |
+| `GET /chats?since=` | → `{ rev, chats, teams, here, messages, fresh }`: what this person can see, and the messages changed after `since`. With `fresh` too much has happened, and open chats are read again. |
+| `POST /chats` | `{ id, kind, people?, name?, team?, closed? }`. People by id or email. A second direct chat with the same person answers with the first. |
+| `GET`, `PATCH`, `DELETE /chats/:id` | `{ name?, about?, muted?, pinned?, blocked? }`. Only channels are deleted, by an owner of the team. |
+| `POST /chats/:id/people`, `DELETE /chats/:id/people/:user` | For groups and closed channels. Removing oneself is leaving. |
+| `GET /chats/:id/messages?before=` | Newest first page. In a channel a page is 40 posts with all their answers. |
+| `PUT /chats/:id/messages/:message` | `{ body, replyTo?, mentions?, everyone?, files?: [{ id, role }] }`. The id is made on the device, so repeating is safe. |
+| `PATCH`, `DELETE /chats/:id/messages/:message` | One's own. An owner of the team can delete others' in channels. |
+| `POST …/messages/:message/reactions` | `{ emoji, on }` |
+| `POST /chats/:id/read` | `{ n }`: read up to this message |
+| `GET /chats/:id/files`, `/chats/search?q=&chat=`, `/chats/activity`, `/people?q=` | Files sent, messages by words, what concerns this person, people by name or complete email |
+| `PUT`, `PATCH`, `DELETE /teams/:id` | `{ name, about?, people?, first }`, where `first` names the first channel |
+| `POST /teams/:id/people`, `PATCH`, `DELETE /teams/:id/people/:user` | `{ role: owner or member }`. A team always keeps an owner. |
+| `GET /files/:id/chats` | → owner. The chats a file is open to. |
+
+`WS /api/live` sends JSON: `ready`, `beat` every 30 seconds, `message` with the whole message, `chats` when lists changed, `here`, `read`, and `typing`, the only one a page sends itself.
+
 ## Live editing
 
 `WS /files/:id/live`, binary messages in lib0 encoding. The first number says the kind:

@@ -19,3 +19,8 @@ self.addEventListener('fetch', (event) => {
     return answer;
   })));
 });
+// Touching a notice of a new message opens its chat.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close(); const path = event.notification.data?.path ?? '/teams';
+  event.waitUntil(self.clients.matchAll({ type: 'window' }).then((all) => { const page = all[0]; if (page) { page.postMessage({ go: path }); return page.focus(); } return self.clients.openWindow(path); }));
+});

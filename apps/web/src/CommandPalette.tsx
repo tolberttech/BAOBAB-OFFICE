@@ -1,4 +1,4 @@
-import { FilePlus2, FileText, FileSpreadsheet, House, LogOut, Moon, Presentation, Settings, Upload } from 'lucide-react';
+import { FilePlus2, FileText, FileSpreadsheet, House, LogOut, MessagesSquare, Moon, Presentation, Settings, Upload } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { TEMPLATES } from '@baobab/docs/templates';
 import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
@@ -8,6 +8,7 @@ import { api, pathOf, type FileInfo, type User } from './api.ts';
 import { t } from './i18n.ts';
 import { local } from './local.ts';
 import { go } from './router.ts';
+import { teamStore } from './teams/store.ts';
 import { applyTheme } from './theme.ts';
 
 interface Item { id: string; icon: ReactNode; label: string; note?: string; run: () => void }
@@ -37,12 +38,13 @@ export function CommandPalette({ user, onClose, onSignOut }: { user: User; onClo
     ...TEMPLATES.map((x) => ({ id: x.id, icon: <FilePlus2 />, label: t('New: {name}', { name: t(x.name) }), run: () => newDocument(user, x.id) })),
     ...SHEET_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => ({ id: `sheet-${x.id}`, icon: <FileSpreadsheet />, label: t('New: {name}', { name: t(x.name) }), run: () => newSpreadsheet(user, x.id) })),
     ...SLIDE_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => ({ id: `deck-${x.id}`, icon: <Presentation />, label: t('New: {name}', { name: t(x.name) }), run: () => newPresentation(user, x.id) })),
-    { id: 'home', icon: <House />, label: t('Go to Home'), run: () => go('/') }, { id: 'settings', icon: <Settings />, label: t('Settings'), run: () => go('/settings') },
+    { id: 'home', icon: <House />, label: t('Go to Home'), run: () => go('/') }, { id: 'teams', icon: <MessagesSquare />, label: t('Go to Teams'), run: () => go('/teams') }, { id: 'settings', icon: <Settings />, label: t('Settings'), run: () => go('/settings') },
     { id: 'theme', icon: <Moon />, label: t('Switch between light and dark'), run: () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark') },
     { id: 'out', icon: <LogOut />, label: t('Sign out'), run: onSignOut },
   ];
   const q = query.trim().toLowerCase(), shown = commands.filter((c) => c.label.toLowerCase().includes(q));
-  const items: Item[] = [...files.map((f) => ({ id: f.id, icon: f.kind === 'spreadsheet' ? <FileSpreadsheet /> : f.kind === 'presentation' ? <Presentation /> : <FileText />, label: f.title, note: f.role === 'owner' ? '' : f.owner, run: () => go(pathOf(f)) })), ...(q ? shown : shown.slice(0, 7))];
+  const store = teamStore(user), chats = q ? store.chats.map((c) => ({ id: c.id, icon: <MessagesSquare />, label: store.nameOf(c), note: c.team ? store.team(c.team)?.name : t('Chat'), run: () => go(`/teams/${c.id}`) })).filter((c) => c.label.toLowerCase().includes(q)).slice(0, 5) : [];
+  const items: Item[] = [...chats, ...files.map((f) => ({ id: f.id, icon: f.kind === 'spreadsheet' ? <FileSpreadsheet /> : f.kind === 'presentation' ? <Presentation /> : <FileText />, label: f.title, note: f.role === 'owner' ? '' : f.owner, run: () => go(pathOf(f)) })), ...(q ? shown : shown.slice(0, 7))];
   const chosen = Math.min(at, Math.max(0, items.length - 1));
   const choose = (i: Item | undefined) => { if (i) { onClose(); i.run(); } };
   return (

@@ -30,16 +30,16 @@ export const createFolder = async (name: string, parent: string | null) => { con
 
 export interface Picked { file: File; /** The folders it was in, when a whole folder was chosen. */ path: string[] }
 /** Puts files on this device in the queue. The connection may come later; it may also break and come back. */
-export async function upload(owner: string, picked: Picked[], into: string | null) {
-  const made = new Map<string, string | null>([['', into]]), d = await local();
+export async function upload(owner: string, picked: Picked[], into: string | null): Promise<{ id: string; name: string }[]> {
+  const ids: { id: string; name: string }[] = [], made = new Map<string, string | null>([['', into]]), d = await local();
   for (const { file, path } of picked) {
     let at = into;
     for (let n = 1; n <= path.length; n++) { const key = path.slice(0, n).join('/'); if (!made.has(key)) made.set(key, (await createFolder(path[n - 1]!.slice(0, 200), at)).id); at = made.get(key)!; }
     const id = crypto.randomUUID(), now = new Date().toISOString(), title = file.name.slice(0, 200) || t('File');
     await d.put('files', { id, kind: 'file', title, preview: '', role: 'owner', owner, starred: false, shared: false, createdAt: now, updatedAt: now, openedAt: now, trashedAt: null, updatedBy: null, original: null, folder: at, size: file.size, name: title, content: null });
-    await d.put('creates', { id, title, kind: 'file', folder: at }); await queue(id, file, title);
+    await d.put('creates', { id, title, kind: 'file', folder: at }); await queue(id, file, title); ids.push({ id, name: title });
   }
-  await countPending(); void sendAll();
+  await countPending(); void sendAll(); return ids;
 }
 async function queue(id: string, blob: Blob, name: string) {
   const d = await local(), number = crypto.randomUUID(), old = await d.get('uploads', `${id}/content`);

@@ -12,18 +12,19 @@ The order is that of the brief. A phase is done when its software works, is docu
 | 5 | Grandpa AI across the apps | Needs an API key and allowance |
 | 6 | Drive and PDF | **Done.** S3 storage is put off until the size asks for it: see [Architecture](ARCHITECTURE.md). |
 | 7 | Offline and sync | **Done for Writer, Sheets and Slides.** Each new app adds its own. |
-| 8 | Collaboration and Teams | **Live editing, comments and sharing done.** Chat, channels and calls remain. |
+| 8 | Collaboration and Teams | **Live editing, comments, sharing, chats, teams and channels done.** Calls and meetings remain. Notices while the app is closed too. |
 | 9 | Mail, Calendar, Forms | Needs an email provider |
 | 10 | Desktop apps | Needs signing certificates |
 | 11 | Organisations, roles, single sign-on, retention, languages, billing | |
 
 ## Next: more of Microsoft Office
 
-Phase 5, Grandpa AI, needs a key with an allowance, so it waits. Until then the apps come closer to Word, Excel and PowerPoint, from the lists of what remains above, most used first:
+Phase 5, Grandpa AI, needs a key with an allowance, so it waits. Until then the apps came closer to Word, Excel and PowerPoint, and Teams was begun:
 
 1. **Writer**: done.
 2. **Sheets**: ~~pivot tables, comments on cells, results that spread, named ranges~~ (done). ~~Rules about typing, removing duplicates, text to columns, links, small charts, goal seek~~ (done). ~~Tables, pictures, locked sheets~~ (done). ~~Groups that fold away, the rows behind a pivot number~~ (done).
 3. **Slides**: ~~joined cells, gradients, shadows, comments, connected lines, sound and video, own master slides~~ (done).
+4. **Teams**: ~~chats, groups, teams, channels, files, search, offline~~ (done). Then calls between a few people, pinned messages and polls.
 
 ## The 18 acceptance criteria
 

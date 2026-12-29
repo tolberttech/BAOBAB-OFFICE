@@ -7,12 +7,15 @@ import { t } from './i18n.ts';
 import { pendingCount, useOwner, wipe } from './local.ts';
 import { sendAll, startOutbox } from './outbox.ts';
 import { go, usePath } from './router.ts';
+import { badge, tellNews } from './teams/notify.ts';
+import { endTeams, teamStore } from './teams/store.ts';
 import { Settings } from './Settings.tsx';
 import { Button, Dialog, Toasts } from './ui/kit.tsx';
 
 const Writer = lazy(() => import('./Writer.tsx'));
 const Sheets = lazy(() => import('./sheets/Sheets.tsx'));
 const Slides = lazy(() => import('./slides/Slides.tsx'));
+const Teams = lazy(() => import('./teams/Teams.tsx'));
 const Viewer = lazy(() => import('./Viewer.tsx'));
 const Visit = lazy(() => import('./Visit.tsx'));
 const Speaker = lazy(() => import('./slides/Show.tsx').then((m) => ({ default: m.Speaker })));
@@ -31,7 +34,8 @@ function Office({ path }: { path: string }) {
     whenSignedOut(() => setUser(null));
     api<{ user: User }>('GET', '/me').then((r) => setUser(r.user)).catch((e) => { if (!(e instanceof ApiError) || !e.offline) setUser(null); }).finally(() => setChecked(true));
   }, [setUser]);
-  const id = user?.id;
+  const id = user?.id, name = user?.name;
+  useEffect(() => { if (!id) { endTeams(); return; } const store = teamStore({ id, name: name ?? '' }); store.onNews = (m, c) => tellNews(store, m, c); let last = -1; return store.subscribe(() => { if (store.unread !== last) badge(last = store.unread); }); }, [id, name]);
   useEffect(() => { if (id) { startOutbox(); void sendAll(); /* Work kept here should outlast a full disk. The browser decides. */ void navigator.storage?.persist?.().catch(() => {}); } }, [id]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
@@ -42,7 +46,7 @@ function Office({ path }: { path: string }) {
   const leave = async () => {
     await api('POST', '/logout').catch(() => {});
     setUser(null);
-    await wipe();
+    endTeams(); await wipe();
     go('/');
     // A clean start: nothing of this person stays in memory.
     location.reload();
@@ -55,12 +59,12 @@ function Office({ path }: { path: string }) {
   return (
     <>
       <Suspense fallback={<div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>}>
-        {doc ? (kind === 'f' ? <Viewer key={doc} file={doc} user={user} /> : kind === 's' ? <Sheets key={doc} file={doc} user={user} /> : kind === 'p' ? (speaker ? <Speaker key={doc} file={doc} /> : <Slides key={doc} file={doc} user={user} />) : <Writer key={doc} file={doc} user={user} />) : path === '/settings' ? <Settings user={user} onUser={setUser} onSignOut={signOut} onDeleted={leave} /> : <Home user={user} view={path.slice(1)} onSignOut={signOut} onSearch={() => setPalette(true)} />}
+        {doc ? (kind === 'f' ? <Viewer key={doc} file={doc} user={user} /> : kind === 's' ? <Sheets key={doc} file={doc} user={user} /> : kind === 'p' ? (speaker ? <Speaker key={doc} file={doc} /> : <Slides key={doc} file={doc} user={user} />) : <Writer key={doc} file={doc} user={user} />) : /^\/teams(\/|$)/.test(path) ? <Teams user={user} path={path} /> : path === '/settings' ? <Settings user={user} onUser={setUser} onSignOut={signOut} onDeleted={leave} /> : <Home user={user} view={path.slice(1)} onSignOut={signOut} onSearch={() => setPalette(true)} />}
       </Suspense>
       {palette && <CommandPalette user={user} onClose={() => setPalette(false)} onSignOut={signOut} />}
       {leaving > 0 && (
         <Dialog title={t('Some work is only on this device')} onClose={() => setLeaving(0)}>
-          <p>{t('{n} files have changes that have not reached the server yet. Signing out deletes them from this device.', { n: leaving })}</p>
+          <p>{t('{n} files or messages have not reached the server yet. Signing out deletes them from this device.', { n: leaving })}</p>
           <footer><Button onClick={() => setLeaving(0)}>{t('Stay signed in')}</Button><Button look="danger" onClick={leave}>{t('Sign out and lose the changes')}</Button></footer>
         </Dialog>
       )}

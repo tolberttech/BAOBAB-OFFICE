@@ -140,7 +140,7 @@ test('export: DOCX, the original file, and all of a person’s data', async (t) 
   await ama.call('PUT', `/api/files/${file}/original?name=${encodeURIComponent('mine.docx')}`, docx.bytes);
   assert.deepEqual((await ama.call('GET', `/api/files/${file}/original`)).bytes, docx.bytes);
   const zip = unzipSync((await ama.call('GET', '/api/me/export')).bytes);
-  assert.deepEqual(Object.keys(zip).sort(), ['Files/Q1 Q2 “Plan” (as imported).docx', 'Files/Q1 Q2 “Plan”.docx', 'Files/Q1 Q2 “Plan”.json', 'account.json']);
+  assert.deepEqual(Object.keys(zip).sort(), ['Files/Q1 Q2 “Plan” (as imported).docx', 'Files/Q1 Q2 “Plan”.docx', 'Files/Q1 Q2 “Plan”.json', 'account.json', 'chats.json']);
   assert.equal((await ama.call('GET', `/api/files/${file}/export?format=pdf`)).status, 501, 'says so honestly when LibreOffice is missing');
 });
 

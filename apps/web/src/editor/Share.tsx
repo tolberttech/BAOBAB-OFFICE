@@ -1,9 +1,11 @@
-import { Copy, Link, Link2Off, QrCode, X } from 'lucide-react';
+import { Copy, Link, Link2Off, MessagesSquare, QrCode, X } from 'lucide-react';
 import qrcode from 'qrcode-generator';
 import { useCallback, useEffect, useState } from 'react';
-import { api, messageOf, type LinkInfo, type Person, type Role, type User } from '../api.ts';
+import { api, messageOf, type FileInfo, type LinkInfo, type Person, type Role, type User } from '../api.ts';
 import { t } from '../i18n.ts';
 import { sendAll } from '../outbox.ts';
+import { teamStore, type Chat } from '../teams/store.ts';
+import { SendTo } from '../teams/Talk.tsx';
 import { Avatar, Button, Dialog, Field, IconButton, toast } from '../ui/kit.tsx';
 
 type Target = { file: string } | { folder: string };
@@ -21,10 +23,20 @@ export function Share({ target, path, title, user, role, onClose }: { target: Ta
       {error && <p className="error" role="alert">{error}</p>}
       <ul className="rows people-list">{people?.map((p) => <li key={`${p.id} ${p.via ?? ''}`}><Avatar name={p.name} /><span><b>{p.name}{p.id === user.id ? ` (${t('you')})` : ''}</b><small>{p.via ? t('Through the folder {name}', { name: p.via }) : p.email}</small></span>
         {owner && p.role !== 'owner' && !p.via ? <><select aria-label={t('What {name} can do', { name: p.name })} value={p.role} disabled={busy} onChange={(e) => void give(p.email, e.target.value)}><option value="viewer">{t('Read')}</option><option value="editor">{t('Read and change')}</option></select><IconButton label={t('Stop sharing with {name}', { name: p.name })} disabled={busy} onClick={() => void run(() => api('DELETE', `${base}/people/${p.id}`))}><X /></IconButton></> : <em>{{ owner: t('Owner'), editor: t('Read and change'), viewer: t('Read') }[p.role]}</em>}</li>)}</ul>
+      {'file' in target && <InChats file={target.file} title={title} user={user} role={role} />}
       {owner && <PublicLink base={base} ready={people !== null} />}
       <footer><Button icon={<Link />} onClick={() => navigator.clipboard.writeText(location.origin + path).then(() => toast(t('Link copied. Only the people listed here can open it.')), () => toast(location.origin + path))}>{t('Copy link')}</Button><Button look="primary" onClick={onClose}>{t('Done')}</Button></footer>
     </Dialog>
   );
+}
+
+/** The chats this file was sent to, and sending it to another. */
+function InChats({ file, title, user, role }: { file: string; title: string; user: User; role: Role }) {
+  const store = teamStore(user), [open, setOpen] = useState(false), [chats, setChats] = useState<{ id: string; name: string; team: string | null; role: Role }[]>([]), [right, setRight] = useState<'viewer' | 'editor'>('viewer'), owner = role === 'owner';
+  const load = useCallback(() => { if (owner) api<typeof chats>('GET', `/files/${file}/chats`).then(setChats).catch(() => {}); }, [file, owner]); useEffect(load, [load]);
+  const send = async (c: Chat) => { setOpen(false); const info = await api<{ kind: FileInfo['kind'] }>('GET', `/files/${file}`).catch(() => null); if (!info) { toast(t('This works when you are online.'), { error: true }); return; } await store.send(c.id, { body: '', replyTo: null, mentions: [], everyone: false, files: [{ id: file, name: title, kind: info.kind, role: right }] }); toast(t('Sent to {name}.', { name: store.nameOf(c) })); load(); };
+  return <section className="in-chats">{chats.length > 0 && <p>{t('Open to the people of these chats: {names}. Delete the message there to close it again.', { names: chats.map((c) => { const here = store.chat(c.id); return here ? (here.team ? `${store.team(here.team)?.name} › ` : '') + store.nameOf(here) : c.team ? `${c.team} › ${c.name}` : c.name; }).join('; ') })}</p>}<Button icon={<MessagesSquare />} onClick={() => setOpen(true)}>{t('Send in a chat')}</Button>
+    {open && <SendTo store={store} title={t('Send “{title}”', { title })} not={null} onClose={() => setOpen(false)} onPick={(c) => void send(c)}>{owner ? <label className="field">{t('People there can')}<select value={right} onChange={(e) => setRight(e.target.value as 'viewer')}><option value="viewer">{t('Read')}</option><option value="editor">{t('Read and change')}</option></select></label> : <p className="hint">{t('It opens only for people who may already see it. Its owner can share it with others.')}</p>}</SendTo>}</section>;
 }
 
 /** A link for people without an account. They can look and download, never change. */

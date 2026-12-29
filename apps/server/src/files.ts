@@ -24,8 +24,8 @@ const AUTO_VERSION_MINUTES = 10, AUTO_VERSIONS_KEPT = 100, PAGE = 100;
 export const clean = (s: string) => s.replaceAll('\0', '');
 
 const COLUMNS = `f.id, f.kind, f.title, left(f.body, 200) AS preview, f.owner_id, f.created_at, f.updated_at, f.trashed_at, o.name AS owner, b.name AS updated_by,
-  least(s.role, d.role) AS share_role, CASE WHEN f.owner_id = $1 OR d.role IS NOT NULL THEN f.folder_id END AS folder, c.size::float8 AS size, c.id AS content, c.name AS content_name, EXISTS (SELECT 1 FROM links l WHERE l.file_id = f.id AND (l.expires_at IS NULL OR l.expires_at > now())) AS linked, coalesce(u.starred, false) AS starred, u.opened_at, (EXISTS (SELECT 1 FROM shares x WHERE x.file_id = f.id) OR (f.folder_id IS NOT NULL AND EXISTS (SELECT 1 FROM folder_shares x WHERE x.folder_id IN (SELECT p.id FROM folder_path(f.folder_id) p)))) AS shared, (SELECT name FROM originals g WHERE g.file_id = f.id) AS original`;
-const FROM = `FROM files f JOIN users o ON o.id = f.owner_id LEFT JOIN users b ON b.id = f.updated_by LEFT JOIN shares s ON s.file_id = f.id AND s.user_id = $1 LEFT JOIN user_files u ON u.file_id = f.id AND u.user_id = $1 LEFT JOIN folders_of($1) d ON d.id = f.folder_id LEFT JOIN contents c ON c.id = f.content_id`;
+  least(s.role, d.role) AS share_role, CASE WHEN f.owner_id = $1 OR d.role IS NOT NULL THEN f.folder_id END AS folder, c.size::float8 AS size, c.id AS content, c.name AS content_name, EXISTS (SELECT 1 FROM links l WHERE l.file_id = f.id AND (l.expires_at IS NULL OR l.expires_at > now())) AS linked, coalesce(u.starred, false) AS starred, u.opened_at, (EXISTS (SELECT 1 FROM shares x WHERE x.file_id = f.id) OR EXISTS (SELECT 1 FROM message_files x WHERE x.file_id = f.id AND x.role IS NOT NULL) OR (f.folder_id IS NOT NULL AND EXISTS (SELECT 1 FROM folder_shares x WHERE x.folder_id IN (SELECT p.id FROM folder_path(f.folder_id) p)))) AS shared, (SELECT name FROM originals g WHERE g.file_id = f.id) AS original`;
+const FROM = `FROM files f JOIN users o ON o.id = f.owner_id LEFT JOIN users b ON b.id = f.updated_by LEFT JOIN shares_of($1) s ON s.file_id = f.id LEFT JOIN user_files u ON u.file_id = f.id AND u.user_id = $1 LEFT JOIN folders_of($1) d ON d.id = f.folder_id LEFT JOIN contents c ON c.id = f.content_id`;
 const info = (r: Row, me: string): FileInfo => ({
   folder: r.folder, size: r.size, content: r.content, name: r.content_name, linked: r.linked, id: r.id, kind: r.kind, title: r.title, preview: r.preview, role: r.owner_id === me ? 'owner' : r.share_role, owner: r.owner, starred: r.starred, shared: r.shared,
   createdAt: r.created_at, updatedAt: r.updated_at, openedAt: r.opened_at, trashedAt: r.trashed_at, updatedBy: r.updated_by, original: r.original,
@@ -57,7 +57,7 @@ export class Files {
   /** With `folder` only what is in that folder, or, for null, what is in none. */
   async list(user: string, view: View, search: string, offset: number, folder?: string | null, sort: 'updated' | 'name' | 'size' = 'updated'): Promise<{ files: FileInfo[]; more: boolean }> {
     const where = {
-      recent: '(f.owner_id = $1 OR least(s.role, d.role) IS NOT NULL) AND f.trashed_at IS NULL', mine: `${folder ? '(f.owner_id = $1 OR d.role IS NOT NULL)' : 'f.owner_id = $1'} AND f.trashed_at IS NULL`, shared: 's.role IS NOT NULL AND f.trashed_at IS NULL',
+      recent: '(f.owner_id = $1 OR least(s.role, d.role) IS NOT NULL) AND f.trashed_at IS NULL', mine: `${folder ? '(f.owner_id = $1 OR d.role IS NOT NULL)' : 'f.owner_id = $1'} AND f.trashed_at IS NULL`, shared: 's.role IS NOT NULL AND f.owner_id <> $1 AND f.trashed_at IS NULL',
       starred: '(f.owner_id = $1 OR least(s.role, d.role) IS NOT NULL) AND u.starred AND f.trashed_at IS NULL', trash: 'f.owner_id = $1 AND f.trashed_at IS NOT NULL AND f.trashed_with IS NULL',
     }[view];
     const params: unknown[] = [user, offset];
