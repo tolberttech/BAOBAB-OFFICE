@@ -43,6 +43,14 @@ export function readPivot(f: string): Pivot | null {
 
 /** The names over the columns. Two with the same name get a number. */
 export function headers(g: Grid): string[] { const seen = new Map<string, number>(); return Array.from({ length: g.cols }, (_, c) => { const t = valueText(g.at(0, c)).trim() || `Column ${c + 1}`, n = (seen.get(t.toLowerCase()) ?? 0) + 1; seen.set(t.toLowerCase(), n); return n > 1 ? `${t} ${n}` : t; }); }
+/** A filter for a time is written as "Date (between)" with the first and the last day. Rows added later count too when they fall in it. */
+const BETWEEN = /^([\s\S]+) \(between\)$/i;
+export const betweenOf = (field: string): string | null => BETWEEN.exec(field)?.[1] ?? null;
+export const betweenField = (name: string) => `${name} (between)`;
+function sift(g: Grid, names: string[], { field, keep }: { field: string; keep: Value[] }): (r: number) => boolean {
+  const name = betweenOf(field); if (name !== null && !names.some((n) => n.toLowerCase() === field.toLowerCase())) { const c = names.findIndex((n) => n.toLowerCase() === name.toLowerCase()), [a, b] = keep; if (c < 0) throw err('#REF!'); return (r) => { const v = g.at(r, c); return typeof v === 'number' && typeof a === 'number' && typeof b === 'number' && Math.floor(v) >= a && Math.floor(v) <= b; }; }
+  const read = reader(g, names, field), some = new Set(keep.map((v) => (isError(v) ? v.code : lookupKey(v)))); return (r) => some.has(read(r).key);
+}
 interface Item { v: Value; key: string; nf?: string; from?: { r: number; c: number } }
 /** Reads one column of the data, or a period such as "Date (month)". */
 function reader(g: Grid, names: string[], field: string): (r: number) => Item {
@@ -61,7 +69,10 @@ const byValue = (a: Value, b: Value) => { const k = (v: Value) => (v === null ||
 export function pivotItems(g: Grid, field: string): Scalar[] { const read = reader(g, headers(g), field), seen = new Map<string, Value>(); for (let r = 1; r < g.rows; r++) { const x = read(r); if (!seen.has(x.key)) seen.set(x.key, x.v); } return [...seen.values()].filter((v): v is Scalar => v !== null && v !== '' && !isError(v)).sort(byValue); }
 
 /** Whether rows that pass the filters hold a value of a field. */
-export function pivotHas(g: Grid, field: string, filters: Pivot['filters']): (v: Scalar) => boolean { const names = headers(g), read = reader(g, names, field), sieve = filters.map((f) => ({ read: reader(g, names, f.field), keep: new Set(f.keep.map((v) => lookupKey(v))) })), seen = new Set<string>(); for (let r = 1; r < g.rows; r++) if (sieve.every((f) => f.keep.has(f.read(r).key))) seen.add(read(r).key); return (v) => seen.has(lookupKey(v)); }
+export function pivotHas(g: Grid, field: string, filters: Pivot['filters']): (v: Scalar) => boolean { const names = headers(g), read = reader(g, names, field), sieve = filters.map((f) => sift(g, names, f)), seen = new Set<string>(); for (let r = 1; r < g.rows; r++) if (sieve.every((f) => f(r))) seen.add(read(r).key); return (v) => seen.has(lookupKey(v)); }
+
+/** The days of a column, from the rows that pass the filters. Without filters all of them. */
+export function pivotDays(g: Grid, name: string, filters: Pivot['filters']): number[] { const names = headers(g), c = names.findIndex((n) => n.toLowerCase() === name.toLowerCase()), sieve = filters.map((f) => sift(g, names, f)), days = new Set<number>(); if (c < 0) throw err('#REF!'); for (let r = 1; r < g.rows; r++) { const v = g.at(r, c); if (typeof v === 'number' && v >= 1 && v < 2_958_466 && sieve.every((f) => f(r))) days.add(Math.floor(v)); } return [...days].sort((a, b) => a - b); }
 
 interface Node { item: Item | null; at: number[]; children: Node[] }
 const HEAD: Style = { b: 1, fill: '#dbe7f5' }, SUB: Style = { b: 1, fill: '#f1f5fa' }, TOTAL: Style = { b: 1, fill: '#e6eef8', bt: 'thin #7a93b2' };
@@ -71,8 +82,8 @@ const texts = (a: Arg | undefined): string[] => (a === undefined || a === null ?
 export function pivot(g: Grid, rowsBy: string[], colsBy: string[], values: PivotValue[], options: string, filters: { field: string; keep: Value[] }[]): Grid {
   if (g.rows < 2 || (!rowsBy.length && !colsBy.length && !values.length)) throw err('#VALUE!');
   const names = headers(g), totals = !/no totals/i.test(options), subtotals = !/no subtotals/i.test(options), order = /largest first/i.test(options) ? -1 : /smallest first/i.test(options) ? 1 : 0;
-  const sieve = filters.map((f) => ({ read: reader(g, names, f.field), keep: new Set(f.keep.map((v) => (isError(v) ? v.code : lookupKey(v)))) }));
-  const rows: number[] = []; for (let r = 1; r < g.rows; r++) { let some = false; for (let c = 0; c < g.cols && !some; c++) { const v = g.at(r, c); some = v !== null && v !== ''; } if (some && sieve.every((f) => f.keep.has(f.read(r).key))) rows.push(r); }
+  const sieve = filters.map((f) => sift(g, names, f));
+  const rows: number[] = []; for (let r = 1; r < g.rows; r++) { let some = false; for (let c = 0; c < g.cols && !some; c++) { const v = g.at(r, c); some = v !== null && v !== ''; } if (some && sieve.every((f) => f(r))) rows.push(r); }
   interface Measure { name: string; run: (at: number[]) => Value; nf: string | undefined; like: ReturnType<typeof originOf> }
   const plain: PivotValue[] = !values.length ? [{ how: 'Count', field: '' }] : values, measure = (v: PivotValue): Measure => {
     if (v.own !== undefined) {

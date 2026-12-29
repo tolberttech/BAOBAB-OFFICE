@@ -1,7 +1,7 @@
 import { FoldHorizontal, FoldVertical, Lock, LockOpen, Rows3, Image as ImageIcon, Sheet as SheetIcon, ExternalLink, Link, MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { Book, colName, fillDoc, inside, linkAt, parseRange, placesIn, rangeName, said, show as plainShow, type SheetView, type Workbook } from '@baobab/sheets';
+import { isTimeline, Book, colName, fillDoc, inside, linkAt, parseRange, placesIn, rangeName, said, show as plainShow, type SheetView, type Workbook } from '@baobab/sheets';
 import { ApiError, messageOf, request, type User } from '../api.ts';
 import { createSpreadsheet } from '../documents.ts';
 import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Splash, Versions } from '../Frame.tsx';
@@ -20,6 +20,7 @@ import { NotesPanel } from './Notes.tsx';
 import { makePivot, pivotHere, PivotPanel, showBehind } from './Pivot.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { SlicerView } from './Slicers.tsx';
+import { TimelineView } from './Timeline.tsx';
 import { choosePicture, pictureBytes, PicturePanel, PictureView, putPicture } from './Pictures.tsx';
 import { TableDialog, TablePanel } from './Tables.tsx';
 import { DuplicatesDialog, EntryDialog, LinkDialog, LockDialog, SeekDialog, SparkDialog, SplitDialog, type Tool } from './Tools.tsx';
@@ -173,7 +174,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   const over = (p: Pane) => <>
     {book.charts(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={t('Change the chart {name}', { name: c.title || t(KIND_NAMES[c.kind]) })} least={[160, 120]} zoom={zoom} onOpen={() => setPanel('chart')} onChange={(x) => book.updateChart(s, c.id, x)} onFocusBack={back}>{(w, h) => <ChartView book={book} on={c.on} q={c.q} chart={c} w={w} h={h} />}</OnSheet>)}
     {book.picturesOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={c.alt ? t('Change the picture {name}', { name: c.alt }) : t('Change the picture')} ratio zoom={zoom} onOpen={() => setPanel('picture')} onChange={(x) => book.updatePicture(c.id, x)} onFocusBack={back}>{() => <PictureView file={file} p={c} />}</OnSheet>)}
-    {book.slicersOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} least={[120, 80]} zoom={zoom} onChange={(x) => book.updateSlicer(c.id, x)} onFocusBack={back}>{() => <SlicerView desk={desk} s={s} x={c} />}</OnSheet>)}
+    {book.slicersOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} least={isTimeline(c) ? [220, 130] : [120, 80]} zoom={zoom} onChange={(x) => book.updateSlicer(c.id, x)} onFocusBack={back}>{() => (isTimeline(c) ? <TimelineView desk={desk} x={c} /> : <SlicerView desk={desk} s={s} x={c} />)}</OnSheet>)}
     {y && y.where === 'cell' && y.sheet === s.id && inside(p, y.r, y.c) && <TextBox desk={desk} where="cell" style={editorBox(desk, s, y.r, y.c, p)} />}
   </>;
   return (

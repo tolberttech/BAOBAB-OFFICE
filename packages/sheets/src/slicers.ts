@@ -4,9 +4,9 @@
  */
 import { SheetError, type Book, type SheetView } from './book.ts';
 import { colName, inside, parseAddress, type Slicer } from './model.ts';
-import { headers, pivotHas, pivotItems, pivotText, readPivot, type Pivot } from './pivot.ts';
+import { betweenOf, headers, pivotDays, pivotHas, pivotItems, pivotText, readPivot, type Pivot } from './pivot.ts';
 import type { Scalar } from './model.ts';
-import { show, valueText } from './values.ts';
+import { fromSerial, serial, show, valueText } from './values.ts';
 
 /** `on`: it is let through. `some`: with the other filters as they are, there is something to see. */
 export interface SlicerItem { name: string; value: Scalar; on: boolean; some: boolean }
@@ -45,13 +45,32 @@ export function pickSlicer(book: Book, s: SheetView, x: Slicer, value: Scalar | 
   // The only one that is left, pressed again, opens everything. The first press with `add` on an open list takes that one away.
   const next = value === null || only ? null : add ? now.items.filter((i) => (hit(i) ? !i.on : i.on)).map((i) => i.value) : [value], keep = !next?.length || next.length === now.items.length ? null : next;
   if (x.pivot === undefined) { book.keep(s, x.column!, keep && keep.map(String)); return []; }
-  const field = x.field!, all = family(book, pivotAt(book, x)!); for (const o of all) book.allow(o.s, { r1: o.r, r2: o.r, c1: o.c, c2: o.c });
+  return setFilter(book, x, x.field!, keep);
+}
+function setFilter(book: Book, x: Slicer, field: string, keep: Scalar[] | null): { s: SheetView; r: number; c: number }[] {
+  const all = family(book, pivotAt(book, x)!); for (const o of all) book.allow(o.s, { r1: o.r, r2: o.r, c1: o.c, c2: o.c });
   book.change(() => { for (const o of all) book.type(o.s, o.r, o.c, `=${pivotText({ ...o.p, filters: [...o.p.filters.filter((f) => !same(f.field, field)), ...(keep ? [{ field: o.p.filters.find((f) => same(f.field, field))?.field ?? field, keep }] : [])] })}`); });
   return all;
 }
+// ---- Timelines: a slicer for a field such as "Date (between)"
+export const TIME_UNITS = ['year', 'quarter', 'month', 'day'] as const; export type TimeUnit = (typeof TIME_UNITS)[number];
+/** The last day a sheet knows. A time that ends here has no end. */
+export const OPEN_END = 2_958_465;
+export interface TimelineState { title: string; /** The first and last day of the list. */ first: number; last: number; /** Days with something to see while the other filters are as they are. */ days: number[]; range: [number, number] | null }
+export const isTimeline = (x: Slicer) => x.pivot !== undefined && betweenOf(x.field ?? '') !== null;
+export function timelineState(book: Book, x: Slicer): TimelineState | null {
+  const title = betweenOf(x.field ?? ''), at = title === null ? null : pivotAt(book, x), g = at && book.tableOf(at.s, at.p.data); if (!at || !g || g.rows < 2) return null;
+  try { const now = at.p.filters.find((f) => same(f.field, x.field!)), all = pivotDays(g, title!, []), [a, b] = now?.keep ?? []; if (!all.length) return null; return { title: title!, first: all[0]!, last: all.at(-1)!, days: pivotDays(g, title!, at.p.filters.filter((f) => f !== now)), range: typeof a === 'number' && typeof b === 'number' ? [a, b] : null }; } catch { return null; }
+}
+/** Counts only this time, or everything again, in all pivot tables of the list. */
+export function pickTimeline(book: Book, x: Slicer, range: [number, number] | null) { return timelineState(book, x) ? setFilter(book, x, x.field!, range && [Math.min(...range), Math.max(...range)]) : []; }
+const begin = (day: number, u: TimeUnit) => { const { y, m } = fromSerial(day); return u === 'day' ? day : serial(y, u === 'year' ? 1 : u === 'quarter' ? m - (m - 1) % 3 : m, 1); }, following = (day: number, u: TimeUnit) => { const { y, m } = fromSerial(day); return u === 'day' ? day + 1 : u === 'year' ? serial(y + 1, 1, 1) : serial(y, m + (u === 'month' ? 1 : 3), 1); };
+/** The units that do not give more pieces than can be shown. */
+export const timeUnits = (first: number, last: number): TimeUnit[] => TIME_UNITS.filter((u) => u === 'year' || (last - first) / { quarter: 91, month: 30, day: 1 }[u] <= 1500);
+export function periodsOf(first: number, last: number, u: TimeUnit): { from: number; to: number }[] { const out: { from: number; to: number }[] = []; for (let d = begin(first, u); d <= last && out.length < 9000;) { const n = following(d, u); out.push({ from: d, to: n - 1 }); d = n; } return out; }
 /** Puts buttons on a sheet for columns of its filter, or for fields of a pivot table. */
 export function addSlicers(book: Book, s: SheetView, from: { columns: number[] } | { s: SheetView; r: number; c: number; fields: string[] }, at: { x: number; y: number }): string[] {
   const address = (r: number, c: number) => `${colName(c)}${r + 1}`; book.allow(s); const list = 'columns' in from ? from.columns.map((column) => ({ column })) : from.fields.map((field) => ({ field, pivot: `${from.s.id}!${address(from.r, from.c)}` }));
   if ('columns' in from && !(s.filter && from.columns.every((c) => inside(s.filter!.q, s.filter!.q.r1, c)))) throw new SheetError('Choose a table with a heading row first.');
-  return book.change(() => list.map((x, i) => book.addSlicer(s, { ...x, x: at.x + i * 206, y: at.y, w: 196, h: Math.min(230, Math.max(110, 46 + 33 * (slicerState(book, s, { id: '', x: 0, y: 0, w: 0, h: 0, ...x })?.items.length ?? 5))) })));
+  return book.change(() => list.map((x, i) => book.addSlicer(s, { ...x, x: at.x + i * 206, y: at.y, w: 196, ...(betweenOf('field' in x ? x.field : '') === null ? {} : { w: 460 }), h: betweenOf('field' in x ? x.field : '') !== null ? 158 : Math.min(230, Math.max(110, 46 + 33 * (slicerState(book, s, { id: '', x: 0, y: 0, w: 0, h: 0, ...x })?.items.length ?? 5))) })));
 }

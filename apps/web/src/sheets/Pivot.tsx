@@ -1,9 +1,10 @@
 /** The panel that writes the formula of a pivot table. Every choice changes the table on the sheet at once. */
 import { ArrowUp, Calculator, Pencil, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { colName, headers, HOWS, inputIn, inputOut, isDateFormat, isError, makeTable, ownFields, readOwn, PERIODS, pivotItems, pivotText, quoteSheet, rangeName, readPivot, said, show as plainShow, suggest, valueText, type Edit, type How, type Pivot, type PivotValue, type Rect, type Scalar, type SheetView } from '@baobab/sheets';
+import { betweenField, betweenOf, colName, headers, HOWS, inputIn, inputOut, isDateFormat, isError, makeTable, ownFields, readOwn, PERIODS, pivotItems, pivotText, quoteSheet, rangeName, readPivot, said, show as plainShow, suggest, valueText, type Edit, type How, type Pivot, type PivotValue, type Rect, type Scalar, type SheetView } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { putSlicer, SlicerAdder } from './Slicers.tsx';
+import { spanText } from './Timeline.tsx';
 import { Button, Dialog, Field, IconButton, toast } from '../ui/kit.tsx';
 import type { Desk } from './desk.ts';
 import { fitCol } from './measure.ts';
@@ -41,7 +42,7 @@ export function PivotPanel({ desk, onButtons }: { desk: Desk; onButtons: () => v
   const { s, r, c, p } = here;
   const set = (part: Partial<Pivot>) => { if (desk.run(() => book.type(s, r, c, `=${pivotText({ ...p, ...part })}`))) { widen(desk, s, r, c); desk.select(r, c); } };
   const dates = new Set(names.filter((_, i) => { const x = table!.at(1, i), like = table!.on; return typeof x === 'number' && !!like && isDateFormat(book.style(book.sheet(like.sheet)!, like.q.r1 + 1, like.q.c1 + i).nf); }));
-  const label = (f: string) => { const m = /^([\s\S]+) \((year|quarter|month|week)\)$/.exec(f); return m && !names.includes(f) ? `${m[1]} (${t(PERIOD_NAMES[m[2] as 'year'])})` : f; };
+  const label = (f: string) => { const span = betweenOf(f); if (span !== null && !names.includes(f)) return t('{name} (timeline)', { name: span }); const m = /^([\s\S]+) \((year|quarter|month|week)\)$/.exec(f); return m && !names.includes(f) ? `${m[1]} (${t(PERIOD_NAMES[m[2] as 'year'])})` : f; };
   const fields = names.flatMap((n) => (dates.has(n) ? [n, ...PERIODS.map((x) => `${n} (${x})`)] : [n])), known = (f: string) => fields.some((x) => x.toLowerCase() === f.toLowerCase());
   const adder = (text: string, list: string[], pick: (f: string) => void) => <select aria-label={text} value="" onChange={(e) => { if (e.target.value) pick(e.target.value); }}><option value="">{t('Add…')}</option>{list.map((f) => <option key={f} value={f}>{label(f)}</option>)}</select>;
   const zone = (key: 'rows' | 'cols', title: string) => <section className="zone" aria-label={title}><h3>{title}</h3>
@@ -57,9 +58,9 @@ export function PivotPanel({ desk, onButtons }: { desk: Desk; onButtons: () => v
         <Button icon={<Calculator />} onClick={() => setOwn({ at: null, now: { how: 'Sum', field: '', own: '' } })}>{t('Own calculation')}</Button></section>
       {own && <OwnValueDialog start={own.now} fresh={own.at === null} columns={names.filter((_, i) => table && Array.from({ length: Math.min(30, table.rows - 1) }, (_x, k) => table.at(k + 1, i)).some((x) => typeof x === 'number'))} names={names} taken={p.values.filter((_, k) => k !== own.at).map((v) => v.field)} onClose={() => setOwn(null)} onSave={(v) => { setOwn(null); set({ values: own.at === null ? [...p.values, v] : p.values.with(own.at, v) }); }} />}
       <section className="zone" aria-label={t('Only count')}><h3>{t('Only count')}</h3>
-        {p.filters.map((f, i) => <Sieve key={f.field} title={label(f.field)} items={() => { try { return table ? pivotItems(table, f.field) : []; } catch { return []; } }} nf={dates.has(f.field) ? 'yyyy-mm-dd' : /\(month\)$/.test(f.field) ? 'mmm yyyy' : /\(week\)$/.test(f.field) ? 'yyyy-mm-dd' : undefined} keep={f.keep} onKeep={(keep) => set({ filters: p.filters.map((x, k) => (k === i ? { ...x, keep } : x)) })} onRemove={() => set({ filters: p.filters.filter((_, k) => k !== i) })} />)}
+        {p.filters.map((f, i) => betweenOf(f.field) !== null && !names.includes(f.field) ? <div key={f.field} className="chip"><span>{betweenOf(f.field)}: {spanText(Number(f.keep[0] ?? 0), Number(f.keep[1] ?? 0))}</span><IconButton label={t('Remove {name}', { name: label(f.field) })} onClick={() => set({ filters: p.filters.filter((_, k) => k !== i) })}><X /></IconButton></div> : <Sieve key={f.field} title={label(f.field)} items={() => { try { return table ? pivotItems(table, f.field) : []; } catch { return []; } }} nf={dates.has(f.field) ? 'yyyy-mm-dd' : /\(month\)$/.test(f.field) ? 'mmm yyyy' : /\(week\)$/.test(f.field) ? 'yyyy-mm-dd' : undefined} keep={f.keep} onKeep={(keep) => set({ filters: p.filters.map((x, k) => (k === i ? { ...x, keep } : x)) })} onRemove={() => set({ filters: p.filters.filter((_, k) => k !== i) })} />)}
         {adder(t('Add to {name}', { name: t('Only count') }), fields.filter((f) => !p.filters.some((x) => x.field === f)), (f) => { const all = table ? pivotItems(table, f) : []; if (all.length > 200) toast(t('This has too many different values to choose from.')); else set({ filters: [...p.filters, { field: f, keep: all }] }); })}</section>
-      <SlicerAdder list={fields.map((f) => ({ value: f, name: label(f) }))} onPick={(f) => { if (putSlicer(desk, { s, r, c, fields: [f] })) onButtons(); }} />
+      <SlicerAdder list={names.flatMap((n) => (dates.has(n) ? [betweenField(n), ...PERIODS.map((x) => `${n} (${x})`), n] : [n])).map((f) => ({ value: f, name: label(f) }))} onPick={(f) => { if (putSlicer(desk, { s, r, c, fields: [f] })) onButtons(); }} />
       <label className="field">{t('Order')}<select value={p.order} onChange={(e) => set({ order: e.target.value as Pivot['order'] })}><option value="name">{t('By name')}</option><option value="largest">{t('Largest first')}</option><option value="smallest">{t('Smallest first')}</option></select></label>
       <label className="check"><input type="checkbox" checked={p.totals} onChange={(e) => set({ totals: e.target.checked })} />{t('Show totals')}</label>
       {p.rows.length > 1 && <label className="check"><input type="checkbox" checked={p.subtotals} onChange={(e) => set({ subtotals: e.target.checked })} />{t('Show a total for each group')}</label>}
