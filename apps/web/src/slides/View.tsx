@@ -1,7 +1,7 @@
 /** Draws a slide. The editor, the small pictures, the show, the speaker's window and printing all use this, so a slide looks the same everywhere. */
 import { ImagePlus } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useId, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
-import { backOf, behind, cellLook, chartOf, decoration, DIMMED, GROWN, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, shapePath, SLOTS, usual, type Blend, type ChartItem, type Color, type Item, type Moment, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
+import { backOf, behind, cellLook, chartOf, decoration, DIMMED, GROWN, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, shapePath, SLOTS, stepsOf, usual, type Blend, type ChartItem, type Color, type Item, type Moment, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
 import { assetUrl } from '../assets.ts';
 import { FALLBACK } from '../fonts.ts';
 import { locale, t } from '../i18n.ts';
@@ -17,7 +17,9 @@ const cast = (i: ShapeItem | PictureItem): string | undefined => { const s = i.s
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 export function shown(m: Moment | undefined, style: CSSProperties): { style: CSSProperties; 'data-state'?: string } {
   if (!m) return { style }; const still = calm.matches, moves = still ? [] : m.moves, hidden = m.hidden || (still && m.moves.at(-1)?.does === 'out');
-  return { 'data-state': hidden ? 'waiting' : m.moves.length ? 'coming' : undefined, style: { ...style, ...(m.grown && !moves.some((x) => x.how === 'grow') ? { scale: GROWN } : {}), ...(m.dimmed && !moves.some((x) => x.how === 'dim') ? { opacity: DIMMED } : {}), ...(moves.length ? { animation: moves.map((x) => `act-${x.does}-${x.how} ${x.how === 'appear' ? 0.01 : x.pace}s ${x.how === 'spin' ? 'linear' : x.does === 'out' ? 'ease-in' : 'cubic-bezier(.2,.8,.3,1)'} ${x.wait}s ${x.does === 'in' ? 'backwards' : 'forwards'}`).join(',') } : {}) } };
+  // Ways are written as two lists of places for the browser: across, and down.
+  const going = moves.find((x) => x.way), [ax, ay] = going || !m.at ? [0, 0] : m.at, name = (x: Moment['moves'][number]) => { if (!x.way) return `act-${x.does}-${x.how} ${x.how === 'appear' ? 0.01 : x.pace}s ${x.how === 'spin' ? 'linear' : x.does === 'out' ? 'ease-in' : 'cubic-bezier(.2,.8,.3,1)'} ${x.wait}s ${x.does === 'in' ? 'backwards' : 'forwards'}`; const all = stepsOf(x.way, 48, true); return ([0, 1] as const).map((k) => `act-go-${k ? 'y' : 'x'} ${x.pace}s linear(${all.map((s) => Number((s[k] / 100).toFixed(4))).join(',')}) ${x.wait}s forwards`).join(','); };
+  return { 'data-state': hidden ? 'waiting' : m.moves.length ? 'coming' : undefined, style: { ...style, ...(m.grown && !moves.some((x) => x.how === 'grow') ? { scale: GROWN } : {}), ...(m.dimmed && !moves.some((x) => x.how === 'dim') ? { opacity: DIMMED } : {}), ...(m.at ? { '--gx': `${ax}px`, '--gy': `${ay}px`, translate: 'var(--gx) var(--gy)' } : {}), ...(moves.length ? { animation: moves.map(name).join(',') } : {}) } as CSSProperties };
 }
 export const family = (f: string) => `"${f}", ${FALLBACK[f] ?? 'sans-serif'}`;
 export const themeVars = (theme: Theme) => Object.fromEntries(SLOTS.map((s) => [`--${s}`, theme.colors[s]])) as CSSProperties;

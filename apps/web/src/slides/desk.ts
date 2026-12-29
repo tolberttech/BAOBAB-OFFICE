@@ -2,7 +2,7 @@
 import type { Editor } from '@tiptap/core';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
-import { assetsOf, cleanItem, cleanSlide, Deck, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type OwnLayout, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn } from '@baobab/slides';
+import { assetsOf, cleanItem, cleanSlide, Deck, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type OwnLayout, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn, type Way } from '@baobab/slides';
 import { align, around, type Line } from './place.ts';
 
 export type RunKey = 'b' | 'i' | 'u' | 's';
@@ -17,7 +17,7 @@ export const keyOf = (p: Part) => `${p.item.id} ${p.does}`;
 export class SlideDesk {
   readonly deck: Deck; readonly file: string; editable = false;
   /** The slides chosen on the left; the last one is on the stage. */
-  picked: string[] = []; sel: string[] = []; editing: string | null = null; cell: { id: string; r: number; c: number } | null = null; cropping: string | null = null;
+  picked: string[] = []; sel: string[] = []; editing: string | null = null; cell: { id: string; r: number; c: number } | null = null; cropping: string | null = null; /** A thing whose way is being drawn. */ drawing: string | null = null;
   /** Where the person clicked to start writing, so that the cursor goes there. */
   point: { x: number; y: number } | null = null; editor: Editor | null = null;
   private listeners = new Set<() => void>(); private version = 0; private lastIndex = 0; private off: () => void;
@@ -54,7 +54,7 @@ export class SlideDesk {
 
   // ---- Choosing ------------------------------------------------------------------------------------------------------------
 
-  private clean() { this.sel = []; this.editing = null; this.cell = null; this.cropping = null; this.point = null; }
+  private clean() { this.sel = []; this.editing = null; this.cell = null; this.cropping = null; this.drawing = null; this.point = null; }
   go(id: string, how: 'only' | 'add' | 'until' = 'only') {
     const all = this.slides.map((s) => s.id);
     if (how === 'add') { const has = this.picked.includes(id); this.picked = has && this.picked.length > 1 ? this.picked.filter((x) => x !== id) : [...this.picked.filter((x) => x !== id), id]; } else if (how === 'until') { const a = all.indexOf(this.s?.id ?? id), b = all.indexOf(id), r = all.slice(Math.min(a, b), Math.max(a, b) + 1); this.picked = a <= b ? r : r.reverse(); } else this.picked = [id];
@@ -75,7 +75,10 @@ export class SlideDesk {
   }
   editCell(id: string, r: number, c: number) { if (!this.editable) return; this.clean(); this.sel = [id]; this.cell = { id, r, c }; this.tell(); }
   /** Stops writing. The thing stays chosen. */
-  done() { const { sel } = this; if (!this.editing && !this.cell && !this.cropping) return; this.clean(); this.sel = sel; this.tell(); }
+  done() { const { sel } = this; if (!this.editing && !this.cell && !this.cropping && !this.drawing) return; this.clean(); this.sel = sel; this.tell(); }
+  /** The next line drawn on the slide is the way this thing goes. */
+  drawWay(id: string) { this.clean(); this.sel = [id]; this.drawing = id; this.tell(); }
+  drawn(way: number[]) { const id = this.drawing; this.done(); if (id && way.length > 1) { this.sel = [id]; this.act('go', 'free', { goWay: way, goTo: undefined }); } }
   crop(id: string | null) { const { sel } = this; this.clean(); this.sel = id ? [id] : sel; this.cropping = id; this.tell(); }
 
   // ---- Slides -------------------------------------------------------------------------------------------------------------------
@@ -122,10 +125,10 @@ export class SlideDesk {
   private get order(): Order[] { return this.turns.map((t) => ({ self: t.self, keys: t.parts.map((p) => keyOf(p)) })); }
   /** Writes the turns anew. */
   private write(order: Order[], more: Record<string, object> = {}) { const parts: Record<string, object> = { ...more }; order.filter((g) => g.keys.length).forEach((g, n) => { for (const k of g.keys) { const [id, does] = k.split(' ') as [string, Does], [, turn, self] = FIELDS[does]; parts[id] = { ...parts[id], [turn]: n + 1, [self]: g.self ? 1 : undefined }; } }); this.set(parts); }
-  act(does: Does, how: Enter | Stress | null) {
+  act(does: Does, how: Enter | Stress | Way | null, more: object = {}) {
     const ids = this.sel, keys = ids.map((id) => `${id} ${does}`), order = this.order, there = order.flatMap((g) => g.keys);
-    if (!how) this.write(order.map((g) => ({ ...g, keys: g.keys.filter((k) => !keys.includes(k)) })), Object.fromEntries(ids.map((id) => [id, { ...Object.fromEntries(FIELDS[does].map((f) => [f, undefined])), ...(does === 'in' ? { each: undefined } : {}) }])));
-    else this.write([...order, ...keys.filter((k) => !there.includes(k)).map((k) => ({ self: false, keys: [k] }))], Object.fromEntries(ids.map((id) => [id, { [FIELDS[does][0]]: how }])));
+    if (!how) this.write(order.map((g) => ({ ...g, keys: g.keys.filter((k) => !keys.includes(k)) })), Object.fromEntries(ids.map((id) => [id, { ...Object.fromEntries(FIELDS[does].map((f) => [f, undefined])), ...(does === 'in' ? { each: undefined } : does === 'go' ? { goTo: undefined, goWay: undefined } : {}) }])));
+    else this.write([...order, ...keys.filter((k) => !there.includes(k)).map((k) => ({ self: false, keys: [k] }))], Object.fromEntries(ids.map((id) => [id, { [FIELDS[does][0]]: how, ...more }])));
   }
   moveTurn(key: string, by: 1 | -1) {
     const order = this.order, at = order.findIndex((g) => g.keys.includes(key)); if (at < 0) return;

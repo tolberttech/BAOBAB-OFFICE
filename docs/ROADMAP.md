@@ -23,7 +23,7 @@ Phase 5, Grandpa AI, needs a key with an allowance, so it waits. Until then the 
 
 1. **Writer**: done.
 2. **Sheets**: ~~pivot tables, comments on cells, results that spread, named ranges~~ (done). ~~Rules about typing, removing duplicates, text to columns, links, small charts, goal seek~~ (done). ~~Tables, pictures, locked sheets~~ (done). ~~Groups that fold away, the rows behind a pivot number~~ (done).
-3. **Slides**: ~~joined cells, gradients, shadows, comments, connected lines, sound and video, own master slides~~ (done).
+3. **Slides**: ~~joined cells, gradients, shadows, comments, connected lines, sound and video, own master slides, movement along a way, pauses~~ (done).
 4. **Teams**: ~~chats, groups, teams, channels, files, search, offline, calls, polls, pinned messages~~ (done).
 
 5. **Planner**, like Microsoft Planner and To Do: ~~boards, table, month, timeline, numbers, my tasks, notices~~ (done). ~~Tasks of a chat or channel inside Teams, tasks that wait for others~~ (done).

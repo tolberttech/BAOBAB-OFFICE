@@ -193,7 +193,7 @@ class Reader {
     const timing = child(root, 'timing');
     const change = child(root, 'transition') ?? find(all(root, 'AlternateContent').find((x) => find(x, 'transition')), 'transition'), how = change?.children.find((c) => !['#text', 'sndAc', 'extLst'].includes(c.name))?.name; const known = TRANSITIONS.find((x) => x === how && x !== 'none'); if (how && !known) this.warn('transitions');
     const notesPath = to(links, 'notesSlide'), notes = notesPath && this.part(notesPath), noted = notes ? findAll(notes, 'sp').find((s) => find(s, 'ph')?.attrs.type === 'body') : undefined, hex = back?.hex;
-    const done = items.map((i) => cleanItem(i)).filter((i): i is Item => i !== null); if (timing && readTiming(timing, (n) => { const ids = numbers.get(n) ?? []; return done.filter((i) => ids.includes(i.id)); })) this.warn('animations');
+    const done = items.map((i) => cleanItem(i)).filter((i): i is Item => i !== null); if (timing && readTiming(timing, (n) => { const ids = numbers.get(n) ?? []; return done.filter((i) => ids.includes(i.id)); }, this.size)) this.warn('animations');
     // Lines hang on a thing again when they end at the middle of one of its sides.
     for (const i of done) { const h = i.kind === 'line' && this.held.get(i.id); if (i.kind === 'line' && h) h.forEach((n, k) => { const at = ends(i)[k]!, on = done.find((x) => holds(x) && x.id === numbers.get(n ?? '')?.[0]), side = on && SIDES.find((s) => Math.hypot(sidePoint(on, s)[0] - at[0], sidePoint(on, s)[1] - at[1]) < 3); if (on && side !== undefined) i[k ? 'to' : 'from'] = { id: on.id, side }; }); }
     const talk = links.filter((l) => l.type === 'comments').flatMap((l) => this.talk(l.target, done, numbers));

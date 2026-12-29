@@ -60,7 +60,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - Captions of a video stay in Baobab: they do not go into the PowerPoint file. Playing was checked in Chromium, and the file with python-pptx and LibreOffice, not in PowerPoint.
 - A line hangs on the middle of a side, not on every place PowerPoint offers. Lines with corners have one or two, and do not look for a way around other things.
 - Comments are for people who may change the presentation. Copies of slides leave their comments behind. PowerPoint files get comments in the older form, which every version opens; there a finished conversation comes back as an open one.
-- A thing can come in, stand out and go away once each on a slide, in five ways each. There is no moving along a path, and things begin together, at a click or right after what came before, not after a pause. A slide that goes on by itself shares its time between its clicks. The PowerPoint form of all this was checked with our own reader, not in PowerPoint.
+- A thing can come in, stand out, go to another place and go away once each on a slide. Of a way in a PowerPoint file its form is kept, not that a thing turns with it. A slide that goes on by itself shares its time between its clicks. The PowerPoint form of all this was checked with our own reader, not in PowerPoint.
 - Table cells have one style. A colour can change into one other colour, in one direction. Shadows are for shapes and pictures.
 - The speaker's window works on the same device as the show. Opening it can end the full screen; a button brings it back.
 - Text that is too long for its box becomes smaller, as in PowerPoint, but not by exactly the same amount.

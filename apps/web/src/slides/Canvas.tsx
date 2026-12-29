@@ -2,7 +2,7 @@
 import { MessageSquare } from 'lucide-react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { holds, joinAt, sidePoint, SIDES, wired, type Hold, type Item, type LineItem, type Presentation, type ShapeItem, type Side, type Slide, type TableItem } from '@baobab/slides';
+import { holds, joinAt, sidePoint, SIDES, stepsOf, wayOf, wired, type Hold, type Item, type LineItem, type Presentation, type ShapeItem, type Side, type Slide, type TableItem } from '@baobab/slides';
 import { t } from '../i18n.ts';
 import type { SlideDesk } from './desk.ts';
 import { around, bounds, crop, ends, HANDLES, lineOf, resize, resizeAll, snapEdge, snapMove, straight, touches, type Guide, type Handle, type Rect } from './place.ts';
@@ -21,7 +21,7 @@ export function follow(e: ReactPointerEvent, scale: number, move: (dx: number, d
   addEventListener('pointermove', go); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
 }
 
-export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPicture, onMenu, onTalk, children }: { desk: SlideDesk; show: Presentation; slide: Slide; scale: number; others: Other[]; focus: React.RefObject<HTMLDivElement | null>; onKey: (e: KeyboardEvent) => void; /** Asks for a picture for an empty place. */ onPicture: (id: string) => void; onMenu: (x: number, y: number) => void; /** Shows the comments. */ onTalk?: () => void; children?: ReactNode }) {
+export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPicture, onMenu, onTalk, ways, children }: { /** Whether the ways things go are shown. */ ways?: boolean; desk: SlideDesk; show: Presentation; slide: Slide; scale: number; others: Other[]; focus: React.RefObject<HTMLDivElement | null>; onKey: (e: KeyboardEvent) => void; /** Asks for a picture for an empty place. */ onPicture: (id: string) => void; onMenu: (x: number, y: number) => void; /** Shows the comments. */ onTalk?: () => void; children?: ReactNode }) {
   const [dragged, setOver] = useState<Over | null>(null), over = dragged && wired(slide.items, dragged) as Over, [dock, setDock] = useState<{ on: Item; side: Side | null } | null>(null), [guides, setGuides] = useState<Guide[]>([]), [band, setBand] = useState<Rect | null>(null), { size } = show, reach = 7 / scale, frame = useRef<HTMLDivElement>(null);
   const items = desk.items.map((i) => (over?.[i.id] ? { ...i, ...over[i.id] } as Item : i)), one = items.length === 1 ? items[0]! : null, busy = !!desk.editing || !!desk.cell;
   const rest = (ids: string[]) => slide.items.filter((i) => !ids.includes(i.id) && !(i.fixed && i.w >= size.w)).map(bounds);
@@ -93,7 +93,9 @@ export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPictu
         </div>
         {edited && <TextEdit key={edited.id} desk={desk} item={edited} slide={slide} show={show} scale={scale} />}
         {cell && <CellEdit key={`${cell.id}:${desk.cell!.r}:${desk.cell!.c}`} desk={desk} table={cell} scale={scale} show={show} />}
+        {desk.drawing && <DrawWay desk={desk} scale={scale} />}
         <div className="marks">
+          {ways && items.filter((i) => i.go).map((i) => <Goes key={`way${i.id}`} i={i} scale={scale} onGrab={one && desk.editable && i.go !== 'free' ? (e) => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); const [x, y] = i.goTo ?? [0, 0]; let next: Over | null = null; follow(e, scale, (dx, dy, m) => { let to: [number, number] = [x + dx, y + dy]; if (m.shiftKey) to = Math.abs(to[0]) > Math.abs(to[1]) ? [to[0], 0] : [0, to[1]]; setOver(next = { [i.id]: { goTo: [Math.round(to[0]), Math.round(to[1])] } }); }, (moved) => finish(moved, next)); } : undefined} />)}
           {others.flatMap((o) => o.items.map((id) => { const i = slide.items.find((x) => x.id === id); return i && <span key={`${o.name}${id}`} className="theirs" style={{ ...px(i), transform: i.rot ? `rotate(${i.rot}deg)` : undefined, '--c': o.color } as CSSProperties}><b>{o.name}</b></span>; }))}
           {guides.map((g, n) => <i key={n} className="guide" style={g.axis === 'x' ? { left: g.at * scale, top: g.from * scale, height: (g.to - g.from) * scale, width: 1 } : { top: g.at * scale, left: g.from * scale, width: (g.to - g.from) * scale, height: 1 }} />)}
           {items.length > 1 && items.map((i) => <span key={i.id} className="also" style={{ ...px(i), transform: i.rot ? `rotate(${i.rot}deg)` : undefined }} />)}
@@ -117,6 +119,20 @@ function scaled(i: Item, r: Rect): Partial<Item> { return i.kind === 'table' ? {
 function commit(desk: SlideDesk, next: Over) {
   const s = desk.s; if (!s) return;
   desk.deck.run(() => { for (const [id, part] of Object.entries(next)) if ('cols' in part) { const { rows, ...rest } = part as Partial<TableItem>; desk.deck.setTable(s.id, id, { ...rest, rows: rows?.map((r) => r.h) }); } else desk.deck.setItems(s.id, { [id]: part }); });
+}
+
+/** The way a thing goes, from its middle, and where it stands afterwards. */
+function Goes({ i, scale, onGrab }: { i: Item; scale: number; onGrab?: (e: ReactPointerEvent) => void }) {
+  const way = wayOf(i), x0 = i.x + i.w / 2, y0 = i.y + i.h / 2, at = (s: readonly [number, number]) => [(x0 + s[0]) * scale, (y0 + s[1]) * scale] as const, d = `M${way.map((s) => at(s).map((n) => n.toFixed(1)).join(' ')).join('L')}`, end = at(i.go === 'circle' ? i.goTo ?? [0, 0] : way.at(-1)!), last = way.at(-1)!, turned = i.rot ? { transform: `rotate(${i.rot} ${at(last).join(' ')})` } : {};
+  return <><svg className="goes" aria-hidden="true"><path d={d} /><path d={d} />{i.go !== 'circle' && <rect x={(i.x + last[0]) * scale} y={(i.y + last[1]) * scale} width={i.w * scale} height={i.h * scale} {...turned} />}</svg>{onGrab && <span className="handle way" title={t('Pull this to where it goes')} style={{ left: end[0], top: end[1] }} onPointerDown={onGrab} />}</>;
+}
+/** One stroke with the mouse, a pen or a finger becomes the way of a thing. */
+function DrawWay({ desk, scale }: { desk: SlideDesk; scale: number }) {
+  const [line, setLine] = useState<[number, number][]>([]);
+  return <div className="draw-way" onPointerDown={(e) => {
+    if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); const b = e.currentTarget.getBoundingClientRect(), all: [number, number][] = [[e.clientX - b.left, e.clientY - b.top]], from = all[0]!;
+    follow(e, 1, (dx, dy) => { all.push([from[0] + dx, from[1] + dy]); setLine([...all]); }, (moved) => { if (!moved) { setLine([]); return; } const way = all.map(([x, y]): [number, number] => [(x - from[0]) / scale, (y - from[1]) / scale]); desk.drawn(stepsOf(way, Math.min(60, Math.max(2, all.length))).slice(1).flatMap(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10])); });
+  }}><svg aria-hidden="true"><path d={line.length ? `M${line.map((p) => p.join(' ')).join('L')}` : ''} /></svg><p role="status">{t('Draw the way with the mouse or a finger. Escape stops it.')}</p></div>;
 }
 
 function TextEdit({ desk, item, slide, show, scale }: { desk: SlideDesk; item: ShapeItem; slide: Slide; show: Presentation; scale: number }) {
