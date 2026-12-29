@@ -69,9 +69,11 @@ export class Calls {
       else { for (const l of [...this.links.values()]) if (!c.people.some((p) => p.id === l.id)) this.cut(l); void this.tune(); clearTimeout(this.alone); this.alone = 0; if (c.people.length === 1 && room?.kind === 'direct' && !this.heard.has(`met ${c.id}`)) this.alone = window.setTimeout(() => { toast(t('Nobody answered.')); this.leave(); }, Math.max(1000, RING + 5000 - (Date.now() - +new Date(c.at)))); if (c.people.length > 1) this.heard.add(`met ${c.id}`); else if (room?.kind === 'direct' && this.heard.has(`met ${c.id}`)) { toast(t('The call has ended.')); this.leave(); } }
     }
     const mine = !!c?.people.some((p) => p.user === this.store.me.id), left = c ? RING - (Date.now() - +new Date(c.at)) : 0;
-    if (c && !mine && !c.were.includes(this.store.me.id) && !this.heard.has(c.id) && !this.refused.includes(c.id) && left > 0 && room && room.kind !== 'channel' && !room.muted && !room.blocked) { this.heard.add(c.id); this.ringing = [...this.ringing.filter((x) => x !== chat), chat]; this.timers.set(chat, window.setTimeout(() => this.hush(chat), left)); this.store.onRing(c, room); }
+    if (c && !mine && !c.were.includes(this.store.me.id) && !this.heard.has(c.id) && !this.refused.includes(c.id) && left > 0 && room && room.kind !== 'channel' && !this.store.quiet && !room.muted && !room.blocked) { this.heard.add(c.id); this.ringing = [...this.ringing.filter((x) => x !== chat), chat]; this.timers.set(chat, window.setTimeout(() => this.hush(chat), left)); this.store.onRing(c, room); }
     else if (!c || mine) this.hush(chat); this.ring(); this.tell();
   }
+  /** Somebody asked not to be disturbed: what rings now stops. */
+  calm() { for (const c of [...this.ringing]) this.hush(c); }
   private hush(chat: string) { clearTimeout(this.timers.get(chat)); this.timers.delete(chat); if (this.ringing.includes(chat)) { this.ringing = this.ringing.filter((x) => x !== chat); this.ring(); this.tell(); } }
   /** Said no to, also after the page was loaded again. */
   private get refused(): string[] { return (remember('refused') ?? '').split(' ').filter(Boolean); }

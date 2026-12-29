@@ -106,7 +106,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - Taken from .ics files: titles, times, zones, rules, single changed days, places, notes, reminders. Not taken: guests, tasks, attachments and unusual rules, such as two dates in a month. What is left out is said before anything is kept.
 - .ics files were tested with files written like those of Outlook and Google, not yet with those programs themselves.
 - A followed calendar is read about every six hours and has no reminders. What an .ics file cannot bring over is left out there without a word. It was tested with a server of our own, not yet with Google, Outlook or a site of public holidays. Behind a network that lets the server out only through a proxy, following does not work.
-- Events typed in words are understood in English only.
+- Events typed in words are understood in English and, in the French app, in French.
 - When two people change the same part of one event, the later change stays.
 
 - Finding a time looks 30 days ahead, between 8 and 18 o'clock of the one who asks, and needs a connection. It knows the busy times only of people who allow it.
@@ -129,7 +129,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - Sealing and sending were tested against the example in the standard and against a stand-in for the services of Google, Mozilla, Apple and Microsoft, **not yet with the real services and real phones**.
 - The browser must be allowed to run in the background. On a computer some browsers must be open; on an iPhone or iPad Baobab must first be added to the home screen (iOS 16.4 or newer).
 - The server needs an https address and a way out to the internet.
-- Words made by the server, such as "is calling", are English.
+- Words of Baobab in a notice, such as "is calling", follow the language of the device from the next time Baobab is opened there.
 - A call rings once as a notice, not like a telephone. A notice stays when the message was read on another device after more than four seconds.
 - If `SECRET_KEY` is changed, each device registers again when Baobab is next opened there.
 
@@ -140,14 +140,14 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - A shared screen comes without its sound. No recording, no subtitles, no blurred background, and no guests without an account.
 - Calls were tested in Chromium with an artificial camera and microphone, on one computer. They have not been tested between real networks, in Firefox or in Safari.
 - A call rings only while Baobab is open. When the server starts again, calls end and must be started anew.
-- No messages planned for later. Polls show who chose what: there are no secret ones.
+- Polls show who chose what: there are no secret ones. Messages planned for later go out within about five seconds of their time, while the server runs; up to 100 can wait for each person. Planning needs a connection.
 - See Notices below for what arrives while Baobab is closed.
 - A file sent in a chat opens for its people while the message exists. This holds for files of the person who sends it. A file of someone else opens only for people who may already see it.
 - People who are added to a chat can read everything written before. The app says so when they are added.
 - Messages are not end-to-end encrypted: whoever runs the server can read them.
 - On a device the newest messages of a chat that was opened there can be read offline. Changing, deleting, reacting and searching need a connection.
 - Search finds whole words, and the beginning of the last word typed. It knows no word forms.
-- A person counts as online while Baobab is open somewhere. Nobody can choose to look away yet.
+- A person counts as online while Baobab is open somewhere. A status says more, but it is set by hand: a call or an event in the calendar does not change it.
 
 ## Offline
 
@@ -160,7 +160,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 
 - No email of any kind: no confirmation, reset, invitation or notice. Sharing works only with people who already have an account.
 - English and French. A test makes sure that no sentence is missing in French and a tour of the screens looks for English that is left, but **no native speaker has checked the French yet**; Settings says so.
-- In French, still English: the names of functions in Sheets and what they need, the names of picture signs, notices sent to a closed browser, and events typed in words. Numbers can be written 1 234,56 or 1,234.56, but text that a formula makes, such as with TEXT or &, always has a point and English months.
+- In French, still English: the names of functions in Sheets and what they need, and the names of picture signs. Numbers can be written 1 234,56 or 1,234.56, but text that a formula makes, such as with TEXT or &, always has a point and English months.
 - A file is made in the language of the person who makes it, and is not translated afterwards.
 - An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, Calendar, Forms, organisations, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
 - One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.

@@ -9,6 +9,7 @@ import { t } from '../i18n.ts';
 import { Button, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 import { Face, PickFiles, Signs } from './parts.tsx';
 import { NewPoll } from './Poll.tsx';
+import { sayTime, SendLater, Waiting } from './Later.tsx';
 import type { Message, Someone, TeamStore } from './store.ts';
 import { flat, meant } from './words.ts';
 
@@ -34,10 +35,15 @@ export function Composer({ store, chat, answer, edit, label, onDone, focus }: { 
     if (body.length > 8000) { toast(t('A message can have 8000 letters. Send a document for more.'), { error: true }); return; }
     setText(''); setFiles([]); setAsk(null); drafts.delete(key); void store.send(chat, { body, replyTo: answer?.id ?? null, ...who, files: files.map((f) => ({ id: f.id, name: f.name, kind: f.kind, role })) }); onDone?.();
   };
+  const later = async (time: Date) => {
+    const body = text.trim(); if (body.length > 8000) { toast(t('A message can have 8000 letters. Send a document for more.'), { error: true }); return; }
+    try { await store.plan({ id: crypto.randomUUID(), chat, at: time.toISOString(), body, replyTo: answer?.id ?? null, ...meant(body, people), files: files.map((f) => ({ id: f.id, role })), problem: null }); setText(''); setFiles([]); setAsk(null); drafts.delete(key); toast(t('It will be sent {time}.', { time: sayTime(time) })); onDone?.(); } catch (e) { toast(messageOf(e), { error: true }); }
+  };
   return (
     <form className="composer" aria-label={label} onSubmit={(e) => { e.preventDefault(); void send(); }} onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); e.stopPropagation(); void take([...e.dataTransfer.files]); } }}>
+      {!answer && !edit && <Waiting store={store} chat={chat} />}
       {(answer || edit) && <div className="about"><span>{edit ? <b>{t('Change your message')}</b> : <><b>{t('Answer to {name}', { name: answer!.by === store.me.id ? t('yourself') : answer!.name ?? t('Deleted account') })}</b> {flat(answer!.body).slice(0, 120) || answer!.files.map((f) => f.name).join(', ')}</>}</span><IconButton label={t('Cancel')} onClick={onDone}><X /></IconButton></div>}
-      {ask && names.length > 0 && <ul className="names" role="listbox" id="names" aria-label={t('People')}>{names.map((p, i) => <li key={p.id} id={`name-${i}`} role="option" aria-selected={i === pointed} onMouseDown={(e) => { e.preventDefault(); name(p); }}>{p.all ? <><span className="avatar all" aria-hidden="true">@</span><span><b>{p.name}</b> <small>{t('Tells all {n} people here', { n: people.length })}</small></span></> : <><Face p={p} here={store.here.has(p.id)} /><b>{p.name}</b></>}</li>)}</ul>}
+      {ask && names.length > 0 && <ul className="names" role="listbox" id="names" aria-label={t('People')}>{names.map((p, i) => <li key={p.id} id={`name-${i}`} role="option" aria-selected={i === pointed} onMouseDown={(e) => { e.preventDefault(); name(p); }}>{p.all ? <><span className="avatar all" aria-hidden="true">@</span><span><b>{p.name}</b> <small>{t('Tells all {n} people here', { n: people.length })}</small></span></> : <><Face p={p} here={store.seen(p.id)} /><b>{p.name}</b></>}</li>)}</ul>}
       <textarea ref={box} rows={1} value={text} aria-label={label} placeholder={label} aria-autocomplete="list" aria-controls={ask && names.length ? 'names' : undefined} aria-activedescendant={ask && names.length ? `name-${pointed}` : undefined} onChange={(e) => type(e.target.value, e.target.selectionStart)} onBlur={() => setAsk(null)}
         onPaste={(e) => { const list = [...e.clipboardData.files]; if (list.length && !e.clipboardData.types.includes('text/plain')) { e.preventDefault(); void take(list.map((f) => (f.name === 'image.png' ? new File([f], `${t('Picture')} ${new Date().toLocaleString('sv').replaceAll(':', '.')}.png`, { type: f.type }) : f))); } }}
         onKeyDown={(e) => {
@@ -51,7 +57,7 @@ export function Composer({ store, chat, answer, edit, label, onDone, focus }: { 
         {!edit && <Popover menu label={t('Send a file or a poll')} button={<Paperclip />}>{() => <><MenuItem icon={<Upload />} onClick={() => void pickFiles().then((l) => take(l.map((x) => x.file)))}>{t('From this device')}</MenuItem><MenuItem icon={<HardDrive />} onClick={() => setPicking(true)}>{t('From Baobab')}</MenuItem><MenuItem icon={<BarChart3 />} onClick={() => setAsking(true)}>{t('Poll')}</MenuItem></>}</Popover>}
         <Popover label={t('Picture signs')} button={<Smile />}>{(close) => <Signs onPick={(s) => { close(); put(s); }} />}</Popover>
         <span className="looks"><IconButton label={t('Bold')} onClick={() => wrap('*')}><Bold /></IconButton><IconButton label={t('Italic')} onClick={() => wrap('_')}><Italic /></IconButton><IconButton label={t('Strikethrough')} onClick={() => wrap('~')}><Strikethrough /></IconButton><IconButton label={t('Code')} onClick={() => wrap('`')}><Code /></IconButton><IconButton label={t('List')} onClick={lines}><List /></IconButton></span>
-        <span className="space" /><Button type="submit" look="primary" icon={<SendHorizontal />} disabled={!text.trim() && !files.length}>{edit ? t('Save') : t('Send')}</Button>
+        <span className="space" />{!edit && <SendLater disabled={(!text.trim() && !files.length) || !store.online} onPlan={(d) => void later(d)} />}<Button type="submit" look="primary" icon={<SendHorizontal />} disabled={!text.trim() && !files.length}>{edit ? t('Save') : t('Send')}</Button>
       </div>
       {asking && createPortal(<NewPoll onClose={() => setAsking(false)} onSend={(question, poll) => { setAsking(false); void store.send(chat, { body: question, replyTo: answer?.id ?? null, mentions: [], everyone: false, files: [], poll }); onDone?.(); }} />, document.body)}
       {picking && <PickFiles onClose={() => setPicking(false)} onPick={(l) => { setPicking(false); setFiles((old) => [...old, ...l.filter((f) => !old.some((o) => o.id === f.id)).map((f) => ({ id: f.id, name: f.title, kind: f.kind, mine: f.role === 'owner' }))].slice(0, 20)); }} />}

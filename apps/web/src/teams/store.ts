@@ -22,7 +22,10 @@ export interface Chat { id: string; kind: 'direct' | 'group' | 'channel'; team: 
 export interface Team { id: string; name: string; about: string; people: (Someone & { role: 'owner' | 'member' })[] }
 /** A message on its way. */
 export interface Out { id: string; chat: string; at: string; body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; name: string; kind: Kind; role: 'viewer' | 'editor' }[]; poll?: { choices: string[]; many: boolean }; problem?: string }
-interface All { rev: number; messages: Message[]; fresh: boolean; chats: Chat[]; teams: Team[]; here: string[]; calls: Call[] }
+export interface Status { state: 'free' | 'busy' | 'quiet' | 'away'; words: string; until: string | null }
+/** A message that is sent later. */
+export interface Plan { id: string; chat: string; at: string; body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; role: 'viewer' | 'editor' }[]; problem: string | null }
+interface All { statuses?: Record<string, Status>; planned?: Plan[]; rev: number; messages: Message[]; fresh: boolean; chats: Chat[]; teams: Team[]; here: string[]; calls: Call[] }
 
 export const eventText = (e: ChatEvent, who: string) => (e.did === 'called' ? ((e.count ?? 0) > 1 ? t('{who} started a call. It lasted {time}.', { who, time: lasting(e.seconds ?? 0) }) : t('{who} called. Nobody answered.', { who })) : e.did === 'made' ? (e.name ? t('{who} started “{name}”', { who, name: e.name }) : t('{who} started this chat', { who })) : e.did === 'renamed' ? (e.name ? t('{who} changed the name to “{name}”', { who, name: e.name }) : t('{who} took the name away', { who })) : e.did === 'left' ? t('{who} left', { who }) : e.did === 'added' ? t('{who} added {people}', { who, people: e.people?.join(', ') ?? '' }) : t('{who} removed {people}', { who, people: e.people?.join(', ') ?? '' }));
 
@@ -30,6 +33,13 @@ export class TeamStore {
   readonly me: Someone; /** Calls that are going on, by chat. */ calls = new Map<string, Call>(); readonly line = new Calls(this); /** Calls heard about while the lists were being fetched: these are newer than the answer. */ private newer = new Set<string>(); onRing: (call: Call, c: Chat) => void = () => {};
   chats: Chat[] = []; teams: Team[] = []; here = new Set<string>(); online = false; loaded = false; version = 0;
   private listeners = new Set<() => void>(); private said = new Map<string, Message[]>(); private outs: Out[] = []; private typing = new Map<string, Map<string, number>>(); private rev = 0; private ws: WebSocket | null = null; private timer = 0; private attempt = 0; private ended = false; private asking: Promise<void> | null = null; private again = false; private soon = 0;
+  private statuses: Record<string, Status> = {}; planned: Plan[] = [];
+  /** What somebody says about themselves now. */
+  statusOf(id: string): Status | null { const s = this.statuses[id]; return s && (!s.until || +new Date(s.until) > Date.now()) ? s : null; }
+  /** Whether somebody is here, and in which state. */
+  seen(id: string): boolean | 'busy' | 'quiet' | 'away' { const s = this.statusOf(id)?.state; return this.here.has(id) || (id === this.me.id && this.online) ? (s && s !== 'free' ? s : true) : false; }
+  /** This person does not want to be disturbed. */
+  get quiet() { return this.statusOf(this.me.id)?.state === 'quiet'; }
   /** Grows whenever pinned messages may have changed. */
   pins = 0;
   /** The chat on the screen. What arrives there is read at once while the person looks. */
@@ -44,7 +54,7 @@ export class TeamStore {
 
   private async begin() {
     try { const d = await local(), [chats, outs, meta] = await Promise.all([d.getAll('chats'), d.getAll('sends'), d.get('meta', 'teams')]); this.chats = chats; this.outs = outs.sort((a, b) => a.at.localeCompare(b.at)); const m = meta?.value as { rev: number; teams: Team[] } | undefined; if (m) { this.rev = m.rev; this.teams = m.teams; } } catch { /* without storage it works with the server alone */ }
-    if (this.ended) return; this.loaded = true; this.tell(); whenSending('teams', this.sendOuts); addEventListener('online', this.wake); addEventListener('offline', this.lost); for (const n of ['focus', 'blur']) addEventListener(n, this.inView); document.addEventListener('visibilitychange', this.inView); this.watch = window.setInterval(() => { if (this.ws && Date.now() - this.heard > 75_000) this.lost(); }, 15_000); document.addEventListener('visibilitychange', this.look); addEventListener('focus', this.look); this.connect();
+    if (this.ended) return; this.loaded = true; this.tell(); whenSending('teams', this.sendOuts); addEventListener('online', this.wake); addEventListener('offline', this.lost); for (const n of ['focus', 'blur']) addEventListener(n, this.inView); document.addEventListener('visibilitychange', this.inView); this.watch = window.setInterval(() => { if (this.ws && Date.now() - this.heard > 75_000) this.lost(); /* A status ends by itself. */ for (const [id, s] of Object.entries(this.statuses)) if (s.until && +new Date(s.until) <= Date.now()) { delete this.statuses[id]; this.tell(); } }, 15_000); document.addEventListener('visibilitychange', this.look); addEventListener('focus', this.look); this.connect();
   }
   stop() { this.line.stop(); this.ended = true; clearTimeout(this.timer); clearTimeout(this.soon); this.ws?.close(); whenSending('teams', null); removeEventListener('online', this.wake); removeEventListener('offline', this.lost); for (const n of ['focus', 'blur']) removeEventListener(n, this.inView); document.removeEventListener('visibilitychange', this.inView); clearInterval(this.watch); document.removeEventListener('visibilitychange', this.look); removeEventListener('focus', this.look); }
   private heard = 0; private watch = 0;
@@ -79,6 +89,8 @@ export class TeamStore {
     // Several of these come together when a team is made.
     else if (e.t === 'chats') { clearTimeout(this.soon); this.soon = window.setTimeout(() => void this.refresh().catch(() => {}), 120); }
     else if (e.t === 'here') { if (e.on) this.here.add(e.user); else this.here.delete(e.user); this.tell(); }
+    else if (e.t === 'status') { if (e.status) this.statuses[e.user] = e.status; else delete this.statuses[e.user]; if (e.user === this.me.id && this.quiet) this.line.calm(); this.tell(); }
+    else if (e.t === 'planned') { this.planned = e.planned; this.tell(); }
     else if (e.t === 'typing') { const all = this.typing.get(e.chat) ?? new Map<string, number>(); all.set(e.user, Date.now() + 5000); this.typing.set(e.chat, all); this.tell(); setTimeout(() => this.tell(), 5100); }
     else if (e.t === 'read') { const c = this.chat(e.chat); if (!c) return; if (e.user === this.me.id) { if (e.n >= (c.last?.n ?? 0)) this.put(c.id, { readTo: e.n, unread: 0, mentioned: 0 }); else if (e.n > c.readTo) void this.refresh().catch(() => {}); } else if (c.people && c.kind !== 'channel') this.put(c.id, { reads: { ...c.reads, [e.user]: Math.max(e.n, c.reads[e.user] ?? 0) } }); }
   }
@@ -88,7 +100,7 @@ export class TeamStore {
     return (this.asking = (async () => {
       do {
         this.again = false; this.newer.clear(); const all = await api<All>('GET', `/chats${this.rev ? `?since=${Math.max(0, this.rev - 20)}` : ''}`); if (this.ended) return; const old = new Map(this.chats.map((c) => [c.id, c]));
-        this.chats = all.chats.map((c) => ({ ...c, from: all.fresh ? undefined : old.get(c.id)?.from })); this.teams = all.teams; this.here = new Set(all.here); const calls = new Set([...this.calls.keys(), ...all.calls.map((c) => c.chat)]); this.calls = new Map([...all.calls.filter((c) => !this.newer.has(c.chat)).map((c) => [c.chat, c] as const), ...[...this.calls].filter(([c]) => this.newer.has(c) || c === this.line.chat)]); for (const c of calls) this.line.changed(c);
+        this.chats = all.chats.map((c) => ({ ...c, from: all.fresh ? undefined : old.get(c.id)?.from })); this.teams = all.teams; this.here = new Set(all.here); this.statuses = all.statuses ?? {}; this.planned = all.planned ?? []; const calls = new Set([...this.calls.keys(), ...all.calls.map((c) => c.chat)]); this.calls = new Map([...all.calls.filter((c) => !this.newer.has(c.chat)).map((c) => [c.chat, c] as const), ...[...this.calls].filter(([c]) => this.newer.has(c) || c === this.line.chat)]); for (const c of calls) this.line.changed(c);
         const d = await local().catch(() => null); if (all.fresh) { this.said.clear(); await d?.clear('messages'); } for (const c of old.keys()) if (!this.chat(c)) { this.said.delete(c); if (d) for (const id of await d.getAllKeysFromIndex('messages', 'chat', c)) await d.delete('messages', id); }
         for (const m of all.messages) this.take(m, false); this.rev = Math.max(this.rev, all.rev);
         if (d) { const tx = d.transaction(['chats', 'meta'], 'readwrite'), s = tx.objectStore('chats'); void s.clear(); for (const c of this.chats) void s.put(c); void tx.objectStore('meta').put({ key: 'teams', value: { rev: this.rev, teams: this.teams } }); await tx.done; }
@@ -106,7 +118,7 @@ export class TeamStore {
     if (had && had.rev > m.rev) return; if (fits) { if (list) this.said.set(m.chat, [...list.filter((x) => x.id !== m.id), m].sort((a, b) => a.n - b.n)); void local().then((d) => d.put('messages', m)).catch(() => {}); }
     if (live) {
       const last = c.last, fresh = m.n > (last?.n ?? 0) && !m.deleted, mine = m.by === this.me.id, part: Partial<Chat> = {}; if (fresh || last?.n === m.n) part.last = m.deleted ? { ...last!, body: t('This message was deleted'), files: 0 } : { n: m.n, name: m.name, by: m.by, body: m.body.slice(0, 200), files: m.files.length, event: m.event, at: m.at };
-      if (fresh && !mine && !m.event && m.n > c.readTo) { const called = m.everyone || m.mentions.includes(this.me.id) || !!list?.some((x) => x.id === m.replyTo && x.by === this.me.id); part.unread = c.unread + 1; if (called) part.mentioned = c.mentioned + 1; this.put(c.id, part); this.look(); if (!this.watching(c.id) && (!c.muted || called)) this.onNews(m, c); return; }
+      if (fresh && !mine && !m.event && m.n > c.readTo) { const called = m.everyone || m.mentions.includes(this.me.id) || !!list?.some((x) => x.id === m.replyTo && x.by === this.me.id); part.unread = c.unread + 1; if (called) part.mentioned = c.mentioned + 1; this.put(c.id, part); this.look(); if (!this.quiet && !this.watching(c.id) && (!c.muted || called)) this.onNews(m, c); return; }
       if (mine && fresh) Object.assign(part, { unread: 0, mentioned: 0, readTo: m.n }); this.put(c.id, part);
     }
   }
@@ -161,6 +173,11 @@ export class TeamStore {
       this.tell(); await countPending();
     }
   }
+  /** Plans a message, or changes one that waits. */
+  async plan({ id, chat, problem: _, ...b }: Plan) { this.planned = await api<Plan[]>('PUT', `/chats/${chat}/planned/${id}`, b); this.tell(); }
+  async unplan(id: string) { this.planned = await api<Plan[]>('DELETE', `/chats/planned/${id}`); this.tell(); }
+  /** With its own id, so that it is not sent twice when its time comes meanwhile. */
+  async sendPlan(p: Plan) { this.take(await api<Message>('PUT', `/chats/${p.chat}/messages/${p.id}`, { body: p.body, replyTo: p.replyTo, mentions: p.mentions, everyone: p.everyone, files: p.files }), true); await this.unplan(p.id); }
   async drop(id: string) { this.outs = this.outs.filter((o) => o.id !== id); await local().then((d) => d.delete('sends', id)).catch(() => {}); this.tell(); await countPending(); }
   async retry(id: string) { this.outs = this.outs.map((o) => { if (o.id !== id) return o; const { problem: _, ...x } = o; return x; }); this.tell(); await sendMessages(); }
   /** Choosing in a poll, ending one, and pinning. */

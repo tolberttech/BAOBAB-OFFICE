@@ -1,7 +1,7 @@
 /** Notices of this device: whether it is told things while Baobab is closed, and what it wants to be told. The server seals them for this browser; the maker of the browser carries them. */
 import { useSyncExternalStore } from 'react';
 import { api, messageOf } from './api.ts';
-import { t } from './i18n.ts';
+import { language, t } from './i18n.ts';
 import { keepApp } from './shell.ts';
 
 export type Kind = 'messages' | 'calls' | 'events' | 'forms' | 'shares';
@@ -21,14 +21,14 @@ const text = (b: ArrayBuffer | null) => btoa(String.fromCharCode(...new Uint8Arr
 const pushes = async () => (await navigator.serviceWorker?.getRegistration().catch(() => undefined))?.pushManager;
 /** The address of this browser for the key of this server. */
 async function address(p: PushManager, key: string): Promise<PushSubscription> { const had = await p.getSubscription(); if (had && text(had.options.applicationServerKey) === key) return had; await had?.unsubscribe(); return p.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) }); }
-async function register(key: string, wants: Wants) { const p = await pushes(); if (!p) throw new Error(); const s = await address(p, key); await api('PUT', '/me/notices', { endpoint: s.endpoint, seal: text(s.getKey('p256dh')), auth: text(s.getKey('auth')), zone, wants }); localStorage.setItem('baobab-notices-at', `${s.endpoint} ${zone}`); }
+async function register(key: string, wants: Wants) { const p = await pushes(); if (!p) throw new Error(); const s = await address(p, key); await api('PUT', '/me/notices', { endpoint: s.endpoint, seal: text(s.getKey('p256dh')), auth: text(s.getKey('auth')), zone, wants: { ...wants, lang: language } }); localStorage.setItem('baobab-notices-at', `${s.endpoint} ${zone} ${language}`); }
 
 /** After signing in and at each start: what the server knows about this device is brought up to date. */
 export async function checkNotices() {
   const state = first(); put({ state }); if (state !== 'open') return;
   try {
     const { key, wants } = await api<{ key: string; wants: Wants | null }>('GET', '/me/notices'), p = await pushes(), had = await p?.getSubscription(); if (!wants && !had) return;
-    if (!wants || !had || text(had.options.applicationServerKey) !== key || localStorage.getItem('baobab-notices-at') !== `${had.endpoint} ${zone}`) await register(key, wants ?? now.wants); if (wants) wish(wants); put({ state: 'on' });
+    if (!wants || !had || text(had.options.applicationServerKey) !== key || localStorage.getItem('baobab-notices-at') !== `${had.endpoint} ${zone} ${language}`) await register(key, wants ?? now.wants); if (wants) wish(wants); put({ state: 'on' });
   } catch { /* without a connection it stays as it was; the next start tries again */ }
 }
 /** Asks the person, then the browser. What could not be done comes back in words. */

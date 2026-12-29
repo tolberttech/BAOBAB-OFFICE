@@ -72,3 +72,12 @@ test('shared files and form answers are told; unknown services, bad keys and str
   // The same browser, now used by somebody else.
   const path = `${m.base}${k}`; await ama.call('PUT', '/api/me/notices', { ...good, endpoint: path }); assert.equal((await kofi.call('GET', '/api/me/notices')).json.wants, null); await ama.call('DELETE', '/api/me/notices'); assert.equal((await ama.call('GET', '/api/me/notices')).json.wants, null);
 });
+test('nothing but reminders reaches somebody who does not want to be disturbed', async (t) => {
+  const { m, s } = await setup(t), ama = await s.person(), kofi = await s.person('Kofi'), phone = await m.device(kofi), c = await chat(ama, [kofi]); await kofi.call('PUT', '/api/me/status', { state: 'quiet', words: '', until: null }); await say(ama, c, 'Are you there?'); await calm(); assert.equal(m.to(phone).length, 0);
+  await kofi.call('PUT', '/api/me/status', { state: 'busy', words: '', until: null }); await say(ama, c, 'And now?'); await until(() => m.to(phone).length === 1);
+});
+test('a notice speaks the language of the device, and leaves what people wrote as it is', async (t) => {
+  const { m, s } = await setup(t), ama = await s.person(), kofi = await s.person('Kofi'), phone = await m.device(kofi, { lang: 'fr' }), shy = await m.device(await s.person('Esi'), { lang: 'xx' }), file = await ama.file('Budget', 'spreadsheet'); assert.equal(m.to(shy).length, 0);
+  await ama.call('POST', `/api/files/${file}/people`, { email: kofi.email, role: 'viewer' }); await until(() => m.to(phone).length === 1); assert.deepEqual([m.to(phone)[0].title, m.to(phone)[0].body], ['Ama a partagé quelque chose avec vous', 'Budget']);
+  const c = await chat(ama, [kofi]); await say(ama, c, 'New answers'); await until(() => m.to(phone).length === 2); assert.deepEqual([m.to(phone)[1].title, m.to(phone)[1].body], ['Ama', 'New answers']);
+});

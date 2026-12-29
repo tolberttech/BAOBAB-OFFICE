@@ -18,7 +18,7 @@ export function Words({ body, names, me }: { body: string; names: string[]; me: 
   return <>{all.map((b, i) => (b.is === 'line' ? <p key={i}>{b.in.length ? draw(b.in, me) : <br />}</p> : b.is === 'code' ? <pre key={i} tabIndex={0}><code>{b.text}</code></pre> : b.is === 'quote' ? <blockquote key={i}>{b.in.map((x, n) => <p key={n}>{draw(x, me)}</p>)}</blockquote> : b.numbered ? <ol key={i} start={b.from}>{b.in.map((x, n) => <li key={n}>{draw(x, me)}</li>)}</ol> : <ul key={i} className="dots">{b.in.map((x, n) => <li key={n}>{draw(x, me)}</li>)}</ul>))}</>;
 }
 /** A person, with a green dot while they are here. */
-export const Face = ({ p, here }: { p: Someone; here?: boolean }) => <span className="face" data-here={here}><Avatar name={p.name} decorative />{here && <span className="dot" role="img" aria-label={t('Online')} title={t('Online')} />}</span>;
+export const Face = ({ p, here }: { p: Someone; here?: boolean | 'busy' | 'quiet' | 'away' }) => { const said = here === 'busy' ? t('Busy') : here === 'quiet' ? t('Do not disturb') : here === 'away' ? t('Be right back') : t('Online'); return <span className="face" data-here={!!here}><Avatar name={p.name} decorative />{here && <span className="dot" data-state={here === true ? 'free' : here} role="img" aria-label={said} title={said} />}</span>; };
 
 export function Signs({ onPick }: { onPick: (sign: string) => void }) {
   const [q, setQ] = useState(''), find = q.trim().toLowerCase(), found = EMOJI.map((g) => ({ ...g, all: g.all.filter((x) => !find || x.words.includes(find)) })).filter((g) => g.all.length);

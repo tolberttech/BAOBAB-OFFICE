@@ -30,6 +30,7 @@ import { Hub } from './hub.ts';
 import { CLOSE, Live } from './live.ts';
 import { isZone } from '@baobab/calendar';
 import { Notices } from './notices.ts';
+import { Planned, Statuses } from './planned.ts';
 import { Orgs } from './orgs.ts';
 import { orgRoutes } from './orgs-routes.ts';
 import { newKind } from './opener.ts';
@@ -142,7 +143,7 @@ export async function createApp(config: Config, db: Db) {
   app.post('/api/me/mfa/off', async (r) => { const { user } = await me(r); await accounts.stopMfa(user, z.object({ password: anyPassword, code }).parse(r.body), client(r)); return { ok: true }; });
   app.get('/api/me/sessions', async (r) => { const s = await me(r); return { current: s.id, sessions: await accounts.sessions(s.user.id) }; });
   app.delete('/api/me/sessions/:id', async (r) => { const s = await me(r); await accounts.endSession(s.user.id, id.parse((r.params as { id: string }).id)); return { ok: true }; });
-  const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), wants = z.object({ messages: z.boolean(), calls: z.boolean(), events: z.boolean(), forms: z.boolean(), shares: z.boolean(), words: z.boolean(), quiet: z.object({ from: time, to: time }).nullable() });
+  const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), wants = z.object({ messages: z.boolean(), calls: z.boolean(), events: z.boolean(), forms: z.boolean(), shares: z.boolean(), words: z.boolean(), quiet: z.object({ from: time, to: time }).nullable(), lang: z.string().regex(/^[a-z]{2}$/).optional() });
   app.get('/api/me/notices', async (r) => ({ key: notices.sender.key, wants: await notices.device((await me(r)).id) }));
   app.put('/api/me/notices', async (r) => { const s = await me(r), b = z.object({ endpoint: z.url().max(1000), seal: z.string().max(100), auth: z.string().max(40), zone: z.string().max(60).refine(isZone, 'This time zone is not known.'), wants }).parse(r.body); limiter.hit(`notices:${s.user.id}`, 100, 3600); await notices.set(s.user.id, s.id, b); return { ok: true }; });
   app.delete('/api/me/notices', async (r) => { await notices.drop((await me(r)).id); return { ok: true }; });
@@ -169,11 +170,11 @@ export async function createApp(config: Config, db: Db) {
   app.get('/api/me/export', async (r, reply) => {
     const { user } = await me(r);
     limiter.hit(`export:${user.id}`, 5, 3600);
-    const activity = await accounts.activity(user.id), chats = await teams.export(user.id); await record(db, 'data_exported', { user: user.id, ip: r.ip });
+    const activity = await accounts.activity(user.id), chats = await teams.export(user.id), later = await new Planned(db, teams).list(user.id); await record(db, 'data_exported', { user: user.id, ip: r.ip });
     const rows = await db.query("SELECT f.id, f.kind, f.title, f.trashed_at, (SELECT string_agg(p.name, '/' ORDER BY p.up DESC) FROM folder_path(f.folder_id) p) AS path FROM files f WHERE f.owner_id = $1 ORDER BY f.created_at", [user.id]), name = namer();
     return sendZip(reply, 'Baobab Office export', (async function* () {
       yield { name: 'account.json', data: strToU8(JSON.stringify({ user, exportedAt: new Date().toISOString(), activity }, null, 1)) };
-      yield { name: 'chats.json', data: strToU8(JSON.stringify(chats, null, 1)) };
+      yield { name: 'chats.json', data: strToU8(JSON.stringify(chats, null, 1)) }; if (later.length) yield { name: 'planned messages.json', data: strToU8(JSON.stringify(later, null, 1)) };
       const given = await forms.mine(user.id); if (given.length) yield { name: 'form answers.json', data: strToU8(JSON.stringify(given, null, 1)) };
       for (const [n, c] of (await calendars.export(user.id)).entries()) yield { name: `calendars/${n + 1} ${c.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')}.ics`, data: strToU8(c.data) };
       for (const f of rows) for await (const e of entries({ id: f.id, kind: f.kind, title: f.title }, user.name, `${f.trashed_at ? 'Trash' : 'Files'}/${f.path ? `${(f.path as string).split('/').map(safeName).join('/')}/` : ''}`, name, true)) yield e;
@@ -336,7 +337,7 @@ export async function createApp(config: Config, db: Db) {
     const made = await office({ id: f.id, kind: f.kind }, await live.current(f.id), 'Baobab Office', format === 'pdf'); return format === 'pdf' ? download(reply, `${f.title}.pdf`, TYPES.pdf, await pdf.make(made.data, made.type)) : download(reply, `${f.title}.${made.type}`, TYPES[made.type], made.data);
   });
 
-  const calls = new Calls(hub, teams, config.relay, async (m) => hub.tell(await teams.people(m.chat), { t: 'message', message: m }), (c) => notices.call(c));
+  const planned = new Planned(db, teams), calls = new Calls(hub, teams, config.relay, async (m) => hub.tell(await teams.people(m.chat), { t: 'message', message: m }), (c) => notices.call(c));
   orgRoutes(app, { me, limiter, orgs, accounts, client, setCookie, account: z.object({ email, name: text(100), password }), tidy: () => teams.tidy(), out: async (user) => { await live.kickUser(user); hub.kick(user); }, closed: async (list, gone) => { for (const f of list) await live.kick(f, undefined, gone ? CLOSE.gone : undefined); } });
   const sweep = async () => { const done = await orgs.sweep(); for (const f of done.files) await live.kick(f, undefined, CLOSE.gone); for (const c of done.chats) hub.tell(await teams.people(c), { t: 'chats' }); };
   const sweeping = setInterval(() => void sweep().catch((e) => app.log.error(e)), 3600_000).unref(); app.addHook('preClose', async () => { clearInterval(sweeping); clearInterval(bringing); await flows.close(); }); const bring = () => void flows.sweep().catch((e) => app.log.error(e)), bringing = setInterval(bring, 600_000).unref(); app.addHook('onReady', async () => bring());
@@ -345,7 +346,7 @@ export async function createApp(config: Config, db: Db) {
   const seek = setInterval(() => words.poke(), 600_000).unref(); app.addHook('onReady', async () => words.poke()); app.addHook('preClose', async () => { clearInterval(seek); await words.close(); });
   const reread = () => void follow.sweep(async (c) => hub.tell(await calendars.audience(c), { t: 'calendar' })).catch((e) => app.log.error(e)), rereading = setInterval(reread, 300_000).unref(); app.addHook('onReady', async () => reread()); app.addHook('preClose', async () => { clearInterval(rereading); await follow.close(); });
   formsRoutes(app, { me, maybe: async (r) => accounts.session(r.cookies[COOKIE]), limiter, forms, flows, hub, live, sheets, notices, download });
-  teamsRoutes(app, { me, limiter, teams, hub, live, files, calls, notices });
+  teamsRoutes(app, { me, limiter, teams, hub, live, files, calls, notices, statuses: new Statuses(db), planned });
 
   // ---- Live editing ------------------------------------------------------------------------------------------------
 

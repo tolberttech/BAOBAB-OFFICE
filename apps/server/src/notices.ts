@@ -10,8 +10,15 @@ import type { Message } from './teams.ts';
 export const KINDS = ['messages', 'calls', 'events', 'forms', 'shares'] as const;
 export type Kind = (typeof KINDS)[number];
 /** What one device wants. */
-export type Wants = Record<Kind, boolean> & { /** Whether names and words may be shown, also on a locked screen. */ words: boolean; /** Hours without notices, as the clocks of the device show them. Reminders still come. */ quiet: { from: string; to: string } | null };
-export interface Notice { title: string; body: string; /** Shown in place of the words when they are to stay hidden. */ plain: string; path: string; /** A second notice with the same tag takes the place of the first. */ tag: string; /** A moment that the device adds in its own time, with the day or without. */ at?: number; day?: boolean; call?: boolean }
+export type Wants = Record<Kind, boolean> & { /** Whether names and words may be shown, also on a locked screen. */ words: boolean; /** Hours without notices, as the clocks of the device show them. Reminders still come. */ quiet: { from: string; to: string } | null; /** The language of the app on this device. */ lang?: string };
+/** Words of Baobab in a notice, in English. What people wrote is an ordinary string and stays as it is. */
+export interface Said { say: string; name?: string }
+const say = (words: string, name?: string): Said => ({ say: words, ...(name === undefined ? {} : { name }) });
+const LANGUAGES: Record<string, Record<string, string>> = { fr: {
+  'Notices reach this device.': 'Les notifications arrivent sur cet appareil', 'asks something': 'pose une question', 'sent a file': 'a envoyé un fichier', 'A new message': 'Un nouveau message', 'Deleted account': 'Compte supprimé', '{name} is calling': '{name} vous appelle', 'Somebody is calling': 'Quelqu’un vous appelle', 'Touch to open Baobab': 'Touchez pour ouvrir Baobab',
+  '{name} invites you': '{name} vous invite', Event: 'Événement', 'An invitation': 'Une invitation', '{name} shared something with you': '{name} a partagé quelque chose avec vous', 'Something was shared with you': 'Quelque chose a été partagé avec vous', 'New answers': 'Nouvelles réponses', 'New answers to a form': 'Nouvelles réponses à un formulaire', 'A reminder': 'Un rappel' } };
+export const inWords = (s: string | Said, lang = 'en'): string => (typeof s === 'string' ? s : (LANGUAGES[lang]?.[s.say] ?? s.say).replace('{name}', () => s.name ?? ''));
+export interface Notice { title: string | Said; body: string | Said; /** Shown in place of the words when they are to stay hidden. */ plain: Said; path: string; /** A second notice with the same tag takes the place of the first. */ tag: string; /** A moment that the device adds in its own time, with the day or without. */ at?: number; day?: boolean; call?: boolean }
 export interface PushOptions { /** Makers of browsers whose addresses are accepted. */ hosts: string[]; /** How long a message waits, in case it is read on another device meanwhile. */ delay?: number; tick?: number }
 
 /** Where the makers of browsers take letters: Chrome, Edge and others; Firefox; Safari; Edge on Windows. No other address is ever called. */
@@ -37,17 +44,17 @@ export class Notices {
     await this.db.tx(async (q) => { await q.query('DELETE FROM notice_devices WHERE endpoint = $1 AND session_id <> $2', [d.endpoint, session]); await q.query('INSERT INTO notice_devices (session_id, user_id, endpoint, seal, auth, zone, wants) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) ON CONFLICT (session_id) DO UPDATE SET endpoint = $3, seal = $4, auth = $5, zone = $6, wants = $7::jsonb', [session, user, d.endpoint, key, auth, d.zone, JSON.stringify(d.wants)]); });
   }
   async drop(session: string) { await this.db.query('DELETE FROM notice_devices WHERE session_id = $1', [session]); }
-  async test(session: string): Promise<boolean> { const [d] = await this.db.query(`SELECT ${DEVICE} FROM ${HERE} WHERE d.session_id = $1`, [session]); return !!d && await this.post(d, { title: 'Baobab Office', body: 'Notices reach this device.', plain: 'Notices reach this device.', path: '/settings', tag: 'test' }, 60, true) === 'sent'; }
+  async test(session: string): Promise<boolean> { const [d] = await this.db.query(`SELECT ${DEVICE} FROM ${HERE} WHERE d.session_id = $1`, [session]); return !!d && await this.post(d, { title: 'Baobab Office', body: say('Notices reach this device.'), plain: say('Notices reach this device.'), path: '/settings', tag: 'test' }, 60, true) === 'sent'; }
 
   // ---- Sending -----------------------------------------------------------------------------------------------------------------
 
   private async post(d: Row, n: Notice, ttl: number, urgent: boolean, topic?: string) {
-    const w = d.wants as Wants, { plain, ...open } = n, text = JSON.stringify(w.words ? open : { title: 'Baobab Office', body: plain, path: n.path, tag: n.tag, call: n.call }), done = await this.sender.send(d as never, text, { ttl, urgent, ...(topic ? { topic } : {}) });
+    const w = d.wants as Wants, { plain, title, body, ...rest } = n, text = JSON.stringify(w.words ? { ...rest, title: inWords(title, w.lang), body: inWords(body, w.lang) } : { title: 'Baobab Office', body: inWords(plain, w.lang), path: n.path, tag: n.tag, call: n.call }), done = await this.sender.send(d as never, text, { ttl, urgent, ...(topic ? { topic } : {}) });
     if (done === 'gone') await this.db.query('DELETE FROM notice_devices WHERE session_id = $1 AND endpoint = $2', [d.session_id, d.endpoint]); return done;
   }
   /** To those devices that want it and on which nobody looks at Baobab just now. */
   private async all(devices: Row[], kind: Kind, n: Notice | ((d: Row) => Notice), o: { ttl: number; urgent?: boolean; topic?: string }) {
-    const now = Date.now(), list = devices.filter((d) => { const w = d.wants as Wants; return w[kind] && (kind === 'events' || !quiet(w.quiet, d.zone, now)) && !this.hub.looking(d.session_id); });
+    const now = Date.now(), calm = kind === 'events' ? new Set() : new Set((await this.db.query("SELECT user_id FROM statuses WHERE state = 'quiet' AND (until IS NULL OR until > now()) AND user_id = ANY($1::uuid[])", [devices.map((d) => d.user_id)])).map((r) => r.user_id)), list = devices.filter((d) => { const w = d.wants as Wants; return w[kind] && !calm.has(d.user_id) && (kind === 'events' || !quiet(w.quiet, d.zone, now)) && !this.hub.looking(d.session_id); });
     await Promise.all(Array.from({ length: Math.min(CROWD, list.length) }, async () => { for (let d = list.shift(); d && !this.ended; d = list.shift()) await this.post(d, typeof n === 'function' ? n(d) : n, o.ttl, !!o.urgent, o.topic).catch(this.log); }));
   }
   private of(users: string[]) { return this.db.query(`SELECT ${DEVICE} FROM ${HERE} WHERE d.user_id = ANY($1::uuid[])`, [users]); }
@@ -57,21 +64,21 @@ export class Notices {
     if (m.event || m.deleted || !m.by) return; this.run(async () => {
       const rows = await this.db.query(`SELECT ${DEVICE}, c.kind, c.name AS chat, t.name AS team FROM people_of($1) p JOIN notice_devices d ON d.user_id = p.id JOIN sessions s ON s.id = d.session_id AND s.expires_at > now() JOIN chats c ON c.id = $1 LEFT JOIN teams t ON t.id = c.team_id LEFT JOIN chat_state x ON x.chat_id = $1 AND x.user_id = p.id JOIN messages m ON m.id = $2 AND m.deleted_at IS NULL LEFT JOIN messages o ON o.id = m.reply_to
         WHERE p.id <> m.user_id AND coalesce(x.read_to, 0) < m.n AND (NOT coalesce(x.muted, false) OR m.everyone OR p.id = ANY(m.mentions) OR o.user_id = p.id)`, [m.chat, m.id]); if (!rows.length) return;
-      const r = rows[0]!, who = m.name ?? 'Deleted account', place = r.kind === 'direct' ? '' : r.kind === 'channel' ? `${r.team} › ${r.chat}` : r.chat;
-      await this.all(rows, 'messages', { title: place ? `${who} · ${place}` : who, body: bare(m.body) || (m.poll ? 'asks something' : 'sent a file'), plain: 'A new message', path: `/teams/${m.chat}`, tag: m.id }, { ttl: 86_400, topic: m.chat });
+      const r = rows[0]!, who = m.name, place = r.kind === 'direct' ? '' : r.kind === 'channel' ? `${r.team} › ${r.chat}` : r.chat;
+      await this.all(rows, 'messages', { title: !who ? say('Deleted account') : place ? `${who} · ${place}` : who, body: bare(m.body) || say(m.poll ? 'asks something' : 'sent a file'), plain: say('A new message'), path: `/teams/${m.chat}`, tag: m.id }, { ttl: 86_400, topic: m.chat });
     }, this.o.delay ?? 4000);
   }
   /** Rings also where Baobab is closed. Too late it is of no use, so it is not kept for long. */
   call(c: Call) {
     this.run(async () => {
       const rows = await this.db.query(`SELECT ${DEVICE}, c.kind, c.name AS chat FROM people_of($1) p JOIN notice_devices d ON d.user_id = p.id JOIN sessions s ON s.id = d.session_id AND s.expires_at > now() JOIN chats c ON c.id = $1 AND c.kind <> 'channel' LEFT JOIN chat_state x ON x.chat_id = $1 AND x.user_id = p.id WHERE p.id <> $2 AND NOT coalesce(x.muted, false) AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id = p.id AND b.other_id = $2)`, [c.chat, c.by]); if (!rows.length) return;
-      await this.all(rows, 'calls', { title: `${c.people[0]?.name ?? 'Somebody'} is calling`, body: rows[0]!.kind === 'group' && rows[0]!.chat ? rows[0]!.chat : 'Touch to open Baobab', plain: 'Somebody is calling', path: `/teams/${c.chat}`, tag: c.id, call: true }, { ttl: 30, urgent: true });
+      await this.all(rows, 'calls', { title: c.people[0] ? say('{name} is calling', c.people[0].name) : say('Somebody is calling'), body: rows[0]!.kind === 'group' && rows[0]!.chat ? rows[0]!.chat : say('Touch to open Baobab'), plain: say('Somebody is calling'), path: `/teams/${c.chat}`, tag: c.id, call: true }, { ttl: 30, urgent: true });
     });
   }
-  invited(users: string[], by: string, e: Fields & { id: string }) { if (!users.length) return; this.run(async () => { const o = next(e, Date.now(), e.zone); if (o) await this.all(await this.of(users), 'events', { title: `${by} invites you`, body: e.title || 'Event', plain: 'An invitation', path: `/calendar/${e.id}`, tag: `invite ${e.id}`, at: o.from, day: true }, { ttl: 7 * 86_400 }); }); }
-  shared(user: string, by: string, title: string, path: string) { this.run(async () => this.all(await this.of([user]), 'shares', { title: `${by} shared something with you`, body: title, plain: 'Something was shared with you', path, tag: `share ${path}` }, { ttl: 7 * 86_400 })); }
+  invited(users: string[], by: string, e: Fields & { id: string }) { if (!users.length) return; this.run(async () => { const o = next(e, Date.now(), e.zone); if (o) await this.all(await this.of(users), 'events', { title: say('{name} invites you', by), body: e.title || say('Event'), plain: say('An invitation'), path: `/calendar/${e.id}`, tag: `invite ${e.id}`, at: o.from, day: true }, { ttl: 7 * 86_400 }); }); }
+  shared(user: string, by: string, title: string, path: string) { this.run(async () => this.all(await this.of([user]), 'shares', { title: say('{name} shared something with you', by), body: title, plain: say('Something was shared with you'), path, tag: `share ${path}` }, { ttl: 7 * 86_400 })); }
   /** Hundreds of answers are one piece of news, told again after a quarter of an hour. */
-  answered(owner: string, file: string, title: string) { const now = Date.now(); if ((this.asked.get(file) ?? 0) > now - 15 * MINUTE) return; if (this.asked.size > 5000) this.asked.clear(); this.asked.set(file, now); this.run(async () => this.all(await this.of([owner]), 'forms', { title: 'New answers', body: title, plain: 'New answers to a form', path: `/q/${file}`, tag: file }, { ttl: 86_400, topic: file })); }
+  answered(owner: string, file: string, title: string) { const now = Date.now(); if ((this.asked.get(file) ?? 0) > now - 15 * MINUTE) return; if (this.asked.size > 5000) this.asked.clear(); this.asked.set(file, now); this.run(async () => this.all(await this.of([owner]), 'forms', { title: say('New answers'), body: title, plain: say('New answers to a form'), path: `/q/${file}`, tag: file }, { ttl: 86_400, topic: file })); }
 
   // ---- Reminders ---------------------------------------------------------------------------------------------------------------
 
@@ -87,7 +94,7 @@ export class Notices {
           /** The moments of one zone: those that are due, and the first one after them. */
           const times = (minutes: number[], zone: string) => { const most = Math.max(...minutes, 0) * MINUTE, least = Math.min(...minutes, 0) * MINUTE, now2 = occurrences(f, from + least, now + most + 1, zone).flatMap((o) => minutes.map((m) => ({ o, m, at: o.from - m * MINUTE }))).filter((x) => x.at >= from && x.at <= now); let after: number | null = null; if (minutes.length) for (const days of [2, 35]) { const all = occurrences(f, now + least, now + days * DAY + most, zone).flatMap((o) => minutes.map((m) => o.from - m * MINUTE)).filter((at) => at > now && at <= now + days * DAY); if (all.length) { after = Math.min(...all); break; } } return { due: now2, after }; };
           const mins = (user: string | null, answer: unknown) => (user !== null && e.created_by && e.created_by !== user && answer && !f.remind.length ? [10] : f.remind), sooner = (at: number | null) => { if (at !== null) wake = wake === null ? at : Math.min(wake, at); }, known = new Map<string, ReturnType<typeof times>>(), of = (m: number[], zone: string) => { const z = f.allDay ? zone : '', k = `${z} ${m.join()}`, had = known.get(k); if (had) return had; const t = times(m, zone); known.set(k, t); return t; };
-          for (const d of people) if (d.event === e.id) { const t = of(mins(d.user_id, d.answer), d.zone); sooner(t.after); for (const { o, m, at } of t.due) if (o.to > now || at > now - 2 * MINUTE) due.push({ device: d, notice: { title: o.title || 'Event', body: o.place, plain: 'A reminder', path: `/calendar/${e.id}`, tag: `${e.id} ${o.key} ${m}`, ...(o.allDay ? {} : { at: o.from }) } }); }
+          for (const d of people) if (d.event === e.id) { const t = of(mins(d.user_id, d.answer), d.zone); sooner(t.after); for (const { o, m, at } of t.due) if (o.to > now || at > now - 2 * MINUTE) due.push({ device: d, notice: { title: o.title || say('Event'), body: o.place, plain: say('A reminder'), path: `/calendar/${e.id}`, tag: `${e.id} ${o.key} ${m}`, ...(o.allDay ? {} : { at: o.from }) } }); }
           // Others may ask for notices later, so the time is kept also when nobody wants them yet.
           sooner(of(f.remind.length ? f.remind : invited.has(e.id) ? [10] : [], EARLIEST).after); if (wake === null && (f.remind.length || invited.has(e.id)) && next(f, now, f.zone)) wake = now + 35 * DAY;
         }

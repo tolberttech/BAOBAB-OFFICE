@@ -203,7 +203,7 @@ export class Teams {
   // ---- Messages --------------------------------------------------------------------------------------------------------------------
 
   /** The browser chooses the id, so a message that was sent twice over a bad connection appears once. */
-  async post(user: string, chat: string, id: string, b: { body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; role: 'viewer' | 'editor' }[]; poll?: { choices: string[]; many: boolean } | null }): Promise<Message> {
+  async post(user: string, chat: string, id: string, b: { body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; role: 'viewer' | 'editor' }[]; poll?: { choices: string[]; many: boolean } | null }, /** Whoever writes has read what is there. Not so when it was planned before. */ reads = true): Promise<Message> {
     await this.db.tx(async (q) => {
       const c = await this.access(q, user, chat); if (await this.apart(q, user, chat, c.kind)) throw forbidden('This message cannot be sent, because one of you has blocked the other.');
       let reply: string | null = null; if (b.replyTo) { const [r] = await q.query('SELECT id, reply_to FROM messages WHERE id = $1 AND chat_id = $2', [b.replyTo, chat]); /* In a channel everything under a post answers the post itself. */ reply = r ? (c.kind === 'channel' ? r.reply_to ?? r.id : r.id) : null; }
@@ -215,7 +215,7 @@ export class Teams {
         const [x] = await q.query(`SELECT f.id, f.title, f.kind, f.owner_id FROM files f LEFT JOIN shares_of($1) s ON s.file_id = f.id LEFT JOIN folders_of($1) d ON d.id = f.folder_id WHERE f.id = $2 AND f.trashed_at IS NULL AND (f.owner_id = $1 OR s.role IS NOT NULL OR d.role IS NOT NULL)`, [user, f.id]); if (!x) throw notFound();
         await q.query('INSERT INTO message_files (message_id, n, file_id, name, kind, role) VALUES ($1, $2, $3, $4, $5, $6)', [id, n, x.id, x.title, x.kind, x.owner_id === user ? f.role : null]); if (x.owner_id === user) await record(q, 'sent_in_chat', { user, file: x.id, detail: { role: f.role } });
       }
-      await this.mark(q, user, chat);
+      if (reads) await this.mark(q, user, chat);
     });
     return this.message(user, id);
   }

@@ -3,7 +3,7 @@ import { addDays, localTime, next, wall, weekday, written } from '@baobab/calend
 import { ArrowLeft, CalendarPlus, ChevronLeft, ChevronRight, FileUp, Menu, Plus, Rss, Search, Settings2, Sparkles, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { User } from '../api.ts';
-import { t } from '../i18n.ts';
+import { language, t } from '../i18n.ts';
 import { go } from '../router.ts';
 import { NoticeLine } from '../Notices.tsx';
 import { Offline } from '../teams/parts.tsx';
@@ -56,7 +56,7 @@ export default function Calendar({ user, path }: { user: User; path: string }) {
 }
 /** A line in plain words. What was understood is shown in the form before it is kept. */
 function Quick({ onRead }: { onRead: (f: NonNullable<ReturnType<typeof readQuick>>) => void }) {
-  const [line, setLine] = useState(''), read = useMemo(() => readQuick(line, localTime(Date.now(), here)), [line]);
+  const [line, setLine] = useState(''), read = useMemo(() => readQuick(line, localTime(Date.now(), here), language), [line]);
   return <form className="cal-quick" onSubmit={(e) => { e.preventDefault(); if (read) { onRead(read); setLine(''); } }}><label className="sr" htmlFor="cal-quick">{t('Write it in words')}</label><Sparkles /><input id="cal-quick" value={line} onChange={(e) => setLine(e.target.value)} placeholder={t('Lunch tomorrow 12:30')} autoComplete="off" />{line.trim() && <small role="status">{read ? `${read.title || t('No title')}: ${timeWords(read)}${read.rule ? `, ${ruleWords(read.rule, read.start)}` : ''}. ${t('Press Enter.')}` : t('Add a day or a time, such as “Friday 3pm”.')}</small>}</form>;
 }
 function Small({ day, first, store, onDay }: { day: string; first: number; store: CalendarStore; onDay: (d: string) => void }) {
