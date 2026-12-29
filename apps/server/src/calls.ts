@@ -5,7 +5,7 @@ import type { Teams, Message } from './teams.ts';
 
 /** Everyone sends to everyone, so more people than this would be too much for a home connection. */
 export const MOST = 8;
-export interface InCall { /** One device in this call. */ id: string; user: string; name: string; mic: boolean; cam: boolean; screen: boolean; hand: boolean; /** Wants no camera pictures, to save data. */ low: boolean }
+export interface InCall { /** One device in this call. */ id: string; user: string; name: string; mic: boolean; cam: boolean; screen: boolean; hand: boolean; /** Wants no camera pictures, to save data. */ low: boolean; /** Records the call. One person at a time, and everyone is told before it begins. */ rec: boolean }
 interface Member extends InCall { peer: Peer | null; timer?: NodeJS.Timeout }
 export interface Call { id: string; chat: string; at: string; by: string; video: boolean; people: InCall[]; /** All who were in it at some time. It does not ring for them again. */ were: string[] }
 interface Going { id: string; chat: string; at: number; by: string; video: boolean; people: Member[]; /** All who were in it at some time. */ were: Set<string> }
@@ -37,7 +37,7 @@ export class Calls {
     const found = this.find(peer); if (!found) return true; const [c, me] = found;
     if (s.t === 'leave') this.drop(c, me);
     else if (s.t === 'signal') { const to = c.people.find((p) => p.id === s.to); if (to?.peer && to !== me && s.data && typeof s.data === 'object') this.hub.say(to.peer, { t: 'signal', chat: c.chat, from: me.id, data: s.data }); }
-    else { for (const k of ['mic', 'cam', 'screen', 'hand', 'low'] as const) if (typeof s[k] === 'boolean') me[k] = s[k]; void this.tell(c.chat); }
+    else { for (const k of ['mic', 'cam', 'screen', 'hand', 'low'] as const) if (typeof s[k] === 'boolean') me[k] = s[k]; if (typeof s.rec === 'boolean') me.rec = s.rec && !c.people.some((p) => p !== me && p.rec); void this.tell(c.chat); }
     return true;
   }
   private find(peer: Peer): [Going, Member] | null { for (const c of this.going.values()) { const m = c.people.find((p) => p.peer === peer); if (m) return [c, m]; } return null; }
@@ -49,7 +49,7 @@ export class Calls {
     const back = c?.people.find((p) => p.id === s.was && p.user === peer.user); if (c && back) { clearTimeout(back.timer); back.peer = peer; this.hub.say(peer, { t: 'joined', chat, me: back.id, call: this.show(c), ice: this.ice(peer.user) }); return; }
     if (c && c.people.length - c.people.filter((p) => p.user === peer.user).length >= MOST) return this.hub.say(peer, { t: 'call-refused', chat, message: `A call can have ${MOST} people, and this one is full.` });
     if (old && old[0] !== c) this.drop(...old);
-    const me: Member = { id: randomUUID(), user: peer.user, name: why.name, mic: s.mic === true, cam: s.cam === true, screen: false, hand: false, low: s.low === true, peer };
+    const me: Member = { id: randomUUID(), user: peer.user, name: why.name, mic: s.mic === true, cam: s.cam === true, screen: false, hand: false, low: s.low === true, rec: false, peer };
     const first = !c; if (!c) { c = { id: randomUUID(), chat, at: Date.now(), by: peer.user, video: s.cam === true, people: [], were: new Set() }; this.going.set(chat, c); }
     // Someone who answers on another device moves there.
     for (const p of c.people.filter((x) => x.user === peer.user)) { clearTimeout(p.timer); if (p.peer) this.hub.say(p.peer, { t: 'call-moved', chat }); c.people = c.people.filter((x) => x !== p); }

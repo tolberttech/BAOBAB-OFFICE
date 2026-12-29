@@ -98,7 +98,7 @@ function TalkBar({ store, chat: c, panel, onPanel, onAsk }: { store: TeamStore; 
 /** A call in this chat that one can join. */
 function Going({ store, chat }: { store: TeamStore; chat: Chat }) {
   const call = store.calls.get(chat.id); if (!call || store.line.chat === chat.id) return null; const names = call.people.map((p) => p.name.split(' ')[0]).join(', ');
-  return <p className="notice call-going"><Phone /><span><b>{t('A call is going on')}</b> {names}</span><Button look="primary" onClick={() => void store.line.start(chat.id, false)}>{t('Join')}</Button><Button icon={<Video />} onClick={() => void store.line.start(chat.id, true)}>{t('With camera')}</Button></p>;
+  return <p className="notice call-going"><Phone /><span><b>{t('A call is going on')}</b> {names}{call.people.some((p) => p.rec) && <> · {t('This call is recorded')}</>}</span><Button look="primary" onClick={() => void store.line.start(chat.id, false)}>{t('Join')}</Button><Button icon={<Video />} onClick={() => void store.line.start(chat.id, true)}>{t('With camera')}</Button></p>;
 }
 function People({ store, chat: c, onAsk }: { store: TeamStore; chat: Chat; onAsk: (a: Ask) => void }) {
   const team = store.team(c.team), own = c.createdBy === store.me.id || !!team?.people.some((p) => p.id === store.me.id && p.role === 'owner'), all = store.peopleOf(c.id).toSorted((a, b) => Number(store.here.has(b.id)) - Number(store.here.has(a.id)) || a.name.localeCompare(b.name)), choose = c.kind === 'group' || c.closed;

@@ -1,14 +1,15 @@
 /** The call on the screen: large, or as a small picture beside the work. And the card when somebody calls. */
 import './look.css';
-import { Camera, CameraOff, Hand, Maximize2, MessageSquare, Mic, MicOff, Minimize2, MonitorUp, MonitorX, Phone, PhoneOff, Settings2, Video } from 'lucide-react';
+import { Camera, CameraOff, Disc, Hand, Maximize2, MessageSquare, Mic, MicOff, Minimize2, MonitorUp, MonitorX, Phone, PhoneOff, Settings2, Video } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n.ts';
 import { go } from '../router.ts';
-import { Avatar, Button, IconButton, Popover, toast } from '../ui/kit.tsx';
+import { Avatar, Button, Dialog, IconButton, Popover, toast } from '../ui/kit.tsx';
 import { pickFile } from '../actions.ts';
 import { keepPicture, ownPicture, type Backdrop } from './backdrop.ts';
 import type { Calls } from './calls.ts';
 import { columns, lasting } from './measure.ts';
+import { canRecord } from './record.ts';
 import type { TeamStore } from './store.ts';
 
 export default function CallView({ store }: { store: TeamStore }) {
@@ -34,7 +35,7 @@ function places(store: TeamStore, line: Calls): Place[] {
 const Tile = ({ p }: { p: Place }) => <li className="tile" data-speaking={p.speaking || undefined} aria-label={p.own ? t('You') : p.name}>{p.picture ? <Picture stream={p.picture} mirror={p.own} label={p.own ? t('Your camera') : t('Camera of {name}', { name: p.name })} /> : <Avatar name={p.name} decorative />}<span className="tile-name">{!p.mic && <MicOff aria-label={t('Microphone off')} />}{p.own ? t('You') : p.name}</span>{p.hand && <span className="tile-hand" role="img" aria-label={t('Hand up')}>✋</span>}{p.note && <small className="tile-note">{p.note}</small>}</li>;
 
 function Stage({ store, line }: { store: TeamStore; line: Calls }) {
-  const chat = store.chat(line.chat!), room = useRef<HTMLUListElement>(null), [size, setSize] = useState({ w: 1000, h: 600 }), box = useRef<HTMLElement>(null), all = places(store, line), sharing = line.others.find((p) => p.screen), l = sharing && line.links.get(sharing.id), others = line.others.length, name = chat ? store.nameOf(chat) : '';
+  const chat = store.chat(line.chat!), room = useRef<HTMLUListElement>(null), [size, setSize] = useState({ w: 1000, h: 600 }), box = useRef<HTMLElement>(null), all = places(store, line), sharing = line.others.find((p) => p.screen), l = sharing && line.links.get(sharing.id), others = line.others.length, taper = line.taper, name = chat ? store.nameOf(chat) : '';
   useLayoutEffect(() => { const e = room.current; if (!e) return; const o = new ResizeObserver(() => setSize({ w: e.clientWidth, h: e.clientHeight })); o.observe(e); return () => o.disconnect(); }, []);
   useEffect(() => { const before = document.activeElement as HTMLElement | null; box.current?.focus(); return () => before?.isConnected ? before.focus() : undefined; }, []);
   const cols = columns(all.length, size.w, size.h), wide = l ? undefined : Math.floor(Math.min((size.w - 10 * (cols - 1)) / cols, ((size.h - 10 * (Math.ceil(all.length / cols) - 1)) / Math.ceil(all.length / cols)) * 16 / 9));
@@ -45,17 +46,19 @@ function Stage({ store, line }: { store: TeamStore; line: Calls }) {
         {sharing && l && <figure className="shared"><Picture stream={l.screen} fit label={t('Screen of {name}', { name: sharing.name })} /><figcaption>{t('{name} is showing their screen', { name: sharing.name })}</figcaption></figure>}
         <ul className="tiles" ref={room} tabIndex={l ? 0 : undefined} aria-label={t('People in this call')} style={wide ? { '--tile': `${wide}px` } as React.CSSProperties : undefined}>{all.map((p) => <Tile key={p.id} p={p} />)}</ul>
       </div>
+      {taper && <p className="own-screen taping" role="status"><Disc aria-hidden="true" />{taper.id === line.me ? t('You are recording this call. Everyone was told.') : t('{name} is recording this call.', { name: taper.name })} {taper.id === line.me && <Button onClick={() => line.setRec(false)}>{t('Stop the recording')}</Button>}</p>}
       {line.screen && <p className="own-screen"><MonitorUp />{t('Everyone in this call sees your screen.')} <Button onClick={() => void line.setScreen(false)}>{t('Stop')}</Button></p>}
       <Buttons store={store} line={line} />
     </section>
   );
 }
-const Press = ({ on, label, icon, look, onClick }: { on?: boolean; label: string; icon: ReactNode; look?: 'end'; onClick: () => void }) => <button type="button" className="call-button" data-look={look} aria-pressed={on} aria-label={label} title={label} onClick={onClick}>{icon}</button>;
+const Press = ({ on, label, icon, look, disabled, onClick }: { on?: boolean; disabled?: boolean; label: string; icon: ReactNode; look?: 'end'; onClick: () => void }) => <button type="button" className="call-button" data-look={look} aria-pressed={on} aria-label={label} title={label} disabled={disabled} onClick={onClick}>{icon}</button>;
 function Buttons({ store, line }: { store: TeamStore; line: Calls }) {
-  const chat = store.chat(line.chat!);
+  const chat = store.chat(line.chat!), [asking, setAsking] = useState(false);
   return <div className="call-buttons" role="toolbar" aria-label={t('Call')}>
     <Press on={line.mic} label={t('Microphone')} icon={line.mic ? <Mic /> : <MicOff />} onClick={() => void line.setMic(!line.mic)} /><Press on={line.cam} label={t('Camera')} icon={line.cam ? <Camera /> : <CameraOff />} onClick={() => void line.setCam(!line.cam)} />
     {line.canShare && <Press on={!!line.screen} label={t('Show my screen')} icon={line.screen ? <MonitorX /> : <MonitorUp />} onClick={() => void line.setScreen(!line.screen)} />}<Press on={line.hand} label={t('Hand up')} icon={<Hand />} onClick={() => line.setHand(!line.hand)} />
+    {canRecord() && <Press on={line.rec !== 'no'} label={t('Record')} icon={<Disc />} disabled={line.state !== 'in' || (!!line.taper && line.rec === 'no')} onClick={() => (line.rec === 'no' ? setAsking(true) : line.setRec(false))} />}{asking && <Dialog title={t('Record this call?')} onClose={() => setAsking(false)}><p>{t('Everyone in the call is told, also those who join later. Ask them whether they agree: in many countries that is the law.')}</p><p>{t('Voices, cameras and a shared screen are recorded on your device, for three hours at most. Keep Baobab open until you stop.')}</p><footer><Button onClick={() => setAsking(false)}>{t('Cancel')}</Button><Button look="primary" icon={<Disc />} onClick={() => { setAsking(false); line.setRec(true); }}>{t('Start recording')}</Button></footer></Dialog>}
     {chat && <Press label={t('Messages')} icon={<MessageSquare />} onClick={() => { line.setBig(false); go(`/teams/${chat.id}`); }} />}<Popover align="right" label={t('Devices and data')} button={<Settings2 />}>{() => <Devices line={line} />}</Popover><Press look="end" label={t('Leave the call')} icon={<PhoneOff />} onClick={line.leave} /></div>;
 }
 function Devices({ line }: { line: Calls }) {
@@ -79,5 +82,5 @@ function Corner({ store, line }: { store: TeamStore; line: Calls }) {
   const [side, setSide] = useState(() => localStorage.getItem('baobab-call-side') ?? 'right');
   return <section className="call-corner" data-side={side} aria-label={t('Call: {name}', { name })}>
     <button type="button" className="corner-picture" onClick={() => line.setBig(true)} aria-label={t('Make the call large')}>{sharing && l ? <Picture stream={l.screen} fit label={t('Screen of {name}', { name: sharing.name })} /> : p.picture ? <Picture stream={p.picture} mirror={p.own} label={p.name} /> : <Avatar name={p.name} decorative />}<span className="corner-size" aria-hidden="true"><Maximize2 /></span></button>
-    <div className="corner-foot"><button type="button" className="corner-name" title={t('Move to the other side')} onClick={() => { const next = side === 'right' ? 'left' : 'right'; setSide(next); localStorage.setItem('baobab-call-side', next); }}><b>{name}</b><Clock from={line.others.length ? line.call?.at : undefined} /><span className="sr">{t('Move to the other side')}</span></button><Press on={line.mic} label={t('Microphone')} icon={line.mic ? <Mic /> : <MicOff />} onClick={() => void line.setMic(!line.mic)} /><Press look="end" label={t('Leave the call')} icon={<PhoneOff />} onClick={line.leave} /></div></section>;
+    <div className="corner-foot"><button type="button" className="corner-name" title={t('Move to the other side')} onClick={() => { const next = side === 'right' ? 'left' : 'right'; setSide(next); localStorage.setItem('baobab-call-side', next); }}><b>{line.taper && <Disc className="tape" aria-label={t('This call is recorded')} />}{name}</b><Clock from={line.others.length ? line.call?.at : undefined} /><span className="sr">{t('Move to the other side')}</span></button><Press on={line.mic} label={t('Microphone')} icon={line.mic ? <Mic /> : <MicOff />} onClick={() => void line.setMic(!line.mic)} /><Press look="end" label={t('Leave the call')} icon={<PhoneOff />} onClick={line.leave} /></div></section>;
 }

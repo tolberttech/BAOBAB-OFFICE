@@ -14,7 +14,7 @@ export interface Someone { id: string; name: string }
 export interface SentFile { id: string | null; name: string; kind: Kind; role: 'viewer' | 'editor' | null }
 export interface ChatEvent { did: 'made' | 'added' | 'removed' | 'left' | 'renamed' | 'called'; people?: string[]; name?: string; seconds?: number; count?: number; video?: boolean }
 /** One device in a call. */
-export interface InCall { id: string; user: string; name: string; mic: boolean; cam: boolean; screen: boolean; hand: boolean; low: boolean }
+export interface InCall { id: string; user: string; name: string; mic: boolean; cam: boolean; screen: boolean; hand: boolean; low: boolean; rec?: boolean }
 export interface Call { id: string; chat: string; at: string; by: string; video: boolean; people: InCall[]; were: string[] }
 export interface Poll { choices: string[]; many: boolean; closed: boolean; votes: string[][]; /** Nobody is named: `people` have chosen, `counts` come when it has ended, `mine` is what this person chose. */ secret?: boolean; people?: number; counts?: number[]; mine?: number[] }
 export interface Message { id: string; chat: string; n: number; rev: number; by: string | null; name: string | null; body: string; event: ChatEvent | null; replyTo: string | null; mentions: string[]; everyone: boolean; at: string; edited: boolean; deleted: boolean; files: SentFile[]; reactions: { emoji: string; by: string[] }[]; poll?: Poll | null; pinned?: boolean; /** Only on this device: not sent yet, or refused. */ waiting?: true; problem?: string }

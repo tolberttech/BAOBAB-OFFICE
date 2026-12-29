@@ -23,6 +23,8 @@ test('a call rings, connects two people, passes greetings only between them, and
   // Someone outside can neither join nor speak to them.
   e.say({ t: 'signal', to: first.me, data: { sdp: 'let me in' } }); e.say({ t: 'join', chat: id }); await until(() => e.of('call-refused').length === 1); assert.equal(a.of('signal').length, 1); assert.equal(e.of('call').length, 0); assert.equal(a.of('declined').length, 1);
   k.say({ t: 'state', hand: true, mic: false, user: ama.id }); await until(() => a.call()!.people[1]!.hand); assert.equal(a.call()!.people[1]!.mic, false); assert.equal(a.call()!.people[1]!.user, kofi.id);
+  // One person records at a time, and everyone hears of it.
+  k.say({ t: 'state', rec: true }); await until(() => a.call()!.people[1]!.rec); a.say({ t: 'state', rec: true, mic: false }); await until(() => !k.call()!.people[0]!.mic); assert.equal(k.call()!.people[0]!.rec, false); k.say({ t: 'state', rec: false }); await until(() => !a.call()!.people[1]!.rec);
   k.say({ t: 'leave' }); await until(() => a.call()!.people.length === 1); a.say({ t: 'leave' }); await until(() => a.call() === null && k.call() === null); await until(() => k.heard.some((h) => h.t === 'message' && h.message.event?.did === 'called')); const [done] = await events(kofi, id); assert.equal(done!.count, 2); assert.equal(done!.video, true);
 });
 
