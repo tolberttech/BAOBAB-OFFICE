@@ -170,7 +170,8 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 
 - A call has at most 8 people, because everyone sends to everyone. Larger meetings need a media server.
 - Behind many home and phone networks two people can only reach each other with the help of a STUN or TURN server. None is set by default, and then calls work mainly inside one network: see [Deployment](DEPLOYMENT.md). When no way is found, the call says so.
-- A shared screen comes without its sound. No recording, no subtitles, no blurred background, and no guests without an account.
+- A shared screen comes without its sound. No recording, no subtitles, and no guests without an account.
+- The room behind a person is blurred or replaced on their own device, at most about 20 pictures a second and fewer on a weak one. Around hair and fast hands a little of the room can show through, so it is a courtesy and not a safe way to hide a secret. It was tested in Chromium without a graphics card; when it fails, the camera goes off instead of showing the room.
 - Calls were tested in Chromium with an artificial camera and microphone, on one computer. They have not been tested between real networks, in Firefox or in Safari.
 - A call rings only while Baobab is open. When the server starts again, calls end and must be started anew.
 - In a secret poll nobody in the chat sees who chose what, but whoever runs the server could read it in the database. With very few people the result alone can say it, for example when all chose the same. Messages planned for later go out within about five seconds of their time, while the server runs; up to 100 can wait for each person. Planning needs a connection.

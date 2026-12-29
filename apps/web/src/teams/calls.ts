@@ -7,6 +7,7 @@ import { t } from '../i18n.ts';
 import { toast } from '../ui/kit.tsx';
 import { share } from './measure.ts';
 import type { Call, InCall, TeamStore } from './store.ts';
+import type { Backdrop, Dressed } from './backdrop.ts';
 
 interface Said { sdp?: RTCSessionDescriptionInit; ice?: RTCIceCandidateInit | null; again?: boolean }
 export interface Link { id: string; pc: RTCPeerConnection; offers: boolean; sound: HTMLAudioElement; camera: MediaStream; screen: MediaStream; state: 'connecting' | 'on' | 'lost'; since: number; early: RTCIceCandidateInit[]; busy: Promise<unknown>; speaking: boolean; /** When something was last heard. Short pauses do not count as silence. */ loud: number; ready: boolean }
@@ -17,7 +18,7 @@ export class Calls {
   readonly store: TeamStore; private listeners = new Set<() => void>(); version = 0;
   /** The chat whose call this device is in. */
   chat: string | null = null; me: string | null = null; state: 'none' | 'joining' | 'in' = 'none'; big = true; links = new Map<string, Link>();
-  mic = true; cam = false; hand = false; low = remember('low') === '1'; /** The own camera and screen, to show them. */ camera: MediaStream | null = null; screen: MediaStream | null = null; private voice: MediaStreamTrack | null = null;
+  mic = true; cam = false; hand = false; low = remember('low') === '1'; /** What stands behind the person instead of the room. */ behind = (remember('back') ?? '') as Backdrop | ''; private raw: MediaStream | null = null; private dressed: Dressed | null = null; /** The own camera and screen, as others see them. */ camera: MediaStream | null = null; screen: MediaStream | null = null; private voice: MediaStreamTrack | null = null;
   /** Calls that ring here. */
   ringing: string[] = []; private heard = new Set<string>(); private ice: Ice = { servers: [], only: false }; private timers = new Map<string, number>(); private poll = 0; private alone = 0; private quiet: (() => void) | null = null; private awake: WakeLockSentinel | null = null; private turn = 0;
   constructor(store: TeamStore) { this.store = store; addEventListener('pagehide', this.away); addEventListener('online', this.renew); document.addEventListener('visibilitychange', this.stayAwake); }
@@ -37,15 +38,15 @@ export class Calls {
     const voice = await this.ask({ audio: this.voiceWish() }).catch((e) => { this.explain(e, 'mic'); return null; }), picture = camera && turn === this.turn ? await this.ask({ video: this.cameraWish() }).catch((e) => { this.explain(e, 'cam'); return null; }) : null;
     // The person may have pressed Leave while the browser was asking.
     if (turn !== this.turn) { for (const s of [voice, picture]) s?.getTracks().forEach((x) => x.stop()); return; }
-    this.voice = voice?.getAudioTracks()[0] ?? null; this.mic = !!this.voice; if (picture) this.seen(picture); this.cam = !!this.camera; this.tell(); this.enter();
+    this.voice = voice?.getAudioTracks()[0] ?? null; this.mic = !!this.voice; if (picture) { await this.seen(picture); if (turn !== this.turn) return; } this.cam = !!this.camera; this.tell(); this.enter();
   }
   private enter(was?: string) { this.store.speak({ t: 'join', chat: this.chat, mic: this.mic, cam: this.cam, low: this.low, ...(was ? { was } : {}) }); }
   leave = () => {
     this.turn++; if (this.state === 'none') return; this.store.speak({ t: 'leave' }); this.end();
   };
   private end() {
-    this.turn++; for (const l of [...this.links.values()]) this.cut(l); this.voice?.stop(); this.camera?.getTracks().forEach((x) => x.stop()); this.screen?.getTracks().forEach((x) => x.stop()); clearInterval(this.poll); clearTimeout(this.alone); this.poll = 0; this.alone = 0;
-    this.voice = null; this.camera = null; this.screen = null; this.chat = null; this.me = null; this.state = 'none'; void this.awake?.release().catch(() => {}); this.awake = null; this.ring(); this.tell();
+    this.turn++; for (const l of [...this.links.values()]) this.cut(l); this.voice?.stop(); this.unseen(); this.screen?.getTracks().forEach((x) => x.stop()); clearInterval(this.poll); clearTimeout(this.alone); this.poll = 0; this.alone = 0;
+    this.voice = null; this.screen = null; this.chat = null; this.me = null; this.state = 'none'; void this.awake?.release().catch(() => {}); this.awake = null; this.ring(); this.tell();
   }
   /** After the connection to the server came back: the same place, if it is still there. */
   back() { if (this.state !== 'none') this.enter(this.me ?? undefined); }
@@ -124,12 +125,20 @@ export class Calls {
   private cameraWish(): MediaTrackConstraints { return { width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 24, max: 30 }, ...(remember('cam') ? { deviceId: { ideal: remember('cam') } } : { facingMode: 'user' }) }; }
   private ask(what: MediaStreamConstraints) { if (!navigator.mediaDevices) return Promise.reject(new DOMException('', 'NotSupportedError')); return navigator.mediaDevices.getUserMedia(what); }
   private explain(e: unknown, what: 'mic' | 'cam') { const name = (e as DOMException)?.name; toast(name === 'NotAllowedError' ? (what === 'mic' ? t('The browser does not let Baobab use the microphone, so nobody can hear you. Allow it beside the address of this page.') : t('The browser does not let Baobab use the camera. Allow it beside the address of this page.')) : name === 'NotFoundError' ? (what === 'mic' ? t('No microphone was found. You can listen, but nobody can hear you.') : t('No camera was found.')) : what === 'mic' ? t('The microphone could not be started. Perhaps another program is using it.') : t('The camera could not be started. Perhaps another program is using it.'), { error: true }); }
-  private seen(s: MediaStream) { this.camera?.getTracks().forEach((x) => x.stop()); this.camera = s; s.getVideoTracks()[0]!.onended = () => { if (this.camera === s) void this.setCam(false); }; }
+  private async seen(s: MediaStream) { this.unseen(); this.raw = s; s.getVideoTracks()[0]!.onended = () => { if (this.raw === s) void this.setCam(false); }; await this.clothe(); }
+  private unseen() { this.dressed?.end(); this.dressed = null; this.raw?.getTracks().forEach((x) => x.stop()); this.raw = null; this.camera = null; }
+  /** Puts the chosen backdrop behind the person. When that fails the room is not shown: the camera goes off. */
+  private async clothe() {
+    const raw = this.raw; if (!raw) return; this.dressed?.end(); this.dressed = null; if (!this.behind) { this.camera = raw; return; } this.camera = null;
+    const failed = () => { if (this.raw !== raw) return; this.unseen(); this.cam = false; this.refill(); this.done(); toast(t('The room behind you could not be hidden, so your camera is off. Choose “As it is” to show it.'), { error: true }); };
+    try { const { dress } = await import('./backdrop.ts'); if (this.raw !== raw || !this.behind) return; const d = await dress(raw, this.behind, failed); if (this.raw !== raw || !this.behind) { d.end(); return; } this.dressed = d; this.camera = d.stream; } catch { failed(); }
+  }
+  async setBack(kind: Backdrop | '') { this.behind = kind; localStorage.setItem('baobab-call-back', kind); if (kind && this.dressed) await this.dressed.change(kind); else if (this.raw) { await this.clothe(); this.refill(); } this.tell(); }
   private refill() { for (const l of this.links.values()) this.work(l, () => this.fill(l)); void this.tune(); }
   private done() { this.say(); this.tell(); }
   async setMic(on: boolean) { if (on && !this.voice) { const turn = this.turn, s = await this.ask({ audio: this.voiceWish() }).catch((e) => { this.explain(e, 'mic'); return null; }); if (!s || turn !== this.turn) { s?.getTracks().forEach((x) => x.stop()); return; } this.voice = s.getAudioTracks()[0]!; this.refill(); } if (this.voice) this.voice.enabled = on; this.mic = on; this.done(); }
   async setCam(on: boolean) {
-    if (on === this.cam) return; if (!on) { this.camera?.getTracks().forEach((x) => x.stop()); this.camera = null; } else { const turn = this.turn, s = await this.ask({ video: this.cameraWish() }).catch((e) => { this.explain(e, 'cam'); return null; }); if (!s || turn !== this.turn) { s?.getTracks().forEach((x) => x.stop()); return; } this.seen(s); }
+    if (on === this.cam) return; if (!on) this.unseen(); else { const turn = this.turn, s = await this.ask({ video: this.cameraWish() }).catch((e) => { this.explain(e, 'cam'); return null; }); if (!s || turn !== this.turn) { s?.getTracks().forEach((x) => x.stop()); return; } await this.seen(s); if (turn !== this.turn || this.raw !== s) return; }
     this.cam = on; this.refill(); this.done();
   }
   get canShare() { return typeof navigator.mediaDevices?.getDisplayMedia === 'function'; }

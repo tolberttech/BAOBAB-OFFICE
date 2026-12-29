@@ -4,7 +4,9 @@ import { Camera, CameraOff, Hand, Maximize2, MessageSquare, Mic, MicOff, Minimiz
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n.ts';
 import { go } from '../router.ts';
-import { Avatar, Button, IconButton, Popover } from '../ui/kit.tsx';
+import { Avatar, Button, IconButton, Popover, toast } from '../ui/kit.tsx';
+import { pickFile } from '../actions.ts';
+import { keepPicture, ownPicture, type Backdrop } from './backdrop.ts';
 import type { Calls } from './calls.ts';
 import { columns, lasting } from './measure.ts';
 import type { TeamStore } from './store.ts';
@@ -59,7 +61,15 @@ function Buttons({ store, line }: { store: TeamStore; line: Calls }) {
 function Devices({ line }: { line: Calls }) {
   const [all, setAll] = useState<MediaDeviceInfo[]>([]), [low, setLow] = useState(line.low); useEffect(() => { void navigator.mediaDevices?.enumerateDevices().then(setAll).catch(() => {}); }, []);
   const kinds = [['mic', 'audioinput', t('Microphone')], ['cam', 'videoinput', t('Camera')], ...('setSinkId' in HTMLMediaElement.prototype ? [['speaker', 'audiooutput', t('Loudspeaker')]] : [])] as ['mic' | 'cam' | 'speaker', string, string][];
-  return <div className="call-devices">{kinds.map(([kind, of, label]) => { const list = all.filter((d) => d.kind === of && d.deviceId); return <label key={kind} className="field">{label}<select defaultValue={localStorage.getItem(`baobab-call-${kind}`) ?? ''} disabled={!list.length} onChange={(e) => void line.use(kind, e.target.value)}>{!list.length && <option value="">{t('Nothing found')}</option>}{list.map((d, i) => <option key={d.deviceId} value={d.deviceId}>{d.label || `${label} ${i + 1}`}</option>)}</select></label>; })}<label className="check"><input type="checkbox" checked={low} onChange={(e) => { setLow(e.target.checked); line.setLow(e.target.checked); }} />{t('Only voices')}</label><p className="hint">{t('Saves data: the cameras of others are not sent to you. You still see a shared screen.')}</p></div>;
+  return <div className="call-devices"><Behind line={line} />{kinds.map(([kind, of, label]) => { const list = all.filter((d) => d.kind === of && d.deviceId); return <label key={kind} className="field">{label}<select defaultValue={localStorage.getItem(`baobab-call-${kind}`) ?? ''} disabled={!list.length} onChange={(e) => void line.use(kind, e.target.value)}>{!list.length && <option value="">{t('Nothing found')}</option>}{list.map((d, i) => <option key={d.deviceId} value={d.deviceId}>{d.label || `${label} ${i + 1}`}</option>)}</select></label>; })}<label className="check"><input type="checkbox" checked={low} onChange={(e) => { setLow(e.target.checked); line.setLow(e.target.checked); }} />{t('Only voices')}</label><p className="hint">{t('Saves data: the cameras of others are not sent to you. You still see a shared screen.')}</p></div>;
+}
+
+const BACKS: [Backdrop | '', string][] = [['', 'As it is'], ['soft', 'A little blurred'], ['strong', 'Very blurred'], ['navy', 'Dark blue'], ['green', 'Green'], ['own', 'My picture']];
+/** What others see behind the person. */
+function Behind({ line }: { line: Calls }) {
+  const [own, setOwn] = useState(ownPicture), pick = async () => { const f = await pickFile('image/png,image/jpeg,image/webp'); if (!f) return; try { await keepPicture(f); setOwn(ownPicture()); await line.setBack('own'); } catch { toast(t('This picture could not be used.'), { error: true }); } };
+  return <fieldset className="call-backs"><legend>{t('Behind you')}</legend><div>{BACKS.map(([k, name]) => <button type="button" key={k} data-back={k || 'none'} aria-pressed={line.behind === k} style={k === 'own' && own ? { backgroundImage: `url(${own})` } : undefined} onClick={() => (k === 'own' && (!own || line.behind === 'own') ? void pick() : void line.setBack(k))}><span>{k === 'own' ? (own && line.behind === 'own' ? t('Other picture…') : own ? t(name) : t('My picture…')) : t(name)}</span></button>)}</div>
+    <p className="hint">{t('This is done on your device. The first time, about 2 MB are fetched for it.')}</p></fieldset>;
 }
 
 /** The call in a corner, while the person works on. It can be put in any corner. */

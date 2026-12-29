@@ -1,6 +1,7 @@
 Baobab Office contains the following open-source software. Made by: npm run notices
 Builds of a package for one kind of computer carry the licence of that package.
 The letters of the languages in @tesseract.js-data come from the Tesseract project (tessdata_best), under the Apache License 2.0, which is printed under tesseract.js.
+The program in @mediapipe/selfie_segmentation and its model come from the MediaPipe project of Google, under the same Apache License 2.0.
 
 ================================================================================
 @electric-sql/pglite@0.6.4  (Apache-2.0)
@@ -700,6 +701,11 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+================================================================================
+@mediapipe/selfie_segmentation@0.1.1675465747  (Apache-2.0)
+
+The package contains no licence file; its package.json names the licence above.
 
 ================================================================================
 @napi-rs/canvas@1.2.1  (MIT)

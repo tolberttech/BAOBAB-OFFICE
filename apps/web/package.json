@@ -17,6 +17,7 @@
     "@baobab/sheets": "^0.1.0",
     "@baobab/slides": "^0.1.0",
     "@fontsource/stix-two-math": "^6.0.0",
+    "@mediapipe/selfie_segmentation": "0.1.1675465747",
     "@tesseract.js-data/afr": "^1.0.0",
     "@tesseract.js-data/amh": "^1.0.0",
     "@tesseract.js-data/ara": "^1.0.0",
