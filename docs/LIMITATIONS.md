@@ -2,7 +2,7 @@
 
 ## The product
 
-Not built: Mail, Calendar, Forms, calls and meetings, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
+Not built: Mail, Calendar, Forms, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
 
 ## Writer
 
@@ -85,7 +85,12 @@ Not built: Mail, Calendar, Forms, calls and meetings, Grandpa AI, desktop apps, 
 
 ## Teams
 
-- No calls, meetings or screen sharing yet. No pinned messages, polls or planned messages.
+- A call has at most 8 people, because everyone sends to everyone. Larger meetings need a media server.
+- Behind many home and phone networks two people can only reach each other with the help of a STUN or TURN server. None is set by default, and then calls work mainly inside one network: see [Deployment](DEPLOYMENT.md). When no way is found, the call says so.
+- A shared screen comes without its sound. No recording, no subtitles, no blurred background, and no guests without an account.
+- Calls were tested in Chromium with an artificial camera and microphone, on one computer. They have not been tested between real networks, in Firefox or in Safari.
+- A call rings only while Baobab is open. When the server starts again, calls end and must be started anew.
+- No pinned messages, polls or planned messages.
 - News arrives while Baobab is open, also behind other windows. Nothing arrives while it is closed: that needs a push service.
 - A file sent in a chat opens for its people while the message exists. This holds for files of the person who sends it. A file of someone else opens only for people who may already see it.
 - People who are added to a chat can read everything written before. The app says so when they are added.

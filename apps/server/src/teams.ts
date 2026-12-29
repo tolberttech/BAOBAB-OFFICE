@@ -8,7 +8,7 @@ import { clean } from './files.ts';
 export type ChatKind = 'direct' | 'group' | 'channel';
 export interface SentFile { /** Empty once the file was deleted. */ id: string | null; name: string; kind: string; role: 'viewer' | 'editor' | null }
 /** What happened in a chat, told between the messages. */
-export interface ChatEvent { did: 'made' | 'added' | 'removed' | 'left' | 'renamed'; people?: string[]; name?: string }
+export interface ChatEvent { did: 'made' | 'added' | 'removed' | 'left' | 'renamed' | 'called'; people?: string[]; name?: string; /** Of a call: how long, how many people were in it, and whether it began with a camera. */ seconds?: number; count?: number; video?: boolean }
 export interface Message { id: string; chat: string; n: number; rev: number; by: string | null; name: string | null; body: string; event: ChatEvent | null; replyTo: string | null; mentions: string[]; everyone: boolean; at: string; edited: boolean; deleted: boolean; files: SentFile[]; reactions: { emoji: string; by: string[] }[] }
 export interface Person { id: string; name: string }
 export interface Chat { id: string; kind: ChatKind; team: string | null; name: string; about: string; closed: boolean; main: boolean; createdBy: string | null; /** Not given for channels that are open to the whole team. */ people: Person[] | null; /** Up to where the others have read, in chats without a team. */ reads: Record<string, number>; readTo: number; unread: number; mentioned: number; muted: boolean; pinned: boolean; blocked: boolean; /** Notes to oneself. */ self: boolean; last: { n: number; name: string | null; by: string | null; body: string; files: number; event: ChatEvent | null; at: string } | null; at: string }
@@ -42,6 +42,15 @@ export class Teams {
   async teamPeople(team: string): Promise<string[]> { return (await this.db.query('SELECT user_id FROM team_members WHERE team_id = $1', [team])).map((r) => r.user_id); }
   /** Everyone who shares a chat or a team with this person. Only they learn that somebody is here. */
   async known(user: string): Promise<string[]> { return (await this.db.query(`SELECT DISTINCT p.id FROM chats_of($1) c, LATERAL people_of(c.id) p WHERE p.id <> $1`, [user])).map((r) => r.id); }
+  /** Whether one of the two people of a chat has blocked the other. */
+  private async apart(q: Queryable, user: string, chat: string, kind: ChatKind) { return kind === 'direct' && (await q.query('SELECT 1 FROM blocks b JOIN chat_members m ON m.chat_id = $2 AND m.user_id IN (b.user_id, b.other_id) AND m.user_id <> $1 WHERE $1 IN (b.user_id, b.other_id)', [user, chat])).length > 0; }
+  /** The reason why this person cannot call here, if there is one, and the name to show there. */
+  async whyNoCall(user: string, chat: string): Promise<{ no?: string; name: string }> {
+    const c = await this.access(this.db, user, chat).catch(() => null), [u] = await this.db.query('SELECT name FROM users WHERE id = $1', [user]); if (!c || !u) return { no: 'This chat does not exist, or you are not in it.', name: '' };
+    return { name: u.name, ...(await this.apart(this.db, user, chat, c.kind) ? { no: 'This call is not possible, because one of you has blocked the other.' } : {}) };
+  }
+  /** Writes down that there was a call. */
+  async called(chat: string, by: string, event: ChatEvent): Promise<Message | null> { const id = await this.db.tx(async (q) => ((await q.query('SELECT 1 FROM chats c, users u WHERE c.id = $1 AND u.id = $2', [chat, by])).length ? this.tellEvent(q, chat, by, event) : null)); return id ? message((await this.db.query(`${MESSAGE} WHERE m.id = $1`, [id]))[0]!) : null; }
   async inChat(user: string, chat: string): Promise<boolean> { return this.access(this.db, user, chat).then(() => true, () => false); }
 
   // ---- Lists -------------------------------------------------------------------------------------------------------------
@@ -102,7 +111,7 @@ export class Teams {
     }
     return [...out.values()];
   }
-  private async tellEvent(q: Queryable, chat: string, user: string, event: ChatEvent) { await this.order(q); await q.query(`INSERT INTO messages (id, chat_id, n, rev, user_id, event) SELECT $1, $2, x.n, x.n, $3, $4::jsonb FROM (SELECT nextval('message_rev') AS n) x`, [randomUUID(), chat, user, JSON.stringify(event)]); }
+  private async tellEvent(q: Queryable, chat: string, user: string, event: ChatEvent): Promise<string> { const id = randomUUID(); await this.order(q); await q.query(`INSERT INTO messages (id, chat_id, n, rev, user_id, event) SELECT $1, $2, x.n, x.n, $3, $4::jsonb FROM (SELECT nextval('message_rev') AS n) x`, [id, chat, user, JSON.stringify(event)]); return id; }
   /** Numbers must become visible in their order, or a device asking for news could miss one. */
   private async order(q: Queryable) { await q.query('SELECT pg_advisory_xact_lock(724005)'); }
 
@@ -190,7 +199,7 @@ export class Teams {
   /** The browser chooses the id, so a message that was sent twice over a bad connection appears once. */
   async post(user: string, chat: string, id: string, b: { body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; role: 'viewer' | 'editor' }[] }): Promise<Message> {
     await this.db.tx(async (q) => {
-      const c = await this.access(q, user, chat); if (c.kind === 'direct' && (await q.query('SELECT 1 FROM blocks b JOIN chat_members m ON m.chat_id = $2 AND m.user_id IN (b.user_id, b.other_id) AND m.user_id <> $1 WHERE $1 IN (b.user_id, b.other_id)', [user, chat])).length) throw forbidden('This message cannot be sent, because one of you has blocked the other.');
+      const c = await this.access(q, user, chat); if (await this.apart(q, user, chat, c.kind)) throw forbidden('This message cannot be sent, because one of you has blocked the other.');
       let reply: string | null = null; if (b.replyTo) { const [r] = await q.query('SELECT id, reply_to FROM messages WHERE id = $1 AND chat_id = $2', [b.replyTo, chat]); /* In a channel everything under a post answers the post itself. */ reply = r ? (c.kind === 'channel' ? r.reply_to ?? r.id : r.id) : null; }
       const inside = new Set((await q.query('SELECT id FROM people_of($1)', [chat])).map((r) => r.id)); await this.order(q);
       const [made] = await q.query(`INSERT INTO messages (id, chat_id, n, rev, user_id, body, reply_to, mentions, everyone) SELECT $1, $2, x.n, x.n, $3, $4, $5, $6::uuid[], $7 FROM (SELECT nextval('message_rev') AS n) x ON CONFLICT (id) DO NOTHING RETURNING id`, [id, chat, user, clean(b.body), reply, b.mentions.filter((m) => inside.has(m)), b.everyone && c.kind !== 'direct']);

@@ -19,6 +19,10 @@ services:
       ALLOW_REGISTRATION: "${ALLOW_REGISTRATION:-true}"
       # Host and port of a ClamAV server. Every uploaded file is then checked for viruses.
       CLAMAV: "${CLAMAV:-}"
+      # Helpers for calls between different networks: see docs/DEPLOYMENT.md.
+      ICE_SERVERS: "${ICE_SERVERS:-}"
+      TURN_SECRET: "${TURN_SECRET:-}"
+      TURN_ONLY: "${TURN_ONLY:-false}"
       STORAGE_LIMIT_MB: "${STORAGE_LIMIT_MB:-1024}"
       LOG_LEVEL: "${LOG_LEVEL:-info}"
   proxy:

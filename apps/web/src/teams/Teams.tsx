@@ -1,5 +1,5 @@
 /** Baobab Teams: chats, teams and their channels. */
-import { ArrowLeft, AtSign, Ban, Bell, BellOff, ChevronDown, Ellipsis, Files as FilesIcon, Hash, Lock, LogOut, MessageSquarePlus, NotebookPen, Pencil, Pin, PinOff, Plus, Search, Settings2, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { ArrowLeft, AtSign, Ban, Bell, BellOff, ChevronDown, Ellipsis, Files as FilesIcon, Hash, Lock, LogOut, MessageSquarePlus, NotebookPen, Pencil, Phone, Pin, PinOff, Plus, Search, Settings2, Trash2, UserPlus, Users, Video, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, messageOf, pathOf, type Kind, type User } from '../api.ts';
 import { KindIcon } from '../Files.tsx';
@@ -28,7 +28,7 @@ export default function Teams({ user, path }: { user: User; path: string }) {
       <Offline store={store} />
       <div className="desk">
         <Lists store={store} at={at} onAsk={setAsk} />
-        {q.trim().length > 1 ? <Found store={store} q={q} onOpen={(m) => void jump(m)} /> : at === 'activity' ? <Activity store={store} onOpen={(m) => void jump(m)} /> : chat ? <main className="talk" key={chat.id}><TalkBar store={store} chat={chat} panel={panel} onPanel={setPanel} onAsk={setAsk} /><Talk store={store} chat={chat} aim={aim} onAimed={aimed} /></main>
+        {q.trim().length > 1 ? <Found store={store} q={q} onOpen={(m) => void jump(m)} /> : at === 'activity' ? <Activity store={store} onOpen={(m) => void jump(m)} /> : chat ? <main className="talk" key={chat.id}><TalkBar store={store} chat={chat} panel={panel} onPanel={setPanel} onAsk={setAsk} /><Going store={store} chat={chat} /><Talk store={store} chat={chat} aim={aim} onAimed={aimed} /></main>
           : at && store.loaded && (store.online || store.chats.length) ? <main className="talk empty-talk"><Users /><h2>{t('This chat is not here')}</h2><p>{t('It was deleted, or you are no longer in it.')}</p></main> : <Welcome store={store} onAsk={setAsk} />}
         {panel && chat && <aside className="panel-side" aria-label={panel === 'people' ? t('People') : t('Files')}><header><h2>{panel === 'people' ? t('People') : t('Files')}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>{panel === 'people' ? <People store={store} chat={chat} onAsk={setAsk} /> : <Sent store={store} chat={chat} />}</aside>}
       </div>
@@ -63,7 +63,7 @@ function Row({ c, store, at, wide }: { c: Chat; store: TeamStore; at: string; wi
   return <li><a href={path} className={wide ? 'chat-row' : 'chat-row small'} data-unread={(c.unread > 0 && !c.muted) || undefined} aria-current={at === c.id ? 'page' : undefined} onClick={linkTo(path)}>
     {c.kind === 'channel' ? <span className="row-sign">{c.closed ? <Lock /> : <Hash />}</span> : other ? <Face p={{ id: other.id, name }} here={!c.self && store.here.has(other.id)} /> : <span className="row-sign group"><Users /></span>}
     <span className="row-text"><b>{name}</b>{wide && <small>{c.kind === 'channel' ? store.team(c.team)?.name : lastWords(c, store.me.id)}</small>}</span>
-    {wide && c.last && c.kind !== 'channel' && <time dateTime={c.last.at}>{short(c.last.at)}</time>}{c.muted && <BellOff className="muted" aria-label={t('Muted')} />}{n > 0 ? <span className="news-count" aria-label={t('{n} new', { n })}>{n > 99 ? '99+' : n}</span> : c.unread > 0 && !c.muted && <span className="news-count dot" role="img" aria-label={t('New messages')} />}</a></li>;
+    {wide && c.last && c.kind !== 'channel' && <time dateTime={c.last.at}>{short(c.last.at)}</time>}{store.calls.has(c.id) && <Phone className="in-call" aria-label={t('A call is going on')} />}{c.muted && <BellOff className="muted" aria-label={t('Muted')} />}{n > 0 ? <span className="news-count" aria-label={t('{n} new', { n })}>{n > 99 ? '99+' : n}</span> : c.unread > 0 && !c.muted && <span className="news-count dot" role="img" aria-label={t('New messages')} />}</a></li>;
 }
 const short = (s: string) => { const d = new Date(s), now = new Date(); return d.toDateString() === now.toDateString() ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : +now - +d < 6 * 86_400_000 ? d.toLocaleDateString(undefined, { weekday: 'short' }) : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }); };
 
@@ -76,6 +76,7 @@ function TalkBar({ store, chat: c, panel, onPanel, onAsk }: { store: TeamStore; 
   return (
     <header className="talk-bar"><IconButton label={t('All chats')} className="only-small" onClick={() => go('/teams')}><ArrowLeft /></IconButton>
       <div><h2>{team ? <><span>{team.name}</span> {c.closed ? <Lock aria-label={t('Closed channel')} /> : <Hash aria-hidden="true" />}{name}</> : name}</h2><small>{c.about || (c.self ? t('Only you') : other ? (store.here.has(other.id) ? t('Online') : t('Not online')) : c.kind === 'direct' ? '' : here ? t('{n} people, {m} online', { n: people.length, m: here }) : t('{n} people', { n: people.length }))}</small></div>
+      {!c.self && !c.blocked && !store.calls.has(c.id) && <><IconButton label={t('Call')} onClick={() => void store.line.start(c.id, false)}><Phone /></IconButton><IconButton label={t('Call with camera')} onClick={() => void store.line.start(c.id, true)}><Video /></IconButton></>}
       {c.kind !== 'direct' && <IconButton label={t('People')} active={panel === 'people'} onClick={() => onPanel(panel === 'people' ? null : 'people')}><Users /></IconButton>}<IconButton label={t('Files')} active={panel === 'files'} onClick={() => onPanel(panel === 'files' ? null : 'files')}><FilesIcon /></IconButton>
       <Popover menu align="right" label={t('More')} button={<Ellipsis />}>{() => <>
         <MenuItem icon={c.pinned ? <PinOff /> : <Pin />} onClick={() => change({ pinned: !c.pinned })}>{c.pinned ? t('Take off the top') : t('Keep at the top')}</MenuItem>
@@ -87,6 +88,11 @@ function TalkBar({ store, chat: c, panel, onPanel, onAsk }: { store: TeamStore; 
         {c.kind === 'channel' && !c.main && owner && <MenuItem icon={<Trash2 />} onClick={() => onAsk({ is: 'sure', title: t('Delete the channel {name}?', { name }), text: t('All its messages are deleted for everyone. The files themselves stay with their owners.'), yes: t('Delete'), run: () => store.run('DELETE', `/chats/${c.id}`).then(() => go('/teams')) })}>{t('Delete the channel')}</MenuItem>}</>}</Popover>
     </header>
   );
+}
+/** A call in this chat that one can join. */
+function Going({ store, chat }: { store: TeamStore; chat: Chat }) {
+  const call = store.calls.get(chat.id); if (!call || store.line.chat === chat.id) return null; const names = call.people.map((p) => p.name.split(' ')[0]).join(', ');
+  return <p className="notice call-going"><Phone /><span><b>{t('A call is going on')}</b> {names}</span><Button look="primary" onClick={() => void store.line.start(chat.id, false)}>{t('Join')}</Button><Button icon={<Video />} onClick={() => void store.line.start(chat.id, true)}>{t('With camera')}</Button></p>;
 }
 function People({ store, chat: c, onAsk }: { store: TeamStore; chat: Chat; onAsk: (a: Ask) => void }) {
   const team = store.team(c.team), own = c.createdBy === store.me.id || !!team?.people.some((p) => p.id === store.me.id && p.role === 'owner'), all = store.peopleOf(c.id).toSorted((a, b) => Number(store.here.has(b.id)) - Number(store.here.has(a.id)) || a.name.localeCompare(b.name)), choose = c.kind === 'group' || c.closed;

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 
 const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
@@ -27,18 +27,23 @@ async function fits(page: Page, what = 'panel') {
   const out = () => page.locator('.panel-side').evaluate((e) => (e.scrollWidth <= e.clientWidth ? [] : [...e.querySelectorAll('*')].filter((x) => x.getBoundingClientRect().right > e.getBoundingClientRect().left + e.clientWidth).map((x) => `${x.tagName} ${x.textContent!.slice(0, 40)}`)));
   expect(await out(), what).toEqual([]); const wide = await page.addStyleTag({ content: '.panel-side * { letter-spacing: .06em; }' }); expect(await out(), `${what} with wide letters`).toEqual([]); await wide.evaluate((e) => (e as HTMLElement).remove());
 }
+/** A new person on the home screen. The tour is cut into parts that run beside each other, so that each stays short. */
+async function enter(browser: Browser, name: string, viewport: { width: number; height: number }, colorScheme: 'light' | 'dark', signIn = false) {
+  const context = await browser.newContext({ viewport, colorScheme, reducedMotion: 'reduce' }), page = await context.newPage();
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  if (signIn) await scan(page, `${name}-sign-in`);
+  await page.getByRole('button', { name: 'Create an account' }).click();
+  await page.getByLabel('Your name').fill('Ama Mensah');
+  await page.getByLabel('Email').fill(`ama-${crypto.randomUUID().slice(0, 8)}@example.org`);
+  await page.getByLabel('Password').fill('a long password 1');
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.getByRole('button', { name: 'Blank document' })).toBeVisible(); return { page, context };
+}
 
 for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 850 }, 'light'], ['desktop-dark', { width: 1360, height: 850 }, 'dark'], ['phone', { width: 380, height: 760 }, 'light']] as const) {
-  test(`accessibility rules: ${name}`, async ({ browser }) => {
-    const context = await browser.newContext({ viewport, colorScheme, reducedMotion: 'reduce' }), page = await context.newPage();
-    await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
-    await scan(page, `${name}-sign-in`);
-    await page.getByRole('button', { name: 'Create an account' }).click();
-    await page.getByLabel('Your name').fill('Ama Mensah');
-    await page.getByLabel('Email').fill(`ama-${crypto.randomUUID().slice(0, 8)}@example.org`);
-    await page.getByLabel('Password').fill('a long password 1');
-    await page.getByRole('button', { name: 'Create account' }).click();
+  test(`accessibility rules, Writer and Home: ${name}`, async ({ browser }) => {
+    const { page, context } = await enter(browser, name, viewport, colorScheme, true);
     await page.getByRole('button', { name: 'Project proposal' }).click();
     const text = page.getByRole('textbox', { name: 'Document text' });
     await text.getByText('[Explain the problem').click({ clickCount: 3 });
@@ -60,6 +65,10 @@ for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 
     await expect(page.getByRole('link', { name: /Project proposal/ })).toBeVisible();
     await expect(page.getByText('waiting to reach the server')).toHaveCount(0);
     await scan(page, `${name}-home`);
+    await context.close();
+  });
+  test(`accessibility rules, Sheets: ${name}`, async ({ browser }) => {
+    const { page, context } = await enter(browser, name, viewport, colorScheme);
     await page.getByRole('button', { name: 'Monthly budget' }).click();
     await expect(page.locator('#cell-0-0')).toBeVisible(); await expect(page.locator('.saved')).toHaveText('Saved');
     await scan(page, `${name}-sheets`);
@@ -68,7 +77,11 @@ for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 
     for (const [menu, item] of [['Data tools', 'What may be typed here'], ['Data tools', 'Remove duplicates'], ['Data tools', 'Split text'], ['Data tools', 'Find the right number'], ['More tools', 'Link']] as const) { await page.getByRole('button', { name: menu, exact: true }).click(); await page.getByRole('menuitem', { name: item }).click(); await expect(page.getByRole('dialog')).toBeVisible(); await scan(page, `${name}-sheets-${item}`); await page.keyboard.press('Escape'); }
     // Escape and Tab lead out of the cells, so nobody is caught there without a mouse.
     await page.getByRole('grid').focus(); await page.keyboard.press('Escape'); await page.keyboard.press('Tab'); expect(await page.evaluate(() => document.activeElement?.getAttribute('role'))).not.toBe('grid');
-    await page.getByRole('button', { name: 'Home' }).click(); await page.getByRole('button', { name: 'Business pitch' }).click(); const stage = page.getByRole('listbox', { name: /^Things on the slide/ }); await expect(stage.getByRole('option').first()).toBeVisible(); await expect(page.locator('.saved')).toHaveText('Saved');
+    await context.close();
+  });
+  test(`accessibility rules, Slides: ${name}`, async ({ browser }) => {
+    const { page, context } = await enter(browser, name, viewport, colorScheme);
+    await page.getByRole('button', { name: 'Business pitch' }).click(); const stage = page.getByRole('listbox', { name: /^Things on the slide/ }); await expect(stage.getByRole('option').first()).toBeVisible(); await expect(page.locator('.saved')).toHaveText('Saved');
     await scan(page, `${name}-slides`);
     await stage.getByRole('option').first().click(); for (const panel of ['Design', 'Format', 'Animation', 'Comments']) { await page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name: panel }).click(); await fits(page, panel); await scan(page, `${name}-slides-${panel.toLowerCase()}`); }
     await page.getByRole('button', { name: 'Sound and video' }).click(); const [film] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: /from this device/ }).click()]); await film.setFiles('e2e/files/film.webm'); await expect(page.locator('.media-panel video')).toBeVisible(); await fits(page); await scan(page, `${name}-slides-film`);
@@ -76,6 +89,10 @@ for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 
     await page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name: 'Design' }).click(); await page.getByRole('button', { name: 'Change the master slides' }).click(); await page.getByRole('listbox', { name: 'Master slides' }).getByRole('option', { name: 'Two columns' }).click(); await fits(page, 'master slides'); await scan(page, `${name}-slides-masters`); await page.getByRole('button', { name: 'Back to the slides' }).click();
     await page.getByRole('complementary').getByRole('button', { name: 'Close' }).click(); await stage.focus(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Tab'); expect(await page.evaluate(() => document.activeElement?.className)).not.toContain('canvas-focus');
     await page.getByRole('button', { name: 'Present', exact: true }).click(); await expect(page.getByRole('dialog', { name: 'Presentation' })).toBeVisible(); await scan(page, `${name}-show`); await page.keyboard.press('Escape'); await page.goto(`${page.url()}/speaker`); await expect(page.getByRole('heading', { name: 'Notes' })).toBeVisible(); await scan(page, `${name}-speaker`);
+    await context.close();
+  });
+  test(`accessibility rules, Drive and settings: ${name}`, async ({ browser }) => {
+    const { page, context } = await enter(browser, name, viewport, colorScheme);
     await page.goto('/mine'); await page.getByRole('button', { name: 'New folder' }).click(); await page.getByLabel('Name', { exact: true }).fill('Contracts'); await scan(page, `${name}-new-folder`); await page.keyboard.press('Enter'); await expect(page.getByRole('link', { name: /Contracts/ })).toBeVisible();
     await page.getByRole('button', { name: 'Upload', exact: true }).click(); const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: 'Files' }).click()]); const d = await PDFDocument.create(), sheet = d.addPage(); sheet.drawText('Lease'); d.getForm().createTextField('Full name').addToPage(sheet, { x: 40, y: 500, width: 200, height: 20 }); await chooser.setFiles([{ name: 'Lease.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await d.save()) }]);
     await expect(page.locator('.notice')).toHaveCount(0); await page.getByLabel('Choose Contracts').check(); await scan(page, `${name}-drive`); await page.getByLabel('Choose Contracts').uncheck(); await page.getByRole('button', { name: 'Show as pictures' }).click(); await scan(page, `${name}-drive-grid`); await page.getByRole('button', { name: 'Show as a list' }).click();

@@ -4,16 +4,19 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { CLOSE } from './live.ts';
 
-interface Peer { socket: WebSocket; user: string; alive: boolean; check: () => Promise<boolean>; heard: number; count: number }
+/** One open page. */
+export interface Peer { socket: WebSocket; user: string; alive: boolean; check: () => Promise<boolean>; heard: number; count: number }
 export class Hub {
   private people = new Map<string, Set<Peer>>(); private leaving = new Map<string, NodeJS.Timeout>();
   private server = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
   private timer = setInterval(() => void this.checkPeers(), 30_000).unref();
   /** What a browser said, and when someone comes or goes. */
-  onSaid: (user: string, said: Record<string, unknown>) => void = () => {}; onHere: (user: string, on: boolean) => void = () => {};
+  onSaid: (peer: Peer, said: Record<string, unknown>) => void = () => {}; onGone: (peer: Peer) => void = () => {}; onHere: (user: string, on: boolean) => void = () => {};
 
   here(user: string) { return this.people.has(user) || this.leaving.has(user); }
   tell(users: Iterable<string>, event: object) { const text = JSON.stringify(event); for (const u of new Set(users)) for (const p of this.people.get(u) ?? []) if (p.socket.readyState === 1) p.socket.send(text); }
+
+  say(peer: Peer, event: object) { if (peer.socket.readyState === 1) peer.socket.send(JSON.stringify(event)); }
 
   connect(request: IncomingMessage, socket: Duplex, head: Buffer, user: string, check: () => Promise<boolean>) {
     this.server.handleUpgrade(request, socket, head, (ws) => {
@@ -22,9 +25,10 @@ export class Hub {
       ws.on('pong', () => { peer.alive = true; }); ws.on('error', () => ws.terminate());
       ws.on('message', (data: Buffer) => {
         const now = Date.now(); if (now - peer.heard > 10_000) { peer.heard = now; peer.count = 0; } if (++peer.count > 300) return ws.close(CLOSE.damaged);
-        try { const said: unknown = JSON.parse(String(data)); if (said && typeof said === 'object') this.onSaid(user, said as Record<string, unknown>); } catch { ws.close(CLOSE.damaged); }
+        try { const said: unknown = JSON.parse(String(data)); if (said && typeof said === 'object') this.onSaid(peer, said as Record<string, unknown>); } catch { ws.close(CLOSE.damaged); }
       });
       ws.on('close', () => {
+        this.onGone(peer);
         all.delete(peer); if (all.size || this.people.get(user) !== all) return; this.people.delete(user);
         // Loading the page again is not going away.
         this.leaving.set(user, setTimeout(() => { this.leaving.delete(user); this.onHere(user, false); }, 4000).unref());

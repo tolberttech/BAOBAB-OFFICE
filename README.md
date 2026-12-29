@@ -2,7 +2,7 @@
 
 **Create. Collaborate. Accomplish.** An African-born productivity platform that keeps working when the internet does not.
 
-Version 0.1 contains **Home**, **Baobab Drive**, **Baobab Writer**, **Baobab Sheets**, **Baobab Slides** and **Baobab Teams** (chats and channels, no calls yet). The other apps in the plan are not built yet, and the product does not pretend otherwise: see the [roadmap](docs/ROADMAP.md) and [what is missing](docs/LIMITATIONS.md).
+Version 0.1 contains **Home**, **Baobab Drive**, **Baobab Writer**, **Baobab Sheets**, **Baobab Slides** and **Baobab Teams** (chats, channels and calls). The other apps in the plan are not built yet, and the product does not pretend otherwise: see the [roadmap](docs/ROADMAP.md) and [what is missing](docs/LIMITATIONS.md).
 
 What works today:
 
@@ -21,6 +21,7 @@ What works today:
 - Offline: open the app, work, and create files without a connection. Changes merge when it returns, including when two people changed the same file.
 - Sharing with named people as viewer or editor, and working together live.
 - Teams: chats with one person or a group, and teams with channels for their subjects, open or for chosen people. Posts with answers, mentions, reactions, pictures and files, formatting, search, who is online, who is writing and who has read it. Messages can be read and written offline.
+- Calls for up to 8 people, with voice, camera, screen sharing and a hand to put up. A call can go into a corner while you work on. "Only voices" saves data.
 - Version history: automatic and named versions, preview and restore.
 - Search inside files, light and dark theme, phone to desktop, installable as a web app.
 

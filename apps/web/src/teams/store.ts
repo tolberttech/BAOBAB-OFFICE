@@ -5,29 +5,36 @@
 import { api, ApiError, messageOf, request, type Kind } from '../api.ts';
 import { t } from '../i18n.ts';
 import { local } from '../local.ts';
+import { Calls } from './calls.ts';
+import { lasting } from './measure.ts';
 import { countPending, sendAll, sendMessages, whenSending } from '../outbox.ts';
 import { flat } from './words.ts';
 
 export interface Someone { id: string; name: string }
 export interface SentFile { id: string | null; name: string; kind: Kind; role: 'viewer' | 'editor' | null }
-export interface ChatEvent { did: 'made' | 'added' | 'removed' | 'left' | 'renamed'; people?: string[]; name?: string }
+export interface ChatEvent { did: 'made' | 'added' | 'removed' | 'left' | 'renamed' | 'called'; people?: string[]; name?: string; seconds?: number; count?: number; video?: boolean }
+/** One device in a call. */
+export interface InCall { id: string; user: string; name: string; mic: boolean; cam: boolean; screen: boolean; hand: boolean; low: boolean }
+export interface Call { id: string; chat: string; at: string; by: string; video: boolean; people: InCall[]; were: string[] }
 export interface Message { id: string; chat: string; n: number; rev: number; by: string | null; name: string | null; body: string; event: ChatEvent | null; replyTo: string | null; mentions: string[]; everyone: boolean; at: string; edited: boolean; deleted: boolean; files: SentFile[]; reactions: { emoji: string; by: string[] }[]; /** Only on this device: not sent yet, or refused. */ waiting?: true; problem?: string }
 export interface Chat { id: string; kind: 'direct' | 'group' | 'channel'; team: string | null; name: string; about: string; closed: boolean; main: boolean; createdBy: string | null; people: Someone[] | null; reads: Record<string, number>; readTo: number; unread: number; mentioned: number; muted: boolean; pinned: boolean; blocked: boolean; self: boolean; last: { n: number; name: string | null; by: string | null; body: string; files: number; event: ChatEvent | null; at: string } | null; at: string; /** From which number on the messages here have no gaps. */ from?: number }
 export interface Team { id: string; name: string; about: string; people: (Someone & { role: 'owner' | 'member' })[] }
 /** A message on its way. */
 export interface Out { id: string; chat: string; at: string; body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; name: string; kind: Kind; role: 'viewer' | 'editor' }[]; problem?: string }
-interface All { rev: number; messages: Message[]; fresh: boolean; chats: Chat[]; teams: Team[]; here: string[] }
+interface All { rev: number; messages: Message[]; fresh: boolean; chats: Chat[]; teams: Team[]; here: string[]; calls: Call[] }
 
-export const eventText = (e: ChatEvent, who: string) => (e.did === 'made' ? (e.name ? t('{who} started “{name}”', { who, name: e.name }) : t('{who} started this chat', { who })) : e.did === 'renamed' ? (e.name ? t('{who} changed the name to “{name}”', { who, name: e.name }) : t('{who} took the name away', { who })) : e.did === 'left' ? t('{who} left', { who }) : e.did === 'added' ? t('{who} added {people}', { who, people: e.people?.join(', ') ?? '' }) : t('{who} removed {people}', { who, people: e.people?.join(', ') ?? '' }));
+export const eventText = (e: ChatEvent, who: string) => (e.did === 'called' ? ((e.count ?? 0) > 1 ? t('{who} started a call. It lasted {time}.', { who, time: lasting(e.seconds ?? 0) }) : t('{who} called. Nobody answered.', { who })) : e.did === 'made' ? (e.name ? t('{who} started “{name}”', { who, name: e.name }) : t('{who} started this chat', { who })) : e.did === 'renamed' ? (e.name ? t('{who} changed the name to “{name}”', { who, name: e.name }) : t('{who} took the name away', { who })) : e.did === 'left' ? t('{who} left', { who }) : e.did === 'added' ? t('{who} added {people}', { who, people: e.people?.join(', ') ?? '' }) : t('{who} removed {people}', { who, people: e.people?.join(', ') ?? '' }));
 
 export class TeamStore {
-  readonly me: Someone;
+  readonly me: Someone; /** Calls that are going on, by chat. */ calls = new Map<string, Call>(); readonly line = new Calls(this); /** Calls heard about while the lists were being fetched: these are newer than the answer. */ private newer = new Set<string>(); onRing: (call: Call, c: Chat) => void = () => {};
   chats: Chat[] = []; teams: Team[] = []; here = new Set<string>(); online = false; loaded = false; version = 0;
   private listeners = new Set<() => void>(); private said = new Map<string, Message[]>(); private outs: Out[] = []; private typing = new Map<string, Map<string, number>>(); private rev = 0; private ws: WebSocket | null = null; private timer = 0; private attempt = 0; private ended = false; private asking: Promise<void> | null = null; private again = false; private soon = 0;
   /** The chat on the screen. What arrives there is read at once while the person looks. */
   open: string | null = null; onNews: (m: Message, c: Chat) => void = () => {};
 
   constructor(me: Someone) { this.me = me; void this.begin(); }
+  /** Says something to the server that is not worth keeping. */
+  speak(event: object) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(event)); }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   snapshot = () => this.version;
   private tell() { this.version++; for (const f of this.listeners) f(); }
@@ -36,7 +43,7 @@ export class TeamStore {
     try { const d = await local(), [chats, outs, meta] = await Promise.all([d.getAll('chats'), d.getAll('sends'), d.get('meta', 'teams')]); this.chats = chats; this.outs = outs.sort((a, b) => a.at.localeCompare(b.at)); const m = meta?.value as { rev: number; teams: Team[] } | undefined; if (m) { this.rev = m.rev; this.teams = m.teams; } } catch { /* without storage it works with the server alone */ }
     if (this.ended) return; this.loaded = true; this.tell(); whenSending(this.sendOuts); addEventListener('online', this.wake); addEventListener('offline', this.lost); this.watch = window.setInterval(() => { if (this.ws && Date.now() - this.heard > 75_000) this.lost(); }, 15_000); document.addEventListener('visibilitychange', this.look); addEventListener('focus', this.look); this.connect();
   }
-  stop() { this.ended = true; clearTimeout(this.timer); clearTimeout(this.soon); this.ws?.close(); whenSending(null); removeEventListener('online', this.wake); removeEventListener('offline', this.lost); clearInterval(this.watch); document.removeEventListener('visibilitychange', this.look); removeEventListener('focus', this.look); }
+  stop() { this.line.stop(); this.ended = true; clearTimeout(this.timer); clearTimeout(this.soon); this.ws?.close(); whenSending(null); removeEventListener('online', this.wake); removeEventListener('offline', this.lost); clearInterval(this.watch); document.removeEventListener('visibilitychange', this.look); removeEventListener('focus', this.look); }
   private heard = 0; private watch = 0;
   /** The connection is gone. A browser alone can take minutes to notice. */
   private lost = () => { const ws = this.ws; if (!ws) return; ws.onclose = null; ws.onmessage = null; ws.close(); this.gone(); };
@@ -51,7 +58,9 @@ export class TeamStore {
   // ---- What the server says ------------------------------------------------------------------------------------------------
 
   private hear(e: { t: string } & Record<string, any>) {
-    if (e.t === 'ready') { this.attempt = 0; void this.refresh().then(() => { this.online = true; this.tell(); void sendAll(); }).catch(() => this.ws?.close()); }
+    if (e.t === 'ready') { this.attempt = 0; void this.refresh().then(() => { this.online = true; this.tell(); this.line.back(); void sendAll(); }).catch(() => this.ws?.close()); }
+    else if (e.t === 'call') { this.newer.add(e.chat); if (e.call) this.calls.set(e.chat, e.call); else this.calls.delete(e.chat); this.tell(); this.line.changed(e.chat); }
+    else if (['joined', 'signal', 'call-refused', 'call-moved', 'declined'].includes(e.t)) this.line.hear(e);
     else if (e.t === 'message') this.take(e.message as Message, true);
     // Several of these come together when a team is made.
     else if (e.t === 'chats') { clearTimeout(this.soon); this.soon = window.setTimeout(() => void this.refresh().catch(() => {}), 120); }
@@ -64,8 +73,8 @@ export class TeamStore {
     if (this.asking) { this.again = true; return this.asking; }
     return (this.asking = (async () => {
       do {
-        this.again = false; const all = await api<All>('GET', `/chats${this.rev ? `?since=${Math.max(0, this.rev - 20)}` : ''}`); if (this.ended) return; const old = new Map(this.chats.map((c) => [c.id, c]));
-        this.chats = all.chats.map((c) => ({ ...c, from: all.fresh ? undefined : old.get(c.id)?.from })); this.teams = all.teams; this.here = new Set(all.here);
+        this.again = false; this.newer.clear(); const all = await api<All>('GET', `/chats${this.rev ? `?since=${Math.max(0, this.rev - 20)}` : ''}`); if (this.ended) return; const old = new Map(this.chats.map((c) => [c.id, c]));
+        this.chats = all.chats.map((c) => ({ ...c, from: all.fresh ? undefined : old.get(c.id)?.from })); this.teams = all.teams; this.here = new Set(all.here); const calls = new Set([...this.calls.keys(), ...all.calls.map((c) => c.chat)]); this.calls = new Map([...all.calls.filter((c) => !this.newer.has(c.chat)).map((c) => [c.chat, c] as const), ...[...this.calls].filter(([c]) => this.newer.has(c) || c === this.line.chat)]); for (const c of calls) this.line.changed(c);
         const d = await local().catch(() => null); if (all.fresh) { this.said.clear(); await d?.clear('messages'); } for (const c of old.keys()) if (!this.chat(c)) { this.said.delete(c); if (d) for (const id of await d.getAllKeysFromIndex('messages', 'chat', c)) await d.delete('messages', id); }
         for (const m of all.messages) this.take(m, false); this.rev = Math.max(this.rev, all.rev);
         if (d) { const tx = d.transaction(['chats', 'meta'], 'readwrite'), s = tx.objectStore('chats'); void s.clear(); for (const c of this.chats) void s.put(c); void tx.objectStore('meta').put({ key: 'teams', value: { rev: this.rev, teams: this.teams } }); await tx.done; }

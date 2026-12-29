@@ -21,6 +21,7 @@
 | Reading other people's chats | One check for every route and every live event. A chat one is not in answers as if it did not exist. Whoever is removed loses its messages and its files at once. |
 | Unwanted messages | People are found by their complete email address or because they already work together. Anyone can be blocked. New chats and messages are limited in number. |
 | Files in chats | Sending a file gives its people the chosen right, never more, and only its owner can give it. Deleting the message takes it back. |
+| Calls | Only people of the chat can join, and whoever is removed or blocked leaves the call at once. Voices and pictures are encrypted (DTLS-SRTP) and go from browser to browser, or through your own relay, which cannot read them. The microphone and camera start only when a person calls or answers. |
 | Shared computers | Signing out deletes everything kept on the device. Pictures and files are not left in the browser's cache. |
 | Finding out what happened | Sign-ins, sharing, exports, deletion and security changes are recorded, and people see their own |
 
@@ -34,9 +35,10 @@ In order of importance for a public launch:
 2. **No password reset by the person.** An operator does it: see [Deployment](DEPLOYMENT.md).
 3. **An editor could sign a comment with another name.** Names on comments and cursors come from the browser. The activity log, versions and "changed by" come from the server and cannot be forged this way.
 4. **Documents are not encrypted on the device** beyond what the device does itself. Someone who can open the browser profile can read them. Documents and messages are not end-to-end encrypted on the server either.
-5. Someone whose access ends while they are offline keeps the copy on their device until it next connects.
-6. **Uploaded files are checked for viruses only when a scanner is connected** (`CLAMAV`, see [Deployment](DEPLOYMENT.md)). Connect one before opening registration to everyone. Without one, Drive still never runs or shows a file as a web page.
-7. No independent security test has been made.
+5. **People in a call can find out each other's internet address**, as in most calling apps. With your own relay and `TURN_ONLY=true` they cannot. Whoever controls the server could place themselves between callers: there is no code to compare yet.
+6. Someone whose access ends while they are offline keeps the copy on their device until it next connects.
+7. **Uploaded files are checked for viruses only when a scanner is connected** (`CLAMAV`, see [Deployment](DEPLOYMENT.md)). Connect one before opening registration to everyone. Without one, Drive still never runs or shows a file as a web page.
+8. No independent security test has been made.
 
 ## Before AI arrives
 

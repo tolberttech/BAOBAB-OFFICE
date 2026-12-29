@@ -60,6 +60,18 @@ Put a proxy with HTTPS in front that passes WebSockets. Set `TRUST_PROXY=true` o
 
 `GET /api/health` answers 200 when the server and its database work.
 
+## Calls between different networks
+
+Two people behind home routers usually need help to find each other. Run [coturn](https://github.com/coturn/coturn), which is free, on a server with a public address, with `use-auth-secret` and `static-auth-secret=…`, and open its ports (3478 for UDP and TCP, 5349 for TLS, and its range of UDP ports). Then set:
+
+```sh
+ICE_SERVERS="stun:turn.example.org:3478 turn:turn.example.org:3478 turns:turn.example.org:5349?transport=tcp"
+TURN_SECRET=…       # the same as static-auth-secret. It never leaves the server: browsers get a password for one day.
+TURN_ONLY=true      # optional: everything goes through the relay, so that people in a call do not see each other's address. Costs you the traffic.
+```
+
+A call between two people with cameras uses about 1 GB an hour through a relay. Without these settings calls work mainly inside one network. This part was written from coturn's documentation and tested only up to the passwords; make one call between two networks before you rely on it.
+
 ## Checking uploads for viruses
 
 Run [ClamAV](https://www.clamav.net) where only this server can reach it, for example with the image `clamav/clamav`, and set `CLAMAV=clamav:3310`. Set `StreamMaxLength` in its settings to at least `STORAGE_LIMIT_MB`: a file it cannot check is held back, not let through. While the scanner is away, uploads wait and are tried again.

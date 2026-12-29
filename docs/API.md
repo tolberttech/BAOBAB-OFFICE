@@ -93,7 +93,9 @@ A chat is `direct`, `group` or `channel` (of a team). Chats one is not in answer
 | `POST /teams/:id/people`, `PATCH`, `DELETE /teams/:id/people/:user` | `{ role: owner or member }`. A team always keeps an owner. |
 | `GET /files/:id/chats` | → owner. The chats a file is open to. |
 
-`WS /api/live` sends JSON: `ready`, `beat` every 30 seconds, `message` with the whole message, `chats` when lists changed, `here`, `read`, and `typing`, the only one a page sends itself.
+A page says `{ t: "join", chat, mic, cam }` to start or join a call and gets `joined` with its place, the people and the addresses of helpers; `was` takes an earlier place back after a break. `{ t: "signal", to, data }` passes a WebRTC greeting to one place in the same call. `state` tells what is on, `leave` ends it, `decline` says no. The server sends `call` to everyone in the chat when a call begins, changes or ends (`call: null`), `declined`, `call-moved` and `call-refused`.
+
+`WS /api/live` sends JSON: `ready`, `beat` every 30 seconds, `message` with the whole message, `chats` when lists changed, `here`, `read`, and `typing`, which a page sends too.
 
 ## Live editing
 

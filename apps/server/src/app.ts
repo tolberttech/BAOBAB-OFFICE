@@ -17,6 +17,7 @@ import { Drive, PART, type Content } from './drive.ts';
 import { UserError } from './errors.ts';
 import { Files, MAX_MEDIA, MAX_ORIGINAL, readContent, readDocument, type FileInfo, type Made, type View } from './files.ts';
 import { Limiter } from './limits.ts';
+import { Calls } from './calls.ts';
 import { Hub } from './hub.ts';
 import { CLOSE, Live } from './live.ts';
 import { PdfMaker } from './pdf.ts';
@@ -39,7 +40,7 @@ const WEB = join(import.meta.dirname, '../../web/dist');
 const SECURITY = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; media-src 'self' blob:; worker-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
-  'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
+  'Permissions-Policy': 'camera=(self), microphone=(self), display-capture=(self), geolocation=()',
 };
 
 export async function createApp(config: Config, db: Db) {
@@ -301,7 +302,8 @@ export async function createApp(config: Config, db: Db) {
     const made = await office({ id: f.id, kind: f.kind }, await live.current(f.id), 'Baobab Office', format === 'pdf'); return format === 'pdf' ? download(reply, `${f.title}.pdf`, TYPES.pdf, await pdf.make(made.data, made.type)) : download(reply, `${f.title}.${made.type}`, TYPES[made.type], made.data);
   });
 
-  teamsRoutes(app, { me, limiter, teams, hub, live, files });
+  const calls = new Calls(hub, teams, config.relay, async (m) => hub.tell(await teams.people(m.chat), { t: 'message', message: m }));
+  teamsRoutes(app, { me, limiter, teams, hub, live, files, calls });
 
   // ---- Live editing ------------------------------------------------------------------------------------------------
 

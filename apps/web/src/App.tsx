@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { api, ApiError, whenSignedOut, type User } from './api.ts';
 import { AuthScreen } from './AuthScreen.tsx';
 import { CommandPalette } from './CommandPalette.tsx';
@@ -7,14 +7,15 @@ import { t } from './i18n.ts';
 import { pendingCount, useOwner, wipe } from './local.ts';
 import { sendAll, startOutbox } from './outbox.ts';
 import { go, usePath } from './router.ts';
-import { badge, tellNews } from './teams/notify.ts';
-import { endTeams, teamStore } from './teams/store.ts';
+import { badge, tellCall, tellNews } from './teams/notify.ts';
+import { endTeams, teamStore, type TeamStore } from './teams/store.ts';
 import { Settings } from './Settings.tsx';
 import { Button, Dialog, Toasts } from './ui/kit.tsx';
 
 const Writer = lazy(() => import('./Writer.tsx'));
 const Sheets = lazy(() => import('./sheets/Sheets.tsx'));
 const Slides = lazy(() => import('./slides/Slides.tsx'));
+const CallView = lazy(() => import('./teams/Call.tsx'));
 const Teams = lazy(() => import('./teams/Teams.tsx'));
 const Viewer = lazy(() => import('./Viewer.tsx'));
 const Visit = lazy(() => import('./Visit.tsx'));
@@ -23,6 +24,11 @@ const remembered = (): User | null => { try { return JSON.parse(localStorage.get
 
 /** People with a link need no account, and nothing of theirs is loaded or kept. */
 export function App() { const path = usePath(), link = /^\/l\/([\w-]{20,100})(\/.*)?$/.exec(path); return link ? <><Suspense fallback={<div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>}><Visit key={link[1]} token={link[1]!} at={link[2] ?? ''} /></Suspense><Toasts /></> : <Office path={path} />; }
+
+/** Calls are heard everywhere in the app. Their screen is loaded with the first one. */
+function CallHere({ store }: { store: TeamStore }) { const line = store.line, busy = useSyncExternalStore(line.subscribe, () => line.state !== 'none' || line.ringing.length > 0), large = useSyncExternalStore(line.subscribe, () => line.state !== 'none' && line.big);
+  // What lies behind a large call can be neither reached nor read.
+  useEffect(() => { document.querySelector('.under')?.toggleAttribute('inert', large); }, [large]); return busy ? <Suspense fallback={null}><CallView store={store} /></Suspense> : null; }
 
 function Office({ path }: { path: string }) {
   // Someone who signed in here before can go on working without a connection.
@@ -35,7 +41,7 @@ function Office({ path }: { path: string }) {
     api<{ user: User }>('GET', '/me').then((r) => setUser(r.user)).catch((e) => { if (!(e instanceof ApiError) || !e.offline) setUser(null); }).finally(() => setChecked(true));
   }, [setUser]);
   const id = user?.id, name = user?.name;
-  useEffect(() => { if (!id) { endTeams(); return; } const store = teamStore({ id, name: name ?? '' }); store.onNews = (m, c) => tellNews(store, m, c); let last = -1; return store.subscribe(() => { if (store.unread !== last) badge(last = store.unread); }); }, [id, name]);
+  useEffect(() => { if (!id) { endTeams(); return; } const store = teamStore({ id, name: name ?? '' }); store.onNews = (m, c) => tellNews(store, m, c); store.onRing = (call, c) => tellCall(store, call, c); let last = -1; return store.subscribe(() => { if (store.unread !== last) badge(last = store.unread); }); }, [id, name]);
   useEffect(() => { if (id) { startOutbox(); void sendAll(); /* Work kept here should outlast a full disk. The browser decides. */ void navigator.storage?.persist?.().catch(() => {}); } }, [id]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
@@ -58,9 +64,10 @@ function Office({ path }: { path: string }) {
   const [, kind, doc, speaker] = /^\/([dspf])\/([0-9a-f-]{36})(\/speaker)?$/.exec(path) ?? [];
   return (
     <>
-      <Suspense fallback={<div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>}>
+      <div className="under"><Suspense fallback={<div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>}>
         {doc ? (kind === 'f' ? <Viewer key={doc} file={doc} user={user} /> : kind === 's' ? <Sheets key={doc} file={doc} user={user} /> : kind === 'p' ? (speaker ? <Speaker key={doc} file={doc} /> : <Slides key={doc} file={doc} user={user} />) : <Writer key={doc} file={doc} user={user} />) : /^\/teams(\/|$)/.test(path) ? <Teams user={user} path={path} /> : path === '/settings' ? <Settings user={user} onUser={setUser} onSignOut={signOut} onDeleted={leave} /> : <Home user={user} view={path.slice(1)} onSignOut={signOut} onSearch={() => setPalette(true)} />}
-      </Suspense>
+      </Suspense></div>
+      {!speaker && <CallHere store={teamStore(user)} />}
       {palette && <CommandPalette user={user} onClose={() => setPalette(false)} onSignOut={signOut} />}
       {leaving > 0 && (
         <Dialog title={t('Some work is only on this device')} onClose={() => setLeaving(0)}>
