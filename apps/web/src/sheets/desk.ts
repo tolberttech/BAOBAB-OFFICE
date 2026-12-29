@@ -2,6 +2,7 @@
  * What one person is doing with a workbook: which cells are chosen, what is being typed, what was copied. It knows nothing about the
  * screen, so it can be tested without a browser. The workbook itself, shared with everyone, is in Book.
  */
+import './signs.ts';
 import {
   tidyText, validName, type Tidy,  address, cleanScalar, cleanStyle, colName, FormulaSyntax, inside, parseRange, placesIn, quoteSheet, rangeName, readCsv, rect, SheetError, writeTsv,
   type Book, type Edit, type Rect, type Scalar, type SheetView, type Style,
@@ -218,7 +219,7 @@ export class Desk {
   begin(text?: string, where: 'cell' | 'bar' = 'cell') {
     const s = this.s; if (!s || !this.editable || this.typing) return;
     if (this.book.locked(s, this.sel.r, this.sel.c)) { this.run(() => this.book.allow(s)); return; }
-    const { r, c } = this.sel, value = text ?? this.book.input(s, r, c);
+    const { r, c } = this.sel, value = text ?? this.book.inputSaid(s, r, c);
     this.typing = { sheet: s.id, r, c, text: value, caret: value.length, quick: text !== undefined, where, error: null, pick: null };
     this.caret++; this.reveal++; this.tell();
   }
@@ -229,14 +230,14 @@ export class Desk {
   /** Stores what was typed. When it cannot be read, the text box stays open and says why. */
   finish(dr = 0, dc = 0, { fill = false } = {}): boolean {
     const y = this.typing; if (!y) return true;
-    const s = this.book.sheet(y.sheet)!, before = this.book.input(s, y.r, y.c), text = y.text;
+    const s = this.book.sheet(y.sheet)!, before = this.book.inputSaid(s, y.r, y.c), text = this.book.asKept(s, y.r, y.c, y.text);
     try {
       const { q } = this;
       if (fill && this.sheetId === y.sheet && inside(q, y.r, y.c)) this.typeAll(s, apart(this.qs), y, text);
-      else if (text !== before) {
+      else if (y.text !== before) {
         const list = text && !text.startsWith('=') ? this.book.listAt(s, y.r, y.c) : null, match = list?.find((x) => x.toLowerCase() === text.trim().toLowerCase()), rule = this.book.entryAt(s, y.r, y.c);
         const no = list && match === undefined ? { message: rule?.message ? rule.message : t('Choose one of: {list}', { list: list.slice(0, 12).join(', ') + (list.length > 12 ? ', …' : '') }), soft: !!rule?.soft } : this.book.refuses(s, y.r, y.c, text);
-        if (no && !(no.soft && y.sure === text)) { this.typing = { ...y, quick: false, error: no.soft ? `${t(no.message)} ${t('Press Enter again to keep it.')}` : t(no.message), pick: null, ...(no.soft ? { sure: text } : {}) }; this.caret++; this.tell(); return false; }
+        if (no && !(no.soft && y.sure === y.text)) { this.typing = { ...y, quick: false, error: no.soft ? `${t(no.message)} ${t('Press Enter again to keep it.')}` : t(no.message), pick: null, ...(no.soft ? { sure: y.text } : {}) }; this.caret++; this.tell(); return false; }
         this.book.type(s, y.r, y.c, match ?? text);
       }
     } catch (e) {
@@ -261,7 +262,7 @@ export class Desk {
     });
   }
   /** True while a click on a cell should put its address in the formula instead of leaving it. */
-  get canPoint(): boolean { const y = this.typing; return !!y && y.text.startsWith('=') && (!!y.pick || /[=(,;+\-*/^&<>:]\s*$/.test(y.text.slice(0, y.caret))); }
+  get canPoint(): boolean { const y = this.typing; return !!y && y.text.startsWith('=') && (!!y.pick || /[=(,;\\+\-*/^&<>:]\s*$/.test(y.text.slice(0, y.caret))); }
   point(p: Spot, extend = false) {
     const y = this.typing, s = this.s; if (!y || !s) return;
     const a = extend && y.pick?.sheet === s.id ? y.pick.a : p, q = this.grown(a, p), m = a === p ? this.book.mergeAt(s, p.r, p.c) : undefined;
@@ -383,7 +384,7 @@ export class Desk {
       if (s.tops[r + 1] === s.tops[r]) continue;
       const line: Copied[] = [], words: string[] = []; html += '<tr>';
       for (const c of across) {
-        const from = this.book.filledFrom(s, r, c), what = flat || (from && !inside(q, from.r, from.c)) ? cleanScalar(this.book.value(s, r, c)) ?? null : this.book.typed(s, r, c), st = this.book.style(s, r, c), v = this.book.value(s, r, c), shown = this.book.text(s, r, c);
+        const from = this.book.filledFrom(s, r, c), what = flat || (from && !inside(q, from.r, from.c)) ? cleanScalar(this.book.value(s, r, c)) ?? null : this.book.typed(s, r, c), st = this.book.style(s, r, c), v = this.book.value(s, r, c), shown = this.book.said(s, r, c).text;
         line.push(what === null && !Object.keys(st).length ? null : { ...(what !== null && typeof what === 'object' ? { f: what.f, ...(cleanScalar(v) !== undefined ? { c: v as Scalar } : {}) } : what !== null ? { v: what } : {}), ...(Object.keys(st).length ? { s: st } : {}) }); words.push(shown);
         html += `<td style="${st.b ? 'font-weight:bold;' : ''}${st.i ? 'font-style:italic;' : ''}${st.color ? `color:${st.color};` : ''}${st.fill ? `background:${st.fill};` : ''}${st.h ? `text-align:${st.h};` : ''}">${esc(shown)}</td>`;
       }
@@ -435,7 +436,7 @@ export class Desk {
     this.book.change(() => {
       for (let r = to.r1; r <= to.r2; r++) for (let c = to.c1; c <= to.c2; c++) {
         const x = lines[(r - to.r1) % rows]![(c - to.c1) % cols] ?? '';
-        let raw, nf: string | undefined; try { ({ raw, nf } = this.book.read(s, r, c, x)); } catch (e) { if (!(e instanceof FormulaSyntax)) throw e; raw = x; }
+        let raw, nf: string | undefined; try { ({ raw, nf } = this.book.read(s, r, c, this.book.asKept(s, r, c, x))); } catch (e) { if (!(e instanceof FormulaSyntax)) throw e; raw = x; }
         edits.push({ r, c, raw, ...(nf ? { style: { ...this.book.style(s, r, c), nf } } : {}) });
       }
       this.book.edit(s, edits, true);
@@ -449,7 +450,7 @@ export class Desk {
     const w = words.toLowerCase(), out: Found[] = []; if (!w) return out;
     for (const s of this.book.shown) {
       const here: Found[] = [];
-      for (const key of s.raw.keys()) { const p = s.place(key); if (p && (this.book.text(s, p.r, p.c).toLowerCase().includes(w) || this.book.input(s, p.r, p.c).toLowerCase().includes(w))) here.push({ ...p, sheet: s.id }); if (here.length > 10_000) break; }
+      for (const key of s.raw.keys()) { const p = s.place(key); if (p && (this.book.said(s, p.r, p.c).text.toLowerCase().includes(w) || this.book.inputSaid(s, p.r, p.c).toLowerCase().includes(w))) here.push({ ...p, sheet: s.id }); if (here.length > 10_000) break; }
       out.push(...here.sort((a, b) => a.r - b.r || a.c - b.c));
     }
     return out;
@@ -457,7 +458,7 @@ export class Desk {
   /** Changes words in typed text, numbers and formulas. Returns how many cells changed. */
   replace(places: Found[], words: string, by: string): number {
     let n = 0; const pattern = new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-    this.run(() => this.book.change(() => { for (const p of places) { const s = this.book.sheet(p.sheet); if (!s) continue; const old = this.book.input(s, p.r, p.c), next = old.replace(pattern, () => by); if (next === old) continue; this.book.type(s, p.r, p.c, next); n++; } }));
+    this.run(() => this.book.change(() => { for (const p of places) { const s = this.book.sheet(p.sheet); if (!s) continue; const old = this.book.inputSaid(s, p.r, p.c), next = old.replace(pattern, () => by); if (next === old) continue; this.book.type(s, p.r, p.c, this.book.asKept(s, p.r, p.c, next)); n++; } }));
     return n;
   }
 

@@ -1,12 +1,13 @@
 import { CaseLower, CaseSensitive, CaseUpper, ChartSpline, CopyMinus, Crosshair, DatabaseZap, Eraser, Image as ImageIcon, Sheet as SheetIcon, Link, TableColumnsSplit, MessageSquarePlus, Table2, Tag, AlignCenter, AlignLeft, AlignRight, ArrowDownAZ, ArrowDownToLine, ArrowUpAZ, ArrowUpToLine, Banknote, Baseline, Bold, ChartColumn, ChevronDown, DecimalsArrowLeft, DecimalsArrowRight, FoldVertical, Grid2x2, Italic, ListChecks, ListFilter, PaintBucket, Palette, Percent, Redo2, RemoveFormatting, Search, Sigma, Snowflake, Square, Strikethrough, TableCellsMerge, TableProperties, Underline, Undo2, WrapText, Wrench } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { CURRENCIES, currencyFormat, DEFAULT_FONT, DEFAULT_SIZE, show, type Style } from '@baobab/sheets';
+import { CURRENCIES, currencyFormat, DEFAULT_FONT, DEFAULT_SIZE, said, show as plainShow, type Style } from '@baobab/sheets';
 import { COLORS, Swatches, TINTS } from '../editor/Toolbar.tsx';
 import { FONTS } from '../fonts.ts';
 import { t } from '../i18n.ts';
 import { IconButton, MenuItem, Popover } from '../ui/kit.tsx';
 import type { Desk } from './desk.ts';
 import type { Tool } from './Tools.tsx';
+const show = (v: number | string, nf?: string) => said(plainShow(v, nf), v, nf);
 
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
 const FORMATS: [string, string | undefined, number | string][] = [['Automatic', undefined, 1234.5], ['Number', '#,##0.00', 1234.5], ['Whole number', '#,##0', 1234.5], ['Percent', '0.0%', 0.125], ['Accounting', '#,##0.00;(#,##0.00);-', -1234.5], ['Scientific', '0.00E+00', 1234.5], ['Fraction', '# ?/?', 1.5], ['Date', 'dd/mm/yyyy', 45292], ['Long date', 'd mmmm yyyy', 45292], ['Time', 'hh:mm', 0.5625], ['Date and time', 'dd/mm/yyyy hh:mm', 45292.5625], ['Hours over 24', '[h]:mm', 1.5], ['Plain text', '@', '0012']];

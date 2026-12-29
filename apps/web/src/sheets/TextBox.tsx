@@ -1,6 +1,6 @@
 /** Where a cell is typed: on the sheet itself or in the bar above it. Both show the same text. */
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
-import { FUNCTIONS, rangeName } from '@baobab/sheets';
+import { FUNCTIONS, rangeName, writing } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import type { Desk } from './desk.ts';
 
@@ -72,5 +72,5 @@ export function TextBox({ desk, where, style, shown }: { desk: Desk; where: 'cel
 }
 function Hint({ name, arg }: { name: string; arg: number }) {
   const parts = FUNCTIONS[name]!.hint.split(', ').filter(Boolean), at = Math.min(arg, parts.length - 1);
-  return <>{name}({parts.map((p, i) => <span key={i}>{i > 0 && ', '}{i === at ? <b>{p}</b> : p}</span>)})</>;
+  return <>{name}({parts.map((p, i) => <span key={i}>{i > 0 && (writing().comma ? '; ' : ', ')}{i === at ? <b>{p}</b> : p}</span>)})</>;
 }

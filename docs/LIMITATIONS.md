@@ -34,7 +34,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - No macros. The button of a folded group always stands after it, below or to the right. Pictures cannot be cut, turned or framed.
 - Locking a sheet guards against mistakes, not against people: everyone who may change the file can unlock it, there is no password, and comments stay possible. Sharing as “can read” is the way to stop changes, and the server enforces that.
 - A table always has a heading row, and a sheet has one filter, so only one table on a sheet can be filtered at a time. An address such as `B2:B9` in a formula does not grow with a table; `Sales[Qty]` does.
-- A pivot table is a formula, `=PIVOT(…)`, so it is always up to date. It has no values you work out yourself.
+- A pivot table is a formula, `=PIVOT(…)`, so it is always up to date. Your own calculations in it use the sums of columns with + - * / ^ and brackets, not the functions of Sheets.
 - Filter buttons (slicers) are not written into Excel files and are not read from them, because Baobab's pivot tables are formulas. The filter they made is kept. They are not printed. There is no timeline for dates; the buttons for a year, quarter, month or week do that work.
 - 22 of the first 225 functions are not compared with LibreOffice, and the test prints their names. TODAY and RAND change by themselves; others are second names of functions that are compared. XLOOKUP is checked against results worked out by hand, because LibreOffice 24.2 lacks it. The functions whose result spreads (FILTER, SORT, UNIQUE, LET, LAMBDA and others) and PIVOT are checked by hand-worked results for the same reason.
 - Rules about typing are checked when somebody types. Pasted cells are not refused; those that break a rule get a red corner and a reason.
@@ -160,7 +160,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 
 - No email of any kind: no confirmation, reset, invitation or notice. Sharing works only with people who already have an account.
 - English and French. A test makes sure that no sentence is missing in French and a tour of the screens looks for English that is left, but **no native speaker has checked the French yet**; Settings says so.
-- In French, still English: the names of functions in Sheets and what they need, the names of picture signs, notices sent to a closed browser, and events typed in words. Cells show numbers with a point, not a comma.
+- In French, still English: the names of functions in Sheets and what they need, the names of picture signs, notices sent to a closed browser, and events typed in words. Numbers can be written 1 234,56 or 1,234.56, but text that a formula makes, such as with TEXT or &, always has a point and English months.
 - A file is made in the language of the person who makes it, and is not translated afterwards.
 - An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, Calendar, Forms, organisations, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
 - One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.

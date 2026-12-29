@@ -69,8 +69,16 @@ test('a pivot table adds up, groups, sorts and follows its data', () => {
   b.type(s, 0, 0, 'Place'); assert.match(b.explain(s, 0, 5)!, /no longer in its data/); assert.equal(b2, s);
 });
 
+test('values worked out in a pivot table: of the sums, not a sum of results', () => {
+  const b = book([['Region', 'Sales', 'Costs', 'Bags'], ['Accra', 100, 60, 4], ['Lagos', 50, 60, 2], ['Accra', 300, 100, 6], ['Kano', 0, 0, 0]]), s = b.order[0]!, table = (own: string) => { b.type(s, 0, 5, `=PIVOT(A1:D5,"Region","",{"Sum of Sales","${own}"})`); return [1, 2, 3, 4].map((r) => b.value(s, r, 7)); };
+  assert.deepEqual(table('Profit = [Sales] - [Costs]'), [240, 0, -10, 230]); assert.equal(b.text(s, 0, 7), 'Profit');
+  const rate = table('Margin = ([Sales]-[Costs])/[Sales] as %'); assert.deepEqual(rate.slice(0, 1), [0.6]); assert.ok(isError(rate[1])); assert.equal(b.text(s, 1, 7), '60.0%'); assert.equal(b.text(s, 4, 7), '51.1%');
+  table('Each = [sales] / [Bags]'); assert.equal(b.text(s, 1, 7), '40.00'); assert.deepEqual(table('Mean = [Average of Sales] * 2 ^ 2 + 10%').slice(0, 1), [800.1]); assert.deepEqual(table('X = -[Sales] * (1 + 50%)').slice(0, 1), [-600]);
+  for (const bad of ['X = [Sales', 'X = [Sales] +', 'X = [Sales] [Costs]', 'X = SUM([Sales])', 'X = ([Sales]']) assert.ok(isError(table(bad)[0]) || isError(b.value(s, 0, 5)), bad); table('X = [Nothing]'); assert.ok(isError(b.value(s, 0, 5)));
+});
+
 test('the panel of a pivot table can read what it wrote', () => {
-  const p = { data: "'My sheet'!A1:F9", rows: ['Region', 'A "b"'], cols: [], values: [{ how: 'Sum' as const, field: 'Sales' }, { how: 'Average' as const, field: 'Price of tea' }], totals: false, subtotals: true, order: 'largest' as const, filters: [{ field: 'Year', keep: [2025, 2026] }, { field: 'City', keep: ['Accra'] }] };
+  const p = { data: "'My sheet'!A1:F9", rows: ['Region', 'A "b"'], cols: [], values: [{ how: 'Sum' as const, field: 'Sales' }, { how: 'Average' as const, field: 'Price of tea' }, { how: 'Sum' as const, field: 'Profit "net"', own: '[Sales] - [Costs]' }, { how: 'Sum' as const, field: 'Rate', own: '[Sales] / [Average of Price]', percent: 1 as const }], totals: false, subtotals: true, order: 'largest' as const, filters: [{ field: 'Year', keep: [2025, 2026] }, { field: 'City', keep: ['Accra'] }] };
   assert.deepEqual(readPivot(`=${pivotText(p)}`), p); assert.equal(readPivot('=SUM(A1:A3)'), null); assert.equal(readPivot('=PIVOT(A1:B2,C1,"","")'), null);
   const b = book(SALES), s = b.order[0]!, g = b.calc.grid(s, { r1: 0, c1: 0, r2: 6, c2: 3 }), first = suggest(g, 'A1:D7', (c) => c === 1); assert.deepEqual([first.rows, first.values], [['Product'], [{ how: 'Sum', field: 'Sales' }]]);
 });

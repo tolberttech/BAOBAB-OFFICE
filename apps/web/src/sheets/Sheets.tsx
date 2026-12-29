@@ -1,7 +1,7 @@
 import { FoldHorizontal, FoldVertical, Lock, LockOpen, Rows3, Image as ImageIcon, Sheet as SheetIcon, ExternalLink, Link, MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { Book, colName, fillDoc, inside, linkAt, parseRange, placesIn, rangeName, show, type SheetView, type Workbook } from '@baobab/sheets';
+import { Book, colName, fillDoc, inside, linkAt, parseRange, placesIn, rangeName, said, show as plainShow, type SheetView, type Workbook } from '@baobab/sheets';
 import { ApiError, messageOf, request, type User } from '../api.ts';
 import { createSpreadsheet } from '../documents.ts';
 import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Splash, Versions } from '../Frame.tsx';
@@ -23,6 +23,7 @@ import { SlicerView } from './Slicers.tsx';
 import { choosePicture, pictureBytes, PicturePanel, PictureView, putPicture } from './Pictures.tsx';
 import { TableDialog, TablePanel } from './Tables.tsx';
 import { DuplicatesDialog, EntryDialog, LinkDialog, LockDialog, SeekDialog, SparkDialog, SplitDialog, type Tool } from './Tools.tsx';
+const show = (v: number, nf?: string) => said(plainShow(v, nf), v, nf);
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 /** For the places a formula names, in the order they appear. */
@@ -82,7 +83,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     setMaking(true);
     try { const { exportXlsx } = await import('@baobab/sheets/xlsx'); download(new Blob([exportXlsx(book, { results: true, assets: await pictureBytes(book, file) }) as Uint8Array<ArrayBuffer>], { type: XLSX }), `${meta.title}.xlsx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
   };
-  const makeCsv = () => download(new Blob([book.csv(s)], { type: 'text/csv;charset=utf-8' }), book.shown.length > 1 ? `${meta.title} – ${s.name}.csv` : `${meta.title}.csv`);
+  const makeCsv = () => download(new Blob([book.csv(s, true)], { type: 'text/csv;charset=utf-8' }), book.shown.length > 1 ? `${meta.title} – ${s.name}.csv` : `${meta.title}.csv`);
   const makePdf = async () => {
     setMaking(true);
     try {
@@ -182,7 +183,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
       {editable ? <Toolbar desk={desk} onPicture={() => void picture()} onChart={addChart} onTable={() => (book.tableAt(s, sel.r, sel.c) ? setPanel('table') : desk.alone() && setDialog('table'))} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={(x) => { if (['entry', 'link', 'lock'].includes(x) || desk.alone()) setDialog(x); }} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} /><Incoming file={file} book={book} s={s} editable={editable} connected={state.connected} />
-      <div className="formula-bar"><NameBox desk={desk} onDone={back} /><SquareFunction aria-hidden="true" /><TextBox desk={desk} where="bar" shown={book.input(s, sel.r, sel.c)} /></div>
+      <div className="formula-bar"><NameBox desk={desk} onDone={back} /><SquareFunction aria-hidden="true" /><TextBox desk={desk} where="bar" shown={book.inputSaid(s, sel.r, sel.c)} /></div>
       <div className="desk">
         <div className="sheet-area" onDragOver={(e) => { if (editable && e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/')); if (!f || !editable) return; e.preventDefault(); e.stopPropagation(); void picture(f); }}>
           {find && <FindBar desk={desk} onClose={() => { setFind(false); back(); }} />}

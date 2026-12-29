@@ -46,3 +46,15 @@ test('the language is chosen in Settings, and stays', async ({ page }) => {
   await page.getByRole('button', { name: fr('Create an account') }).click(); await page.getByLabel(fr('Your name')).fill('Awa Koné'); await page.getByLabel(fr('Email')).fill(`awa-${crypto.randomUUID().slice(0, 8)}@example.org`); await page.getByLabel(fr('Password')).fill('a long password 1'); await page.getByRole('button', { name: fr('Create account') }).click(); await expect(page.getByRole('button', { name: fr('Blank document') })).toBeVisible();
   await page.goto('/settings'); await expect(page.getByLabel(fr('Language'))).toHaveValue('fr'); await page.getByLabel(fr('Language')).selectOption('en'); await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible(); await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 });
+
+test('numbers with a decimal comma: the same sheet, in each way of writing', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('baobab-language', 'fr')); await page.goto('/'); await page.getByRole('button', { name: fr('Create an account') }).click(); await page.getByLabel(fr('Your name')).fill('Awa Koné'); await page.getByLabel(fr('Email')).fill(`awa-${crypto.randomUUID().slice(0, 8)}@example.org`); await page.getByLabel(fr('Password')).fill('a long password 1'); await page.getByRole('button', { name: fr('Create account') }).click();
+  await page.getByRole('button', { name: fr('Blank spreadsheet') }).click(); await expect(page.getByRole('grid')).toBeVisible(); const cell = (n: string) => page.getByRole('gridcell', { name: new RegExp(`^${n}(?!\\d)`) }), bar = page.getByRole('textbox', { name: fr('Formula or value') });
+  const type = async (s: string) => { await page.keyboard.type(s); await page.keyboard.press('Enter'); };
+  await cell('A1').click(); await type('1,5'); await type('1 234,25'); await type('3 mars 2026'); await type('=SUM(A1:A2;0,25)'); await type('route 5, Dakar');
+  await expect(cell('A1')).toHaveText('1,5'); await expect(cell('A2')).toHaveText('1\u202f234,25'); await expect(cell('A3')).toHaveText('3 mars 2026'); await expect(cell('A4')).toHaveText('1236'); await expect(cell('A5')).toHaveText('route 5, Dakar');
+  await cell('A4').click(); await expect(bar).toHaveValue('=SUM(A1:A2;0,25)'); await cell('A2').click(); await expect(bar).toHaveValue('1234,25'); await page.keyboard.press('F2'); await page.keyboard.press('Enter'); await expect(cell('A2')).toHaveText('1\u202f234,25');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/comma.png` });
+  await expect(page.locator('.saved')).toHaveText(fr('Saved')); const where = page.url(); await page.goto('/settings'); await Promise.all([page.waitForEvent('load'), page.getByLabel(fr('Numbers')).selectOption('point')]); await page.goto(where);
+  await expect(cell('A2')).toHaveText('1,234.25'); await cell('A4').click(); await expect(bar).toHaveValue('=SUM(A1:A2,0.25)');
+});

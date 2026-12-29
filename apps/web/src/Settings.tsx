@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, messageOf, request, type User } from './api.ts';
 import { t, when } from './i18n.ts';
 import { install, useInstall } from './install.ts';
-import { LanguageChoice } from './Language.tsx';
+import { LanguageChoice, NumbersChoice } from './Language.tsx';
 import { NoticeSettings } from './Notices.tsx';
 import { go } from './router.ts';
 import { applyTheme, theme, type Theme } from './theme.ts';
@@ -36,7 +36,7 @@ export function Settings({ user, onUser, onSignOut, onDeleted }: { user: User; o
       <section><h2>{t('You')}</h2>
         <form onSubmit={(e) => { const { name } = values(e); void act(async () => onUser((await api<{ user: User }>('PATCH', '/me', { name })).user), t('Saved.')); }}><Field label={t('Name')} name="name" defaultValue={user.name} required maxLength={100} hint={user.email} /><Button type="submit" disabled={busy}>{t('Save name')}</Button></form>
         <fieldset className="choices"><legend>{t('Appearance')}</legend>{([['system', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']] as const).map(([id, label]) => <label key={id}><input type="radio" name="look" checked={look === id} onChange={() => { applyTheme(id); setLook(id); }} />{t(label)}</label>)}</fieldset>
-        <LanguageChoice />
+        <LanguageChoice /><NumbersChoice />
       </section>
       <NoticeSettings />
       <AsApp />

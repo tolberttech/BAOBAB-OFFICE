@@ -12,6 +12,10 @@ export const chosen: Language | null = known(kept()) ?? null;
 export const language: Language = chosen ?? navigator.languages.map(known).find(Boolean) ?? 'en';
 /** For dates and numbers: the country the browser names, when it speaks the same language. */
 export const locale: string = navigator.languages.find((l) => known(l) === language) ?? language;
+const numbers = (() => { try { const n = localStorage.getItem('baobab-numbers'); return n === 'comma' || n === 'point' ? n : null; } catch { return null; } })();
+/** Whether numbers are written 1 234,56 and not 1,234.56. The person's choice, or what is usual in the language. */
+export const chosenNumbers = numbers, comma = numbers ? numbers === 'comma' : language === 'fr';
+export function chooseNumbers(n: 'comma' | 'point' | null) { try { if (n) localStorage.setItem('baobab-numbers', n); else localStorage.removeItem('baobab-numbers'); } catch { /* It follows the language then. */ } location.reload(); }
 let words: Record<string, string> = {}; const patterns: [RegExp, string][] = [], met = new Map<string, string>();
 /** Fetches the table before anything is drawn. Without it, English is better than nothing. */
 export async function loadLanguage() {

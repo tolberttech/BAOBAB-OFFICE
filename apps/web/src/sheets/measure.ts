@@ -34,7 +34,7 @@ export function heightOf(book: Book, s: SheetView, r: number, cols: number[]): n
   let most = 0;
   for (const c of cols) {
     if (book.mergeAt(s, r, c)) continue;
-    const st = book.style(s, r, c), size = px(st.size ?? DEFAULT_SIZE) * LINE, text = st.wrap ? book.text(s, r, c) : '';
+    const st = book.style(s, r, c), size = px(st.size ?? DEFAULT_SIZE) * LINE, text = st.wrap ? book.said(s, r, c).text : '';
     most = Math.max(most, Math.ceil(size * (text ? lines(text, fontOf(st), (book.line(s, 'colInfo', c).size ?? COL_WIDTH) - PAD * 2 - (st.indent ?? 0) * 9) : 1) + 4));
   }
   return Math.min(most, 1200);
@@ -42,6 +42,6 @@ export function heightOf(book: Book, s: SheetView, r: number, cols: number[]): n
 /** The width a column needs for everything in it. */
 export function fitCol(book: Book, s: SheetView, c: number): number {
   let most = 0;
-  for (let r = 0, n = 0; r <= s.used.r && n < 5000; r++) { if (!book.has(s, r, c) || book.mergeAt(s, r, c)) continue; n++; const st = book.style(s, r, c); for (const line of book.text(s, r, c).split('\n')) most = Math.max(most, widthOf(line, fontOf(st)) + (st.indent ?? 0) * 9); }
+  for (let r = 0, n = 0; r <= s.used.r && n < 5000; r++) { if (!book.has(s, r, c) || book.mergeAt(s, r, c)) continue; n++; const st = book.style(s, r, c); for (const line of book.said(s, r, c).text.split('\n')) most = Math.max(most, widthOf(line, fontOf(st)) + (st.indent ?? 0) * 9); }
   return most ? Math.min(600, Math.ceil(most) + PAD * 2 + 4) : COL_WIDTH;
 }

@@ -4,7 +4,7 @@
  */
 import { ExternalLink, ListFilter, Minus, Plus } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as Pointer, type ReactNode } from 'react';
-import { address, colName, inside, isError, linkAt, meets, rangeName, type Book, type Drawn, type Group, type Note, type Rect, type SheetView, type Spark, type Style } from '@baobab/sheets';
+import { address, colName, inside, numberSigns, isError, linkAt, meets, rangeName, type Book, type Drawn, type Group, type Note, type Rect, type SheetView, type Spark, type Style } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import type { Desk, Spot } from './desk.ts';
 import { showBehind } from './Pivot.tsx';
@@ -206,7 +206,7 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
                   : <span data-own className="fill" style={{ left: s.lefts[q.c2 + 1]!, top: s.tops[q.r2 + 1]! }} onPointerDown={(e) => { e.preventDefault(); start({ kind: 'fill', from: { r: q.r2, c: q.c2 }, x: e.clientX, y: e.clientY }, e); }}
                     onDoubleClick={() => { const beside = q.c1 > 0 && book.has(s, q.r1, q.c1 - 1) ? q.c1 - 1 : q.c2 + 1; let r = q.r2; while (beside < s.cols.length && book.has(s, r + 1, beside) && r + 1 < s.rows.length) r++; if (r > q.r2) desk.fillTo({ ...q, r2: r }); }} />)}
                 {filling && meets(filling, p) && <div className="mark dashed" style={{ ...box(s, filling), '--c': '#1d7a46' } as CSSProperties} />}
-                {s.filter && desk.editable && Array.from({ length: s.filter.q.c2 - s.filter.q.c1 + 1 }, (_, i) => i + s.filter!.q.c1).filter((c) => inside(p, s.filter!.q.r1, c) && s.lefts[c + 1]! > s.lefts[c]!).map((c) => <button key={c} data-own type="button" className={s.filter!.keep.has(c) ? 'cell-button on' : 'cell-button'} style={{ left: s.lefts[c + 1]! - 21, top: s.tops[s.filter!.q.r1 + 1]! - 21 }} aria-label={t('Filter {name}', { name: book.text(s, s.filter!.q.r1, c) || colName(c) })} onClick={(e) => onFilter?.(c, e.currentTarget.getBoundingClientRect())}><ListFilter /></button>)}
+                {s.filter && desk.editable && Array.from({ length: s.filter.q.c2 - s.filter.q.c1 + 1 }, (_, i) => i + s.filter!.q.c1).filter((c) => inside(p, s.filter!.q.r1, c) && s.lefts[c + 1]! > s.lefts[c]!).map((c) => <button key={c} data-own type="button" className={s.filter!.keep.has(c) ? 'cell-button on' : 'cell-button'} style={{ left: s.lefts[c + 1]! - 21, top: s.tops[s.filter!.q.r1 + 1]! - 21 }} aria-label={t('Filter {name}', { name: book.said(s, s.filter!.q.r1, c).text || colName(c) })} onClick={(e) => onFilter?.(c, e.currentTarget.getBoundingClientRect())}><ListFilter /></button>)}
                 {spilled && meets(spilled, p) && <div className="spilled" style={box(s, spilled)} />}
                 {note && inside(p, note.r, note.c) && <NoteCard s={s} at={note} list={book.notesAt(s, note.r, note.c)} />}
                 {(link || hint) && inside(p, sel.r, sel.c) && <div className="cell-card" style={{ left: s.lefts[sel.c]!, top: s.tops[activeBox.r2 + 1]! + 8 }}>{hint && <p>{hint}</p>}{link && <button data-own type="button" onClick={() => desk.openLink(link)}><ExternalLink /><span>{link.replace(/^(?:mailto:|https?:\/\/|#)/i, '').slice(0, 80)}</span></button>}</div>}
@@ -279,14 +279,14 @@ function cell(book: Book, s: SheetView, r: number, c: number, m: Rect | undefine
   const own = book.style(s, r, c), st: Style = book.seen(s, r, c, own), full = book.has(s, r, c), left = s.lefts[c]!, width = s.lefts[(m?.c2 ?? c) + 1]! - left, height = s.tops[(m?.r2 ?? r) + 1]! - s.tops[r]!;
   let text = '', color = st.color ?? (st.fill ? on(st.fill) : undefined), room = width, h = st.h, shift = 0;
   if (full) {
-    const v = book.value(s, r, c), shown = book.show(s, r, c, own), number = typeof v === 'number', font = fontOf(st);
+    const v = book.value(s, r, c), shown = book.said(s, r, c, own), number = typeof v === 'number', font = fontOf(st);
     text = shown.text; color = shown.color ?? color; h ??= number ? 'right' : typeof v === 'boolean' || isError(v) ? 'center' : 'left';
     if (isError(v)) color = '#b3261e';
     if (!st.wrap && !m) {
       const need = widthOf(text, font) + PAD * 2 + (st.indent ?? 0) * 9;
       if (number && need > width + 2) {
         // A number is never cut off, because part of it would be a different number.
-        if (!own.nf) for (let digits = 10; digits > 0; digits--) { const x = String(Number((v as number).toPrecision(digits))); if (widthOf(x, font) + PAD * 2 <= width && Math.abs(Number(x) - (v as number)) <= Math.abs(v as number) * 0.001) { text = x; break; } }
+        if (!own.nf) for (let digits = 10; digits > 0; digits--) { const x = String(Number((v as number).toPrecision(digits))); if (widthOf(numberSigns(x), font) + PAD * 2 <= width && Math.abs(Number(x) - (v as number)) <= Math.abs(v as number) * 0.001) { text = numberSigns(x); break; } }
         if (widthOf(text, font) + PAD * 2 > width + 2) text = '#'.repeat(Math.max(1, Math.floor((width - PAD * 2) / widthOf('#', font))));
       } else if (!number && need > width) {
         const free = (i: number) => i >= 0 && i < s.cols.length && !book.has(s, r, i) && !book.mergeAt(s, r, i);
@@ -301,7 +301,7 @@ function cell(book: Book, s: SheetView, r: number, c: number, m: Rect | undefine
   const words: CSSProperties = full ? { ...(drawn?.icon ? { paddingLeft: 21 } : {}), font: fontOf(st), fontFamily: family(st), lineHeight: LINE, justifyContent: H[h ?? 'left'], alignItems: V[st.v ?? 'bottom'], textAlign: h, left: -shift, width: room + shift - 1, ...(color ? { color } : {}), ...(st.indent ? { [h === 'right' ? 'paddingRight' : 'paddingLeft']: PAD + st.indent * 9 } : {}), ...(st.wrap ? { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } : {}), ...(st.u || st.s || link ? { textDecoration: `${st.u || link ? 'underline ' : ''}${st.s ? 'line-through' : ''}` } : {}) } : {};
   const why = full ? t(book.explain(s, r, c) ?? '') || null : null;
   return (
-    <div key={s.cols[c]} {...(here ? { id: `cell-${r}-${c}` } : {})} role="gridcell" aria-colindex={c + 1} aria-label={`${address(r, c)}${text ? ` ${text.startsWith('#') && !why ? book.text(s, r, c) : text}` : ''}${why ? `. ${why}` : book.isFormula(s, r, c) ? `, ${t('formula')}` : ''}${link ? `, ${t('link')}` : ''}${drawn?.spark ? `, ${t('small chart')}` : ''}${open ? `, ${t('has a comment')}` : ''}`} className="cell" style={css}>
+    <div key={s.cols[c]} {...(here ? { id: `cell-${r}-${c}` } : {})} role="gridcell" aria-colindex={c + 1} aria-label={`${address(r, c)}${text ? ` ${text.startsWith('#') && !why ? book.said(s, r, c).text : text}` : ''}${why ? `. ${why}` : book.isFormula(s, r, c) ? `, ${t('formula')}` : ''}${link ? `, ${t('link')}` : ''}${drawn?.spark ? `, ${t('small chart')}` : ''}${open ? `, ${t('has a comment')}` : ''}`} className="cell" style={css}>
       {drawn && <Drawing d={drawn} />}
       {full && <span className="words" style={words}><span>{text}</span></span>}
       {(st.bt || st.bl || st.br || st.bb) && <i style={{ ...(st.bt ? { borderTop: lineCss(st.bt) } : {}), ...(st.bl ? { borderLeft: lineCss(st.bl) } : {}), ...(st.br ? { borderRight: lineCss(st.br) } : {}), ...(st.bb ? { borderBottom: lineCss(st.bb) } : {}) }} />}
@@ -314,7 +314,7 @@ export function PrintSheet({ book, s }: { book: Book; s: SheetView }) {
   const cols = Array.from({ length: s.used.c + 1 }, (_, c) => c).filter((c) => s.lefts[c + 1]! > s.lefts[c]!), rows = Array.from({ length: Math.min(s.used.r + 1, 5000) }, (_, r) => r).filter((r) => s.tops[r + 1]! > s.tops[r]!);
   return <table className="print-sheet"><colgroup>{cols.map((c) => <col key={c} style={{ width: s.lefts[c + 1]! - s.lefts[c]! }} />)}</colgroup><tbody>{rows.map((r) => <tr key={r} style={{ height: s.tops[r + 1]! - s.tops[r]! }}>{cols.map((c) => {
     const m = book.mergeAt(s, r, c); if (m && (m.r1 !== r || m.c1 !== c)) return null;
-    const st = book.seen(s, r, c), v = book.value(s, r, c), shown = book.show(s, r, c), drawn = book.drawnIn(s, r, c), fill = st.fill && on(st.fill);
+    const st = book.seen(s, r, c), v = book.value(s, r, c), shown = book.said(s, r, c), drawn = book.drawnIn(s, r, c), fill = st.fill && on(st.fill);
     return <td key={c} {...(m ? { colSpan: cols.filter((x) => x >= m.c1 && x <= m.c2).length, rowSpan: rows.filter((x) => x >= m.r1 && x <= m.r2).length } : {})} style={{ font: fontOf(st), color: shown.color ?? st.color ?? fill, background: st.fill, textAlign: st.h ?? (typeof v === 'number' ? 'right' : undefined), verticalAlign: st.v ?? 'bottom', whiteSpace: st.wrap ? 'pre-wrap' : 'pre', ...(st.bt ? { borderTop: lineCss(st.bt) } : {}), ...(st.bb ? { borderBottom: lineCss(st.bb) } : {}), ...(st.bl ? { borderLeft: lineCss(st.bl) } : {}), ...(st.br ? { borderRight: lineCss(st.br) } : {}) }}>{drawn ? <div className="drawn"><Drawing d={drawn} /><span>{shown.text}</span></div> : shown.text}</td>;
   })}</tr>)}</tbody></table>;
 }

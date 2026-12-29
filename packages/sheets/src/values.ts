@@ -112,7 +112,7 @@ export function show(v: Value, nf?: string): Shown {
   if (v === null || isError(v) || typeof v === 'boolean' || !nf || nf === 'General') return { text: typeof v === 'number' ? general(v) : valueText(v) };
   if (typeof v === 'string' && !nf.includes('@')) return { text: v };
   try {
-    const text = SSF.format(nf, v), found = /\[(red|blue|green|black|magenta|cyan|yellow|white)\]/i.exec(section(nf, v))?.[1];
+    const text = SSF.format(nf.replace(/(?<=[dmy])\.(?=[dmy])/gi, '"."'), v), found = /\[(red|blue|green|black|magenta|cyan|yellow|white)\]/i.exec(section(nf, v))?.[1];
     return { text, ...(found ? { color: COLOURS[found.toLowerCase()]! } : {}) };
   } catch { return { text: isDateFormat(nf) ? '#####' : valueText(v) }; }
 }

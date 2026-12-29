@@ -1,6 +1,6 @@
 /** The dialogs for rules about typing, links, small charts, and help with lists and numbers. */
 import { useMemo, useState, type ReactNode } from 'react';
-import { address, ENTRY_TESTS, FormulaSyntax, goalSeek, linkAt, linkFormula, parseAddress, parseRange, partsOf, quoteSheet, rangeName, removeDuplicates, safeLink, SheetError, SPARKS, splitText, type EntryKind, type EntryTest, type Rect, type Spark } from '@baobab/sheets';
+import { address, ENTRY_TESTS, FormulaSyntax, goalSeek, inputIn, inputOut, limitOut, linkAt, linkFormula, parseAddress, parseRange, partsOf, quoteSheet, rangeName, removeDuplicates, safeLink, SheetError, SPARKS, splitText, type EntryKind, type EntryTest, type Rect, type Spark } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { Button, Dialog, Field, toast } from '../ui/kit.tsx';
 import { Drawing } from './Grid.tsx';
@@ -17,14 +17,14 @@ function Form({ title, onClose, onSave, action, wrong, extra, children }: { titl
 const KINDS: [EntryKind | 'list', string][] = [['list', 'One of a list'], ['number', 'A number'], ['whole', 'A whole number'], ['date', 'A date'], ['length', 'A text of a certain length'], ['formula', 'What passes a formula']];
 const TESTS: Record<EntryTest, string> = { between: 'Between', notBetween: 'Not between', equal: 'Equal to', notEqual: 'Not equal to', greater: 'Greater than', less: 'Less than', atLeast: 'At least', atMost: 'At most' }, DATE_TESTS: Record<EntryTest, string> = { ...TESTS, greater: 'After', less: 'Before', atLeast: 'From', atMost: 'Up to' };
 export function EntryDialog({ desk, onClose }: Props) {
-  const s = desk.s!, { qs, sel, book } = desk, old = useMemo(() => book.entryAt(s, sel.r, sel.c), []), [kind, setKind] = useState<EntryKind | 'list'>(old?.kind ?? 'list'), [list, setList] = useState(old?.list ?? ''), [test, setTest] = useState<EntryTest>(old?.test ?? 'between'), [a, setA] = useState(old?.a ?? ''), [b, setB] = useState(old?.b ?? ''), [hint, setHint] = useState(old?.hint ?? ''), [message, setMessage] = useState(old?.message ?? ''), [soft, setSoft] = useState(!!old?.soft), [wrong, setWrong] = useState('');
+  const s = desk.s!, { qs, sel, book } = desk, old = useMemo(() => book.entryAt(s, sel.r, sel.c), []), [kind, setKind] = useState<EntryKind | 'list'>(old?.kind ?? 'list'), [list, setList] = useState(old?.list ?? ''), [test, setTest] = useState<EntryTest>(old?.test ?? 'between'), [a, setA] = useState(limitOut(old?.a ?? '')), [b, setB] = useState(limitOut(old?.b ?? '')), [hint, setHint] = useState(old?.hint ?? ''), [message, setMessage] = useState(old?.message ?? ''), [soft, setSoft] = useState(!!old?.soft), [wrong, setWrong] = useState('');
   const two = test === 'between' || test === 'notBetween', words = { ...(hint.trim() ? { hint: hint.trim() } : {}), ...(message.trim() ? { message: message.trim() } : {}), ...(soft ? { soft: 1 as const } : {}) };
   const save = (rule: Parameters<typeof book.setEntry>[2]) => { if (rule && 'kind' in rule && rule.kind === 'formula' && !desk.alone()) return; const w = reason(() => book.change(() => { for (const q of qs) book.setEntry(s, q, rule); })); if (w) setWrong(w); else onClose(); };
   return <Form title={t('What may be typed in {place}', { place: desk.place })} onClose={onClose} action={t('Save')} wrong={wrong} extra={<Button onClick={() => save(null)}>{t('Allow anything')}</Button>}
-    onSave={() => save(kind === 'list' ? (list.trim() ? { list: list.trim(), ...words } : null) : { list: '', kind, a: a.trim(), ...(kind === 'formula' ? {} : { test, ...(two ? { b: b.trim() } : {}) }), ...words })}>
+    onSave={() => save(kind === 'list' ? (list.trim() ? { list: list.trim(), ...words } : null) : { list: '', kind, a: inputIn(a.trim()), ...(kind === 'formula' ? {} : { test, ...(two ? { b: inputIn(b.trim()) } : {}) }), ...words })}>
     <label className="field">{t('Allow')}<select value={kind} onChange={(e) => setKind(e.target.value as EntryKind)}>{KINDS.map(([k, name]) => <option key={k} value={k}>{t(name)}</option>)}</select></label>
     {kind === 'list' ? <Field label={t('Choices')} autoFocus value={list} hint={t('With commas between them, for example: Paid, Waiting, Late. Or the cells that hold them, for example =A2:A20')} onChange={(e) => setList(e.target.value)} />
-      : kind === 'formula' ? <Field label={t('Formula')} value={a} placeholder="=COUNTIF(A:A,A1)=1" hint={t('Write it for the first cell. It must be true for an entry to be accepted.')} onChange={(e) => setA(e.target.value)} />
+      : kind === 'formula' ? <Field label={t('Formula')} value={a} placeholder={inputOut('=COUNTIF(A:A,A1)=1', false)} hint={t('Write it for the first cell. It must be true for an entry to be accepted.')} onChange={(e) => setA(e.target.value)} />
         : <><label className="field">{t('Test')}<select value={test} onChange={(e) => setTest(e.target.value as EntryTest)}>{ENTRY_TESTS.map((x) => <option key={x} value={x}>{t((kind === 'date' ? DATE_TESTS : TESTS)[x])}</option>)}</select></label>
           <div className="pair"><Field label={two ? t('Lowest') : t('Limit')} value={a} placeholder={kind === 'date' ? '2026-01-31' : undefined} onChange={(e) => setA(e.target.value)} />{two && <Field label={t('Highest')} value={b} placeholder={kind === 'date' ? '2026-12-31' : undefined} onChange={(e) => setB(e.target.value)} />}</div></>}
     <Field label={t('Hint when the cell is chosen')} value={hint} maxLength={255} onChange={(e) => setHint(e.target.value)} /><Field label={t('Message when something else is typed')} value={message} maxLength={255} onChange={(e) => setMessage(e.target.value)} />
@@ -71,7 +71,7 @@ export function DuplicatesDialog({ desk, onClose }: Props) {
   return <Form title={t('Remove duplicates')} onClose={onClose} onSave={save} action={t('Remove')} wrong={wrong}>
     <p className="hint">{t('In {place}. Rows count as the same when they agree in the columns ticked here. The first one stays.', { place: rangeName(q) })}</p>
     <label className="check"><input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} />{t('The first row is a heading')}</label>
-    <fieldset className="ticks"><legend>{t('Columns to compare')}</legend>{cols.slice(0, 100).map((c) => <label key={c} className="check"><input type="checkbox" checked={use.has(c)} onChange={() => { const next = new Set(use); if (!next.delete(c)) next.add(c); setUse(next); }} />{(header && book.text(s, q.r1, c)) || t('Column {name}', { name: address(0, c).replace(/\d+$/, '') })}</label>)}</fieldset>
+    <fieldset className="ticks"><legend>{t('Columns to compare')}</legend>{cols.slice(0, 100).map((c) => <label key={c} className="check"><input type="checkbox" checked={use.has(c)} onChange={() => { const next = new Set(use); if (!next.delete(c)) next.add(c); setUse(next); }} />{(header && book.said(s, q.r1, c).text) || t('Column {name}', { name: address(0, c).replace(/\d+$/, '') })}</label>)}</fieldset>
   </Form>;
 }
 
@@ -96,11 +96,11 @@ export function SplitDialog({ desk, onClose }: Props) {
 export function SeekDialog({ desk, onClose }: Props) {
   const s = desk.s!, { book, sel } = desk, formula = book.isFormula(s, sel.r, sel.c), [target, setTarget] = useState(formula ? address(sel.r, sel.c) : ''), [want, setWant] = useState(''), [by, setBy] = useState(formula ? '' : address(sel.r, sel.c)), [wrong, setWrong] = useState('');
   const save = () => {
-    const a = parseAddress(target.trim()), b = parseAddress(by.trim()), n = Number(want.replace(/[\s,]/g, '')); if (!a || !b) { setWrong(t('Write a place such as B12.')); return; } if (!want.trim() || !Number.isFinite(n)) { setWrong(t('Write the result you want as a number.')); return; }
+    const a = parseAddress(target.trim()), b = parseAddress(by.trim()), n = Number(inputIn(want.trim()).replace(/[\s,]/g, '')); if (!a || !b) { setWrong(t('Write a place such as B12.')); return; } if (!want.trim() || !Number.isFinite(n)) { setWrong(t('Write the result you want as a number.')); return; }
     let found: number | null = null; const w = reason(() => { found = goalSeek(book, s, a, n, b); }); if (w) { setWrong(w); return; }
     if (found === null) { setWrong(t('No number in {place} gives this result.', { place: by.trim().toUpperCase() })); return; }
     if (!desk.run(() => book.edit(s, [{ ...b, raw: found }]))) return;
-    desk.select(b.r, b.c); toast(t('{place} is now {value}, and {target} gives {want}.', { place: address(b.r, b.c), value: book.text(s, b.r, b.c), target: address(a.r, a.c), want: book.text(s, a.r, a.c) }), { action: { label: t('Undo'), run: () => desk.undo() } }); onClose();
+    desk.select(b.r, b.c); toast(t('{place} is now {value}, and {target} gives {want}.', { place: address(b.r, b.c), value: book.said(s, b.r, b.c).text, target: address(a.r, a.c), want: book.said(s, a.r, a.c).text }), { action: { label: t('Undo'), run: () => desk.undo() } }); onClose();
   };
   return <Form title={t('Find the right number')} onClose={onClose} onSave={save} action={t('Find')} wrong={wrong}>
     <p className="hint">{t('For example: how large may a loan be, if the payment is to be 250 a month?')}</p>

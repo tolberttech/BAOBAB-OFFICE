@@ -18,6 +18,7 @@ import { writeCsv } from './csv.ts';
 import { validName } from './names.ts';
 import { sparkAt, type Spark } from './tools.ts';
 import { completing, growing, inserted, resizeTable, tableLook, wholeColumn } from './tables.ts';
+import { inputIn, inputOut, limitOut, numberSigns, said, writing } from './writing.ts';
 import { err, isDateFormat, isError, readInput, readNumber, show, valueText, type Shown, type Value } from './values.ts';
 
 /** Changes made here, as opposed to those arriving from others. Only these are undone by Undo. */
@@ -311,6 +312,15 @@ export class Book {
   value(s: SheetView, r: number, c: number): Value { return this.calc.value(s, r, c); }
   show(s: SheetView, r: number, c: number, style = this.style(s, r, c)): Shown { return show(this.value(s, r, c), style.nf); }
   text(s: SheetView, r: number, c: number): string { return this.has(s, r, c) ? this.show(s, r, c).text : ''; }
+  /** The same in the person's own writing, for the screen. */
+  said(s: SheetView, r: number, c: number, style = this.style(s, r, c)): Shown { return said(this.show(s, r, c, style), this.value(s, r, c), style.nf); }
+  /** What the formula bar shows and what is typed there, in the person's own writing. */
+  inputSaid(s: SheetView, r: number, c: number): string {
+    const raw = s.raw.get(s.key(r, c)), text = this.input(s, r, c); if (typeof raw !== 'string') return inputOut(text, typeof raw === 'number');
+    return text.startsWith("'") || this.style(s, r, c).nf === '@' || typeof readInput(inputIn(text)).v === 'string' ? text : `'${text}`;
+  }
+  /** What was typed in a cell, in the way the file keeps it. */
+  asKept(s: SheetView, r: number, c: number, text: string): string { return this.style(s, r, c).nf === '@' && !text.startsWith('=') ? text : inputIn(text); }
   /** Whether there is something in a cell: typed there, or filled in by a formula elsewhere. */
   has(s: SheetView, r: number, c: number): boolean { return s.raw.has(s.key(r, c)) || (s.arrays.size > 0 && r < s.rows.length && c < s.cols.length && r >= 0 && c >= 0 && this.calc.filled(s, r, c) !== null); }
   /** Where the formula is that fills this cell from elsewhere. */
@@ -785,7 +795,7 @@ export class Book {
   private against(s: SheetView, l: { rule: ListRule; q: Rect }, r: number, c: number): string {
     const { rule, q } = l; if (rule.message?.trim()) return rule.message.trim(); if (!rule.kind) return 'This is not one of the choices for this cell.'; if (rule.kind === 'formula') return entryText(this.readable(s, rule));
     // People see the limit itself, not where it is written.
-    const seen = (x: string | undefined) => { if (!x?.startsWith('=')) return x; const v = this.limit(s, q, r, c, x); return typeof v === 'number' ? show(v, rule.kind === 'date' ? 'yyyy-mm-dd' : undefined).text : undefined; }, a = seen(rule.a), b = seen(rule.b);
+    const seen = (x: string | undefined) => { if (!x?.startsWith('=')) return limitOut(x); const v = this.limit(s, q, r, c, x); return typeof v === 'number' ? show(v, rule.kind === 'date' ? 'yyyy-mm-dd' : undefined).text : undefined; }, a = seen(rule.a), b = seen(rule.b);
     return entryText({ ...rule, ...(a !== undefined ? { a } : {}), ...(b !== undefined ? { b } : { ...(rule.test === 'between' || !rule.test ? { test: 'atLeast' as const } : {}) }) });
   }
   private passes(s: SheetView, l: { rule: ListRule; q: Rect }, r: number, c: number): boolean {
@@ -909,10 +919,10 @@ export class Book {
     return { meta: { title: this.title }, sheets, names };
   }
   /** What people see on a sheet, as a CSV file. Text that another program would run as a formula gets a ' in front, as when typing it. */
-  csv(s: SheetView): string {
+  csv(s: SheetView, own = false): string {
     let r2 = -1, c2 = -1; for (const k of s.raw.keys()) { const p = s.place(k); if (p) { r2 = Math.max(r2, p.r); c2 = Math.max(c2, p.c); } }
     for (const f of s.arrays) if (f.spill?.why === '') { r2 = Math.max(r2, f.spill.box.r2); c2 = Math.max(c2, f.spill.box.c2); }
-    return writeCsv(Array.from({ length: r2 + 1 }, (_, r) => Array.from({ length: c2 + 1 }, (_x, c) => { const t = this.text(s, r, c); return typeof this.value(s, r, c) === 'string' && /^(?:[=@]|[+-](?![\d.]))/.test(t) ? `'${t}` : t; })));
+    return writeCsv(Array.from({ length: r2 + 1 }, (_, r) => Array.from({ length: c2 + 1 }, (_x, c) => { const v = this.value(s, r, c), nf = this.style(s, r, c).nf, t = !this.has(s, r, c) ? '' : own && typeof v === 'number' && !isDateFormat(nf) ? numberSigns(this.text(s, r, c)) : this.text(s, r, c); return typeof v === 'string' && /^(?:[=@]|[+-](?![\d.]))/.test(t) ? `'${t}` : t; })), own && writing().comma ? ';' : ',');
   }
 }
 

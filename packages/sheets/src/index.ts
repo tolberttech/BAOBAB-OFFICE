@@ -1,7 +1,8 @@
 export * from './model.ts';
 export { addRow, changeTable, completing, dataOf, dropTable, makeTable, resizeTable, setTotal, setTotals, totalOf, TOTALS, type Total } from './tables.ts';
 export { Book, bookOf, cleanTitle, fillDoc, FUNCTIONS, HERE, SheetError, type Edit, type Raw, type LiveTable, type Group, type SheetView } from './book.ts';
-export { HOWS, PERIODS, headers, pivotItems, pivotText, readPivot, suggest, type How, type Pivot } from './pivot.ts';
+export { HOWS, PERIODS, headers, pivotItems, pivotText, readPivot, suggest, type How, type Pivot, type PivotValue } from './pivot.ts';
+export { ownFields, readOwn } from './ownvalue.ts';
 export { addSlicers, pickSlicer, slicerState, type SlicerItem, type SlicerState } from './slicers.ts';
 export { validName } from './names.ts';
 export { entryText, type Drawn } from './book.ts';
@@ -9,5 +10,6 @@ export { goalSeek, linkAt, linkFormula, partsOf, removeDuplicates, safeLink, SPA
 export { FormulaSyntax, placesIn, shift, tokens } from './formula.ts';
 export { CURRENCIES, currencyFormat, dayFirst, isDateFormat, isError, readInput, show, valueText, type Value } from './values.ts';
 export { CHART_COLORS, chartData, type ChartData } from './chart.ts';
+export { inputIn, inputOut, limitOut, numberSigns, said, setWriting, writing, type Writing } from './writing.ts';
 export { csvWorkbook, readCsv, writeCsv, writeTsv } from './csv.ts';
 export { typedText } from './text.ts';

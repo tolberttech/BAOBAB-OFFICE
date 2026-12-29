@@ -135,6 +135,8 @@ test('a pivot table is made from a list, changed in its panel, and follows the n
   // The cells belong to the formula: typing in one is explained, and Undo brings the table back.
   await enter(page, 'B2', 'x'); await go(page, 'A1'); await expect(cell(page, 'A1')).toHaveText('#SPILL!'); await expect(page.locator('.status')).toContainText('B2'); await page.keyboard.press('Control+z'); await expect(cell(page, 'D2')).toHaveText('1157');
   await go(page, 'B2'); await expect(page.locator('.status')).toContainText('Filled in by the formula in A1');
+  // A value of one's own, from the sums.
+  const side = page.getByRole('complementary'), dialog = page.getByRole('dialog'); await side.getByRole('button', { name: 'Own calculation' }).click(); await dialog.getByLabel('Name').fill('With tax'); await dialog.getByRole('button', { name: 'Add', exact: true }).click(); await expect(dialog.getByRole('alert')).toContainText('square brackets'); await dialog.getByRole('button', { name: 'Sales', exact: true }).click(); await page.keyboard.type(' * 2'); await dialog.getByRole('button', { name: 'Add', exact: true }).click(); await expect(dialog).toHaveCount(0); await expect(page.getByRole('gridcell', { name: /With tax/ }).first()).toBeVisible(); await side.getByRole('button', { name: 'Remove With tax' }).click(); await expect(cell(page, 'D2')).toHaveText('1157');
   await saved(page); await page.reload(); await page.getByRole('tab', { name: 'Pivot table' }).click(); await expect(cell(page, 'D2')).toHaveText('1157');
 });
 

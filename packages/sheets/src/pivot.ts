@@ -5,23 +5,27 @@
 import { compare, FUNCTIONS, each, isGrid, lookupKey, type Arg, type Grid } from './functions.ts';
 import { originOf } from './arrays.ts';
 import { parse, tokens } from './formula.ts';
+import { isRate, ownFields, readOwn, workOwn } from './ownvalue.ts';
 import type { Scalar, Style } from './model.ts';
 import { err, fromSerial, isError, serial, valueText, type Value } from './values.ts';
 
 export const HOWS = ['Sum', 'Count', 'Average', 'Largest', 'Smallest', 'Different', 'Share'] as const;
 export type How = (typeof HOWS)[number];
 export const PERIODS = ['year', 'quarter', 'month', 'week'] as const;
-export interface Pivot { data: string; rows: string[]; cols: string[]; values: { how: How; field: string }[]; totals: boolean; subtotals: boolean; order: 'name' | 'largest' | 'smallest'; filters: { field: string; keep: Scalar[] }[] }
+/** `own` is a calculation such as [Sales] - [Costs]; `field` is then the name people gave it. */
+export interface PivotValue { how: How; field: string; own?: string; percent?: 1 }
+export interface Pivot { data: string; rows: string[]; cols: string[]; values: PivotValue[]; totals: boolean; subtotals: boolean; order: 'name' | 'largest' | 'smallest'; filters: { field: string; keep: Scalar[] }[] }
 
 const quote = (v: Scalar) => (typeof v === 'string' ? `"${v.replaceAll('"', '""')}"` : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : String(v));
 const listText = (a: Scalar[]) => (a.length === 1 ? quote(a[0]!) : a.length ? `{${a.map(quote).join(',')}}` : '""');
 /** The formula of a pivot table, without the = in front. */
 export function pivotText(p: Pivot): string {
   const options = [...(p.totals ? [] : ['no totals']), ...(p.subtotals ? [] : ['no subtotals']), ...(p.order === 'name' ? [] : [`${p.order} first`])];
-  const args = [p.data, listText(p.rows), listText(p.cols), listText(p.values.map((v) => `${v.how} of ${v.field}`)), ...(options.length || p.filters.length ? [listText([options.join(', ')])] : []), ...p.filters.flatMap((f) => [quote(f.field), listText(f.keep)])];
+  const args = [p.data, listText(p.rows), listText(p.cols), listText(p.values.map((v) => (v.own === undefined ? `${v.how} of ${v.field}` : `${v.field} = ${v.own}${v.percent ? ' as %' : ''}`))), ...(options.length || p.filters.length ? [listText([options.join(', ')])] : []), ...p.filters.flatMap((f) => [quote(f.field), listText(f.keep)])];
   return `PIVOT(${args.join(', ')})`;
 }
-const wish = (text: string): { how: How; field: string } => { const m = /^(\w+) of ([\s\S]+)$/i.exec(text.trim()), how = m && HOWS.find((h) => h.toLowerCase() === m[1]!.toLowerCase()); return how ? { how, field: m[2]!.trim() } : { how: 'Sum', field: text.trim() }; };
+const wish = (text: string): PivotValue => { const m = /^(\w+) of ([\s\S]+)$/i.exec(text.trim()), how = m && HOWS.find((h) => h.toLowerCase() === m[1]!.toLowerCase()); if (how) return { how, field: m[2]!.trim() }; const o = /^([^=[\]]{1,100})=([\s\S]*\[[\s\S]*?)(\s+as\s*%)?$/i.exec(text.trim()); if (o) return { how: 'Sum', field: o[1]!.trim(), own: o[2]!.trim(), ...(o[3] ? { percent: 1 } : {}) };
+  return { how: 'Sum', field: text.trim() }; };
 /** Reads the formula back, or gives null when it is something else or was written in a way the panel cannot show. */
 export function readPivot(f: string): Pivot | null {
   try {
@@ -64,12 +68,18 @@ const HEAD: Style = { b: 1, fill: '#dbe7f5' }, SUB: Style = { b: 1, fill: '#f1f5
 const texts = (a: Arg | undefined): string[] => (a === undefined || a === null ? [] : [...each(a)].filter((v) => v !== null && v !== '').map((v) => { if (isError(v)) throw v; return valueText(v).trim(); }));
 
 /** Works a pivot table out. */
-export function pivot(g: Grid, rowsBy: string[], colsBy: string[], values: { how: How; field: string }[], options: string, filters: { field: string; keep: Value[] }[]): Grid {
+export function pivot(g: Grid, rowsBy: string[], colsBy: string[], values: PivotValue[], options: string, filters: { field: string; keep: Value[] }[]): Grid {
   if (g.rows < 2 || (!rowsBy.length && !colsBy.length && !values.length)) throw err('#VALUE!');
   const names = headers(g), totals = !/no totals/i.test(options), subtotals = !/no subtotals/i.test(options), order = /largest first/i.test(options) ? -1 : /smallest first/i.test(options) ? 1 : 0;
   const sieve = filters.map((f) => ({ read: reader(g, names, f.field), keep: new Set(f.keep.map((v) => (isError(v) ? v.code : lookupKey(v)))) }));
   const rows: number[] = []; for (let r = 1; r < g.rows; r++) { let some = false; for (let c = 0; c < g.cols && !some; c++) { const v = g.at(r, c); some = v !== null && v !== ''; } if (some && sieve.every((f) => f.keep.has(f.read(r).key))) rows.push(r); }
-  const plain = !values.length ? [{ how: 'Count' as How, field: '' }] : values, measures = plain.map((v) => {
+  interface Measure { name: string; run: (at: number[]) => Value; nf: string | undefined; like: ReturnType<typeof originOf> }
+  const plain: PivotValue[] = !values.length ? [{ how: 'Count', field: '' }] : values, measure = (v: PivotValue): Measure => {
+    if (v.own !== undefined) {
+      const own = readOwn(v.own); if (!own) throw err('#VALUE!'); const parts = new Map([...ownFields(own)].map((n) => [n, measure(names.some((x) => x.toLowerCase() === n.toLowerCase()) ? { how: 'Sum', field: n } : wish(n))] as const));
+      const run = (at: number[]): Value => { const now = new Map<string, number>(); let some = false; for (const [n, m] of parts) { const x = m.run(at); if (isError(x)) return x; if (typeof x === 'number') some = true; now.set(n, typeof x === 'number' ? x : 0); } if (!some && parts.size) return null; const x = workOwn(own, (n) => now.get(n)!); return x === null ? err('#DIV/0!') : x; };
+      const rate = isRate(own); return { name: v.field, run, nf: v.percent ? '0.0%' : rate ? '#,##0.00' : undefined, like: v.percent || rate ? undefined : [...parts.values()].find((m) => m.like)?.like };
+    }
     const read = v.field ? reader(g, names, v.field) : null, total = v.how === 'Share' ? rows.reduce((n, r) => { const x = read!(r).v; return n + (typeof x === 'number' ? x : 0); }, 0) : 0;
     const run = (at: number[]): Value => {
       if (!read) return at.length || null;
@@ -82,7 +92,7 @@ export function pivot(g: Grid, rowsBy: string[], colsBy: string[], values: { how
     const c = v.field ? names.findIndex((n) => n.toLowerCase() === v.field.toLowerCase()) : -1, first = c < 0 ? undefined : rows.find((r) => typeof g.at(r, c) === 'number');
     const like = ['Sum', 'Average', 'Largest', 'Smallest'].includes(v.how) && first !== undefined ? originOf(g, first, c) : undefined;
     return { name: v.field ? `${v.how} of ${v.field}` : 'Count', run, nf: v.how === 'Share' ? '0.0%' : v.how === 'Average' ? '#,##0.00' : undefined, like };
-  });
+  }, measures = plain.map(measure);
   const tree = (by: string[]): Node => {
     const read = by.map((f) => reader(g, names, f)), grow = (item: Item | null, at: number[], k: number): Node => {
       if (k >= read.length) return { item, at, children: [] };

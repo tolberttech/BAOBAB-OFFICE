@@ -1,6 +1,7 @@
+import './signs.ts';
 /** Draws a chart from cells. The sheet it reads from is its table of values, so every number shown on hover can also be read there. */
 import { useId, useState, type ReactNode } from 'react';
-import { chartCan, chartData, CHART_COLORS, cleanLook, show, type Book, type Chart as Saved, type ChartLook, type ChartData, type Rect, type SheetView } from '@baobab/sheets';
+import { chartCan, chartData, CHART_COLORS, cleanLook, said, show as plainShow, numberSigns, type Book, type Chart as Saved, type ChartLook, type ChartData, type Rect, type SheetView } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { widthOf } from './measure.ts';
 
@@ -13,7 +14,8 @@ export function ticks(lo: number, hi: number, about: number): number[] {
   const raw = (hi - lo) / Math.max(1, about), p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map((x) => x * p).find((x) => x >= raw - p * 1e-9)!, from = Math.floor(lo / step + 1e-9), to = Math.ceil(hi / step - 1e-9);
   return Array.from({ length: to - from + 1 }, (_, i) => Number(((from + i) * step).toPrecision(12)));
 }
-const compact = (n: number, big: boolean) => (big ? new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n) : new Intl.NumberFormat('en', { maximumFractionDigits: 6 }).format(n));
+const compact = (n: number, big: boolean) => (big ? numberSigns(new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n)) : numberSigns(new Intl.NumberFormat('en', { maximumFractionDigits: 6 }).format(n)));
+const show = (v: number, nf?: string) => said(plainShow(v, nf), v, nf);
 
 /** Dark or white words, whichever can be read on the colour. */
 const inkOn = (c: string) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }), l = 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; return 1.05 / (l + 0.05) > (l + 0.05) / 0.058 ? '#fff' : '#0b1a33'; };
@@ -110,7 +112,7 @@ export function DataChart({ data, chart, w, h, none }: { data: ChartData | null;
     if (at && at.i < n) tip = kind === 'scatter' ? { x: X(data.xs![at.i]!), y: V(series[at.k ?? 0]!.values[at.i]!) } : flat ? { x: Math.min(x1, V(Math.max(0, ...series.map((s) => s.values[at.i] ?? 0)))), y: mid(at.i) } : { x: mid(at.i), y: y0 + 8 };
     body = <><g className="lines">{lines}{names}</g>{at && (kind === 'line' || kind === 'area') && <line className="cross" x1={mid(at.i)} x2={mid(at.i)} y1={y0} y2={y1} />}{body}{beside && <text className="axis" textAnchor="middle" transform={`translate(14 ${(y0 + y1) / 2}) rotate(-90)`}>{cut(beside, y1 - y0)}</text>}{below && <text className="axis" textAnchor="middle" x={(x0 + x1) / 2} y={h - 8}>{cut(below, x1 - x0)}</text>}</>;
   }
-  const total = slices.reduce((a, s) => a + s.value, 0), rows = !at ? [] : can.round ? (slices[at.i] ? [{ name: slices[at.i]!.name, value: `${money(slices[at.i]!.value)} (${((slices[at.i]!.value / total) * 100).toFixed(1)}%)`, i: at.i }] : []) : series.map((s, i) => ({ name: s.name, value: full && s.values[at.i] != null ? `${money(s.values[at.i])} (${((Math.abs(s.values[at.i]!) / (series.reduce((a, x) => a + Math.abs(x.values[at.i] ?? 0), 0) || 1)) * 100).toFixed(1)}%)` : money(s.values[at.i]), i })).filter((r) => at.k === undefined || r.i === at.k);
+  const total = slices.reduce((a, s) => a + s.value, 0), rows = !at ? [] : can.round ? (slices[at.i] ? [{ name: slices[at.i]!.name, value: `${money(slices[at.i]!.value)} (${show(slices[at.i]!.value / total, '0.0%').text})`, i: at.i }] : []) : series.map((s, i) => ({ name: s.name, value: full && s.values[at.i] != null ? `${money(s.values[at.i])} (${((Math.abs(s.values[at.i]!) / (series.reduce((a, x) => a + Math.abs(x.values[at.i] ?? 0), 0) || 1)) * 100).toFixed(1)}%)` : money(s.values[at.i]), i })).filter((r) => at.k === undefined || r.i === at.k);
   const sum = t('{kind} chart, {n} series, {m} points', { kind: KIND_NAMES[kind], n: series.length, m: n });
   return (
     <figure className="chart-view" aria-labelledby={id} onPointerMove={(e) => { const b = e.currentTarget.getBoundingClientRect(), z = b.width / w, next = hit((e.clientX - b.left) / z, (e.clientY - b.top) / z); if (next?.i !== at?.i || next?.k !== at?.k) setAt(next); }} onPointerLeave={() => setAt(null)}>
