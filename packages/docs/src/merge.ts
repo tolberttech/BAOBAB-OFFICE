@@ -22,6 +22,9 @@ export function holds(p: Person, c: Condition): boolean {
     default: { if (!a || (x === null) !== (y === null)) return false; const d = x !== null ? x - y! : low(a) < low(b) ? -1 : low(a) > low(b) ? 1 : 0; return c.test === 'more' ? d > 0 : d < 0; }
   }
 }
+/** Several conditions at once: all of them, or at least one. */
+export interface RowPick { how: 'all' | 'any'; list: Condition[] }
+export const picks = (p: Person, c: RowPick): boolean => (c.how === 'all' ? c.list.every((x) => holds(p, x)) : c.list.some((x) => holds(p, x)));
 /** The condition of a field, or null when it simply shows its column. */
 export function choiceOf(attrs: Record<string, any> | undefined): Choice | null {
   const test = attrs?.test as Test; if (!TESTS.includes(test)) return null; const s = (v: unknown, n: number) => String(v ?? '').slice(0, n);

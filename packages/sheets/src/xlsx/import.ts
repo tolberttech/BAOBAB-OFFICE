@@ -5,7 +5,7 @@ import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baob
 import '../arrays.ts';
 import { FUNCTIONS } from '../functions.ts';
 import { encode, parse, plainPlaces, shift, tokens, visit } from '../formula.ts';
-import { address, columnNames, TABLE_LOOKS, type Table, type TableLook, cleanStyle, COL_WIDTH, colName, quoteSheet, type EntryKind, type EntryTest, type ListRule, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, type BorderKind, type Cell, type Chart, type ChartKind, type IconSet, type Line, type Rect, type Rule, type RuleKind, type Scalar, type Sheet, type Style, type Workbook } from '../model.ts';
+import { address, columnNames, TABLE_LOOKS, chartCan, cleanLook, type ChartLook, type Table, type TableLook, cleanStyle, COL_WIDTH, colName, quoteSheet, type EntryKind, type EntryTest, type ListRule, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, type BorderKind, type Cell, type Chart, type ChartKind, type IconSet, type Line, type Rect, type Rule, type RuleKind, type Scalar, type Sheet, type Style, type Workbook } from '../model.ts';
 import { ERROR_CODES, isDateFormat, show } from '../values.ts';
 import { validName } from '../names.ts';
 import { safeLink } from '../tools.ts';
@@ -362,21 +362,20 @@ class Reader {
       sheet.charts.push({ ...made, id: `c${sheet.charts.length + 1}`, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(200, w || 460), h: Math.max(140, h || 280) });
     }
   }
-  private chart(path: string, home: string): Pick<Chart, 'kind' | 'title' | 'range' | 'sheet' | 'byRow' | 'stacked'> | null {
-    const root = this.part(path), plot = find(root, 'plotArea'), kinds = (plot?.children ?? []).filter((c) => /Chart$/.test(c.name)), one = kinds[0];
-    if (!one || kinds.length > 1) return null;
-    const kind = ({ barChart: val(one, 'barDir') === 'bar' ? 'bar' : 'column', lineChart: 'line', areaChart: 'area', pieChart: 'pie', doughnutChart: 'pie', scatterChart: 'scatter', bar3DChart: val(one, 'barDir') === 'bar' ? 'bar' : 'column', pie3DChart: 'pie', line3DChart: 'line', area3DChart: 'area' } as Record<string, ChartKind>)[one.name]; if (!kind) return null;
+  private chart(path: string, home: string): Pick<Chart, 'kind' | 'title' | 'range' | 'sheet' | 'byRow' | keyof ChartLook> | null {
+    const root = this.part(path), read = readLook(root); if (!read) return null; const { kind, series, look } = read;
     const refs: string[] = [];
-    const series = all(one, 'ser'), f = (e: El | undefined) => { const x = find(e, 'f'); return x && textOf(x); };
+    const f = (e: El | undefined) => { const x = find(e, 'f'); return x && textOf(x); };
     for (const s of series) for (const n of ['tx', 'cat', 'val', 'xVal', 'yVal']) { const r = f(child(s, n)); if (r) refs.push(r); }
     const places = refs.map((r) => { const m = /^(?:(?:'((?:[^']|'')+)'|([^'!]+))!)?(\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?)$/.exec(r); return m ? { sheet: m[1]?.replaceAll("''", "'") ?? m[2] ?? home, q: parseRange(m[3]!)! } : null; });
     if (!places.length || places.some((p) => !p || p.sheet !== places[0]!.sheet)) return null;
     const q = places.reduce((a, p) => ({ r1: Math.min(a.r1, p!.q.r1), c1: Math.min(a.c1, p!.q.c1), r2: Math.max(a.r2, p!.q.r2), c2: Math.max(a.c2, p!.q.c2) }), places[0]!.q);
     const values = series.map((s) => f(child(s, 'val') ?? child(s, 'yVal'))).map((r) => r && parseRange(r.slice(r.lastIndexOf('!') + 1))), across = values.length > 0 && values.every((v) => v && v.r1 === v.r2 && v.c2 > v.c1);
+    const at = values.map((v, i) => (v ? (across ? v.r1 : v.c1) : i)), rank = (i: number) => at.filter((x) => x < at[i]!).length;
     // Columns that the chart skips would appear as extra series, so such a chart is not brought in wrongly.
     const lines = new Set(places.flatMap((p) => Array.from({ length: across ? p!.q.r2 - p!.q.r1 + 1 : p!.q.c2 - p!.q.c1 + 1 }, (_, i) => (across ? p!.q.r1 : p!.q.c1) + i))); if (lines.size < (across ? q.r2 - q.r1 : q.c2 - q.c1) + 1) return null;
-    const title = child(find(root, 'chart'), 'title'), g = val(one, 'grouping'), name = title ? findAll(title, 't').map(textOf).join('') : '';
-    return { kind, title: name || (series.length === 1 && !on(val(find(root, 'chart'), 'autoTitleDeleted')) ? textOf(find(child(series[0], 'tx'), 'v') ?? { name: '', attrs: {}, children: [], text: '' }) : ''), range: rangeName(q), ...(places[0]!.sheet !== home ? { sheet: places[0]!.sheet } : {}), ...(across ? { byRow: 1 as const } : {}), ...(g && /stacked/i.test(g) ? { stacked: 1 as const } : {}) };
+    const title = child(find(root, 'chart'), 'title'), name = title ? findAll(title, 't').map(textOf).join('') : '';
+    return { kind, title: name || (series.length === 1 && !on(val(find(root, 'chart'), 'autoTitleDeleted')) ? textOf(find(child(series[0], 'tx'), 'v') ?? { name: '', attrs: {}, children: [], text: '' }) : ''), range: rangeName(q), ...(places[0]!.sheet !== home ? { sheet: places[0]!.sheet } : {}), ...(across ? { byRow: 1 as const } : {}), ...look, ...(look.lines ? { lines: look.lines.map((i) => rank(i)).sort((a, b) => a - b) } : {}) };
   }
 }
 
@@ -389,4 +388,15 @@ function tinted(hex: string, tint: number): string {
   l = tint < 0 ? l * (1 + tint) : l * (1 - tint) + tint;
   const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h % 2) - 1)), m = l - c / 2, rgb = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x];
   return rgb.map((v) => Math.round((v! + m) * 255).toString(16).padStart(2, '0')).join('');
+}
+
+/** The kind, the series and the look of a chart in an Office file. Null when it is not one Baobab can draw: another kind, or series with a second scale. */
+export function readLook(root: El | undefined): { kind: ChartKind; series: El[]; look: ChartLook } | null {
+  const plot = find(root, 'plotArea'), kinds = (plot?.children ?? []).filter((c) => /Chart$/.test(c.name)), one = kinds[0]; if (!one) return null;
+  const kindOf = (e: El) => (/^bar/.test(e.name) ? (val(e, 'barDir') === 'bar' ? 'bar' : 'column') : ({ lineChart: 'line', line3DChart: 'line', areaChart: 'area', area3DChart: 'area', pieChart: 'pie', pie3DChart: 'pie', doughnutChart: 'doughnut', scatterChart: 'scatter', radarChart: 'radar' } as Record<string, ChartKind>)[e.name]), axes = (e: El) => all(e, 'axId').map((x) => x.attrs.val).sort().join();
+  // Columns with lines among them share their two axes. The columns may come second in the file.
+  const main = kinds.length === 2 ? kinds.find((k) => kindOf(k) === 'column') : one, other = kinds.find((k) => k !== main), kind = main && kindOf(main); if (!main || !kind || (kinds.length > 1 && (kinds.length > 2 || kindOf(other!) !== 'line' || axes(main) !== axes(other!)))) return null;
+  const order = (s: El) => Number(val(s, 'order') ?? 0), series = [...all(main, 'ser'), ...(other ? all(other, 'ser') : [])].map((s, i) => ({ s, i })).sort((a, b) => (kinds.length > 1 ? order(a.s) - order(b.s) : 0) || a.i - b.i).map((x) => x.s), lined = new Set(other ? all(other, 'ser') : []);
+  const g = val(main, 'grouping') ?? '', labels = [...series, ...kinds].map((e) => child(e, 'dLbls')), sides = (plot?.children ?? []).filter((c) => /Ax$/.test(c.name)), values = kind === 'scatter' ? sides.find((a) => /[lr]/.test(val(a, 'axPos') ?? '')) : sides.find((a) => a.name === 'valAx'), names = sides.find((a) => a !== values), words = (a: El | undefined) => { const x = child(a, 'title'); return x ? findAll(x, 't').map(textOf).join('') : undefined; }, n = (k: string) => { const v = val(child(values, 'scaling'), k); return v === undefined ? undefined : Number(v); };
+  return { kind, series, look: cleanLook({ ...(/stacked/i.test(g) ? { stacked: 1 } : {}), ...(/percent/i.test(g) ? { full: 1 } : {}), ...(labels.some((l) => l && /^(1|true)$/.test(val(l, 'showVal') ?? '')) ? { labels: 1 } : {}), ...(series.some((s) => all(s, 'trendline').some((x) => val(x, 'trendlineType') === 'linear')) ? { trend: 1 } : {}), lines: series.flatMap((s, i) => (lined.has(s) ? [i] : [])), ...(chartCan(kind).axes ? { xTitle: words(names), yTitle: words(values), min: n('min'), max: n('max') } : {}) }) };
 }

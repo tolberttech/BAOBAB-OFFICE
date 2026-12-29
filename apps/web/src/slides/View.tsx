@@ -68,7 +68,7 @@ function TableView({ i, slide, theme }: { i: TableItem; slide: Slide; theme: The
 }
 /** Charts are drawn half as large again, because a slide is read from further away than a sheet. */
 const ZOOM = 1.5;
-const ChartItemView = ({ i }: { i: ChartItem }) => <div className="on-slide-chart" style={{ width: i.w / ZOOM, height: i.h / ZOOM, transform: `scale(${ZOOM})` }}><DataChart data={chartOf(i)} chart={{ kind: i.chart, title: i.title, stacked: i.stacked }} w={i.w / ZOOM} h={i.h / ZOOM} none={t('This chart has no numbers yet.')} /></div>;
+const ChartItemView = ({ i }: { i: ChartItem }) => <div className="on-slide-chart" style={{ width: i.w / ZOOM, height: i.h / ZOOM, transform: `scale(${ZOOM})` }}><DataChart data={chartOf(i)} chart={{ ...i, kind: i.chart }} w={i.w / ZOOM} h={i.h / ZOOM} none={t('This chart has no numbers yet.')} /></div>;
 function LineView({ i }: { i: Extract<Item, { kind: 'line' }> }) {
   // The tip of an arrow stands exactly at the end of its line, so the line itself stops a little earlier.
   const tip = Math.min((Math.hypot(i.w, i.h) || 1) / 2, i.lineW * 3 + 3), { d, reach, start, end } = lineShape(i, tip), tri = ([[x, y], [ux, uy]]: typeof end) => { const bx = x - ux * tip, by = y - uy * tip, n = tip * 0.5; return `M${x} ${y}L${bx - uy * n} ${by + ux * n}L${bx + uy * n} ${by - ux * n}Z`; };

@@ -21,10 +21,10 @@ export interface Cell { v?: Scalar; f?: string; c?: Scalar; s?: Style }
 /** `level` is how deep the row or column lies in groups that fold away, 1 to 7. */
 export interface Line { size?: number; hidden?: 1; level?: number; s?: Style }
 
-export type ChartKind = 'column' | 'bar' | 'line' | 'area' | 'pie' | 'scatter';
-export const CHART_KINDS: ChartKind[] = ['column', 'bar', 'line', 'area', 'pie', 'scatter'];
+import type { ChartKind, ChartLook } from './look.ts';
+export * from './look.ts';
 /** `range` is a place such as `A1:C9` on `sheet`. Position and size are in pixels on the sheet at 100%. */
-export interface Chart { id: string; kind: ChartKind; title: string; sheet?: string; range: string; /** Series run along rows instead of columns. */ byRow?: 1; stacked?: 1; x: number; y: number; w: number; h: number }
+export interface Chart extends ChartLook { id: string; kind: ChartKind; title: string; sheet?: string; range: string; /** Series run along rows instead of columns. */ byRow?: 1; x: number; y: number; w: number; h: number }
 
 export type RuleKind = 'greater' | 'less' | 'between' | 'equal' | 'notEqual' | 'contains' | 'duplicate' | 'formula' | 'scale' | 'blank' | 'notBlank' | 'bar' | 'icons' | 'top' | 'bottom' | 'above' | 'below';
 export type IconSet = 'arrows' | 'lights' | 'signs' | 'flags';

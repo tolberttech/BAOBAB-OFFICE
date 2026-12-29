@@ -1,2 +1,2 @@
-export { importXlsx, XlsxError, type SheetWarning } from './import.ts';
+export { importXlsx, readLook, XlsxError, type SheetWarning } from './import.ts';
 export { chartXml, exportXlsx } from './export.ts';

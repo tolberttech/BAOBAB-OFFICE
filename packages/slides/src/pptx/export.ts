@@ -1,7 +1,7 @@
 /** Writes a presentation as a PowerPoint file. Everything a slide shows is written on the slide itself, so it looks the same whatever the program does with layouts. */
 import { strToU8, zipSync } from 'fflate';
 import { imageType, MEDIA_TYPES, mediaType } from '@baobab/docs';
-import { bookOf, emptySheet, type Cell } from '@baobab/sheets';
+import { bookOf, cleanLook, emptySheet, type Cell } from '@baobab/sheets';
 import { chartXml, exportXlsx } from '@baobab/sheets/xlsx';
 import { backOf, cellLook, decoration, HANG, INDENT, isOwn, joinAt, layoutItems, SLOTS, slideName, usual, type Blend, type ChartItem, type Color, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
 import { changedMasters, layoutName, layoutsOf, masterOf, plainMaster } from '../masters.ts';
@@ -160,7 +160,7 @@ function tableXml(i: TableItem, s: Slide, t: Theme): string {
 function chartPart(i: ChartItem): { xml: string; workbook: Uint8Array } {
   const cells: Record<string, Cell> = {}, name = (c: number) => String.fromCharCode(65 + c); i.grid.forEach((r, n) => r.forEach((v, c) => { const x = v ?? (n === 0 && c > 0 ? `Series ${c}` : null); if (x !== null) cells[`${name(c)}${n + 1}`] = { v: n === 0 || (c === 0 && i.chart !== 'scatter') ? String(x) : x }; }));
   const book = bookOf({ meta: { title: 'Chart' }, names: {}, sheets: [{ ...emptySheet('Sheet1'), cells }] }), q = { r1: 0, c1: 0, r2: i.grid.length - 1, c2: i.grid[0]!.length - 1 };
-  return { workbook: exportXlsx(book), xml: chartXml(book, book.order[0]!, q, { id: 'c', kind: i.chart, title: i.title, range: '', x: 0, y: 0, w: 0, h: 0, ...(i.stacked ? { stacked: 1 } : {}) }, { back: 'FFFFFF', workbook: 'rId1' }).replace(/^<\?xml[^>]*\?>\s*/, '') };
+  return { workbook: exportXlsx(book), xml: chartXml(book, book.order[0]!, q, { id: 'c', kind: i.chart, title: i.title, range: '', x: 0, y: 0, w: 0, h: 0, ...cleanLook(i) }, { back: 'FFFFFF', workbook: 'rId1' }).replace(/^<\?xml[^>]*\?>\s*/, '') };
 }
 
 // ---- Theme, master, layouts, notes ---------------------------------------------------------------------------------------

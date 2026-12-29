@@ -6,6 +6,7 @@
   "license": "UNLICENSED",
   "exports": {
     ".": "./src/index.ts",
+    "./look": "./src/look.ts",
     "./xlsx": "./src/xlsx/index.ts",
     "./templates": "./src/templates.ts",
     "./text": "./src/text.ts"

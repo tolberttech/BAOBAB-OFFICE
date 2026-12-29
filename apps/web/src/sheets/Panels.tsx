@@ -1,25 +1,26 @@
 import { ChevronDown, ChevronUp, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { bookOf, CHART_KINDS, FormulaSyntax, FUNCTIONS, parseRange, rangeName, SheetError, type IconSet, type RuleKind, type Style, type Workbook } from '@baobab/sheets';
+import { bookOf, chartData, CHART_KINDS, FormulaSyntax, FUNCTIONS, parseRange, rangeName, SheetError, type IconSet, type RuleKind, type Style, type Workbook } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { putSlicer } from './Slicers.tsx';
 import { Button, Dialog, Field, IconButton } from '../ui/kit.tsx';
 import { KIND_NAMES } from './Chart.tsx';
 import { Desk, type Found } from './desk.ts';
 import { Drawing, Grid } from './Grid.tsx';
+import { ChartOptions } from './ChartOptions.tsx';
 
 export function ChartPanel({ desk }: { desk: Desk }) {
   const s = desk.s!, c = desk.book.charts(s).find((x) => x.id === desk.chart), [range, setRange] = useState(''), [wrong, setWrong] = useState(false);
   useEffect(() => { setRange(c?.q ? rangeName(c.q) : ''); setWrong(false); }, [c?.id, c?.q && rangeName(c.q)]);
   if (!c) return <p className="hint">{t('Click a chart to change it, or choose cells with names and numbers and press Chart.')}</p>;
-  const set = (part: Parameters<Desk['book']['updateChart']>[2]) => desk.run(() => desk.book.updateChart(s, c.id, part)), stack = c.kind === 'column' || c.kind === 'bar' || c.kind === 'area';
+  const set = (part: Parameters<Desk['book']['updateChart']>[2]) => desk.run(() => desk.book.updateChart(s, c.id, part));
   return (
     <fieldset className="page-setup" disabled={!desk.editable}>
       <label className="field">{t('Kind of chart')}<select value={c.kind} onChange={(e) => set({ kind: e.target.value as typeof c.kind })}>{CHART_KINDS.map((k) => <option key={k} value={k}>{t(KIND_NAMES[k])}</option>)}</select></label>
       <ChartTitle key={c.id} value={c.title} onChange={(title) => set({ title })} />
       <Field label={t('Cells')} value={range} error={wrong ? t('Write a place such as A1:C9.') : undefined} hint={c.on !== s ? t('On the sheet {name}', { name: c.on.name }) : undefined} onChange={(e) => { setRange(e.target.value.toUpperCase()); const q = parseRange(e.target.value.replaceAll('$', '')); if (q && q.r2 < c.on.rows.length && q.c2 < c.on.cols.length) { setWrong(false); set({ q }); } else setWrong(true); }} />
       <label className="check"><input type="checkbox" checked={!!c.byRow} onChange={(e) => set({ byRow: e.target.checked ? 1 : undefined })} />{t('Each row is a series')}</label>
-      {stack && <label className="check"><input type="checkbox" checked={!!c.stacked} onChange={(e) => set({ stacked: e.target.checked ? 1 : undefined })} />{t('Stack the series')}</label>}
+      <ChartOptions key={`${c.id}-options`} kind={c.kind} look={c} names={c.q ? chartData(desk.book, c.on, c.q, c).series.map((x) => x.name) : []} onChange={set} />
       <Button icon={<Trash2 />} onClick={() => { desk.run(() => desk.book.removeChart(s, c.id)); desk.pickChart(null); }}>{t('Delete chart')}</Button>
     </fieldset>
   );

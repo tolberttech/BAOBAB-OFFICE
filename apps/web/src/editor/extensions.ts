@@ -7,7 +7,7 @@ import { TextAlign } from '@tiptap/extension-text-align';
 import { TextStyleKit } from '@tiptap/extension-text-style';
 import { Plugin, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
-import { outline, safeLink, type Node as DocNode } from '@baobab/docs';
+import { outline, plainText, safeLink, type Node as DocNode } from '@baobab/docs';
 import { t } from '../i18n.ts';
 import { Deletion, Insertion } from './changes.ts';
 import { Entry } from './entries.ts';
@@ -15,6 +15,7 @@ import { SectionBreak } from './parts.ts';
 import { Bibliography, Citation, Equation, Field } from './fields.ts';
 import { Find } from './find.ts';
 import { FocusNow } from './focus.ts';
+import { numberOf, pageAt, pagesOf } from './pages.ts';
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -46,7 +47,7 @@ const ParagraphFormat = Extension.create({
     const length = (name: string, css: string) => ({ [name]: { default: null, parseHTML: (e: HTMLElement) => pt(e.style.getPropertyValue(css)), renderHTML: (a: Record<string, unknown>) => (typeof a[name] === 'number' ? { style: `${css}: ${a[name]}pt` } : {}) } });
     return [{ types: ['paragraph', 'heading'], attributes: {
       ...length('indent', 'margin-left'), ...length('firstLine', 'text-indent'), ...length('spaceBefore', 'margin-top'), ...length('spaceAfter', 'margin-bottom'),
-      lineHeight: { default: null, parseHTML: (e) => { const n = Number(e.style.lineHeight); return n > 0 ? n : null; }, renderHTML: (a) => (typeof a.lineHeight === 'number' ? { style: `line-height: ${a.lineHeight}` } : {}) },
+      lineHeight: { default: null, parseHTML: (e) => { const n = Number(e.style.lineHeight); return n > 0 ? n : null; }, renderHTML: (a) => (typeof a.lineHeight === 'number' ? { style: `line-height: ${a.lineHeight}; --line: ${a.lineHeight}` } : {}) },
     } }];
   },
   addCommands() {
@@ -100,14 +101,19 @@ const Contents = Node.create({
       dom.className = 'contents'; dom.contentEditable = 'false';
       let shown = '';
       const draw = () => {
-        const items = outline(editor.getJSON() as DocNode).filter((h) => h.level <= 3), key = JSON.stringify(items);
+        const pages = pagesOf(editor), at: number[] = []; if (pages) editor.state.doc.descendants((n, pos) => { if (n.type.name === 'heading' && plainText(n.toJSON() as DocNode)) at.push(numberOf(pages, pageAt(pages, pos))); return !n.isTextblock; });
+        const items = outline(editor.getJSON() as DocNode).map((h, i) => ({ ...h, page: at[i] })).filter((h) => h.level <= 3), key = JSON.stringify(items);
         if (key === shown) return;
         shown = key;
-        dom.replaceChildren(Object.assign(document.createElement('strong'), { textContent: t('Contents') }), ...(items.length ? items.map((h) => { const p = document.createElement('p'); p.textContent = h.text; p.dataset.level = String(h.level); return p; }) : [Object.assign(document.createElement('p'), { textContent: t('Headings you add will be listed here.') })]));
+        dom.replaceChildren(Object.assign(document.createElement('strong'), { textContent: t('Contents') }), ...(items.length ? items.map((h) => { const p = document.createElement('p'); p.textContent = h.text; p.dataset.level = String(h.level); p.title = t('Go there'); if (h.page) p.dataset.page = String(h.page); return p; }) : [Object.assign(document.createElement('p'), { textContent: t('Headings you add will be listed here.') })]));
       };
+      dom.addEventListener('click', (e) => {
+        const p = (e.target as Element).closest('p[data-level]'); if (!p) return; const n = [...dom.querySelectorAll('p')].indexOf(p as HTMLParagraphElement); let i = -1, at = -1; editor.state.doc.descendants((x, pos) => { if (at < 0 && x.type.name === 'heading' && Number(x.attrs.level) <= 3 && plainText(x.toJSON() as DocNode) && ++i === n) at = pos; return at < 0 && !x.isTextblock; });
+        if (at >= 0) { editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(at + 1))).setMeta('addToHistory', false)); editor.view.focus(); (editor.view.nodeDOM(at) as HTMLElement | null)?.scrollIntoView({ block: 'start' }); }
+      });
       draw();
-      editor.on('update', draw);
-      return { dom, ignoreMutation: () => true, destroy: () => { editor.off('update', draw); } };
+      editor.on('update', draw); editor.on('fields', draw);
+      return { dom, ignoreMutation: () => true, destroy: () => { editor.off('update', draw); editor.off('fields', draw); } };
     };
   },
 });

@@ -11,7 +11,7 @@ import { Calculator, isFormula, SheetData, type Raw, type StoredFormula } from '
 import { attempt, compare, criterion, FUNCTIONS, type Grid } from './functions.ts';
 import { decode, encode, FormulaSyntax, parse, parseRef, shift, storedTable, tokens, type Ast, type Places, type TableNames } from './formula.ts';
 import {
-  address, CHART_KINDS, columnNames, TABLE_LOOKS, cleanScalar, cleanStyle, COL_WIDTH, colName, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, meets, parseAddress, parseRange, rangeName, rect, ROW_HEIGHT, styleText, validSheetName,
+  address, CHART_KINDS, columnNames, TABLE_LOOKS, cleanLook, cleanScalar, cleanStyle, COL_WIDTH, colName, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, meets, parseAddress, parseRange, rangeName, rect, ROW_HEIGHT, styleText, validSheetName,
   type Cell, type Chart, type Filter, type Line, type ListRule, type Note, type Rect, type Rule, type Scalar, type Sheet, type Style, type Picture, type Slicer, type Table, type TableLook, type Workbook, ICONS, type IconSet, ENTRY_KINDS,
 } from './model.ts';
 import { writeCsv } from './csv.ts';
@@ -681,7 +681,7 @@ export class Book {
 
   // Charts
   charts(s: SheetView): (Chart & { q: Rect | null; on: SheetView })[] {
-    return [...map<Chart>(s.y, 'charts').values()].filter((c) => c && typeof c === 'object' && CHART_KINDS.includes(c.kind)).map((c) => { const on = this.sheet(c.sheet) ?? s, n = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d); return { ...c, id: String(c.id), title: String(c.title ?? '').slice(0, 200), x: n(c.x, 0, 0, 1e6), y: n(c.y, 0, 0, 1e7), w: n(c.w, 460, 160, 2000), h: n(c.h, 280, 120, 2000), on, q: this.whereIs(on, String(c.range)) }; });
+    return [...map<Chart>(s.y, 'charts').values()].filter((c) => c && typeof c === 'object' && CHART_KINDS.includes(c.kind)).map((c) => { const on = this.sheet(c.sheet) ?? s, n = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d); return { id: String(c.id), kind: c.kind, title: String(c.title ?? '').slice(0, 200), ...(c.sheet ? { sheet: c.sheet } : {}), range: c.range, ...(c.byRow ? { byRow: 1 } : {}), ...cleanLook(c), x: n(c.x, 0, 0, 1e6), y: n(c.y, 0, 0, 1e7), w: n(c.w, 460, 160, 2000), h: n(c.h, 280, 120, 2000), on, q: this.whereIs(on, String(c.range)) }; });
   }
   setChart(s: SheetView, c: Omit<Chart, 'range' | 'id' | 'sheet'> & { id?: string; q: Rect }): string { this.allow(s); const { q, id = newId(), ...rest } = c; this.change(() => map(s.y, 'charts').set(id, { ...rest, id, range: this.save(s, q) })); return id; }
   updateChart(s: SheetView, id: string, part: Partial<Chart> & { q?: Rect }) { this.allow(s); const m = map<Chart>(s.y, 'charts'), old = m.get(id); if (!old) return; const { q, ...rest } = part, on = this.sheet(old.sheet) ?? s; this.change(() => m.set(id, { ...old, ...rest, ...(q ? { range: this.save(on, q) } : {}) })); }

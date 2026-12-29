@@ -2,6 +2,7 @@
  * The Baobab presentation: a plain description used for versions, templates and file conversion. The live, shared form is in deck.ts.
  * Places and sizes are in units of 1/96 inch, so a wide slide is 1280 by 720. Text sizes are in points.
  */
+import { cleanLook, type ChartLook } from '@baobab/sheets/look';
 import { cleanActing, STILL, type Acting } from './acts.ts';
 import { settle, SIDES, type Axes, type Side } from './lines.ts';
 import { cleanFont, isAssetId, safeLink } from '@baobab/docs';
@@ -22,7 +23,7 @@ export type ShapeName = (typeof SHAPES)[number];
 /** What a part of a layout is for. Changing the layout moves the parts with the same role. */
 export const ROLES = ['title', 'subtitle', 'body', 'body2', 'caption', 'picture'] as const;
 export type Role = (typeof ROLES)[number];
-export const CHART_KINDS = ['column', 'bar', 'line', 'area', 'pie', 'scatter'] as const;
+export const CHART_KINDS = ['column', 'bar', 'line', 'area', 'pie', 'doughnut', 'scatter', 'radar'] as const;
 export type ChartKind = (typeof CHART_KINDS)[number];
 /** The first row names the series, the first column the points. */
 export type ChartGrid = (string | number | null)[][];
@@ -44,7 +45,7 @@ export interface Media { asset: string; sound?: 1; /** Starts by itself. */ auto
 /** `joins` are cells that became one: the first and last row and column of each. The words are in the first cell. */
 export type Join = [r1: number, c1: number, r2: number, c2: number];
 export interface TableItem extends Box { kind: 'table'; cols: number[]; rows: { h: number; cells: string[] }[]; joins?: Join[]; head?: 1; size?: number }
-export interface ChartItem extends Box { kind: 'chart'; chart: ChartKind; title: string; stacked?: 1; grid: ChartGrid }
+export interface ChartItem extends Box, ChartLook { kind: 'chart'; chart: ChartKind; title: string; grid: ChartGrid }
 export type Item = ShapeItem | LineItem | PictureItem | TableItem | ChartItem;
 
 export const LAYOUTS = ['title', 'content', 'two', 'section', 'picture', 'titleOnly', 'quote', 'blank'] as const;
@@ -242,7 +243,7 @@ export function cleanItem(raw: unknown): Item | null {
       const cols = (Array.isArray(r.cols) ? r.cols : []).slice(0, MAX_COLS).map((v) => num(v, 10, far, 100)), rows = (Array.isArray(r.rows) ? r.rows : []).slice(0, MAX_ROWS).map((v) => { const o = obj(v), cells = Array.isArray(o.cells) ? o.cells : []; return { h: num(o.h, 5, far, 40), cells: cols.map((_, i) => str(cells[i], 10_000)) }; });
       return cols.length && rows.length ? tidy({ kind: 'table', ...box, cols, rows, joins: cleanJoins(r.joins, rows.length, cols.length), head: flag(r.head), size: typeof r.size === 'number' ? num(r.size, 4, 100, 16) : undefined }) as TableItem : null;
     }
-    case 'chart': return tidy({ kind: 'chart', ...box, chart: one(r.chart, CHART_KINDS) ?? 'column', title: str(r.title, 300), stacked: flag(r.stacked), grid: cleanGrid(r.grid) }) as ChartItem;
+    case 'chart': return tidy({ kind: 'chart', ...box, chart: one(r.chart, CHART_KINDS) ?? 'column', title: str(r.title, 300), ...cleanLook(r), grid: cleanGrid(r.grid) }) as ChartItem;
     default: return null;
   }
 }

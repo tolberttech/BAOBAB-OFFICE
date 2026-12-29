@@ -1,6 +1,8 @@
 import { Collaboration } from '@tiptap/extension-collaboration';
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret';
 import type { Editor } from '@tiptap/core';
+import type { Node as PmNode } from '@tiptap/pm/model';
+import type { Transaction } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { Download, FilePenLine, FileText, History, ListTree, MessageSquare, Printer, Settings2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -18,13 +20,14 @@ import { Choices } from './editor/Condition.tsx';
 import { Equations } from './editor/Equation.tsx';
 import { openFields } from './editor/entries.ts';
 import { FormBar, FormFields } from './editor/Forms.tsx';
+import { goToPage, lookOf, numberOf, pageAt, Pages, showPages, type PageInfo } from './editor/pages.ts';
 import { breaksIn, pageNames, partAt, printParts, showParts, splitSettings, widest, type Break } from './editor/parts.ts';
 import { Merge, type MergeList } from './editor/Merge.tsx';
 import { Sources } from './editor/Sources.tsx';
 import { Comments, Outline, PageSetup, VersionPreview } from './editor/Panels.tsx';
 import { Toolbar } from './editor/Toolbar.tsx';
 import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Versions } from './Frame.tsx';
-import { FALLBACK } from './fonts.ts';
+import { FALLBACK, heightOf } from './fonts.ts';
 import { locale, t } from './i18n.ts';
 import { go } from './router.ts';
 import type { DocSession, SessionState } from './session.ts';
@@ -57,6 +60,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
   const editor = useEditor({
     extensions: [
       ...documentExtensions({ load: (a) => assetUrl(file, a), add: (f, e, at) => { if (live.current.editable) void addPictures(f, e, at); }, claim: (a) => void claimAsset(file, a) }),
+      Pages,
       TrackChanges.configure({ author: () => (live.current.tracking ? { id: user.id, name: user.name } : null) }),
       Collaboration.configure({ fragment: session.doc.getXmlFragment('body') }),
       CollaborationCaret.configure({ provider: { awareness: session.awareness }, user: { name: user.name, color: colorOf(user.id) } }),
@@ -68,6 +72,9 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
   useEffect(() => showParts(editor, meta), [editor, meta]);
   useEffect(() => printParts(editor), [editor]);
   const breaks = useDocument(editor, () => breaksIn(editor.state.doc)), at = useEditorState({ editor, selector: ({ editor: e }) => partAt(e.state.doc, e.state.selection.from) });
+  const [paged, setPaged] = useState(() => { try { return localStorage.getItem('baobab-pages') !== 'off'; } catch { return true; } }), [pages, setPages] = useState<PageInfo | null>(null), look = useRef(lookOf(meta, breaks)), shown = useRef<ReturnType<typeof showPages> | null>(null); look.current = lookOf(meta, breaks);
+  useEffect(() => { if (!paged) return; const p = shown.current = showPages(editor, () => look.current, setPages); return () => { shown.current = null; p.end(); }; }, [editor, paged]);
+  useEffect(() => { shown.current?.refresh(); }, [meta, breaks, zoom, view]);
   const setPage = (m: Partial<Meta>) => {
     const [part, rest] = splitSettings(m); if (at.end === null) { session.setMeta(m); return; } if (Object.keys(rest).length) session.setMeta(rest);
     if (Object.keys(part).length) editor.view.dispatch(editor.state.tr.setNodeAttribute(at.end, 'part', { ...at.settings!, ...part }));
@@ -149,11 +156,12 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       <div className="desk">
         <div className="scroll">
           {find && <FindBar editor={editor} editable={editable} onClose={() => { setFind(false); editor.commands.focus(); }} />}
-          <article className={`paper show-${view}`} style={{ zoom }}>
+          <article className={`paper show-${view}`} style={{ zoom }} onDoubleClick={(e) => { const edge = (e.target as Element).closest('.gap-head, .gap-foot, .page-head, .page-foot'); if (!edge || !writer) return; setPanel('page'); const box = /head/.test(edge.className) ? 'header' : 'footer'; setTimeout(() => document.querySelector<HTMLInputElement>(`.panel-side [name="${box}"]`)?.focus(), 60); }}>
             <div className="page-head" aria-hidden={!topOf(breaks[0]?.part ?? meta)}>{topOf(breaks[0]?.part ?? meta)}</div>
             <EditorContent editor={editor} />
-            <Notes editor={editor} editable={editable} />
-            <div className={`page-foot ${meta.pageNumbers}`}><span>{meta.footer}</span>{meta.pageNumbers !== 'none' && <span title={t('Real page numbers appear in PDF and print')}>{meta.pageTotal ? '1 / 1' : '1'}</span>}</div>
+            <Notes editor={editor} editable={editable} places={pages?.notes} />
+            {pages ? <div className={`page-foot ${pages.last.side}`}><span>{pages.last.foot}</span>{pages.last.side !== 'none' && <span>{pages.last.number}{pages.last.total ? ` / ${pages.count}` : ''}</span>}</div>
+              : <div className={`page-foot ${meta.pageNumbers}`}><span>{meta.footer}</span>{meta.pageNumbers !== 'none' && <span title={t('Real page numbers appear in PDF and print')}>{meta.pageTotal ? '1 / 1' : '1'}</span>}</div>}
           </article>
         </div>
         {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), changes: t('Changes'), outline: t('Outline'), versions: t('Versions'), page: t('Page setup'), merge: t('Mail merge'), sources: t('Sources') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
@@ -175,7 +183,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
           <IconButton label={t('Page setup')} active={panel === 'page'} onClick={() => toggle('page')}><Settings2 /></IconButton>
         </nav>
       </div>
-      <Status editor={editor} zoom={zoom} onZoom={setZoom} />
+      <Status editor={editor} zoom={zoom} onZoom={setZoom} pages={pages} paged={paged} onPaged={(on) => { setPaged(on); try { localStorage.setItem('baobab-pages', on ? 'on' : 'off'); } catch { /* It lasts until the page is closed. */ } }} />
     </div>
   );
 }
@@ -208,7 +216,8 @@ ${around(p, p.header, p.footer, p.pageNumbers)}}`; };
     const around = (p: PartSettings, head: string, foot: string, where: PartSettings['pageNumbers']) => { const words = where === 'left' ? 'right' : 'left', put = (at: string, what: string) => `@${at}{content:${what};font:9pt ${font};color:#4a5568}`; return put('top-left', head ? quote(head) : 'none') + (['left', 'center', 'right'] as const).map((at) => put(`bottom-${at}`, at === where ? (p.pageTotal ? `${number} " / " counter(pages)` : number) : at === words && foot ? quote(foot) : 'none')).join(''); };
     const pages = (name: string, p: PartSettings, first: boolean) => `@page ${name}${page(p)}${p.evenOwn ? `\n@page ${name}:left{${around(p, p.evenHeader, p.evenFooter, otherSide(p.pageNumbers))}}` : ''}${first && p.firstOwn ? `\n@page ${name}:first{${around(p, p.firstHeader, p.firstFooter, p.firstNumber ? p.pageNumbers : 'none')}}` : ''}`;
     return `.paper{--w:${w}mm;--h:${h}mm;--mt:${meta.marginTop}mm;--mr:${meta.marginRight}mm;--mb:${meta.marginBottom}mm;--ml:${meta.marginLeft}mm}
-.text,.version-text .tiptap{font-family:${font};font-size:${meta.fontSize}pt;line-height:${PARAGRAPH.line}}
+.page-head,.page-foot,.paper .notes,.paper .notes input{font-family:${font}}
+.text,.version-text .tiptap{font-family:${font};font-size:${meta.fontSize}pt;--single:${heightOf(meta.font)};line-height:calc(${PARAGRAPH.line} * var(--single))}
 .text p,.version-text p{margin:0 0 ${PARAGRAPH.after}pt}
 ${HEADINGS.map((x, i) => `.tiptap h${i + 1}{font-size:${x.size}pt;color:${x.color};margin:${x.before}pt 0 ${x.after}pt${x.italic ? ';font-style:italic' : ''}}`).join('\n')}
 ${meta.columns > 1 && !breaks.length ? `.text,.version-text .tiptap{column-count:${meta.columns};column-gap:12.7mm}.text .page-break{column-span:all}` : ''}
@@ -232,17 +241,33 @@ export function useDocument<T>(editor: Editor, read: (doc: Node) => T): T {
 }
 
 /** Footnotes, listed under the page and edited there. In PDF, Word and print from Word they sit at the foot of their own page. */
-function Notes({ editor, editable }: { editor: Editor; editable: boolean }) {
+function Notes({ editor, editable, places }: { editor: Editor; editable: boolean; places?: PageInfo['notes'] }) {
   const read = () => { const out: { pos: number; text: string }[] = []; editor.state.doc.descendants((n, pos) => { if (n.type.name === 'footnote') out.push({ pos, text: String(n.attrs.text) }); }); return out; };
   const [notes, setNotes] = useState(read);
   useEffect(() => { const f = () => setNotes((old) => { const now = read(); return JSON.stringify(old) === JSON.stringify(now) ? old : now; }); f(); editor.on('transaction', f); return () => { editor.off('transaction', f); }; }, [editor]);
+  // A footnote just put in is written at once: the cursor goes to it, as soon as it has its place on the page. Enter leads back to the text.
+  const list = useRef<HTMLOListElement>(null), fresh = useRef<number | null>(null);
+  useEffect(() => {
+    const f = ({ transaction: tr }: { transaction: Transaction }) => { if (!tr.docChanged || tr.getMeta('y-sync$') || tr.steps.length !== 1) return; const count = (d: PmNode) => { let n = 0; d.descendants((x) => { if (x.type.name === 'footnote') n++; }); return n; }, at = tr.selection.$from.nodeBefore; if (at?.type.name === 'footnote' && !at.attrs.text && count(tr.doc) === count(tr.before) + 1) { let n = -1; tr.doc.nodesBetween(0, tr.selection.from, (x, pos) => { if (x.type.name === 'footnote' && pos < tr.selection.from) n++; }); fresh.current = n; } };
+    editor.on('transaction', f); return () => { editor.off('transaction', f); };
+  }, [editor]);
+  useEffect(() => { const n = fresh.current; if (n === null || !editable || !notes[n] || (places && places.length !== notes.length)) return; const box = list.current?.querySelectorAll('input')[n]; fresh.current = null; box?.focus({ preventScroll: true }); box?.scrollIntoView({ block: 'nearest' }); }, [notes, places, editable]);
+  const back = (pos: number) => { editor.chain().setTextSelection(pos + 1).focus().scrollIntoView().run(); };
   if (!notes.length) return null;
   const change = (pos: number, text: string) => { if (editor.state.doc.nodeAt(pos)?.type.name === 'footnote') editor.view.dispatch(editor.state.tr.setNodeAttribute(pos, 'text', text)); };
-  return <ol className="notes" aria-label={t('Footnotes')}>{notes.map((n, i) => <li key={i}>{editable ? <input aria-label={t('Footnote {n}', { n: i + 1 })} placeholder={t('Type the footnote')} value={n.text} onChange={(e) => change(n.pos, e.target.value)} /> : n.text}</li>)}</ol>;
+  return <ol ref={list} className="notes" aria-label={t('Footnotes')}>{notes.map((n, i) => <li key={i} className={places?.[i]?.first ? 'first' : ''} style={places?.[i] && { top: `calc(var(--mt) + ${places[i].top}px)` }}>{editable ? <input aria-label={t('Footnote {n}', { n: i + 1 })} placeholder={t('Type the footnote')} value={n.text} onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === 'Escape') && !e.nativeEvent.isComposing) { e.preventDefault(); back(n.pos); } }} onChange={(e) => change(n.pos, e.target.value)} /> : n.text}</li>)}</ol>;
 }
 
-function Status({ editor, zoom, onZoom }: { editor: Editor; zoom: number; onZoom: (z: number) => void }) {
+/** The page the cursor is on. Pressing it takes a number to go to. */
+function PageSpot({ now, all, onGo }: { now: number; all: number; onGo: (n: number) => void }) {
+  const [asking, setAsking] = useState(false); if (!asking) return <button type="button" className="page-spot" title={t('Go to a page. Where pages end is worked out here; in a PDF or in Word it can differ by a line.')} onClick={() => setAsking(true)}>{t('Page {n} of {all}', { n: now, all })}</button>;
+  return <form className="page-spot" onSubmit={(e) => { e.preventDefault(); const n = Number(new FormData(e.currentTarget).get('page')); setAsking(false); if (n) onGo(n); }}><label>{t('Go to page')} <input name="page" inputMode="numeric" autoFocus defaultValue={now} onFocus={(e) => e.currentTarget.select()} onBlur={() => setAsking(false)} onKeyDown={(e) => { if (e.key === 'Escape') setAsking(false); }} /></label></form>;
+}
+
+function Status({ editor, zoom, onZoom, pages, paged, onPaged }: { editor: Editor; zoom: number; onZoom: (z: number) => void; pages: PageInfo | null; paged: boolean; onPaged: (on: boolean) => void }) {
+  const page = useEditorState({ editor, selector: ({ editor: e }) => (pages ? pageAt(pages, e.state.selection.head) : 0) });
   const { words, letters } = useDocument(editor, (doc) => { const s = plainText(doc); return { words: s.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/gu)?.length ?? 0, letters: [...s.replace(/\n/g, '')].length }; });
-  return <footer className="status"><span>{words === 1 ? t('1 word') : t('{n} words', { n: words.toLocaleString(locale) })}</span><span>{t('{n} characters', { n: letters.toLocaleString(locale) })}</span><span className="space" />
+  return <footer className="status">{pages && page > 0 && <PageSpot now={numberOf(pages, page)} all={pages.count} onGo={(n) => goToPage(editor, pages, n - pages.first.number + 1)} />}<span>{words === 1 ? t('1 word') : t('{n} words', { n: words.toLocaleString(locale) })}</span><span>{t('{n} characters', { n: letters.toLocaleString(locale) })}</span><span className="space" />
+    <label className="pages-choice">{t('View')} <select value={paged ? 'pages' : 'sheet'} onChange={(e) => onPaged(e.target.value === 'pages')}><option value="pages">{t('Pages')}</option><option value="sheet">{t('One long sheet')}</option></select></label>
     <label>{t('Zoom')} <select value={zoom} onChange={(e) => onZoom(Number(e.target.value))}>{[0.5, 0.75, 0.9, 1, 1.25, 1.5, 2].map((z) => <option key={z} value={z}>{Math.round(z * 100)}%</option>)}</select></label></footer>;
 }

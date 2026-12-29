@@ -107,20 +107,21 @@ export function* walk(node: Node): Generator<Node> {
 const BLOCKS = new Set(['paragraph', 'heading', 'codeBlock', 'tableRow', 'pageBreak', 'sectionBreak', 'horizontalRule', 'tableOfContents']);
 /** The words of a document, for search and previews. */
 export function plainText(node: Node): string {
-  let out = '';
+  // Pieces, joined at the end: looking at the end of one growing text again and again makes long documents slow.
+  const out: string[] = [], add = (s: string) => { if (s) out.push(s); };
   const visit = (n: Node) => {
     // Words someone suggested taking out no longer count.
     if (n.marks?.some((m) => m.type === 'deletion')) return;
-    if (n.text) out += n.text;
-    else if (n.type === 'equation') out += equationText(n.attrs?.source);
-    else if (n.type === 'entry') out += entryText(cleanEntry(n.attrs));
-    else if (n.type === 'field') out += fieldText(n.attrs);
-    else if (n.type === 'hardBreak') out += '\n';
+    if (n.text) add(n.text);
+    else if (n.type === 'equation') add(equationText(n.attrs?.source));
+    else if (n.type === 'entry') add(entryText(cleanEntry(n.attrs)));
+    else if (n.type === 'field') add(fieldText(n.attrs));
+    else if (n.type === 'hardBreak') add('\n');
     n.content?.forEach(visit);
-    if (BLOCKS.has(n.type) && !out.endsWith('\n')) out += '\n';
+    if (BLOCKS.has(n.type) && !out.at(-1)?.endsWith('\n')) add('\n');
   };
   visit(node);
-  return out.trim();
+  return out.join('').trim();
 }
 
 export interface OutlineItem { level: number; text: string }
@@ -141,7 +142,7 @@ export function safeLink(href: unknown): string | null {
 export { compare } from './compare.ts';
 export { CITE_STYLES, cited, cleanSource, readBibtex, SOURCE_KINDS, sourcesOf, type Cited, type CiteStyle, type Run, type Source, type SourceKind } from './cite.ts';
 import { fieldText } from './merge.ts';
-export { choiceOf, fieldFor, fieldsOf, fieldText, holds, letterFor, merge, needsValue, peopleOf, TESTS, valueOf, type Choice, type Condition, type Person, type Test } from './merge.ts';
+export { choiceOf, fieldFor, fieldsOf, fieldText, holds, picks, type RowPick, letterFor, merge, needsValue, peopleOf, TESTS, valueOf, type Choice, type Condition, type Person, type Test } from './merge.ts';
 export { addressFrom, ENVELOPES, LABELS, linesFor, onSheets, wrongSheet, type LabelSheet } from './labels.ts';
 
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;

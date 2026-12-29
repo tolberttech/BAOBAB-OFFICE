@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strFromU8, unzipSync } from 'fflate';
-import { cited, cleanSource, DEFAULT_META, fieldsOf, holds, letterFor, merge, peopleOf, plainText, readBibtex, type CiteStyle, type Mark, type Node, type Test } from '../src/index.ts';
+import { cited, cleanSource, DEFAULT_META, fieldsOf, holds, picks, letterFor, merge, peopleOf, plainText, readBibtex, type CiteStyle, type Mark, type Node, type Test } from '../src/index.ts';
 import { exportDocx, importDocx } from '../src/docx/index.ts';
 
 const src = (o: object) => cleanSource({ kind: 'book', ...o })!, text = (t: string, ...marks: NonNullable<Node['marks']>): Node => ({ type: 'text', text: t, ...(marks.length ? { marks } : {}) }), p = (...content: Node[]): Node => ({ type: 'paragraph', content }), doc = (...content: Node[]): Node => ({ type: 'doc', content }), field = (name: string): Node => ({ type: 'field', attrs: { name } });
@@ -45,4 +45,9 @@ test('words that depend on the list', async () => {
 test('fields, columns and sources in Word files', async () => {
   const d = doc(p(text('Dear '), { ...field('First name'), marks: [{ type: 'bold' }] }), p(text('Seen in '), cite(book, '3')), { type: 'bibliography' }), file = await exportDocx({ doc: d, meta: { ...DEFAULT_META, columns: 2, citationStyle: 'mla' }, comments: [] }, { asset: async () => null }), xml = strFromU8(unzipSync(file)['word/document.xml']!);
   assert.match(xml, /<w:cols [^>]*w:num="2"/); assert.match(xml, /MERGEFIELD &quot;First name&quot;/); const back = await importDocx(file); assert.deepEqual(back.warnings, []); assert.equal(back.meta.columns, 2); assert.deepEqual(back.doc.content![0], d.content![0]); assert.match(plainText(back.doc), /Seen in \(Mensah and Boateng 3\)\nMensah, Ama K\., and Kofi Boateng\. Markets/);
+});
+
+test('rows of a list are chosen by several conditions', () => {
+  const p = { City: 'Accra', Owes: '1,250' }, a = { name: 'City', test: 'is', value: 'accra' } as const, b = { name: 'Owes', test: 'less', value: '1000' } as const;
+  assert.deepEqual([picks(p, { how: 'all', list: [a] }), picks(p, { how: 'all', list: [a, b] }), picks(p, { how: 'any', list: [a, b] }), picks(p, { how: 'any', list: [b] })], [true, false, true, false]);
 });
