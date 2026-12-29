@@ -12,7 +12,7 @@ import { safeLink } from '../tools.ts';
 
 export class XlsxError extends Error {}
 /** Takes away the marks Excel puts before newer functions and the names inside LET, and writes A1# and @ the way people type them. */
-const plainer = (f: string) => f.replace(/_xlfn\.ANCHORARRAY\(([^()]*)\)/gi, '$1#').replace(/_xlfn\.SINGLE\(([^()]*)\)/gi, '@$1').replace(/_xlfn\.SINGLE\(/gi, '@(').replace(/_xlfn\.|_xlws\.|_xlpm\./g, '');
+const plainer = (f: string) => f.replace(/_xlfn\.ANCHORARRAY\(([^()]*)\)/gi, '$1#').replace(/_xlfn\.SINGLE\(([^()]*)\)/gi, '@$1').replace(/_xlfn\.SINGLE\(/gi, '@(').replace(/_xlfn\.|_xlws\.|_xlpm\.|_xleta\./g, '');
 /** A plain formula such as A1:A9*2 means the cell beside it, unless the file says that it fills several cells. */
 function beside(f: string): string {
   let t; try { t = tokens(f); } catch { return f; }

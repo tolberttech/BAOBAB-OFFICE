@@ -17,7 +17,9 @@ async function scan(page: Page, screen: string) {
     const initials = (id: string, target: string) => id === 'label-content-name-mismatch' && document.querySelector(`${target} > .avatar[aria-hidden]`);
     // The number of a row that is half scrolled away: axe compares it with what is drawn past the edge.
     const cut = (id: string, target: string) => id === 'color-contrast' && target.startsWith('.head') && (() => { const e = document.querySelector(target)?.getBoundingClientRect(), g = document.querySelector('.glass')?.getBoundingClientRect(); return !!e && !!g && e.bottom > g.bottom; })();
-    return violations.map((v) => ({ ...v, nodes: v.nodes.filter((n) => !caret(v.id, n.target.join(' ')) && !initials(v.id, n.target.join(' ')) && !cut(v.id, n.target.join(' '))) })).filter((v) => v.nodes.length).map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+    // An event that is scrolled away under the days at the top. Moving to it brings it into view.
+    const away = (id: string, target: string) => id === 'target-size' && (() => { const e = document.querySelector(target)?.closest('.cal-grid') && document.querySelector(target)!.getBoundingClientRect(), g = document.querySelector('.cal-top')?.getBoundingClientRect(); return !!e && !!g && e.top < g.bottom; })();
+    return violations.map((v) => ({ ...v, nodes: v.nodes.filter((n) => !caret(v.id, n.target.join(' ')) && !initials(v.id, n.target.join(' ')) && !cut(v.id, n.target.join(' ')) && !away(v.id, n.target.join(' '))) })).filter((v) => v.nodes.length).map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
   });
   expect(found, screen).toEqual([]);
 }

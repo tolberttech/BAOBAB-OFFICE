@@ -2,10 +2,15 @@
  * Works formulas out. Nothing is calculated until someone looks at it, and a change only touches what depends on it.
  * The calculator knows cells by "row:column" ids; positions are looked up when a range is read.
  */
-import { FUNCTIONS, attempt, compare, each, grid, isGrid, lookupKey, power, spread, toNumber, toText, type Arg, type Context, type Grid } from './functions.ts';
-import { FormulaSyntax, parse, visit, type Ast, type Ref } from './formula.ts';
+import { FUNCTIONS, attempt, compare, each, grid, isGrid, lookupKey, PLACES, power, spread, toNumber, toText, type Arg, type Context, type Grid } from './functions.ts';
+import { FormulaSyntax, parse, USED, visit, type Ast, type Ref } from './formula.ts';
 import { givesMany, originOf } from './arrays.ts';
 import './pivot.ts';
+import './more/maths.ts';
+import './more/statistics.ts';
+import './more/money.ts';
+import './more/database.ts';
+import { groupBy, pivotBy } from './more/groups.ts';
 import { inside, meets, type Rect, type Scalar, type Style } from './model.ts';
 import { err, isError, type Value } from './values.ts';
 
@@ -46,6 +51,8 @@ class Wait { of: Formula; constructor(of: Formula) { this.of = of; } }
 const DEEP = 400, SEARCH_BUDGET = 3_000_000;
 
 export class Calculator {
+  /** What only the book knows: the words of a formula, and the order of the sheets. */
+  about: { formula(sheet: string, r: number, c: number): string | null; order(): string[] } = { formula: () => null, order: () => [...this.sheets.keys()] };
   still = false; sheets = new Map<string, SheetData>(); names = new Map<string, Ast>();
   /** Tables by id: their first and last cell, and whether the last row holds totals. */
   tables = new Map<string, { sheet: SheetData; a: Ref; b: Ref; totals: boolean }>(); private tabled = new Set<Formula>();
@@ -74,7 +81,7 @@ export class Calculator {
       else if (x.t === 'range') { const s = this.sheets.get(x.a.sheet ?? f.sheet.id); if (s) use(this.rangeOf(s, x.a, x.b).used); }
       else if (x.t === 'table') { this.tabled.add(f); const t = this.tables.get(x.id); if (t) use(this.rangeOf(t.sheet, x.from ? { ...t.a, col: x.from } : t.a, x.to ? { ...t.b, col: x.to } : t.b).used); }
       else if (x.t === 'name') { const named = this.names.get(x.name); if (named && depth < 20) this.link(f, named, depth + 1); }
-      else if (x.t === 'call') { if (FUNCTIONS[x.name]?.volatile) f.volatile = true; if (x.name === 'SUBTOTAL') f.subtotal = true; }
+      else if (x.t === 'call') { if (FUNCTIONS[x.name]?.volatile) f.volatile = true; if (x.name === 'SUBTOTAL' || x.name === 'AGGREGATE') f.subtotal = true; }
     }
   }
   private rangeOf(s: SheetData, a: Ref, b: Ref): Range {
@@ -222,6 +229,7 @@ export class Calculator {
       range: (id, q) => { const t = get(id); if (q.r2 >= t.rows.length || q.c2 >= t.cols.length) throw err('#REF!'); return this.grid(t, q); },
       sheetId: (n) => [...this.sheets.values()].find((x) => x.name.toLowerCase() === n.toLowerCase())?.id, sheetName: (id) => get(id).name, sheetSize: (id) => ({ rows: get(id).rows.length, cols: get(id).cols.length }),
       hidden: (id, r) => get(id).hidden(r), isSubtotal: (id, r, c) => get(id).formulas.get(get(id).key(r, c))?.subtotal ?? false, isFormula: (id, r, c) => isFormula(get(id).raw.get(get(id).key(r, c))),
+      formulaAt: (id, r, c) => this.about.formula(id, r, c), sheets: () => this.about.order(),
       index: (g) => {
         const { sheet, q } = g.on!, k = `${sheet}|${q.r1}|${q.c1}|${q.r2}|${q.c2}`;
         let m = this.indexes.get(k);
@@ -274,7 +282,7 @@ export class Calculator {
         return spread([a, b], OPERATORS[ast.op]!);
       }
       case 'call': {
-        const f = FUNCTIONS[ast.name];
+        const f = FUNCTIONS[ast.name], own = p.makes?.get(ast.name) ?? (ast.name === USED ? this.lambda(ast.args[0], s, p) : null); if (own) return own((ast.name === USED ? ast.args.slice(1) : ast.args).map((x) => one(this.evaluate(x, s, p))));
         if (!f) { const own = this.lambda({ t: 'name', name: ast.name }, s, p); return own ? own(ast.args.map((x) => one(this.evaluate(x, s, p)))) : err('#NAME?'); }
         if (ast.args.length < f.min || ast.args.length > f.max) return err('#VALUE!');
         const made = this.special(ast.name, ast.args, s, p); if (made !== undefined) return made;
@@ -285,11 +293,11 @@ export class Calculator {
 
   /** LAMBDA, a name that stands for one, or the plain name of a function, ready to be used. */
   private lambda(ast: Ast | undefined, s: SheetData, p: At): ((args: Arg[]) => Arg) | null {
-    if (ast?.t === 'name') { const named = this.names.get(ast.name); if (named) return this.lambda(named, s, { r: p.r, c: p.c }); const f = FUNCTIONS[ast.name]; return f ? (args) => this.step({ t: 'call', name: ast.name, args: args.map((_, i) => ({ t: 'name', name: `\u0001${i}` })) }, s, { r: p.r, c: p.c, names: new Map(args.map((a, i) => [`\u0001${i}`, a])) }) : null; }
+    if (ast?.t === 'name') { const own = p.makes?.get(ast.name); if (own) return own; if (p.names?.has(ast.name)) return null; const named = this.names.get(ast.name); if (named) return this.lambda(named, s, { r: p.r, c: p.c }); const f = FUNCTIONS[ast.name]; return f ? (args) => this.step({ t: 'call', name: ast.name, args: args.map((_, i) => ({ t: 'name', name: `\u0001${i}` })) }, s, { r: p.r, c: p.c, names: new Map(args.map((a, i) => [`\u0001${i}`, a])) }) : null; }
     if (ast?.t !== 'call' || ast.name !== 'LAMBDA') return null;
     const names = ast.args.slice(0, -1).map((x) => (x.t === 'name' ? x.name : null)), body = ast.args.at(-1)!;
     if (names.includes(null)) return null;
-    return (args) => (args.length > names.length ? err('#VALUE!') : this.evaluate(body, s, { r: p.r, c: p.c, names: new Map([...p.names ?? [], ...names.map((n, i) => [n!, args[i] ?? null] as const)]) }));
+    return (args) => (args.length > names.length ? err('#VALUE!') : this.evaluate(body, s, { ...p, names: new Map([...p.names ?? [], ...names.map((n, i) => [n!, args[i] ?? null] as const)]), left: new Set([...[...p.left ?? []].filter((n) => !names.includes(n)), ...names.slice(args.length) as string[]]) }));
   }
   /** Functions that work out one of their arguments many times. */
   private special(name: string, args: Ast[], s: SheetData, p: At): Arg | undefined {
@@ -298,8 +306,8 @@ export class Calculator {
     switch (name) {
       case 'LET': {
         if (args.length % 2 === 0) return err('#VALUE!');
-        const names = new Map(p.names); for (let i = 0; i + 1 < args.length; i += 2) { const n = args[i]!; if (n.t !== 'name') return err('#NAME?'); names.set(n.name, attempt(() => this.evaluate(args[i + 1]!, s, { ...p, names }))); }
-        return this.evaluate(args.at(-1)!, s, { ...p, names });
+        const names = new Map(p.names), makes = new Map(p.makes); for (let i = 0; i + 1 < args.length; i += 2) { const n = args[i]!; if (n.t !== 'name') return err('#NAME?'); const x = args[i + 1]!, f = x.t === 'call' && x.name === 'LAMBDA' || x.t === 'name' && !names.has(x.name) ? this.lambda(x, s, { ...p, names: new Map(names), makes: new Map(makes) }) : null; if (f) { makes.set(n.name, f); names.delete(n.name); continue; } makes.delete(n.name); names.set(n.name, attempt(() => this.evaluate(x, s, { ...p, names, makes }))); }
+        return this.evaluate(args.at(-1)!, s, { ...p, names, makes });
       }
       case 'MAP': { const f = given(), g = args.slice(0, -1).map((x) => whole(value(x))), rows = Math.max(...g.map((x) => x.rows)), cols = Math.max(...g.map((x) => x.cols)); return make(rows, cols, (r, c) => single(f(...g.map((x) => (r < x.rows && c < x.cols ? x.at(r, c) : err('#N/A')))))); }
       case 'REDUCE': { const f = given(); let so = value(args[0]!); for (const v of each(value(args[1]!))) so = f(so, v); return so; }
@@ -307,14 +315,17 @@ export class Calculator {
       case 'BYROW': { const f = given(), g = whole(value(args[0]!)); return make(g.rows, 1, (r) => single(f({ rows: 1, cols: g.cols, at: (_, c) => g.at(r, c) }))); }
       case 'BYCOL': { const f = given(), g = whole(value(args[0]!)); return make(1, g.cols, (_, c) => single(f({ rows: g.rows, cols: 1, at: (r: number) => g.at(r, c) }))); }
       case 'MAKEARRAY': { const f = given(), n = (x: Ast) => Math.trunc(toNumber(single(value(x)))), rows = n(args[0]!), cols = n(args[1]!); if (rows < 1 || cols < 1) throw err('#VALUE!'); return make(rows, cols, (r, c) => single(f(r + 1, c + 1))); }
+      case 'ISOMITTED': return args[0]!.t === 'name' && (p.left?.has(args[0]!.name) ?? false);
+      case 'GROUPBY': case 'PIVOTBY': {
+        const at = name === 'GROUPBY' ? 2 : 3, how = args[at], f = this.lambda(how, s, p); if (!f) throw err('#VALUE!'); const both = how!.t === 'name' ? how!.name === 'PERCENTOF' : how!.t === 'call' && how!.args.length === 3;
+        return (name === 'GROUPBY' ? groupBy : pivotBy)(args.map((x, i) => (i === at ? undefined : value(x))), (part, all) => { try { return single(attempt(() => f(both ? [part, all] : [part]))); } catch (e) { if (isError(e)) return e; throw e; } });
+      }
       default: return undefined;
     }
   }
 }
 /** Where a formula is worked out, and the names LET and LAMBDA gave to values. */
-interface At { r: number; c: number; names?: Map<string, Arg> }
-/** Functions that need to know where a cell is, or whether it is empty. Others get the value of a single cell. */
-const PLACES = new Set(['ROW', 'COLUMN', 'ROWS', 'COLUMNS', 'OFFSET', 'INDEX', 'SUBTOTAL', 'ISFORMULA', 'SUM', 'AVERAGE', 'COUNT', 'COUNTA', 'COUNTBLANK', 'MIN', 'MAX', 'PRODUCT', 'AND', 'OR', 'XOR', 'SUMIF', 'SUMIFS', 'COUNTIF', 'COUNTIFS', 'AVERAGEIF', 'AVERAGEIFS', 'MAXIFS', 'MINIFS', 'MATCH', 'VLOOKUP', 'HLOOKUP', 'LOOKUP', 'XLOOKUP', 'SUMPRODUCT', 'MEDIAN', 'STDEV', 'STDEV.S', 'STDEVP', 'STDEV.P', 'VAR', 'VAR.S', 'VARP', 'VAR.P', 'MODE', 'MODE.SNGL', 'LARGE', 'SMALL', 'RANK', 'RANK.EQ', 'RANK.AVG', 'PERCENTILE', 'PERCENTILE.INC', 'PERCENTILE.EXC', 'QUARTILE', 'QUARTILE.INC', 'QUARTILE.EXC', 'NPV', 'IRR', 'GCD', 'LCM', 'SUMSQ', 'GEOMEAN', 'HARMEAN', 'DEVSQ', 'AVEDEV', 'AVERAGEA', 'MAXA', 'MINA', 'NETWORKDAYS', 'NETWORKDAYS.INTL', 'WORKDAY', 'WORKDAY.INTL', 'CONCAT', 'TEXTJOIN', 'TRANSPOSE', 'CHOOSE', 'IF', 'IFERROR', 'IFNA', 'IFS', 'SWITCH']);
+interface At { r: number; c: number; names?: Map<string, Arg>; /** Names that LET gave to a LAMBDA. */ makes?: Map<string, (args: Arg[]) => Arg>; /** Names of a LAMBDA that were not given a value. */ left?: Set<string> }
 const one = (a: Arg, name?: string): Arg => (isGrid(a) && a.rows === 1 && a.cols === 1 && !(name && PLACES.has(name)) ? a.at(0, 0) : a);
 
 const math = (f: (a: number, b: number) => number) => (a?: Value, b?: Value): Value => { const n = f(toNumber(a!), toNumber(b!)); if (!Number.isFinite(n)) throw err('#NUM!'); return n; };

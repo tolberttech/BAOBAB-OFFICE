@@ -50,6 +50,8 @@ function Loaded({ session, state, user }: { session: DocSession; state: SessionS
   return desk ? <Workspace desk={desk} session={session} state={state} user={user} /> : <Splash />;
 }
 
+/** Ctrl+Shift with a digit gives the look of a number, as in Excel. 7 draws a border. */
+const SHIFTED: Record<string, string> = { 1: '#,##0.00', 2: 'hh:mm', 3: 'dd/mm/yyyy', 5: '0%', 6: '0.00E+00', 7: '' };
 type Panel = 'chart' | 'rules' | 'functions' | 'versions' | 'pivot' | 'notes' | 'names' | 'table' | 'picture' | null;
 interface Spot { x: number; y: number }
 
@@ -142,19 +144,28 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     if (ctrl && !e.altKey) {
       const letter = k.toLowerCase();
       if (letter === 'a') return take(() => desk.selectAll()); if (letter === 'f' || letter === 'h') return take(() => setFind(true));
+      // Digits by their key, because with Shift every keyboard writes another sign there.
+      const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1];
+      if ((e.shiftKey && digit === '8') || k === '*') return take(() => desk.selectAll()); if (k === '`' || e.code === 'Backquote') return take(() => desk.showFormulas()); if (k === 'Backspace') return take(() => desk.back());
+      if (letter === 'g') return take(() => { const box = document.querySelector<HTMLInputElement>('.name-box'); box?.focus(); box?.select(); });
       if (letter === 's') return take(() => toast(state.connected ? t('Baobab saves as you type.') : t('Saved on this device. It is sent when you are online again.')));
       if (k === ' ') return take(() => desk.selectCols(q.c1, q.c2)); if (letter === 'v') { asValues.current = e.shiftKey; return; }
       if (!editable) return;
       if (letter === 'z') return take(() => (e.shiftKey ? desk.redo() : desk.undo())); if (letter === 'y') return take(() => desk.redo());
       const st = book.style(s, sel.r, sel.c), flip = ({ b: 'b', i: 'i', u: 'u', 5: 's' } as Record<string, 'b' | 'i' | 'u' | 's'>)[letter]; if (flip) return take(() => desk.format({ [flip]: st[flip] ? undefined : 1 }));
       if (letter === 'd') return take(() => desk.fill('down')); if (letter === 'r' && !e.shiftKey) return take(() => desk.fill('right'));
+      if (e.shiftKey && digit && SHIFTED[digit] !== undefined) return take(() => (digit === '7' ? desk.each((q) => book.borders(s, book.trim(s, q).r2 < q.r2 && (desk.wholeCols || desk.wholeRows) ? book.trim(s, q) : q, 'outer')) : desk.format({ nf: SHIFTED[digit] })));
+      if (letter === 'l' && e.shiftKey) return take(() => desk.toggleFilter());
+      if (k === ':' || (k === ';' && e.shiftKey)) return take(() => { const d = new Date(), two = (n: number) => String(n).padStart(2, '0'); desk.begin(`${two(d.getHours())}:${two(d.getMinutes())}`); });
+      if (k === '"' || k === "'") return take(() => desk.fromAbove(e.shiftKey));
       if (k === ';') return take(() => { const d = new Date(), two = (n: number) => String(n).padStart(2, '0'); desk.begin(`${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`); });
       return;
     }
     if (k === ' ' && e.shiftKey) return take(() => desk.selectRows(q.r1, q.r2));
     if (!editable) return;
     if (e.altKey && e.shiftKey && !ctrl && (k === 'ArrowRight' || k === 'ArrowLeft') && editable) return take(() => desk.group(k === 'ArrowRight' ? 1 : -1));
-    if (e.altKey && k === '=') return take(() => desk.total());
+    if (ctrl && e.altKey) { const axis = desk.wholeCols ? 'cols' : 'rows'; if (e.code === 'Equal' || k === '+') return take(() => desk.insert(axis)); if (e.code === 'Minus' || k === '-') return take(() => desk.remove(axis)); if (e.code === 'Digit9') return take(() => desk.hide('rows')); if (e.code === 'Digit0') return take(() => desk.hide('cols')); }
+    if (e.altKey && k === '=') return take(() => desk.total()); if (e.altKey && k === 'F1') return take(addChart); if (e.shiftKey && k === 'F3') return take(() => setPanel('functions'));
     if (e.altKey && k === 'ArrowDown' && book.listAt(s, sel.r, sel.c)) return take(() => { const b = document.getElementById(`cell-${sel.r}-${sel.c}`)?.getBoundingClientRect(); if (b) setList({ x: b.left, y: b.bottom }); });
     if (k === 'F2' && e.shiftKey) return take(comment);
     if (k === 'F2') return take(() => { desk.begin(); desk.settle(); });
@@ -164,8 +175,9 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   };
 
   const marks: Mark[] = [...others.filter((o) => o.sheet === s.id)];
-  if (desk.typing?.text.startsWith('=')) {
-    const y = desk.typing; let i = 0; const seen = new Map<string, string>();
+  const followed = desk.typing ?? (desk.formulas && book.isFormula(s, sel.r, sel.c) ? { sheet: s.id, text: book.input(s, sel.r, sel.c) } : null);
+  if (followed?.text.startsWith('=')) {
+    const y = followed; let i = 0; const seen = new Map<string, string>();
     for (const p of placesIn(y.text.slice(1))) { const on = p.sheet === undefined ? y.sheet : book.places.sheetByName(p.sheet), id = `${on}!${p.text}`, color = seen.get(id) ?? PLACES[i++ % PLACES.length]!, q = parseRange(p.text); seen.set(id, color); if (on === s.id && q && q.r1 < s.rows.length && q.c1 < s.cols.length) marks.push({ q: { ...q, r2: Math.min(q.r2, s.rows.length - 1), c2: Math.min(q.c2, s.cols.length - 1) }, color }); }
   }
   const cut = desk.marked; if (cut?.sheet === s.id) marks.push({ q: cut.q, color: '#1d7a46', dashed: true });

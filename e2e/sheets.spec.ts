@@ -325,3 +325,19 @@ test('all templates at once, and a project plan that draws its own bars', async 
   // Words under the title run on past the column that is held. Once the rest has moved away they end there.
   const note = page.locator('.pane .words', { hasText: 'The bars draw themselves' }); await expect(note).toHaveCount(2); await page.locator('.grid').evaluate((e) => { e.scrollLeft = 400; }); await expect(note).toHaveCount(1);
 });
+
+test('functions are found by what they do, and the keys of Excel work', async ({ page }) => {
+  await register(page); await start(page); await enter(page, 'A1', 'Region', 'North', 'South', 'North'); await enter(page, 'B1', 'Sales', '10', '20', '30');
+  await go(page, 'D1'); await page.keyboard.press('Shift+F3'); const panel = page.locator('.function-list'); await page.getByLabel('Find a function').fill('loan payment'); await expect(panel.getByRole('button', { name: /^PMT/ })).toContainText('The payment per period for a loan.');
+  await page.getByLabel('Find a function').fill(''); await page.getByRole('combobox', { name: /^Group/ }).selectOption('Engineering'); await expect(panel.getByRole('button', { name: /^CONVERT/ })).toBeVisible(); await expect(panel.getByRole('button', { name: /^SUM/ })).toHaveCount(0);
+  await page.getByRole('combobox', { name: /^Group/ }).selectOption('Lists and tables'); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/functions.png` }); await panel.getByRole('button', { name: /^GROUPBY/ }).click(); await expect(bar(page)).toHaveValue('=GROUPBY('); await expect(page.locator('.hint-box').first()).toContainText('Adds up a list per group');
+  await page.keyboard.type('A1:A4,B1:B4,SUM)'); await page.keyboard.press('Enter'); await expect(cell(page, 'D1')).toHaveText('North'); await expect(cell(page, 'E1')).toHaveText('40'); await expect(cell(page, 'D3')).toHaveText('Total'); await expect(cell(page, 'E3')).toHaveText('60');
+  await enter(page, 'G1', '=CONVERT(1,"mi","km")', '=LET(f,LAMBDA(x,x*2),f(21))'); await expect(cell(page, 'G1')).toHaveText('1.609344'); await expect(cell(page, 'G2')).toHaveText('42');
+  // Formulas instead of results, and the places a formula uses.
+  await go(page, 'G1'); await page.keyboard.press('Control+Backquote'); await expect(cell(page, 'G2')).toContainText('=LET(f'); await go(page, 'D1'); await expect(cell(page, 'D1')).toContainText('=GROUPBY'); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/formulas.png` }); await page.keyboard.press('Control+Backquote'); await expect(cell(page, 'G2')).toHaveText('42');
+  // Looks of numbers, the cell above, a border, a filter and rows by key.
+  await go(page, 'B2'); await page.keyboard.press('Control+Shift+Digit1'); await expect(cell(page, 'B2')).toHaveText('10.00'); await page.keyboard.press('Control+Shift+Digit5'); await expect(cell(page, 'B2')).toHaveText('1000%'); await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z'); await expect(cell(page, 'B2')).toHaveText('10');
+  await go(page, 'B5'); await page.keyboard.press("Control+'"); await expect(bar(page)).toHaveValue('30'); await page.keyboard.press('Enter'); await expect(cell(page, 'B5')).toHaveText('30'); await go(page, 'C1'); await page.keyboard.press('Control+Shift+Semicolon'); await expect(bar(page)).toHaveValue(/^\d\d:\d\d$/); await page.keyboard.press('Escape');
+  await go(page, 'A2'); await page.keyboard.press('Control+Alt+Equal'); await expect(cell(page, 'A2')).toHaveText(''); await expect(cell(page, 'A3')).toHaveText('North'); await page.keyboard.press('Control+Alt+Minus'); await expect(cell(page, 'A2')).toHaveText('North'); await page.keyboard.press('Control+Shift+L'); await expect(page.getByRole('button', { name: /^Filter/ }).first()).toBeVisible();
+  await page.keyboard.press('Control+g'); await expect(page.getByLabel('Place. Type one to go there')).toBeFocused();
+});

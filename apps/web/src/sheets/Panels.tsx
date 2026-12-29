@@ -8,6 +8,7 @@ import { KIND_NAMES } from './Chart.tsx';
 import { Desk, type Found } from './desk.ts';
 import { Drawing, Grid } from './Grid.tsx';
 import { ChartOptions } from './ChartOptions.tsx';
+import { searchFunctions, useAbout } from './about/index.ts';
 
 export function ChartPanel({ desk }: { desk: Desk }) {
   const s = desk.s!, c = desk.book.charts(s).find((x) => x.id === desk.chart), [range, setRange] = useState(''), [wrong, setWrong] = useState(false);
@@ -49,8 +50,10 @@ export function RulesPanel({ desk }: { desk: Desk }) {
 }
 
 export function FunctionsPanel({ desk }: { desk: Desk }) {
-  const [q, setQ] = useState(''), list = useMemo(() => Object.entries(FUNCTIONS).sort(([a], [b]) => (a < b ? -1 : 1)), []), shown = list.filter(([n, f]) => `${n} ${f.hint}`.toLowerCase().includes(q.toLowerCase()));
-  return <div className="versions"><Field label={t('Find a function')} value={q} onChange={(e) => setQ(e.target.value)} hint={t('{n} functions', { n: shown.length })} /><ul className="function-list">{shown.map(([n, f]) => <li key={n}><button type="button" disabled={!desk.editable} onClick={() => { if (desk.typing) { const y = desk.typing, add = `${y.text ? '' : '='}${n}(`; desk.write(y.text.slice(0, y.caret) + add + y.text.slice(y.caret), y.caret + add.length); } else desk.begin(`=${n}(`); desk.settle(); desk.caret++; desk.moveCaret(desk.typing!.caret); }}><b>{n}</b><small>{f.hint || t('nothing between the brackets')}</small></button></li>)}</ul></div>;
+  const [q, setQ] = useState(''), [group, setGroup] = useState(''), about = useAbout(), list = useMemo(() => Object.entries(FUNCTIONS).map(([n, f]) => [n, f.hint] as [string, string]), []), groups = useMemo(() => [...new Set([...about?.values() ?? []].map((a) => a.group))], [about]), shown = useMemo(() => searchFunctions(list, about, q, group), [list, about, q, group]);
+  return <div className="versions"><Field label={t('Find a function')} value={q} onChange={(e) => setQ(e.target.value)} hint={t('A name, or what it does, such as “loan” or “count days”.')} />
+    <label className="field">{t('Group')}<select value={group} onChange={(e) => setGroup(e.target.value)}><option value="">{t('All groups')}</option>{groups.map((g) => <option key={g}>{g}</option>)}</select></label>
+    <p className="hint" role="status">{shown.length === 1 ? t('1 function') : t('{n} functions', { n: shown.length })}</p><ul className="function-list">{shown.map((n) => [n, FUNCTIONS[n]!] as const).map(([n, f]) => <li key={n}><button type="button" disabled={!desk.editable} onClick={() => { if (desk.typing) { const y = desk.typing, add = `${y.text ? '' : '='}${n}(`; desk.write(y.text.slice(0, y.caret) + add + y.text.slice(y.caret), y.caret + add.length); } else desk.begin(`=${n}(`); desk.settle(); desk.caret++; desk.moveCaret(desk.typing!.caret); }}><b>{n}</b>{about?.get(n) && <span>{about.get(n)!.text}</span>}<small>{f.hint || t('nothing between the brackets')}</small></button></li>)}</ul></div>;
 }
 
 export function FindBar({ desk, onClose }: { desk: Desk; onClose: () => void }) {

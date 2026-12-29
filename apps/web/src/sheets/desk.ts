@@ -6,7 +6,7 @@ import './signs.ts';
 import {
   tidyText, validName, type Tidy,  address, cleanScalar, cleanStyle, colName, FormulaSyntax, inside, parseRange, placesIn, quoteSheet, rangeName, readCsv, rect, SheetError, writeTsv,
   type Book, type Edit, type Rect, type Scalar, type SheetView, type Style,
-  addRow, dataOf, type Group,
+  addRow, dataOf, inputOut, valueText, type Group,
 } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 
@@ -42,7 +42,7 @@ export class Desk {
   more: Sel[] = []; /** The arrow keys look for the next area. */ adding = false;
   typing: Typing | null = null; clip: Clip | null = null; chart: string | null = null; editable: boolean;
   /** Counts up when the screen should scroll to the end of the selection, and when a text box should put its caret right. */
-  reveal = 0; caret = 0; version = 0;
+  reveal = 0; caret = 0; version = 0; /** Cells show their formulas instead of the results, only on this screen. */ formulas = false;
   private listeners = new Set<() => void>(); private spots = new Map<string, Sel>(); private rows: string[] = []; private cols: string[] = []; private tabFrom: number | null = null; private stop: () => void; private say: (text: string) => void;
 
   constructor(book: Book, { editable = true, say = () => {} }: { editable?: boolean; say?: (text: string) => void } = {}) {
@@ -357,6 +357,12 @@ export class Desk {
   /** Follows a link: to a place in this spreadsheet, or to a page in a new tab. */
   openLink(link: string) { if (link.startsWith('#')) this.goTo(link.slice(1), false); else open(link, '_blank', 'noopener,noreferrer'); }
   tidy(how: Tidy) { this.run(() => { const n = this.book.change(() => apart(this.qs).reduce((sum, q) => sum + tidyText(this.book, this.s!, q, how), 0)); this.say(n === 1 ? t('1 cell was changed.') : t('{n} cells were changed.', { n })); }); }
+  /** Scrolls back to the chosen cell. */
+  back() { this.reveal++; this.tell(); }
+  showFormulas(on = !this.formulas) { this.formulas = on; this.say(on ? t('Cells show their formulas now. The places a chosen formula uses are marked.') : t('Cells show their results again.')); this.tell(); }
+  /** Writes what stands above: the formula as it is, or its result. */
+  fromAbove(result: boolean) { const s = this.s!, { r, c } = this.sel; if (!r) return; const v = this.book.value(s, r - 1, c); this.begin(result ? (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? inputOut(valueText(v), typeof v === 'number') : '') : this.book.inputSaid(s, r - 1, c)); this.settle(); }
+  hide(axis: 'rows' | 'cols') { const s = this.s!; this.eachLine(axis, (a, b) => this.book.hide(s, axis, a, b, true)); }
   undo() { if (this.editable) { this.book.undo.undo(); this.reveal++; this.tell(); } }
   redo() { if (this.editable) { this.book.undo.redo(); this.reveal++; this.tell(); } }
 

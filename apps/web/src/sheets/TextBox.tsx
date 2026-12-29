@@ -2,6 +2,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { FUNCTIONS, rangeName, writing } from '@baobab/sheets';
 import { t } from '../i18n.ts';
+import { useAbout } from './about/index.ts';
 import type { Desk } from './desk.ts';
 
 /** The ones most people want come first. */
@@ -37,7 +38,7 @@ export function TextBox({ desk, where, style, shown }: { desk: Desk; where: 'cel
   const take = (name: string) => { if (inTable) { const y = desk.typing!, from = y.caret - inTable.word.length, to = from + name.replace(/[[\]#'@]/g, "'$&").length + 1; desk.write(`${y.text.slice(0, from)}${name.replace(/[[\]#'@]/g, "'$&")}]${y.text.slice(y.caret).replace(/^\]/, '')}`, to); desk.caret++; desk.moveCaret(to); setPick(0); return; } const y = desk.typing!, from = y.caret - word!.length, after = plain(name) ? name : `${name}(`, next = `${y.text.slice(0, from)}${after}${plain(name) ? y.text.slice(y.caret) : y.text.slice(y.caret).replace(/^\(/, '')}`, to = from + after.length; desk.write(next, to); desk.caret++; desk.moveCaret(to); setPick(0); setClosed(plain(name) ? name : ''); };
 
   // Near the bottom of the screen the help opens upwards, where it can be seen.
-  const [up, setUp] = useState(false);
+  const about = useAbout(mine && !!typing?.text.startsWith('=')), [up, setUp] = useState(false);
   useLayoutEffect(() => { if (mine && where === 'cell') setUp(innerHeight - ref.current!.getBoundingClientRect().bottom < 330); }, [mine, where]);
 
   const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -65,8 +66,8 @@ export function TextBox({ desk, where, style, shown }: { desk: Desk; where: 'cel
         {...(open ? { role: 'combobox', 'aria-expanded': true, 'aria-controls': `${where}-functions`, 'aria-activedescendant': `${where}-f-${at}` } : {})}
         onFocus={(e) => { if (typing) { if (!mine) desk.write(typing.text, e.currentTarget.selectionStart, where); } else if (desk.editable && desk.s) { const c = e.currentTarget.selectionStart; desk.begin(undefined, where); if (desk.typing) desk.typing = { ...desk.typing, caret: c }; } }}
         onChange={(e) => { const el = e.currentTarget; setPick(0); setClosed(''); desk.write(el.value, el.selectionStart, where); }} onSelect={(e) => { if (typing && mine) desk.moveCaret(e.currentTarget.selectionStart); }} onPointerDown={() => desk.settle()} onKeyDown={key} />
-      {open && <ul id={`${where}-functions`} role="listbox" aria-label={inTable ? t('Columns') : t('Functions')} className="functions">{options.map((n, i) => <li key={n} id={`${where}-f-${i}`} role="option" aria-selected={i === at} onPointerDown={(e) => { e.preventDefault(); take(n); }}><b>{n}</b><small>{inTable ? '' : FUNCTIONS[n]?.hint ?? own.find((x) => x.name === n)?.f}</small></li>)}</ul>}
-      {!open && (hint || inside) && <div id={id} className={hint ? 'hint-box error' : 'hint-box'} role={hint ? 'alert' : undefined}>{hint ?? <Hint name={inside!.name} arg={inside!.arg} />}</div>}
+      {open && <ul id={`${where}-functions`} role="listbox" aria-label={inTable ? t('Columns') : t('Functions')} className="functions">{options.map((n, i) => <li key={n} id={`${where}-f-${i}`} role="option" aria-selected={i === at} onPointerDown={(e) => { e.preventDefault(); take(n); }}><b>{n}</b><small>{inTable ? '' : FUNCTIONS[n]?.hint ?? own.find((x) => x.name === n)?.f}</small>{i === at && about?.get(n) && !inTable && <span>{about.get(n)!.text}</span>}</li>)}</ul>}
+      {!open && (hint || inside) && <div id={id} className={hint ? 'hint-box error' : 'hint-box'} role={hint ? 'alert' : undefined}>{hint ?? <><Hint name={inside!.name} arg={inside!.arg} />{about?.get(inside!.name) && <small>{about.get(inside!.name)!.text}</small>}</>}</div>}
     </div>
   );
 }

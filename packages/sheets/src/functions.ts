@@ -15,15 +15,21 @@ export interface Context {
   sheetId(name: string): string | undefined; sheetName(id: string): string; sheetSize(id: string): { rows: number; cols: number };
   /** Rows hidden by a filter, or by hand. */
   hidden(sheet: string, r: number): 'filter' | 'hand' | null;
-  /** Whether a cell holds SUBTOTAL itself, which other subtotals skip. */
+  /** Whether a cell holds SUBTOTAL or AGGREGATE itself, which other subtotals skip. */
   isSubtotal(sheet: string, r: number, c: number): boolean;
   isFormula(sheet: string, r: number, c: number): boolean;
+  /** The formula in a cell, as a person reads it. */
+  formulaAt(sheet: string, r: number, c: number): string | null;
+  /** The sheets in their order. */
+  sheets(): string[];
   /** The first place of each value in a column or row, prepared once and used by every lookup. */
   index(g: Grid): Map<string, number>;
 }
 type Lazy = (() => Arg)[];
 interface Fn { min: number; max: number; hint: string; run(args: Lazy, ctx: Context): Arg; volatile?: true }
 export const FUNCTIONS: Record<string, Fn> = Object.create(null);
+/** Functions that need to know where a cell is, or whether it is empty. Others get the value of a single cell. */
+export const PLACES = new Set(['ROW', 'COLUMN', 'ROWS', 'COLUMNS', 'OFFSET', 'INDEX', 'SUBTOTAL', 'ISFORMULA', 'SUM', 'AVERAGE', 'COUNT', 'COUNTA', 'COUNTBLANK', 'MIN', 'MAX', 'PRODUCT', 'AND', 'OR', 'XOR', 'SUMIF', 'SUMIFS', 'COUNTIF', 'COUNTIFS', 'AVERAGEIF', 'AVERAGEIFS', 'MAXIFS', 'MINIFS', 'MATCH', 'VLOOKUP', 'HLOOKUP', 'LOOKUP', 'XLOOKUP', 'SUMPRODUCT', 'MEDIAN', 'STDEV', 'STDEV.S', 'STDEVP', 'STDEV.P', 'VAR', 'VAR.S', 'VARP', 'VAR.P', 'MODE', 'MODE.SNGL', 'LARGE', 'SMALL', 'RANK', 'RANK.EQ', 'RANK.AVG', 'PERCENTILE', 'PERCENTILE.INC', 'PERCENTILE.EXC', 'QUARTILE', 'QUARTILE.INC', 'QUARTILE.EXC', 'NPV', 'IRR', 'GCD', 'LCM', 'SUMSQ', 'GEOMEAN', 'HARMEAN', 'DEVSQ', 'AVEDEV', 'AVERAGEA', 'MAXA', 'MINA', 'NETWORKDAYS', 'NETWORKDAYS.INTL', 'WORKDAY', 'WORKDAY.INTL', 'CONCAT', 'TEXTJOIN', 'TRANSPOSE', 'CHOOSE', 'IF', 'IFERROR', 'IFNA', 'IFS', 'SWITCH']);
 
 // ---- Turning values into what a function needs ------------------------------------------------------------------------
 
@@ -47,7 +53,7 @@ export function toBool(v: Value): boolean {
   throw err('#VALUE!');
 }
 export const single = (a: Arg): Value => { if (!isGrid(a)) return a; if (a.rows === 1 && a.cols === 1) return a.at(0, 0); throw err('#VALUE!'); };
-const finite = (n: number): number => { if (!Number.isFinite(n)) throw err('#NUM!'); return n; };
+export const finite = (n: number): number => { if (!Number.isFinite(n)) throw err('#NUM!'); return n; };
 export function* each(a: Arg): Generator<Value> { if (!isGrid(a)) { yield a; return; } for (let r = 0; r < a.rows; r++) for (let c = 0; c < a.cols; c++) yield a.at(r, c); }
 /** Numbers the way SUM reads them: text and TRUE are skipped inside ranges, and understood when written as an argument. */
 function numbers(args: Arg[]): number[] {
@@ -69,16 +75,16 @@ export function spread(args: Arg[], f: (...v: Value[]) => Value): Arg {
   })));
 }
 
-const each1 = (name: string, hint: string, min: number, max: number, f: (...v: Value[]) => Value, volatile?: true) => { FUNCTIONS[name] = { min, max, hint, run: (a) => spread(a.map((x) => x()), f), ...(volatile ? { volatile } : {}) }; };
-const whole = (name: string, hint: string, min: number, max: number, f: (args: Arg[], ctx: Context) => Arg, volatile?: true) => { FUNCTIONS[name] = { min, max, hint, run: (a, ctx) => f(a.map((x) => x()), ctx), ...(volatile ? { volatile } : {}) }; };
-const maths = (name: string, hint: string, f: (...n: number[]) => number, min = f.length, max = min) => each1(name, hint, min, max, (...v) => finite(f(...v.map(toNumber))));
-const totals = (name: string, f: (n: number[]) => number, hint = 'number1, number2, …') => whole(name, hint, 1, 255, (a) => finite(f(numbers(a))));
-const alias = (name: string, of: string) => { FUNCTIONS[name] = FUNCTIONS[of]!; };
-const ANY = 255;
+export const each1 = (name: string, hint: string, min: number, max: number, f: (...v: Value[]) => Value, volatile?: true) => { FUNCTIONS[name] = { min, max, hint, run: (a) => spread(a.map((x) => x()), f), ...(volatile ? { volatile } : {}) }; };
+export const whole = (name: string, hint: string, min: number, max: number, f: (args: Arg[], ctx: Context) => Arg, volatile?: true) => { FUNCTIONS[name] = { min, max, hint, run: (a, ctx) => f(a.map((x) => x()), ctx), ...(volatile ? { volatile } : {}) }; };
+export const maths = (name: string, hint: string, f: (...n: number[]) => number, min = f.length, max = min) => each1(name, hint, min, max, (...v) => finite(f(...v.map(toNumber))));
+export const totals = (name: string, f: (n: number[]) => number, hint = 'number1, number2, …') => whole(name, hint, 1, 255, (a) => finite(f(numbers(a))));
+export const alias = (name: string, of: string) => { FUNCTIONS[name] = FUNCTIONS[of]!; };
+export const ANY = 255;
 
 // ---- Comparing --------------------------------------------------------------------------------------------------------
 
-const rank = (v: Value) => (typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : 2);
+export const rank = (v: Value) => (typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : 2);
 const words = new Intl.Collator('en', { sensitivity: 'accent' });
 /** Numbers come before text and text before TRUE and FALSE. Capital letters do not matter. */
 export function compare(a: Value, b: Value): number {
@@ -115,7 +121,7 @@ export function criterion(v: Value): (x: Value) => boolean {
 
 // ---- Logic --------------------------------------------------------------------------------------------------------------
 
-const lazy = (name: string, hint: string, min: number, max: number, run: Fn['run']) => { FUNCTIONS[name] = { min, max, hint, run }; };
+export const lazy = (name: string, hint: string, min: number, max: number, run: Fn['run']) => { FUNCTIONS[name] = { min, max, hint, run }; };
 lazy('IF', 'test, value_if_true, value_if_false', 2, 3, (a) => {
   const test = a[0]!();
   if (isGrid(test) && test.rows * test.cols > 1) { const yes = attempt(a[1]!), no = a[2] ? attempt(a[2]) : false; return spread([test, yes, no], (t, y, n) => { const v = toBool(t!) ? y! : n!; return v; }); }
@@ -149,8 +155,8 @@ whole('ISFORMULA', 'cell', 1, 1, ([a], ctx) => (isGrid(a) && a.on ? ctx.isFormul
 
 // ---- Arithmetic ---------------------------------------------------------------------------------------------------------
 
-const sum = (n: number[]) => { let s = 0, lost = 0; for (const x of n) { const y = x - lost, t = s + y; lost = t - s - y; s = t; } return s; };
-const mean = (n: number[]) => { if (!n.length) throw err('#DIV/0!'); return sum(n) / n.length; };
+export const sum = (n: number[]) => { let s = 0, lost = 0; for (const x of n) { const y = x - lost, t = s + y; lost = t - s - y; s = t; } return s; };
+export const mean = (n: number[]) => { if (!n.length) throw err('#DIV/0!'); return sum(n) / n.length; };
 /** Rounds the decimal number a person sees: 1.005 to two places is 1.01, although its binary form is slightly less. */
 export function round(n: number, places: number, way: 'near' | 'up' | 'down' = 'near'): number {
   places = Math.trunc(places);
@@ -168,12 +174,12 @@ maths('POWER', 'number, power', (a, b) => power(a!, b!)); maths('PI', '', () => 
 for (const f of ['SIN', 'COS', 'TAN', 'ASIN', 'ACOS', 'ATAN', 'SINH', 'COSH', 'TANH'] as const) maths(f, 'number', (Math as unknown as Record<string, (n: number) => number>)[f.toLowerCase()]!, 1, 1);
 maths('ATAN2', 'x, y', (x, y) => { if (!x && !y) throw err('#DIV/0!'); return Math.atan2(y!, x!); }); maths('RADIANS', 'degrees', (d) => (d * Math.PI) / 180); maths('DEGREES', 'radians', (r) => (r * 180) / Math.PI);
 maths('EVEN', 'number', (n) => Math.sign(n) * Math.ceil(Math.abs(n) / 2) * 2); maths('ODD', 'number', (n) => (n === 0 ? 1 : Math.sign(n) * (Math.ceil((Math.abs(n) + 1) / 2) * 2 - 1)));
-const near = (n: number, step: number, f: (x: number) => number) => (step === 0 ? 0 : f(Number((n / step).toPrecision(15))) * step), tidy = (n: number) => Number(n.toPrecision(15));
+export const near = (n: number, step: number, f: (x: number) => number) => (step === 0 ? 0 : f(Number((n / step).toPrecision(15))) * step), tidy = (n: number) => Number(n.toPrecision(15));
 maths('CEILING', 'number, step', (n, s) => { if (n! > 0 && s! < 0) return NaN; return tidy(near(n!, s!, Math.ceil)); }); maths('FLOOR', 'number, step', (n, s) => { if (n! > 0 && s! < 0) return NaN; if (!s) { if (!n) return 0; throw err('#DIV/0!'); } return tidy(near(n!, s, Math.floor)); });
 maths('CEILING.MATH', 'number, step, mode', (n, s = 1, m = 0) => tidy(near(n!, Math.abs(s), n! < 0 && m ? Math.floor : Math.ceil)), 1, 3); maths('FLOOR.MATH', 'number, step, mode', (n, s = 1, m = 0) => tidy(near(n!, Math.abs(s), n! < 0 && m ? Math.ceil : Math.floor)), 1, 3);
 maths('MROUND', 'number, step', (n, s) => { if (n! * s! < 0) return NaN; return tidy(near(n!, s!, (x) => Math.floor(x + 0.5))); });
-const factorial = (n: number) => { n = Math.trunc(n); if (n < 0 || n > 170) return NaN; let f = 1; for (let i = 2; i <= n; i++) f *= i; return f; };
-const combin = (n: number, k: number) => { n = Math.trunc(n); k = Math.trunc(k); if (n < 0 || k < 0 || k > n) return NaN; k = Math.min(k, n - k); if (k > 100_000) return NaN; let r = 1; for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i; return Math.round(r); };
+export const factorial = (n: number) => { n = Math.trunc(n); if (n < 0 || n > 170) return NaN; let f = 1; for (let i = 2; i <= n; i++) f *= i; return f; };
+export const combin = (n: number, k: number) => { n = Math.trunc(n); k = Math.trunc(k); if (n < 0 || k < 0 || k > n) return NaN; k = Math.min(k, n - k); if (k > 100_000) return NaN; let r = 1; for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i; return Math.round(r); };
 maths('FACT', 'number', factorial); maths('COMBIN', 'number, chosen', (n, k) => combin(n!, k!)); maths('PERMUT', 'number, chosen', (n, k) => { n = Math.trunc(n!); k = Math.trunc(k!); if (n < 0 || k < 0 || k > n) return NaN; let r = 1; for (let i = 0; i < k && Number.isFinite(r); i++) r *= n - i; return r; });
 const gcd = (a: number, b: number): number => { while (b) [a, b] = [b, a % b]; return a; }, naturals = (n: number[]) => n.map((x) => { if (x < 0) throw err('#NUM!'); return Math.trunc(x); });
 totals('GCD', (n) => naturals(n).reduce(gcd, 0)); totals('LCM', (n) => naturals(n).reduce((a, b) => (a && b ? (a / gcd(a, b)) * b : 0), 1));
@@ -188,10 +194,10 @@ each1('ROMAN', 'number', 1, 1, (v) => { let n = Math.trunc(toNumber(v!)), s = ''
 
 // ---- Counting and statistics --------------------------------------------------------------------------------------------
 
-const sorted = (n: number[]) => [...n].sort((a, b) => a - b), least = (n: number[]) => n.reduce((a, b) => Math.min(a, b), Infinity), most = (n: number[]) => n.reduce((a, b) => Math.max(a, b), -Infinity);
-const variance = (n: number[], less: 0 | 1) => { if (n.length <= less) throw err('#DIV/0!'); const m = mean(n); return sum(n.map((x) => (x - m) ** 2)) / (n.length - less); };
+export const sorted = (n: number[]) => [...n].sort((a, b) => a - b), least = (n: number[]) => n.reduce((a, b) => Math.min(a, b), Infinity), most = (n: number[]) => n.reduce((a, b) => Math.max(a, b), -Infinity);
+export const variance = (n: number[], less: 0 | 1) => { if (n.length <= less) throw err('#DIV/0!'); const m = mean(n); return sum(n.map((x) => (x - m) ** 2)) / (n.length - less); };
 totals('AVERAGE', mean); totals('MIN', (n) => (n.length ? least(n) : 0)); totals('MAX', (n) => (n.length ? most(n) : 0));
-const middle = (n: number[]) => { if (!n.length) throw err('#NUM!'); const s = sorted(n), k = s.length >> 1; return s.length % 2 ? s[k]! : (s[k - 1]! + s[k]!) / 2; };
+export const middle = (n: number[]) => { if (!n.length) throw err('#NUM!'); const s = sorted(n), k = s.length >> 1; return s.length % 2 ? s[k]! : (s[k - 1]! + s[k]!) / 2; };
 totals('MEDIAN', middle);
 totals('MODE', (n) => { const seen = new Map<number, number>(); for (const x of n) seen.set(x, (seen.get(x) ?? 0) + 1); let best = 1, at: number | null = null; for (const [x, k] of seen) if (k > best) { best = k; at = x; } if (at === null) throw err('#N/A'); return at; }); alias('MODE.SNGL', 'MODE');
 totals('STDEV', (n) => Math.sqrt(variance(n, 1))); alias('STDEV.S', 'STDEV'); totals('STDEVP', (n) => Math.sqrt(variance(n, 0))); alias('STDEV.P', 'STDEVP'); totals('VAR', (n) => variance(n, 1)); alias('VAR.S', 'VAR'); totals('VARP', (n) => variance(n, 0)); alias('VAR.P', 'VARP');
@@ -200,34 +206,34 @@ whole('COUNT', 'value1, value2, …', 1, ANY, (a) => { let n = 0; for (const x o
 FUNCTIONS.COUNT!.run = ((run) => (a: Lazy, ctx: Context) => run(a.map((x) => () => attempt(x)), ctx))(FUNCTIONS.COUNT!.run);
 whole('COUNTA', 'value1, value2, …', 1, ANY, (a) => { let n = 0; for (const x of a) for (const v of each(x)) if (v !== null || !isGrid(x)) n++; return n; });
 whole('COUNTBLANK', 'range', 1, 1, ([a]) => { let n = 0; for (const v of each(a!)) if (v === null || v === '') n++; return n; });
-const withA = (args: Arg[]) => { const out: number[] = []; for (const a of args) for (const v of each(a)) { if (isError(v)) throw v; if (v !== null) out.push(isGrid(a) && typeof v === 'string' ? 0 : toNumber(v)); } return out; };
+export const withA = (args: Arg[]) => { const out: number[] = []; for (const a of args) for (const v of each(a)) { if (isError(v)) throw v; if (v !== null) out.push(isGrid(a) && typeof v === 'string' ? 0 : toNumber(v)); } return out; };
 whole('AVERAGEA', 'value1, value2, …', 1, ANY, (a) => mean(withA(a))); whole('MAXA', 'value1, value2, …', 1, ANY, (a) => { const n = withA(a); return n.length ? most(n) : 0; }); whole('MINA', 'value1, value2, …', 1, ANY, (a) => { const n = withA(a); return n.length ? least(n) : 0; });
-const num = (a: Arg | undefined, missing = 0) => (a === undefined ? missing : toNumber(single(a)));
+export const num = (a: Arg | undefined, missing = 0) => (a === undefined ? missing : toNumber(single(a)));
 whole('LARGE', 'range, position', 2, 2, ([a, k]) => { const n = sorted(numbers([a!])), i = Math.ceil(num(k)); if (i < 1 || i > n.length) throw err('#NUM!'); return n[n.length - i]!; }); whole('SMALL', 'range, position', 2, 2, ([a, k]) => { const n = sorted(numbers([a!])), i = Math.ceil(num(k)); if (i < 1 || i > n.length) throw err('#NUM!'); return n[i - 1]!; });
-const between = (n: number[], at: number) => { const lo = Math.floor(at), x = n[lo]!, y = n[Math.min(lo + 1, n.length - 1)]!; return x + (at - lo) * (y - x); };
-const percentile = (a: Arg, p: number, exc = false) => { const n = sorted(numbers([a])), at = exc ? p * (n.length + 1) - 1 : p * (n.length - 1); if (!n.length || p < 0 || p > 1 || (exc && (at < 0 || at > n.length - 1))) throw err('#NUM!'); return between(n, at); };
+export const between = (n: number[], at: number) => { const lo = Math.floor(at), x = n[lo]!, y = n[Math.min(lo + 1, n.length - 1)]!; return x + (at - lo) * (y - x); };
+export const percentile = (a: Arg, p: number, exc = false) => { const n = sorted(numbers([a])), at = exc ? p * (n.length + 1) - 1 : p * (n.length - 1); if (!n.length || p < 0 || p > 1 || (exc && (at < 0 || at > n.length - 1))) throw err('#NUM!'); return between(n, at); };
 whole('PERCENTILE', 'range, share', 2, 2, ([a, p]) => percentile(a!, num(p))); alias('PERCENTILE.INC', 'PERCENTILE'); whole('PERCENTILE.EXC', 'range, share', 2, 2, ([a, p]) => percentile(a!, num(p), true));
 const quarter = (q: number) => { q = Math.trunc(q); if (q < 0 || q > 4) throw err('#NUM!'); return q / 4; };
 whole('QUARTILE', 'range, quarter', 2, 2, ([a, q]) => percentile(a!, quarter(num(q)))); alias('QUARTILE.INC', 'QUARTILE'); whole('QUARTILE.EXC', 'range, quarter', 2, 2, ([a, q]) => percentile(a!, quarter(num(q)), true));
 const ranking = (avg: boolean) => ([x, a, o]: Arg[]): Arg => { const all = numbers([a!]), up = num(o) !== 0; return spread([x!], (v) => { const n = toNumber(v!), same = all.filter((y) => y === n).length; if (!same) throw err('#N/A'); const before = all.filter((y) => (up ? y < n : y > n)).length; return before + 1 + (avg ? (same - 1) / 2 : 0); }); };
 whole('RANK', 'number, range, order', 2, 3, ranking(false)); alias('RANK.EQ', 'RANK'); whole('RANK.AVG', 'number, range, order', 2, 3, ranking(true));
-const pairs = (a: Arg, b: Arg): [number[], number[]] => { const p = [...each(a)], q = [...each(b)]; if (p.length !== q.length) throw err('#N/A'); const x: number[] = [], y: number[] = []; p.forEach((v, i) => { const w = q[i]!; if (isError(v)) throw v; if (isError(w)) throw w; if (typeof v === 'number' && typeof w === 'number') { x.push(v); y.push(w); } }); return [x, y]; };
-const co = (x: number[], y: number[]) => { const a = mean(x), b = mean(y); return sum(x.map((v, i) => (v - a) * (y[i]! - b))); };
-const over = (a: number, b: number) => { if (!b) throw err('#DIV/0!'); return a / b; };
+export const pairs = (a: Arg, b: Arg): [number[], number[]] => { const p = [...each(a)], q = [...each(b)]; if (p.length !== q.length) throw err('#N/A'); const x: number[] = [], y: number[] = []; p.forEach((v, i) => { const w = q[i]!; if (isError(v)) throw v; if (isError(w)) throw w; if (typeof v === 'number' && typeof w === 'number') { x.push(v); y.push(w); } }); return [x, y]; };
+export const co = (x: number[], y: number[]) => { const a = mean(x), b = mean(y); return sum(x.map((v, i) => (v - a) * (y[i]! - b))); };
+export const over = (a: number, b: number) => { if (!b) throw err('#DIV/0!'); return a / b; };
 whole('CORREL', 'range1, range2', 2, 2, ([a, b]) => { const [x, y] = pairs(a!, b!); return over(co(x, y), Math.sqrt(co(x, x) * co(y, y))); }); alias('PEARSON', 'CORREL'); whole('RSQ', 'known_y, known_x', 2, 2, ([a, b]) => { const [x, y] = pairs(a!, b!); return over(co(x, y) ** 2, co(x, x) * co(y, y)); });
 const slope = (y: Arg, x: Arg) => { const [p, q] = pairs(y, x), m = over(co(p, q), co(q, q)); return [m, mean(p) - m * mean(q)] as const; };
 whole('SLOPE', 'known_y, known_x', 2, 2, ([y, x]) => slope(y!, x!)[0]); whole('INTERCEPT', 'known_y, known_x', 2, 2, ([y, x]) => slope(y!, x!)[1]); whole('FORECAST', 'x, known_y, known_x', 3, 3, ([at, y, x]) => { const [m, b] = slope(y!, x!); return m * num(at) + b; }); alias('FORECAST.LINEAR', 'FORECAST');
 whole('COVAR', 'range1, range2', 2, 2, ([a, b]) => { const [x, y] = pairs(a!, b!); return over(co(x, y), x.length); }); alias('COVARIANCE.P', 'COVAR'); whole('COVARIANCE.S', 'range1, range2', 2, 2, ([a, b]) => { const [x, y] = pairs(a!, b!); return over(co(x, y), x.length - 1); });
 /** Area under the bell curve up to z, by a series near the middle and a continued fraction in the tails. */
-function normal(z: number): number {
+export function normal(z: number): number {
   const x = Math.abs(z), d = Math.exp((-x * x) / 2) / Math.sqrt(2 * Math.PI);
   if (x > 38) return z > 0 ? 1 : 0;
   let p: number;
   if (x < 3) { let term = x, total = x; for (let k = 1; k < 200 && Math.abs(term) > 1e-17; k++) { term *= (x * x) / (2 * k + 1); total += term; } p = 0.5 - d * total; } else { let f = 0; for (let k = 100; k > 0; k--) f = k / (x + f); p = d / (x + f); }
   return z > 0 ? 1 - p : p;
 }
-const normalInv = (p: number) => { if (p <= 0 || p >= 1) throw err('#NUM!'); let lo = -39, hi = 39; for (let i = 0; i < 200; i++) { const m = (lo + hi) / 2; if (normal(m) < p) lo = m; else hi = m; } return (lo + hi) / 2; };
-const bell = (z: number) => Math.exp((-z * z) / 2) / Math.sqrt(2 * Math.PI);
+export const normalInv = (p: number) => { if (p <= 0 || p >= 1) throw err('#NUM!'); let lo = -39, hi = 39; for (let i = 0; i < 200; i++) { const m = (lo + hi) / 2; if (normal(m) < p) lo = m; else hi = m; } return (lo + hi) / 2; };
+export const bell = (z: number) => Math.exp((-z * z) / 2) / Math.sqrt(2 * Math.PI);
 each1('NORM.DIST', 'x, mean, deviation, cumulative', 4, 4, (x, m, s, c) => { const d = toNumber(s!); if (d <= 0) throw err('#NUM!'); const z = (toNumber(x!) - toNumber(m!)) / d; return toBool(c!) ? normal(z) : bell(z) / d; }); alias('NORMDIST', 'NORM.DIST'); each1('NORM.S.DIST', 'z, cumulative', 2, 2, (z, c) => (toBool(c!) ? normal(toNumber(z!)) : bell(toNumber(z!)))); maths('NORMSDIST', 'z', normal);
 maths('NORM.INV', 'share, mean, deviation', (p, m, s) => { if (s! <= 0) return NaN; return m! + s! * normalInv(p!); }); alias('NORMINV', 'NORM.INV'); maths('NORM.S.INV', 'share', normalInv); alias('NORMSINV', 'NORM.S.INV'); maths('STANDARDIZE', 'x, mean, deviation', (x, m, s) => { if (s! <= 0) return NaN; return (x! - m!) / s!; });
 
@@ -263,7 +269,7 @@ whole('SUBTOTAL', 'kind, range1, …', 2, ANY, ([k, ...ranges], ctx) => {
 // ---- Text ---------------------------------------------------------------------------------------------------------------
 
 const letters = (s: string) => [...s], text1 = (name: string, hint: string, f: (s: string) => Value) => each1(name, hint, 1, 1, (v) => f(toText(v!)));
-const long = (s: string) => { if (s.length > 32_767) throw err('#VALUE!'); return s; };
+export const long = (s: string) => { if (s.length > 32_767) throw err('#VALUE!'); return s; };
 text1('LEN', 'text', (s) => s.length); text1('UPPER', 'text', (s) => s.toUpperCase()); text1('LOWER', 'text', (s) => s.toLowerCase()); text1('TRIM', 'text', (s) => s.replace(/ +/g, ' ').replace(/^ | $/g, '')); text1('CLEAN', 'text', (s) => s.replace(/[\u0000-\u001f]/g, ''));
 text1('PROPER', 'text', (s) => s.toLowerCase().replace(/\p{L}+/gu, (w) => { const [a, ...rest] = letters(w); return a!.toUpperCase() + rest.join(''); })); text1('CODE', 'text', (s) => s.charCodeAt(0) || err('#VALUE!')); text1('UNICODE', 'text', (s) => s.codePointAt(0) ?? err('#VALUE!'));
 each1('CHAR', 'number', 1, 1, (v) => { const n = Math.trunc(toNumber(v!)); if (n < 1 || n > 255) throw err('#VALUE!'); return String.fromCharCode(n); }); each1('UNICHAR', 'number', 1, 1, (v) => { const n = Math.trunc(toNumber(v!)); if (n < 1 || n > 0x10ffff) throw err('#VALUE!'); return String.fromCodePoint(n); });
@@ -286,9 +292,9 @@ each1('TEXTBEFORE', 'text, find, which', 2, 3, part(false)); each1('TEXTAFTER', 
 
 // ---- Dates and times ----------------------------------------------------------------------------------------------------
 
-const toDate = (v: Value) => { const n = toNumber(v); if (n < 0 || n >= 2_958_466) throw err('#NUM!'); return n; }, parts = (v: Value) => fromSerial(toDate(v));
+export const toDate = (v: Value) => { const n = toNumber(v); if (n < 0 || n >= 2_958_466) throw err('#NUM!'); return n; }, parts = (v: Value) => fromSerial(toDate(v));
 const day = (y: number, m: number, d: number) => { if (y < 1900) y += 1900; const n = serial(y, m, d); if (!Number.isFinite(n) || n < 0 || n >= 2_958_466) throw err('#NUM!'); return n; };
-const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+export const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 const addMonths = (n: number, k: number, end = false) => { const { y, m, d } = fromSerial(n), t = m - 1 + Math.trunc(k), yy = y + Math.floor(t / 12), mm = ((t % 12) + 12) % 12 + 1; return day(yy, mm, end ? lastDay(yy, mm) : Math.min(d, lastDay(yy, mm))); };
 each1('DATE', 'year, month, day', 3, 3, (y, m, d) => day(Math.trunc(toNumber(y!)), Math.trunc(toNumber(m!)), Math.trunc(toNumber(d!)))); each1('TIME', 'hour, minute, second', 3, 3, (h, m, s) => { const n = Math.trunc(toNumber(h!)) * 3600 + Math.trunc(toNumber(m!)) * 60 + Math.trunc(toNumber(s!)); if (n < 0) throw err('#NUM!'); return (n % 86_400) / 86_400; });
 each1('YEAR', 'date', 1, 1, (v) => parts(v!).y); each1('MONTH', 'date', 1, 1, (v) => parts(v!).m); each1('DAY', 'date', 1, 1, (v) => parts(v!).d);
@@ -300,7 +306,7 @@ each1('WEEKDAY', 'date, kind', 1, 2, (v, k) => { const d = parts(v!).day, t = k 
 const isoWeek = (n: number) => { n = Math.floor(n); const thursday = n - ((fromSerial(n).day + 6) % 7) + 3; return 1 + Math.floor((thursday - serial(fromSerial(thursday).y, 1, 1)) / 7); };
 each1('WEEKNUM', 'date, kind', 1, 2, (v, k) => { const n = Math.floor(toDate(v!)), t = k === undefined ? 1 : Math.trunc(toNumber(k)); if (t === 21) return isoWeek(n); const first = t === 1 ? 0 : t === 2 ? 1 : t >= 11 && t <= 17 ? (t - 10) % 7 : -1; if (first < 0) throw err('#NUM!'); const start = serial(fromSerial(n).y, 1, 1); return Math.floor((n - start + (fromSerial(start).day - first + 7) % 7) / 7) + 1; }); each1('ISOWEEKNUM', 'date', 1, 1, (v) => isoWeek(toDate(v!)));
 each1('DAYS', 'end, start', 2, 2, (a, b) => Math.floor(toDate(a!)) - Math.floor(toDate(b!)));
-const days360 = (a: number, b: number, eu: boolean) => { let { y: y1, m: m1, d: d1 } = fromSerial(a), { y: y2, m: m2, d: d2 } = fromSerial(b); if (eu) { d1 = Math.min(d1, 30); d2 = Math.min(d2, 30); } else { if (d1 === lastDay(y1, m1) && (m1 === 2 || d1 === 31)) d1 = 30; if (d2 === 31) { if (d1 < 30) { d2 = 1; if (++m2 > 12) { m2 = 1; y2++; } } else d2 = 30; } } return (y2 - y1) * 360 + (m2 - m1) * 30 + d2 - d1; };
+export const days360 = (a: number, b: number, eu: boolean) => { let { y: y1, m: m1, d: d1 } = fromSerial(a), { y: y2, m: m2, d: d2 } = fromSerial(b); if (eu) { d1 = Math.min(d1, 30); d2 = Math.min(d2, 30); } else { if (d1 === lastDay(y1, m1) && (m1 === 2 || d1 === 31)) d1 = 30; if (d2 === 31) { if (d1 < 30) { d2 = 1; if (++m2 > 12) { m2 = 1; y2++; } } else d2 = 30; } } return (y2 - y1) * 360 + (m2 - m1) * 30 + d2 - d1; };
 each1('DAYS360', 'start, end, european', 2, 3, (a, b, e) => days360(toDate(a!), toDate(b!), e !== undefined && toBool(e)));
 each1('YEARFRAC', 'start, end, basis', 2, 3, (a, b, k) => {
   let x = Math.floor(toDate(a!)), y = Math.floor(toDate(b!)); const t = k === undefined ? 0 : Math.trunc(toNumber(k)); if (x > y) [x, y] = [y, x];
@@ -344,7 +350,7 @@ function position(want: Value, line: Grid, mode: number, ctx: Context, wild = tr
   let best = -1; for (let i = 0; i < n; i++) { const v = at(i); if (v === null || isError(v) || rank(v) !== kind) continue; if (compare(v, want) >= 0) best = i; else break; } return best;
 }
 const cut = (g: Grid, r1: number, c1: number, rows: number, cols: number, ctx: Context): Grid => (g.on ? ctx.range(g.on.sheet, { r1: g.on.q.r1 + r1, c1: g.on.q.c1 + c1, r2: g.on.q.r1 + r1 + rows - 1, c2: g.on.q.c1 + c1 + cols - 1 }) : { rows, cols, at: (r, c) => g.at(r1 + r, c1 + c) });
-const table = (a: Arg | undefined): Grid => { if (a === undefined) throw err('#VALUE!'); if (isError(a)) throw a; return isGrid(a) ? a : grid([[a]]); };
+export const table = (a: Arg | undefined): Grid => { if (a === undefined) throw err('#VALUE!'); if (isError(a)) throw a; return isGrid(a) ? a : grid([[a]]); };
 const vh = (vertical: boolean) => ([want, t, n, near]: Arg[], ctx: Context): Arg => {
   const g = table(t), k = Math.trunc(num(n)), line = vertical ? cut(g, 0, 0, g.rows, 1, ctx) : cut(g, 0, 0, 1, g.cols, ctx), mode = near === undefined || toBool(single(near)) ? 1 : 0;
   if (k < 1) throw err('#VALUE!'); if (k > (vertical ? g.cols : g.rows)) throw err('#REF!');
@@ -386,7 +392,7 @@ maths('PV', 'rate, payments, payment, final, start', (r, n, p, fv = 0, t = 0) =>
 maths('NPER', 'rate, payment, amount, final, start', (r, p, pv, fv = 0, t = 0) => { if (!r) return -(pv! + fv) / p!; const k = p! * (1 + r * kind(t)); return Math.log((k - fv * r) / (k + pv! * r)) / Math.log(1 + r); }, 3, 5);
 const ipmt = (r: number, per: number, n: number, pv: number, fv = 0, type = 0) => { if (per < 1 || per > n) throw err('#NUM!'); const p = pmt(r, n, pv, fv, type); if (type && per === 1) return 0; const i = fvOf(r, per - 1, p, pv, type) * r; return type ? i / (1 + r) : i; };
 maths('IPMT', 'rate, period, payments, amount, final, start', (r, k, n, pv, fv = 0, t = 0) => ipmt(r!, k!, n!, pv!, fv, kind(t)), 4, 6); maths('PPMT', 'rate, period, payments, amount, final, start', (r, k, n, pv, fv = 0, t = 0) => pmt(r!, n!, pv!, fv, kind(t)) - ipmt(r!, k!, n!, pv!, fv, kind(t)), 4, 6);
-const cumulative = (principal: boolean) => (...a: number[]) => { const [r, n, pv, from, to, t] = a as [number, number, number, number, number, number]; if (r <= 0 || n <= 0 || pv <= 0 || from < 1 || to < from || to > n) return NaN; let s = 0; for (let k = Math.ceil(from); k <= to; k++) { const i = ipmt(r, k, n, pv, 0, kind(t)); s += principal ? pmt(r, n, pv, 0, kind(t)) - i : i; } return s; };
+const cumulative = (principal: boolean) => (...a: number[]) => { const [r, n, pv, from, to, t] = a as [number, number, number, number, number, number]; if (r <= 0 || n <= 0 || pv <= 0 || from < 1 || to < from || to > n || to - from > 100_000 || to > 1e9) return NaN; let s = 0; for (let k = Math.ceil(from); k <= to; k++) { const i = ipmt(r, k, n, pv, 0, kind(t)); s += principal ? pmt(r, n, pv, 0, kind(t)) - i : i; } return s; };
 maths('CUMIPMT', 'rate, payments, amount, first, last, start', cumulative(false), 6, 6); maths('CUMPRINC', 'rate, payments, amount, first, last, start', cumulative(true), 6, 6);
 /** Newton's method, falling back to halving an interval when it runs away. */
 function solve(f: (x: number) => number, guess: number): number {
@@ -402,7 +408,7 @@ whole('NPV', 'rate, value1, value2, …', 2, ANY, ([r, ...a]) => finite(npv(num(
 const dated = (a: Arg, d: Arg): [number[], number[]] => { const n = numbers([a]), t = numbers([d]).map(Math.floor); if (n.length !== t.length || !n.length) throw err('#NUM!'); return [n, t.map((x) => (x - t[0]!) / 365)]; };
 whole('XNPV', 'rate, values, dates', 3, 3, ([r, a, d]) => { const [n, t] = dated(a!, d!), k = num(r); return finite(sum(n.map((x, i) => x / (1 + k) ** t[i]!))); }); whole('XIRR', 'values, dates, guess', 2, 3, ([a, d, g]) => { const [n, t] = dated(a!, d!); if (!n.some((x) => x > 0) || !n.some((x) => x < 0)) throw err('#NUM!'); return solve((k) => sum(n.map((x, i) => x / (1 + k) ** t[i]!)), num(g, 0.1)); });
 maths('SLN', 'cost, left_over, life', (c, s, l) => { if (!l) throw err('#DIV/0!'); return (c! - s!) / l; }); maths('SYD', 'cost, left_over, life, period', (c, s, l, p) => { if (p! < 1 || p! > l!) return NaN; return ((c! - s!) * (l! - p! + 1) * 2) / (l! * (l! + 1)); });
-maths('DDB', 'cost, left_over, life, period, factor', (c, s, l, p, f = 2) => { if (p! < 1 || p! > l! || l! <= 0) return NaN; let left = c!, d = 0; for (let k = 1; k <= p!; k++) { d = Math.max(0, Math.min(left * Math.min(1, f / l!), left - s!)); left -= d; } return d; }, 4, 5);
-maths('DB', 'cost, left_over, life, period, months', (c, s, l, p, m = 12) => { if (c! <= 0 || l! <= 0 || p! < 1 || p! > l! + 1) return NaN; const r = round(1 - (s! / c!) ** (1 / l!), 3); let d = (c! * r * m) / 12, all = d; for (let k = 2; k <= p!; k++) { d = k === l! + 1 ? ((c! - all) * r * (12 - m)) / 12 : (c! - all) * r; all += d; } return d; }, 4, 5);
+maths('DDB', 'cost, left_over, life, period, factor', (c, s, l, p, f = 2) => { if (p! < 1 || p! > l! || l! <= 0 || p! > 100_000) return NaN; let left = c!, d = 0; for (let k = 1; k <= p!; k++) { d = Math.max(0, Math.min(left * Math.min(1, f / l!), left - s!)); left -= d; } return d; }, 4, 5);
+maths('DB', 'cost, left_over, life, period, months', (c, s, l, p, m = 12) => { if (c! <= 0 || l! <= 0 || p! < 1 || p! > l! + 1 || p! > 100_000) return NaN; const r = round(1 - (s! / c!) ** (1 / l!), 3); let d = (c! * r * m) / 12, all = d; for (let k = 2; k <= p!; k++) { d = k === l! + 1 ? ((c! - all) * r * (12 - m)) / 12 : (c! - all) * r; all += d; } return d; }, 4, 5);
 maths('EFFECT', 'rate, periods', (r, n) => { n = Math.trunc(n!); if (r! <= 0 || n < 1) return NaN; return (1 + r! / n) ** n - 1; }); maths('NOMINAL', 'rate, periods', (r, n) => { n = Math.trunc(n!); if (r! <= 0 || n < 1) return NaN; return n * ((1 + r!) ** (1 / n) - 1); });
 

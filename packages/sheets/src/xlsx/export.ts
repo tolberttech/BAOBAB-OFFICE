@@ -5,6 +5,7 @@ import { type Book, type Group, type SheetView } from '../book.ts';
 import { CHART_COLORS, chartData } from '../chart.ts';
 import { tablesAs, tableText, tokens } from '../formula.ts';
 import { address, chartCan, inside, cleanStyle, COL_WIDTH, colName, parseAddress, parseRange, quoteSheet, rangeName, ROW_HEIGHT, styleText, TABLE_LOOKS, type Filter, type Picture, type Table, type TableLook, type Chart, type Rect, type Rule, type Scalar, type Sheet, type Style, type ListRule } from '../model.ts';
+import { FUNCTIONS } from '../functions.ts';
 import { ERROR_CODES, isError, readInput, valueText } from '../values.ts';
 
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', PKG = 'http://schemas.openxmlformats.org/package/2006';
@@ -12,10 +13,11 @@ const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\uf
 /** A line of text in a cell, where Excel reads _x000D_ as a code. */
 const cellText = (s: string) => esc(s.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_'));
 /** Functions added after 2007 are stored with a prefix, or Excel shows #NAME?. */
-const NEWER = new Set(['CONCAT', 'TEXTJOIN', 'IFS', 'SWITCH', 'MAXIFS', 'MINIFS', 'XLOOKUP', 'IFNA', 'XOR', 'NUMBERVALUE', 'DAYS', 'ISOWEEKNUM', 'UNICHAR', 'UNICODE', 'CEILING.MATH', 'FLOOR.MATH', 'ISFORMULA', 'TEXTBEFORE', 'TEXTAFTER', 'FORECAST.LINEAR', 'COVARIANCE.P', 'COVARIANCE.S', 'NORM.DIST', 'NORM.INV', 'NORM.S.DIST', 'NORM.S.INV', 'RANK.EQ', 'RANK.AVG', 'PERCENTILE.INC', 'PERCENTILE.EXC', 'QUARTILE.INC', 'QUARTILE.EXC', 'MODE.SNGL', 'STDEV.S', 'STDEV.P', 'VAR.S', 'VAR.P', 'FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUENCE', 'LET', 'LAMBDA', 'XMATCH', 'RANDARRAY', 'TEXTSPLIT', 'VSTACK', 'HSTACK', 'TOCOL', 'TOROW', 'WRAPROWS', 'WRAPCOLS', 'TAKE', 'DROP', 'CHOOSECOLS', 'CHOOSEROWS', 'EXPAND', 'MAP', 'REDUCE', 'SCAN', 'BYROW', 'BYCOL', 'MAKEARRAY', 'MUNIT', 'ANCHORARRAY', 'SINGLE']);
+const NEWER = new Set(['CONCAT', 'TEXTJOIN', 'IFS', 'SWITCH', 'MAXIFS', 'MINIFS', 'XLOOKUP', 'IFNA', 'XOR', 'NUMBERVALUE', 'DAYS', 'ISOWEEKNUM', 'UNICHAR', 'UNICODE', 'CEILING.MATH', 'FLOOR.MATH', 'ISFORMULA', 'TEXTBEFORE', 'TEXTAFTER', 'FORECAST.LINEAR', 'COVARIANCE.P', 'COVARIANCE.S', 'NORM.DIST', 'NORM.INV', 'NORM.S.DIST', 'NORM.S.INV', 'RANK.EQ', 'RANK.AVG', 'PERCENTILE.INC', 'PERCENTILE.EXC', 'QUARTILE.INC', 'QUARTILE.EXC', 'MODE.SNGL', 'STDEV.S', 'STDEV.P', 'VAR.S', 'VAR.P', 'FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUENCE', 'LET', 'LAMBDA', 'XMATCH', 'RANDARRAY', 'TEXTSPLIT', 'VSTACK', 'HSTACK', 'TOCOL', 'TOROW', 'WRAPROWS', 'WRAPCOLS', 'TAKE', 'DROP', 'CHOOSECOLS', 'CHOOSEROWS', 'EXPAND', 'MAP', 'REDUCE', 'SCAN', 'BYROW', 'BYCOL', 'MAKEARRAY', 'MUNIT', 'ANCHORARRAY', 'SINGLE',
+  ...('ACOT ACOTH AGGREGATE ARABIC ARRAYTOTEXT BASE BETA.DIST BETA.INV BINOM.DIST BINOM.DIST.RANGE BINOM.INV BITAND BITLSHIFT BITOR BITRSHIFT BITXOR CEILING.PRECISE CHISQ.DIST CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT CHISQ.TEST COMBINA CONFIDENCE.NORM CONFIDENCE.T COT COTH CSC CSCH DECIMAL ENCODEURL ERF.PRECISE ERFC.PRECISE EXPON.DIST F.DIST F.DIST.RT F.INV F.INV.RT F.TEST FLOOR.PRECISE FORMULATEXT GAMMA GAMMA.DIST GAMMA.INV GAMMALN.PRECISE GAUSS GROUPBY HYPGEOM.DIST IMCOSH IMCOT IMCSC IMCSCH IMSEC IMSECH IMSINH IMTAN ISOMITTED LOGNORM.DIST LOGNORM.INV MODE.MULT NEGBINOM.DIST PDURATION PERCENTOF PERCENTRANK.EXC PERCENTRANK.INC PERMUTATIONA PHI PIVOTBY POISSON.DIST REGEXEXTRACT REGEXREPLACE REGEXTEST RRI SEC SECH SHEET SHEETS SKEW.P T.DIST T.DIST.2T T.DIST.RT T.INV T.INV.2T T.TEST TRIMRANGE VALUETOTEXT WEIBULL.DIST Z.TEST').split(' ')]);
 const SHEETS = new Set(['FILTER', 'SORT']);
 export function excelFormula(f: string): string {
-  try { return tokens(f).map((x) => { if (x.k === 'table') return tablesAs(x.s, true); if (x.k !== 'call') return x.s; const n = x.s.replace(/^(?:_xlfn\.|_xlws\.)+/i, ''), up = n.toUpperCase(); return NEWER.has(up) ? `_xlfn.${SHEETS.has(up) ? '_xlws.' : ''}${up}` : up; }).join(''); } catch { return f; }
+  try { return tokens(f).map((x) => { if (x.k === 'table') return tablesAs(x.s, true); if (x.k !== 'call' || x.s.startsWith('_xlpm.')) return x.s; const n = x.s.replace(/^(?:_xlfn\.|_xlws\.)+/i, ''), up = n.toUpperCase(); return NEWER.has(up) ? `_xlfn.${SHEETS.has(up) ? '_xlws.' : ''}${up}` : up; }).join(''); } catch { return f; }
 }
 
 class Looks {
@@ -48,9 +50,13 @@ class Looks {
 
 /** A1# and @ have names of their own in the file, and so do the names LET and LAMBDA give. */
 function operators(f: string, names: Map<string, 'name' | 'table'>): string {
-  const t = tokens(f), out = t.map((x) => x.s), local = t.some((x) => x.k === 'call' && /^(?:LET|LAMBDA)$/i.test(x.s));
+  const t = tokens(f), out = t.map((x) => x.s), local = t.some((x) => x.k === 'call' && /^(?:LET|LAMBDA)$/i.test(x.s)), taking = t.some((x) => x.k === 'call' && /^(?:GROUPBY|PIVOTBY|BYROW|BYCOL|MAP|REDUCE|SCAN|MAKEARRAY)$/i.test(x.s));
+  // SUM in GROUPBY(A1:A9,B1:B9,SUM) is a function handed over. A name that LET or LAMBDA gives stands there twice.
+  const handed = (s: string) => taking && !!FUNCTIONS[s.toUpperCase()] && t.filter((y) => y.k === 'name' && y.s.toUpperCase() === s.toUpperCase()).length === 1;
   t.forEach((x, i) => {
     if (x.k === 'name' && names.get(x.s.toUpperCase()) === 'table') out[i] = `${x.s}[]`;
+    if (x.k === 'name' && !names.has(x.s.toUpperCase()) && handed(x.s)) { out[i] = `_xleta.${x.s.toUpperCase()}`; return; }
+    if (x.k === 'call' && local && !names.has(x.s.toUpperCase()) && !FUNCTIONS[x.s.replace(/^(?:_xlfn\.|_xlws\.)+/i, '').toUpperCase()]) out[i] = `_xlpm.${x.s}`;
     if (x.k === 'name' && local && !names.has(x.s.toUpperCase()) && !/^(?:true|false)$/i.test(x.s)) out[i] = `_xlpm.${x.s}`;
     if (x.k !== 'op') return;
     if (x.s === '#') { out[i - 1] = `_xlfn.ANCHORARRAY(${out[i - 1]}`; out[i] = ')'; }

@@ -183,6 +183,8 @@ export function placesIn(source: string): { text: string; from: number; to: numb
 
 const POWER: Record<string, number> = { '=': 1, '<>': 1, '<': 1, '>': 1, '<=': 1, '>=': 1, '&': 2, '+': 3, '-': 3, '*': 4, '/': 4, '^': 5 };
 const MAX_DEPTH = 100;
+/** The name in the tree for a LAMBDA that is used where it is written. Nobody can type it. */
+export const USED = 'LAMBDA()';
 
 /** Builds the tree of a stored formula. A minus sign binds tighter than ^, as in Excel: -2^2 is 4. */
 export function parse(stored: string): Ast {
@@ -229,8 +231,10 @@ export function parse(stored: string): Ast {
         for (;;) {
           if (peek() === ',' || peek() === ';' || peek() === ')') args.push({ t: 'value', v: null }); else args.push(expression(1));
           if (peek() === ',' || peek() === ';') { i++; continue; }
-          take(')');
-          return { t: 'call', name, args };
+          take(')'); let made: Ast = { t: 'call', name, args };
+          // LAMBDA(x,x+1)(5) uses the function where it is written.
+          while (name === 'LAMBDA' && peek() === '(') { i++; const given: Ast[] = []; while (peek() !== ')') { given.push(peek() === ',' || peek() === ';' ? { t: 'value', v: null } : expression(1)); if (peek() === ',' || peek() === ';') i++; else if (peek() !== ')') take(')'); } i++; made = { t: 'call', name: USED, args: [made, ...given] }; }
+          return made;
         }
       }
       case 'name': if (/^(true|false)$/i.test(x.s)) return { t: 'value', v: x.s.toLowerCase() === 'true' }; return { t: 'name', name: x.s.toUpperCase() };

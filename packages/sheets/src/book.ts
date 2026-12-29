@@ -138,6 +138,7 @@ export class Book {
   /** `still` reads the content without preparing to calculate or follow changes, which is much quicker for keeping a version. */
   constructor(doc: Y.Doc, { still = false }: { still?: boolean } = {}) {
     this.calc.still = still;
+    this.calc.about = { formula: (id, r, c) => { const t = this.sheet(id); return t && this.isFormula(t, r, c) ? this.input(t, r, c) : null; }, order: () => this.order.map((t) => t.id) };
     this.doc = doc; this.sheets = doc.getMap('sheets'); this.styles = doc.getMap('styles'); this.names = doc.getMap('names'); this.notes = doc.getMap('notes'); this.tableMap = doc.getMap('tables'); this.pictures = doc.getMap('pictures'); this.slicers = doc.getMap('slicers');
     this.rebuild();
     if (!still) { this.sheets.observeDeep(this.follow); this.names.observe(this.follow); this.notes.observe(this.follow); this.tableMap.observe(this.follow); this.pictures.observe(this.follow); this.slicers.observe(this.follow); this.styles.observe(this.follow); }
