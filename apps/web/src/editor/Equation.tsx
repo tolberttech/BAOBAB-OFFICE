@@ -53,11 +53,11 @@ export function EquationDialog({ source, display, fresh, onSave, onClose }: { so
   );
 }
 
-const Charts = lazy(() => import('./ChartDialog.tsx'));
-/** Opens the window of a chart. It comes only when somebody wants one. */
+const Charts = lazy(() => import('./ChartDialog.tsx')), Diagrams = lazy(() => import('./DiagramDialog.tsx'));
+/** Opens the window of a chart or diagram. It comes only when somebody wants one. */
 export function ChartWindow({ editor }: { editor: Editor }) {
-  const [now, setNow] = useState<{ pos: number | null } | null>(null); useEffect(() => { const f = (e: { pos: number | null }) => { if (editor.isEditable) setNow(e); }; editor.on('chart', f); return () => { editor.off('chart', f); }; }, [editor]);
-  return now && <Suspense><Charts editor={editor} pos={now.pos} onClose={() => setNow(null)} /></Suspense>;
+  const [now, setNow] = useState<{ pos: number | null; diagram: boolean } | null>(null), [chart, diagram] = useMemo(() => [false, true].map((d) => (e: { pos: number | null }) => { if (editor.isEditable) setNow({ ...e, diagram: d }); }), [editor]) as [(e: { pos: number | null }) => void, (e: { pos: number | null }) => void]; useEffect(() => { editor.on('chart', chart); editor.on('diagram', diagram); return () => { editor.off('chart', chart); editor.off('diagram', diagram); }; }, [editor, chart, diagram]);
+  const Window = now?.diagram ? Diagrams : Charts; return now && <Suspense><Window editor={editor} pos={now.pos} onClose={() => setNow(null)} /></Suspense>;
 }
 /** Opens the window when a new equation is wanted or one in the text is to be changed. */
 export function Equations({ editor }: { editor: Editor }) {

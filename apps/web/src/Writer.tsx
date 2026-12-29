@@ -14,7 +14,7 @@ import { assetBytes, assetUrl, claimAsset, keepAsset, loadAsset, preparePicture 
 import { createDocument } from './documents.ts';
 import { Changes, type View } from './editor/Changes.tsx';
 import { changesOf, TrackChanges } from './editor/changes.ts';
-import { chartIn, chartOut } from './documents.ts';
+import { chartIn, diagramIn, chartOut, diagramOut } from './documents.ts';
 import { documentExtensions } from './editor/extensions.ts';
 import { showFields } from './editor/fields.ts';
 import { FindBar } from './editor/FindBar.tsx';
@@ -124,7 +124,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
     try {
       const { exportDocx } = await import('@baobab/docs/docx');
       let missing = 0;
-      const bytes = await exportDocx(content(), { asset: async (h) => { const b = await assetBytes(file, h); if (!b) missing++; return b; }, chart: chartOut, author: user.name });
+      const bytes = await exportDocx(content(), { asset: async (h) => { const b = await assetBytes(file, h); if (!b) missing++; return b; }, chart: chartOut, diagram: diagramOut, author: user.name });
       download(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${meta.title}.docx`);
       if (missing) toast(t('{n} pictures are not on this device, so the file has a note in their place. Download it again when you are online.', { n: missing }), { error: true });
     } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
@@ -146,7 +146,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
   const compareWith = async () => {
     const f = await pickFile('.docx'); if (!f) return;
     try {
-      const { importDocx } = await import('@baobab/docs/docx'), old = await importDocx(new Uint8Array(await f.arrayBuffer()), f.name, { chart: chartIn }), assets = new Map(old.assets);
+      const { importDocx } = await import('@baobab/docs/docx'), old = await importDocx(new Uint8Array(await f.arrayBuffer()), f.name, { chart: chartIn, diagram: diagramIn }), assets = new Map(old.assets);
       for (const a of assetsOf(editor.getJSON() as Node, meta)) { const b = await assetBytes(file, a); if (b) assets.set(a, b); }
       go(`/d/${await createDocument({ doc: compare(old.doc, editor.getJSON() as Node, { author: user.name, at: new Date().toISOString() }), meta: { ...meta, title: t('{title}, compared with {other}', { title: meta.title, other: f.name.replace(/\.docx$/i, '') }).slice(0, 200) } }, { assets, owner: user.name })}`);
     } catch (e) { toast(messageOf(e), { error: true }); }

@@ -70,7 +70,8 @@ function resolvePath(base: string, target: string): string {
   return parts.join('/');
 }
 
-export interface ImportOptions { /** Turns the drawing of a chart into the text a document keeps it as, or into nothing when it cannot. */ chart?: (root: El | undefined) => Promise<string | null> }
+export interface ImportOptions { /** Turns the drawing of a chart into the text a document keeps it as, or into nothing when it cannot. */ chart?: (root: El | undefined) => Promise<string | null>; /** Gives what finds the diagrams that Baobab wrote. It is asked for only when there is one. */ diagram?: () => Promise<FindDiagram> }
+type FindDiagram = (drawing: El) => { data: string; width: number; height: number } | null;
 export async function importDocx(bytes: Uint8Array, fileName = 'document.docx', options: ImportOptions = {}): Promise<ImportResult> {
   let files: Record<string, Uint8Array>;
   try {
@@ -88,7 +89,8 @@ export async function importDocx(bytes: Uint8Array, fileName = 'document.docx', 
   }
   try {
     const charts = new Map<string, string>(); if (options.chart) for (const at of Object.keys(files).filter((f) => /(^|\/)charts\/chart[^/]*\.xml$/.test(f)).slice(0, 300)) { const made = await options.chart(parseXml(strFromU8(files[at]!).replace(/^\uFEFF/, ''))); if (made) charts.set(at, made); }
-    return await new Importer(files, charts).run(fileName);
+    const mine = options.diagram && Object.entries(files).some(([n, f]) => /^word\/document/.test(n) && strFromU8(f).includes('urn:baobab-office:slides')) ? await options.diagram() : null;
+    return await new Importer(files, charts, mine).run(fileName);
   } catch (error) {
     if (error instanceof DocxError) throw error;
     throw new DocxError('This document could not be read. It may be damaged.', { cause: error });
@@ -131,7 +133,8 @@ class Importer {
   private relations = new Map<string, Map<string, { type: string; target: string; external: boolean }>>();
 
   private charts: Map<string, string>;
-  constructor(files: Record<string, Uint8Array>, charts: Map<string, string>) { this.files = files; this.charts = charts; }
+  private mine: FindDiagram | null;
+  constructor(files: Record<string, Uint8Array>, charts: Map<string, string>, mine: FindDiagram | null) { this.files = files; this.charts = charts; this.mine = mine; }
 
   private names(instr: string) { for (const m of instr.matchAll(/\b(?:PAGE)?REF\s+"?([^\s"\\]+)/g)) this.pointed.add(m[1]!); }
   private warn(code: WarningCode) { this.counts.set(code, (this.counts.get(code) ?? 0) + 1); }
@@ -649,6 +652,7 @@ class Importer {
     return `#${[1, 3, 5].map((i) => Math.max(0, Math.min(255, Math.round(parseInt(base.slice(i, i + 2), 16) * mod + 255 * off))).toString(16).padStart(2, '0')).join('')}`;
   }
   private drawing(d: El, ctx: Parameters<Importer['inlines']>[1]) {
+    const diagram = this.mine?.(d); if (diagram) { const alt = find(d, 'docPr')?.attrs.descr ?? '', { data, width, height } = diagram; ctx.inline.push({ type: 'chart', attrs: { data, width, height, alt: alt === chartWords(data) ? '' : alt.slice(0, 1000) } }); return; }
     const found = findAll(d, 'txbxContent'); if (found.length) {
       this.warn('textbox'); const across = Number(find(d, 'extent')?.attrs.cx) / 9525, spot = find(d, 'positionH'), css = find(d, 'shape')?.attrs.style ?? '', wide = across || Number(/(?:^|;)width:([\d.]+)pt/.exec(css)?.[1]) / 0.75 || this.room;
       const far = child(spot, 'posOffset'), from = far ? Number(textOf(far)) / 9525 - (spot!.attrs.relativeFrom === 'page' ? 96 : 0) : (Number(/margin-left:(-?[\d.]+)pt/.exec(css)?.[1]) || 0) / 0.75, how = child(spot, 'align'), align = how ? textOf(how).trim() : /mso-position-horizontal:(\w+)/.exec(css)?.[1], side = find(d, 'wrapTopAndBottom') || align === 'center' ? null : align === 'right' || align === 'outside' || from + wide / 2 > this.room / 2 ? 'right' : 'left';

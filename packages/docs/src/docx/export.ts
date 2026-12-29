@@ -5,7 +5,7 @@ import {
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { dropOf, FIRST_LETTER, watermarkSize, AFTER_NUMBER, CAPTION, staysWith, cleanLabel, counterOf, isPlaceId, placesIn, showsOf, shownIn, BOX_STYLE, chartWords, cleanBox, logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
+import { isDiagram, dropOf, FIRST_LETTER, watermarkSize, AFTER_NUMBER, CAPTION, staysWith, cleanLabel, counterOf, isPlaceId, placesIn, showsOf, shownIn, BOX_STYLE, chartWords, cleanBox, logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
@@ -14,6 +14,8 @@ export interface ExportOptions {
   author?: string;
   /** Makes the parts of a chart from the text it is kept as. Without it a chart is only named. */
   chart?: (data: string) => Promise<{ xml: string; workbook: Uint8Array }>;
+  /** Draws a diagram as a group of shapes, with a note to find it again by. */
+  diagram?: (data: string, w: number, h: number, wide: number, high: number, id: number) => Promise<{ graphic: string; note: string }>;
   /** The file is only made to become a PDF with LibreOffice. */
   pdf?: boolean;
 }
@@ -103,7 +105,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
   };
 
    const sources = cited(doc, meta.citationStyle);
-  let fields = 0;
+  let fields = 0, diagrams = 0;
   const tracked = (n: Node, run: XmlComponent): ParagraphChild => {
     for (const [type, kind] of [['deletion', 'del'], ['insertion', 'ins']] as const) {
       const m = n.marks?.find((x) => x.type === type); if (!m) continue;
@@ -152,7 +154,12 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         footnotes[id] = { children: String(n.attrs?.text ?? '').split('\n').map((t) => new Paragraph({ children: [new TextRun({ text: ` ${printable(t)}`, size: '9pt' })] })) };
         out.push(tracked(n, new FootnoteReferenceRun(id)));
       } else if (n.type === 'chart') {
-        const made = await options.chart?.(String(n.attrs?.data ?? '')), words = printable(String(n.attrs?.alt || chartWords(n.attrs?.data)));
+        const words = printable(String(n.attrs?.alt || chartWords(n.attrs?.data)));
+        if (isDiagram(n.attrs?.data)) {
+          const w = Number(n.attrs?.width) || 560, h = Number(n.attrs?.height) || 320, wide = Math.min(w, around.width), high = (h * wide) / w, id = 80_000 + ++diagrams * 200, made = options.diagram && (await options.diagram(n.attrs!.data, w, h, wide, high, id)); if (!made) { out.push(tracked(n, new TextRun({ text: `[Diagram: ${words}]`, italics: true }))); continue; }
+          out.push(tracked(n, (ImportedXmlComponent.fromXmlString(`<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><mc:Choice Requires="wpg"><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${Math.round(wide * 9525)}" cy="${Math.round(high * 9525)}"/><wp:docPr id="${id}" name="Diagram ${diagrams}" descr="${quoted(words)}">${made.note}</wp:docPr><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${made.graphic}</a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback><w:t xml:space="preserve">[${quoted(words)}]</w:t></mc:Fallback></mc:AlternateContent></w:r>`) as unknown as { root: XmlComponent[] }).root.at(-1)!)); continue;
+        }
+        const made = await options.chart?.(String(n.attrs?.data ?? ''));
         if (!made) { out.push(tracked(n, new TextRun({ text: `[Chart: ${words}]`, italics: true }))); continue; }
         charts.push(made); const wide = Number(n.attrs?.width) || 560, w = Math.min(wide, around.width), emu = (px: number) => Math.round(px * 9525), name = `Chart ${charts.length}`;
         out.push(tracked(n, (ImportedXmlComponent.fromXmlString(`<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${emu(w)}" cy="${emu((Number(n.attrs?.height) || 320) * w / wide)}"/><wp:docPr id="${90_000 + charts.length}" name="${name}" descr="${quoted(words)}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rIdChart${charts.length}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`) as unknown as { root: XmlComponent[] }).root.at(-1)!));
@@ -218,6 +225,10 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     const out: (Paragraph | Table | TableOfContents)[] = [];
     for (const n of nodes ?? []) switch (n.type) {
       case 'paragraph': {
+        // LibreOffice misplaces the words of a diagram that is not on the first line of its paragraph, so in a PDF it gets one of its own.
+        const inside = n.content ?? [], mine = options.pdf ? inside.filter((c) => c.type === 'chart' && isDiagram(c.attrs?.data)) : []; if (mine.length && inside.length > 1 && inside.reduce((s, c) => s + (c.text ? c.text.length * 6 : c.type === 'hardBreak' ? around.width : Number(c.attrs?.width) || 0), 0) > around.width) {
+          const rows: Node[][] = [[]]; for (const c of inside) { if (mine.includes(c)) rows.push([c], []); else if (rows.at(-1)!.length || c.type !== 'hardBreak') rows.at(-1)!.push(c); } const full = rows.filter((r) => r.length); for (const [i, r] of full.entries()) out.push(...await blocks([{ ...n, attrs: { ...n.attrs, drop: null, ...(i < full.length - 1 ? { spaceAfter: 0 } : {}) }, content: r }], around)); break;
+        }
         // Word keeps a large first letter in a frame of its own before the paragraph.
         const lines = dropOf(n), first = n.content?.[0], letter = lines && !around.list && first?.type === 'text' && !first.marks?.some((m) => /^(insertion|deletion|comment|link)$/.test(m.type)) ? FIRST_LETTER.exec(first.text!)?.[0] : undefined;
         if (letter) {

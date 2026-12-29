@@ -120,9 +120,12 @@ export function* walk(node: Node): Generator<Node> {
 }
 
 const BLOCKS = new Set(['paragraph', 'heading', 'codeBlock', 'tableRow', 'pageBreak', 'sectionBreak', 'horizontalRule', 'tableOfContents']);
-/** The words of a chart: its title, its series and its points. */
+/** A diagram is kept in the place of a chart; what it is kept as begins with its form. */
+export const isDiagram = (data: unknown): data is string => typeof data === 'string' && data.startsWith('{"form":');
+/** The words of a chart: its title, its series and its points. Those of a diagram are its list. */
 export function chartWords(data: unknown): string {
-  let c: { title?: unknown; grid?: unknown } | null = null; try { c = typeof data === 'string' && data.length < 1_000_000 ? JSON.parse(data) : null; } catch { /* Then it has no words. */ }
+  let c: { title?: unknown; grid?: unknown; words?: unknown } | null = null; try { c = typeof data === 'string' && data.length < 1_000_000 ? JSON.parse(data) : null; } catch { /* Then it has no words. */ }
+  if (isDiagram(data)) return typeof c?.words === 'string' ? c.words.replace(/\s+/g, ' ').trim().slice(0, 5000) : '';
   const rows = (Array.isArray(c?.grid) ? c.grid : []).filter(Array.isArray) as unknown[][]; return [c?.title, ...(rows[0] ?? []), ...rows.slice(1).map((r) => r[0])].filter((s): s is string => typeof s === 'string' && !!s.trim()).join(' ').slice(0, 5000);
 }
 /** The words of a document, for search and previews. */

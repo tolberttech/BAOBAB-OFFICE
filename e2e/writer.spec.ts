@@ -3,6 +3,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import { PDFDocument } from 'pdf-lib';
 import { partsOf, plainText, walk } from '../packages/docs/src/index.ts';
+import { wordDiagram } from '../packages/slides/src/pptx/index.ts';
 import { importDocx } from '../packages/docs/src/docx/index.ts';
 
 const PASSWORD = 'a long password 1';
@@ -544,4 +545,11 @@ test('a word behind every page, a border around it and a large first letter: on 
   await text(page).getByText('Second page').click(); await page.keyboard.press('End'); await page.keyboard.type('!'); await expect(text(page)).toContainText('Second page!');
   await saved(page); const paper = Buffer.from(await page.pdf({ preferCSSPageSize: true, printBackground: true })); if (process.env.SHOTS) await writeFile(`${process.env.SHOTS}/sheet.pdf`, paper);
   await page.getByRole('button', { name: 'Download' }).click(); const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /Word/ }).click()]); const got = await importDocx(new Uint8Array(await readFile(await d.path())), 'x.docx'); expect(got.meta).toMatchObject({ watermark: 'DRAFT', pageBorder: 'double' }); expect(got.doc.content![0]!.attrs).toMatchObject({ drop: 3 });
+});
+
+test('a diagram in the text is made from a list, changed again, and goes to Word as shapes', async ({ page }) => {
+  await register(page); await blank(page); const says = page.getByRole('dialog', { name: /iagram/ }), points = says.getByLabel('Points, one on each line'), shown = text(page).locator('.charted .diagram-part');
+  await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: 'Diagram…' }).click(); await expect(points).toHaveValue(/First/); await says.getByRole('button', { name: 'Circle', exact: true }).click(); await expect(points).toHaveValue(/Improve/); await points.fill('Plant\nWater\nHarvest'); await says.getByRole('button', { name: 'Step by step' }).click(); await expect(points).toHaveValue('Plant\nWater\nHarvest'); await expect(says.locator('.diagram-shown')).toContainText('Harvest'); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/diagram-dialog.png` }); await says.getByRole('button', { name: 'Insert', exact: true }).click(); await expect(shown.filter({ hasText: 'Harvest' })).toHaveCount(1); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/diagram-text.png` });
+  await page.waitForTimeout(700); await shown.filter({ hasText: 'Water' }).dblclick({ force: true }); await expect(points).toHaveValue('Plant\nWater\nHarvest'); await points.fill('Plant\nWater\nSell'); await says.getByRole('button', { name: 'Save' }).click(); await expect(text(page).locator('.charted')).toHaveCount(1); await expect(shown.filter({ hasText: 'Sell' })).toHaveCount(1); await page.keyboard.press('Control+z'); await expect(shown.filter({ hasText: 'Harvest' })).toHaveCount(1); await page.keyboard.press('Control+Shift+z'); await expect(shown.filter({ hasText: 'Sell' })).toHaveCount(1);
+  await saved(page); await page.reload(); await expect(shown.filter({ hasText: 'Sell' })).toHaveCount(1); await page.getByRole('button', { name: 'Download' }).click(); const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /Word/ }).click()]), got = (await importDocx(new Uint8Array(await readFile(await d.path())), 'x.docx', { diagram: async () => wordDiagram.read })).doc; expect(plainText(got)).toBe('Plant Water Sell');
 });

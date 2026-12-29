@@ -10,8 +10,8 @@ import { timingXml, transitionXml } from './timing.ts';
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', MEDIA_REL = 'http://schemas.microsoft.com/office/2007/relationships/media', HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
-const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
-const emu = (n: number) => Math.round(n * 9525);
+export const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
+export const emu = (n: number) => Math.round(n * 9525);
 export const PRESETS: Record<ShapeName, string> = { rect: 'rect', round: 'roundRect', ellipse: 'ellipse', triangle: 'triangle', rightTriangle: 'rtTriangle', diamond: 'diamond', parallelogram: 'parallelogram', hexagon: 'hexagon', pentagonArrow: 'homePlate', chevron: 'chevron', arrowRight: 'rightArrow', arrowLeft: 'leftArrow', arrowUp: 'upArrow', arrowDown: 'downArrow', arrowBoth: 'leftRightArrow', star: 'star5', plus: 'plus', speech: 'wedgeRectCallout' };
 const HOLDERS: Record<Role, string> = { title: 'type="title"', subtitle: 'type="subTitle" idx="1"', body: 'idx="1"', body2: 'idx="2"', caption: 'type="body" idx="3"', picture: 'type="pic" idx="4"' };
 
@@ -99,15 +99,15 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
 /** The names PowerPoint gives the colours. In a dark theme its "background" and "text" change places. */
 const names = (t: Theme): Record<Slot, string> => ({ ...(t.bg === 'dk1' ? { dk1: 'bg1', lt1: 'tx1', dk2: 'bg2', lt2: 'tx2' } : { dk1: 'tx1', lt1: 'bg1', dk2: 'tx2', lt2: 'bg2' }), a1: 'accent1', a2: 'accent2', a3: 'accent3', a4: 'accent4', a5: 'accent5', a6: 'accent6' });
 const color = (c: Color, t: Theme, clear = 0) => { const a = clear ? `<a:alpha val="${Math.round((100 - clear) * 1000)}"/>` : ''; return c.startsWith('#') ? `<a:srgbClr val="${c.slice(1).toUpperCase()}">${a}</a:srgbClr>` : `<a:schemeClr val="${names(t)[c as Slot]}">${a}</a:schemeClr>`; };
-const solid = (c: Color | undefined, t: Theme, clear = 0) => (c ? `<a:solidFill>${color(c, t, clear)}</a:solidFill>` : '<a:noFill/>');
+export const solid = (c: Color | undefined, t: Theme, clear = 0) => (c ? `<a:solidFill>${color(c, t, clear)}</a:solidFill>` : '<a:noFill/>');
 const filling = (c: Color | undefined, blend: Blend | undefined, t: Theme, clear = 0) => (c && blend ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0">${color(c, t, clear)}</a:gs><a:gs pos="100000">${color(blend.to, t, clear)}</a:gs></a:gsLst><a:lin ang="${blend.dir * 60_000}" scaled="0"/></a:gradFill>` : solid(c, t, clear));
 const shade = (s: Shadow | undefined, t: Theme) => (s ? `<a:effectLst><a:outerShdw blurRad="${emu(s.blur)}" dist="${emu(s.far)}" dir="${Math.round(s.dir * 60_000)}" algn="ctr" rotWithShape="0">${color(s.color, t, s.clear)}</a:outerShdw></a:effectLst>` : '');
 const back = (c: Color, t: Theme, blend?: Blend) => `<p:bg><p:bgPr>${filling(c, blend, t)}<a:effectLst/></p:bgPr></p:bg>`;
 const tree = (parts: string[]) => `<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${parts.join('')}</p:spTree>`;
-const xfrm = (i: Pick<Item, 'x' | 'y' | 'w' | 'h' | 'rot' | 'flipH' | 'flipV'>, tag = 'a:xfrm') => `<${tag}${i.rot ? ` rot="${Math.round(i.rot * 60_000)}"` : ''}${i.flipH ? ' flipH="1"' : ''}${i.flipV ? ' flipV="1"' : ''}><a:off x="${emu(i.x)}" y="${emu(i.y)}"/><a:ext cx="${emu(i.w)}" cy="${emu(i.h)}"/></${tag}>`;
+export const xfrm = (i: Pick<Item, 'x' | 'y' | 'w' | 'h' | 'rot' | 'flipH' | 'flipV'>, tag = 'a:xfrm') => `<${tag}${i.rot ? ` rot="${Math.round(i.rot * 60_000)}"` : ''}${i.flipH ? ' flipH="1"' : ''}${i.flipV ? ' flipV="1"' : ''}><a:off x="${emu(i.x)}" y="${emu(i.y)}"/><a:ext cx="${emu(i.w)}" cy="${emu(i.h)}"/></${tag}>`;
 /** "Fixed" in the name is how Baobab knows later that a thing belongs to the background. */
 const named = (i: Pick<Item, 'alt' | 'fixed'>, id: number, name: string) => `<p:cNvPr id="${id}" name="${i.fixed ? 'Fixed ' : ''}${name} ${id - 1}"${i.alt ? ` descr="${esc(i.alt)}"` : ''}/>`;
-const stroke = (c: Color | undefined, w: number | undefined, t: Theme, dash?: 1, ends = '') => (c && w !== 0 ? `<a:ln w="${emu(w ?? 1)}">${solid(c, t)}${dash ? '<a:prstDash val="dash"/>' : ''}${ends}</a:ln>` : '<a:ln><a:noFill/></a:ln>');
+export const stroke = (c: Color | undefined, w: number | undefined, t: Theme, dash?: 1, ends = '') => (c && w !== 0 ? `<a:ln w="${emu(w ?? 1)}">${solid(c, t)}${dash ? '<a:prstDash val="dash"/>' : ''}${ends}</a:ln>` : '<a:ln><a:noFill/></a:ln>');
 const frame = (i: Item, id: number, inner: string) => `<p:graphicFrame><p:nvGraphicFramePr>${named(i, id, i.kind === 'table' ? 'Table' : 'Chart')}<p:cNvGraphicFramePr>${i.kind === 'table' ? '<a:graphicFrameLocks noGrp="1"/>' : ''}</p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>${xfrm(i, 'p:xfrm')}<a:graphic>${inner}</a:graphic></p:graphicFrame>`;
 
 // ---- Words -------------------------------------------------------------------------------------------------------------
@@ -122,13 +122,15 @@ function paragraph(x: Para, item: Parameters<typeof usual>[0], s: Pick<Slide, 'b
   const { auto } = item as Partial<ShapeItem>, field = auto === 'number' || auto === 'date' ? `<a:fld id="{${auto === 'number' ? 'B6F15528-21DE-4FAA-801E-634DDDAF4B2B' : '5BCAD085-E8A6-8845-BD4E-CB4CCA059FC4'}}" type="${auto === 'number' ? 'slidenum' : 'datetime3'}">${rpr('rPr', x.runs[0] ?? null)}<a:t>${auto === 'number' ? '‹#›' : new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</a:t></a:fld>` : '';
   return `<a:p>${pr}${field || runs}${rpr('endParaRPr', null)}</a:p>`;
 }
-const body = (i: ShapeItem, fit: number | undefined) => { const [px, py] = i.pad ?? [10, 5]; return `<a:bodyPr wrap="square" lIns="${emu(px)}" tIns="${emu(py)}" rIns="${emu(px)}" bIns="${emu(py)}" rtlCol="0" anchor="${{ top: 't', middle: 'ctr', bottom: 'b' }[i.v ?? (i.role ? 'top' : 'middle')]}">${i.role ? `<a:normAutofit${fit && fit < 1 ? ` fontScale="${Math.round(fit * 100_000)}"` : ''}/>` : '<a:noAutofit/>'}</a:bodyPr><a:lstStyle/>`; };
+const body = (i: ShapeItem, fit: number | undefined) => `<a:bodyPr wrap="square" ${inset(i)}>${i.role ? `<a:normAutofit${fit && fit < 1 ? ` fontScale="${Math.round(fit * 100_000)}"` : ''}/>` : '<a:noAutofit/>'}</a:bodyPr><a:lstStyle/>`;
 
+/** How far the words of a shape keep from its edges, and where they stand. */
+export const inset = (i: ShapeItem) => { const [px, py] = i.pad ?? [10, 5]; return `lIns="${emu(px)}" tIns="${emu(py)}" rIns="${emu(px)}" bIns="${emu(py)}" rtlCol="0" anchor="${{ top: 't', middle: 'ctr', bottom: 'b' }[i.v ?? (i.role ? 'top' : 'middle')]}"`; };
+export const geometry = (i: ShapeItem) => (i.path ? `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="10000" h="10000">${pathXml(i.path)}</a:path></a:pathLst></a:custGeom>` : `<a:prstGeom prst="${PRESETS[i.shape]}"><a:avLst/></a:prstGeom>`);
 function shapeXml(i: ShapeItem, id: number, s: Slide, t: Theme, link: (href: string) => string, fit?: number): string {
   const seen = new Map<string, string>(), once = (h: string) => { if (!seen.has(h)) seen.set(h, link(h)); return seen.get(h)!; };
-  const geometry = i.path ? `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="10000" h="10000">${pathXml(i.path)}</a:path></a:pathLst></a:custGeom>` : `<a:prstGeom prst="${PRESETS[i.shape]}"><a:avLst/></a:prstGeom>`;
   const box = !i.fill && !i.line && i.shape === 'rect' && !i.path && !i.role;
-  return `<p:sp><p:nvSpPr>${named(i, id, i.auto ? { number: 'Slide number', date: 'Day', footer: 'Footer' }[i.auto] : i.role === 'title' ? 'Title' : box ? 'Text' : i.role ? 'Text' : 'Shape')}<p:cNvSpPr${box ? ' txBox="1"' : ''}>${i.role ? '<a:spLocks noGrp="1"/>' : ''}</p:cNvSpPr><p:nvPr>${i.role ? `<p:ph ${HOLDERS[i.role]}/>` : ''}</p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}${geometry}${filling(i.fill, i.blend, t, i.clear)}${stroke(i.line, i.lineW, t, i.dash)}${shade(i.shadow, t)}</p:spPr><p:txBody>${body(i, fit)}${i.text.map((x) => paragraph(x, i, s, t, once)).join('')}</p:txBody></p:sp>`;
+  return `<p:sp><p:nvSpPr>${named(i, id, i.auto ? { number: 'Slide number', date: 'Day', footer: 'Footer' }[i.auto] : i.role === 'title' ? 'Title' : box ? 'Text' : i.role ? 'Text' : 'Shape')}<p:cNvSpPr${box ? ' txBox="1"' : ''}>${i.role ? '<a:spLocks noGrp="1"/>' : ''}</p:cNvSpPr><p:nvPr>${i.role ? `<p:ph ${HOLDERS[i.role]}/>` : ''}</p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}${geometry(i)}${filling(i.fill, i.blend, t, i.clear)}${stroke(i.line, i.lineW, t, i.dash)}${shade(i.shadow, t)}</p:spPr><p:txBody>${body(i, fit)}${i.text.map((x) => paragraph(x, i, s, t, once)).join('')}</p:txBody></p:sp>`;
 }
 function pathXml(path: string): string {
   return (path.match(/[MLCZ][^MLCZ]*/g) ?? []).map((c) => {
@@ -138,7 +140,7 @@ function pathXml(path: string): string {
   }).join('');
 }
 /** The mark of the note that holds the list of a diagram. */
-const DIAGRAM_NOTE = '{B0A0BAB0-0FF1-4CE0-9D1A-6A3A00000001}';
+export const DIAGRAM_NOTE = '{B0A0BAB0-0FF1-4CE0-9D1A-6A3A00000001}';
 /** A diagram becomes a group of ordinary shapes. The list it is made of goes along in a note that other programs leave alone. */
 function diagramXml(i: DiagramItem, id: number, t: Theme, s: Slide): string {
   const spot = (tag: string, end: string) => `<a:${tag} x="${emu(i.x)}" y="${emu(i.y)}"/><a:${end} cx="${emu(i.w)}" cy="${emu(i.h)}"/>`, note = `<a:extLst><a:ext uri="${DIAGRAM_NOTE}"><bo:diagram xmlns:bo="urn:baobab-office:slides" form="${i.form}"${i.tint ? ` tint="${i.tint}"` : ''}${i.mixed ? ' mixed="1"' : ''}${i.soft ? ' soft="1"' : ''} words="${esc(i.words).replaceAll('\n', '&#10;').replaceAll('\t', '&#9;')}"/></a:ext></a:extLst>`;

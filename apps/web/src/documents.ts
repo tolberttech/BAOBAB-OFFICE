@@ -87,4 +87,6 @@ async function register(kind: Made, id: string, title: string, more: More) {
 
 /** Charts on their way into a Word file and out of one. What does that is fetched only when a document has a chart. */
 export const chartOut = async (data: string) => (await import('@baobab/sheets/xlsx')).wordChart.write(data);
+export const diagramOut = async (...d: Parameters<typeof import('@baobab/slides/pptx').wordDiagram.write>) => (await import('@baobab/slides/pptx')).wordDiagram.write(...d);
+export const diagramIn = async () => (await import('@baobab/slides/pptx')).wordDiagram.read;
 export const chartIn = async (root: Parameters<typeof import('@baobab/sheets/xlsx').wordChart.read>[0]) => (await import('@baobab/sheets/xlsx')).wordChart.read(root);

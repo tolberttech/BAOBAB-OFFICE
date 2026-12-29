@@ -7,3 +7,4 @@ export * from './text.ts';
 export * from './deck.ts';
 export * from './chart.ts';
 export * from './diagram.ts';
+export * from './worddiagram.ts';

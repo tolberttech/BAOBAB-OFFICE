@@ -28,7 +28,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 ## Word files
 
 - Opens `.docx` itself. `.doc`, `.odt`, `.rtf`, templates, Works and WordPerfect files go through LibreOffice on the server first, which needs a connection; what LibreOffice does not understand is lost. Tested with `.doc`, `.odt` and `.rtf` files that LibreOffice wrote, not with ones from old versions of Word. Files with a password cannot be opened. Saving in the old forms is not possible.
-- These are changed or left out on opening, and the person is told each time: tracked changes to single cells and columns of tables, the exact place of text boxes (they stand at the left, at the right or across the page) and shapes without words, diagrams, charts of kinds Baobab does not have and the colours of the others, custom numbering, tab stops, embedded files, and pictures in EMF or WMF. The original file can always be downloaded again.
+- These are changed or left out on opening, and the person is told each time: tracked changes to single cells and columns of tables, the exact place of text boxes (they stand at the left, at the right or across the page) and shapes without words, diagrams that Baobab did not write (SmartArt), charts of kinds Baobab does not have and the colours of the others, custom numbering, tab stops, embedded files, and pictures in EMF or WMF. The original file can always be downloaded again.
 - Tested with a file built on Word's template, a LibreOffice file, files made for the tests, and exports opened in LibreOffice. **Not tested in Microsoft Word itself**, which was not available. Try it with your own files before relying on it.
 
 ## Sheets
