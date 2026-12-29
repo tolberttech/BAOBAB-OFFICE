@@ -1,0 +1,16 @@
+{
+  "name": "@baobab/plans",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.ts",
+    "./templates": "./src/templates.ts",
+    "./table": "./src/table.ts"
+  },
+  "dependencies": {
+    "@baobab/sheets": "^0.1.0",
+    "yjs": "^13.6.33"
+  }
+}

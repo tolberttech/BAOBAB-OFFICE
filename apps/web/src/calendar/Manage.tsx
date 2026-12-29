@@ -1,4 +1,5 @@
 /** Calendars themselves: making, sharing, deleting, and files of other programs. */
+import { COLOR_NAMES } from '../ui/colors.ts';
 import { offset, type Fields } from '@baobab/calendar';
 import { readIcs, writeIcs, type Read } from '@baobab/calendar/ics';
 import { CalendarPlus, Check, Copy, Download, Link2, RefreshCw, Rss, X } from 'lucide-react';
@@ -10,8 +11,7 @@ import type { Someone, TeamStore } from '../teams/store.ts';
 import { Avatar, Button, Dialog, download, IconButton, toast } from '../ui/kit.tsx';
 import { COLORS, here, wayTo, type Calendar, type CalendarStore, type Event } from './store.ts';
 
-const names: Record<string, string> = { green: 'Green', blue: 'Blue', gold: 'Gold', red: 'Red', purple: 'Purple', teal: 'Teal', brown: 'Brown', pink: 'Pink' };
-function Colors({ value, onChange }: { value: string; onChange: (c: string) => void }) { return <fieldset className="cal-colors"><legend>{t('Color')}</legend>{COLORS.map((c) => <label key={c} data-color={c} title={t(names[c]!)}><input type="radio" name="color" checked={value === c} onChange={() => onChange(c)} /><span className="sr">{t(names[c]!)}</span>{value === c && <Check />}</label>)}</fieldset>; }
+function Colors({ value, onChange }: { value: string; onChange: (c: string) => void }) { return <fieldset className="cal-colors"><legend>{t('Color')}</legend>{COLORS.map((c) => <label key={c} data-color={c} title={t(COLOR_NAMES[c]!)}><input type="radio" name="color" checked={value === c} onChange={() => onChange(c)} /><span className="sr">{t(COLOR_NAMES[c]!)}</span>{value === c && <Check />}</label>)}</fieldset>; }
 
 /** Why a followed calendar could not be read the last time. */
 const TROUBLES: Record<string, string> = { closed: 'This address leads into a private network. Only addresses on the internet can be followed.', unreachable: 'Nothing answers at this address any more. It is tried again.', denied: 'This address asks for a password now.', gone: 'There is no calendar at this address any more.', large: 'This calendar has become too large. It can have 5 MB.', failed: 'The other server could not give the calendar. It is tried again.', not_calendar: 'There is something else than a calendar at this address now.' };

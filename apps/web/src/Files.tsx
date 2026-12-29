@@ -1,5 +1,5 @@
 /** The list of files and folders: open, choose several, sort, move, share, download. */
-import { ArrowDown, ChevronRight, CloudOff, Copy, Files as Files2, Download, Ellipsis, ExternalLink, File as FileIcon, FileArchive, FileImage, FileMusic, FileSpreadsheet, FileText, FileVideo, Folder as FolderIcon, FolderInput, FolderPlus, FolderSymlink, HardDriveDownload, LayoutGrid, Link, List, ListChecks, LogOut, Pencil, Presentation, RotateCcw, Star, Trash2, Upload, UserPlus, X } from 'lucide-react';
+import { ArrowDown, ChevronRight, CloudOff, Copy, Files as Files2, Download, Ellipsis, ExternalLink, File as FileIcon, FileArchive, FileImage, FileMusic, FileSpreadsheet, FileText, FileVideo, Folder as FolderIcon, FolderInput, FolderPlus, FolderSymlink, HardDriveDownload, LayoutGrid, Link, List, ListChecks, SquareKanban, LogOut, Pencil, Presentation, RotateCcw, Star, Trash2, Upload, UserPlus, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, ApiError, messageOf, pathOf, type FileInfo, type Folder, type User, type View } from './api.ts';
 import { importFile, isOffice } from './actions.ts';
@@ -54,6 +54,7 @@ export function KindIcon({ file }: { file: Pick<FileInfo, 'kind' | 'title'> & { 
   if (file.kind === 'spreadsheet') return <FileSpreadsheet className="kind sheet" aria-label={t('Spreadsheet')} />;
   if (file.kind === 'presentation') return <Presentation className="kind deck" aria-label={t('Presentation')} />;
   if (file.kind === 'form') return <ListChecks className="kind forms-kind" aria-label={t('Form')} />;
+  if (file.kind === 'plan') return <SquareKanban className="kind plan-kind" aria-label={t('Plan')} />;
   if (file.kind === 'document') return <FileText className="kind" aria-label={t('Document')} />;
   const look = lookOf(file.name ?? file.title);
   return { picture: <FileImage className="kind picture" aria-label={t('Picture')} />, film: <FileVideo className="kind film" aria-label={t('Video')} />, sound: <FileMusic className="kind film" aria-label={t('Sound')} />, pdf: <FileText className="kind pdf" aria-label="PDF" />, text: <FileText className="kind other" aria-label={t('Text')} />, office: <FileIcon className="kind" aria-label={t('Office file')} />, packed: <FileArchive className="kind other" aria-label={t('Packed files')} />, other: <FileIcon className="kind other" aria-label={t('File')} /> }[look];

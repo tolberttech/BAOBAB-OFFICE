@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import { DEFAULT_META, emptyDoc, sha256Hex, type DocumentContent } from '@baobab/docs';
 import type { Workbook } from '@baobab/sheets';
 import type { FormContent } from '@baobab/forms';
+import type { Plan } from '@baobab/plans';
 import type { Presentation } from '@baobab/slides';
 import type { FileInfo, Made } from './api.ts';
 import { keepAsset } from './assets.ts';
@@ -47,6 +48,14 @@ export async function createForm(content: FormContent, more: More): Promise<stri
   fillForm(doc, content);
   await copy.close();
   await register('form', id, content.meta.title, more);
+  return id;
+}
+
+export async function createPlan(content: Plan, more: More): Promise<string> {
+  const { fillPlan } = await import('@baobab/plans'), id = crypto.randomUUID(), doc = new Y.Doc(), copy = new LocalCopy(docStore(id), doc);
+  fillPlan(doc, content);
+  await copy.close();
+  await register('plan', id, content.meta.title, more);
   return id;
 }
 

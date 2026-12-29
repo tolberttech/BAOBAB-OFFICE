@@ -126,6 +126,18 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - 300 questions, 200 choices, 50,000 answers or 100 MB of answers in a form. Answers do not count towards the storage shown to a person.
 - Answers waiting on a device are in that browser only. Deleting its data deletes them.
 
+## Planner
+
+- A task cannot wait for another one, and has no hours or costs.
+- A task can be given only to people who can open the plan. Taking a person out of the plan does not take their name off its tasks.
+- In "My tasks", a plan nobody has opened on this device cannot be changed without a connection.
+- "What is due" comes between 7 and 11 in the morning, at the time of the device, and only while there is something due or late.
+- A finished task that repeats makes the next one. Opening the finished one again does not take the new one away.
+- The timeline reaches back a quarter and forward three quarters of what a browser can draw well, about three years when it shows weeks. What lies further away is shown with an arrow.
+- Two people typing in the same name or note at the same moment: the later letter wins for the whole text.
+- Plans of Microsoft Planner cannot be opened. Lists can be pasted as text.
+- 60 lists and 3,000 tasks in a plan, 100 steps in a task.
+
 ## Notices while Baobab is closed
 
 - Sealing and sending were tested against the example in the standard and against a stand-in for the services of Google, Mozilla, Apple and Microsoft, **not yet with the real services and real phones**.
@@ -164,6 +176,6 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - English and French. A test makes sure that no sentence is missing in French and a tour of the screens looks for English that is left, but **no native speaker has checked the French yet**; Settings says so.
 - In French, still English: the names of functions in Sheets and what they need, and the names of picture signs. Numbers can be written 1 234,56 or 1,234.56, but text that a formula makes, such as with TEXT or &, always has a point and English months.
 - A file is made in the language of the person who makes it, and is not translated afterwards.
-- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, Calendar, Forms, organisations, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
+- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, Calendar, Forms, Planner, organisations, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
 - One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.
 - No automatic backups or monitoring. [Deployment](DEPLOYMENT.md) gives a backup command that was tested.

@@ -8,6 +8,7 @@ import * as awareness from 'y-protocols/awareness';
 import * as sync from 'y-protocols/sync';
 import * as Y from 'yjs';
 import { cleanMeta, plainText, type Meta } from '@baobab/docs';
+import { planText, readPlan } from '@baobab/plans';
 import { formText, readForm } from '@baobab/forms';
 import { typedText } from '@baobab/sheets/text';
 import { deckText } from '@baobab/slides/text';
@@ -73,7 +74,7 @@ export class DocSession {
     this.listTimer = 0;
     const title = this.readMeta().title, changed = this.marked;
     const tx = (await local()).transaction('files', 'readwrite'), info = await tx.store.get(this.file);
-    const preview = info?.kind === 'form' ? formText(readForm(this.doc)).slice(0, 200) : info?.kind === 'spreadsheet' ? typedText(this.doc, 200) : info?.kind === 'presentation' ? deckText(this.doc, 200) : plainText(bodyOf(this.doc.getXmlFragment('body'))).slice(0, 200);
+    const preview = info?.kind === 'plan' ? planText(readPlan(this.doc)).slice(0, 200) : info?.kind === 'form' ? formText(readForm(this.doc)).slice(0, 200) : info?.kind === 'spreadsheet' ? typedText(this.doc, 200) : info?.kind === 'presentation' ? deckText(this.doc, 200) : plainText(bodyOf(this.doc.getXmlFragment('body'))).slice(0, 200);
     if (info) await tx.store.put({ ...info, title, preview, ...(changed ? { updatedAt: new Date().toISOString() } : {}) });
     await tx.done;
   }

@@ -2,12 +2,13 @@
 import { next, occurrences, type Fields } from '@baobab/calendar';
 import type { Db, Row } from './db.ts';
 import { UserError } from './errors.ts';
+import { myTasks } from './tasks.ts';
 import type { Hub } from './hub.ts';
 import type { Call } from './calls.ts';
 import { Sender, sound } from './push.ts';
 import type { Message } from './teams.ts';
 
-export const KINDS = ['messages', 'calls', 'events', 'forms', 'shares'] as const;
+export const KINDS = ['messages', 'calls', 'events', 'forms', 'shares', 'tasks'] as const;
 export type Kind = (typeof KINDS)[number];
 /** What one device wants. */
 export type Wants = Record<Kind, boolean> & { /** Whether names and words may be shown, also on a locked screen. */ words: boolean; /** Hours without notices, as the clocks of the device show them. Reminders still come. */ quiet: { from: string; to: string } | null; /** The language of the app on this device. */ lang?: string };
@@ -16,7 +17,7 @@ export interface Said { say: string; name?: string }
 const say = (words: string, name?: string): Said => ({ say: words, ...(name === undefined ? {} : { name }) });
 const LANGUAGES: Record<string, Record<string, string>> = { fr: {
   'Notices reach this device.': 'Les notifications arrivent sur cet appareil', 'asks something': 'pose une question', 'sent a file': 'a envoyé un fichier', 'A new message': 'Un nouveau message', 'Deleted account': 'Compte supprimé', '{name} is calling': '{name} vous appelle', 'Somebody is calling': 'Quelqu’un vous appelle', 'Touch to open Baobab': 'Touchez pour ouvrir Baobab',
-  '{name} invites you': '{name} vous invite', Event: 'Événement', 'An invitation': 'Une invitation', '{name} shared something with you': '{name} a partagé quelque chose avec vous', 'Something was shared with you': 'Quelque chose a été partagé avec vous', 'New answers': 'Nouvelles réponses', 'New answers to a form': 'Nouvelles réponses à un formulaire', 'A reminder': 'Un rappel' } };
+  '{name} invites you': '{name} vous invite', Event: 'Événement', 'An invitation': 'Une invitation', '{name} shared something with you': '{name} a partagé quelque chose avec vous', 'Something was shared with you': 'Quelque chose a été partagé avec vous', 'New answers': 'Nouvelles réponses', 'New answers to a form': 'Nouvelles réponses à un formulaire', 'A reminder': 'Un rappel', '{name} gave you a task': '{name} vous a confié une tâche', 'A task for you': 'Une tâche pour vous', 'A task is due': 'Une tâche est à faire', '{name} tasks are due': '{name} tâches sont à faire', 'Tasks are due': 'Des tâches sont à faire' } };
 export const inWords = (s: string | Said, lang = 'en'): string => (typeof s === 'string' ? s : (LANGUAGES[lang]?.[s.say] ?? s.say).replace('{name}', () => s.name ?? ''));
 export interface Notice { title: string | Said; body: string | Said; /** Shown in place of the words when they are to stay hidden. */ plain: Said; path: string; /** A second notice with the same tag takes the place of the first. */ tag: string; /** A moment that the device adds in its own time, with the day or without. */ at?: number; day?: boolean; call?: boolean }
 export interface PushOptions { /** Makers of browsers whose addresses are accepted. */ hosts: string[]; /** How long a message waits, in case it is read on another device meanwhile. */ delay?: number; tick?: number }
@@ -54,7 +55,7 @@ export class Notices {
   }
   /** To those devices that want it and on which nobody looks at Baobab just now. */
   private async all(devices: Row[], kind: Kind, n: Notice | ((d: Row) => Notice), o: { ttl: number; urgent?: boolean; topic?: string }) {
-    const now = Date.now(), calm = kind === 'events' ? new Set() : new Set((await this.db.query("SELECT user_id FROM statuses WHERE state = 'quiet' AND (until IS NULL OR until > now()) AND user_id = ANY($1::uuid[])", [devices.map((d) => d.user_id)])).map((r) => r.user_id)), list = devices.filter((d) => { const w = d.wants as Wants; return w[kind] && !calm.has(d.user_id) && (kind === 'events' || !quiet(w.quiet, d.zone, now)) && !this.hub.looking(d.session_id); });
+    const now = Date.now(), calm = kind === 'events' ? new Set() : new Set((await this.db.query("SELECT user_id FROM statuses WHERE state = 'quiet' AND (until IS NULL OR until > now()) AND user_id = ANY($1::uuid[])", [devices.map((d) => d.user_id)])).map((r) => r.user_id)), list = devices.filter((d) => { const w = d.wants as Wants; return (w[kind] ?? kind === 'tasks') && !calm.has(d.user_id) && (kind === 'events' || !quiet(w.quiet, d.zone, now)) && !this.hub.looking(d.session_id); });
     await Promise.all(Array.from({ length: Math.min(CROWD, list.length) }, async () => { for (let d = list.shift(); d && !this.ended; d = list.shift()) await this.post(d, typeof n === 'function' ? n(d) : n, o.ttl, !!o.urgent, o.topic).catch(this.log); }));
   }
   private of(users: string[]) { return this.db.query(`SELECT ${DEVICE} FROM ${HERE} WHERE d.user_id = ANY($1::uuid[])`, [users]); }
@@ -77,13 +78,23 @@ export class Notices {
   }
   invited(users: string[], by: string, e: Fields & { id: string }) { if (!users.length) return; this.run(async () => { const o = next(e, Date.now(), e.zone); if (o) await this.all(await this.of(users), 'events', { title: say('{name} invites you', by), body: e.title || say('Event'), plain: say('An invitation'), path: `/calendar/${e.id}`, tag: `invite ${e.id}`, at: o.from, day: true }, { ttl: 7 * 86_400 }); }); }
   shared(user: string, by: string, title: string, path: string) { this.run(async () => this.all(await this.of([user]), 'shares', { title: say('{name} shared something with you', by), body: title, plain: say('Something was shared with you'), path, tag: `share ${path}` }, { ttl: 7 * 86_400 })); }
+  /** Somebody was given tasks in a plan. Several at once are one piece of news. */
+  given(user: string, by: string | null, plan: string, tasks: { id: string; title: string }[], file: string) { this.run(async () => this.all(await this.of([user]), 'tasks', { title: by ? say('{name} gave you a task', by) : say('A task for you'), body: tasks.length === 1 ? tasks[0]!.title || plan : `${plan}: ${tasks.map((t) => t.title).join(', ')}`.slice(0, 200), plain: say('A task for you'), path: tasks.length === 1 ? `/t/${file}/${tasks[0]!.id}` : `/t/${file}`, tag: `task ${file}` }, { ttl: 7 * 86_400 }), 1500); }
+  /** Once a day, in the morning where the device is: what is due today or late. */
+  private async morning(now: number) {
+    const devices = await this.db.query(`UPDATE notice_devices SET told_on = ($1::timestamptz AT TIME ZONE zone)::date WHERE session_id IN (SELECT session_id FROM notice_devices WHERE extract(hour FROM $1::timestamptz AT TIME ZONE zone) BETWEEN 7 AND 11 AND told_on IS DISTINCT FROM ($1::timestamptz AT TIME ZONE zone)::date LIMIT 200 FOR UPDATE SKIP LOCKED) RETURNING session_id, user_id, told_on::text AS day`, [new Date(now).toISOString()]);
+    for (const { session_id, user_id, day } of devices) {
+      const due = (await myTasks(this.db, user_id)).filter((x) => x.state !== 'done' && x.due && x.due <= day); if (!due.length) continue; const rows = (await this.of([user_id])).filter((d) => d.session_id === session_id), one = due[0]!;
+      await this.all(rows, 'tasks', { title: due.length === 1 ? say('A task is due') : say('{name} tasks are due', String(due.length)), body: due.slice(0, 4).map((x) => x.title).join(' · ').slice(0, 200), plain: say('Tasks are due'), path: due.length === 1 ? `/t/${one.file}/${one.id}` : '/tasks', tag: 'tasks' }, { ttl: 8 * 3600 });
+    }
+  }
   /** Hundreds of answers are one piece of news, told again after a quarter of an hour. */
   answered(owner: string, file: string, title: string) { const now = Date.now(); if ((this.asked.get(file) ?? 0) > now - 15 * MINUTE) return; if (this.asked.size > 5000) this.asked.clear(); this.asked.set(file, now); this.run(async () => this.all(await this.of([owner]), 'forms', { title: say('New answers'), body: title, plain: say('New answers to a form'), path: `/q/${file}`, tag: file }, { ttl: 86_400, topic: file })); }
 
   // ---- Reminders ---------------------------------------------------------------------------------------------------------------
 
   /** Looks for reminders that are due now. Two servers never take the same event. */
-  async look(now = Date.now()): Promise<void> { if (this.busy || this.ended) return; this.busy = (async () => { while (!this.ended && await this.some(now) === 100); })().catch(this.log); await this.busy; this.busy = null; }
+  async look(now = Date.now()): Promise<void> { if (this.busy || this.ended) return; this.busy = (async () => { while (!this.ended && await this.some(now) === 100); if (!this.ended) await this.morning(now); })().catch(this.log); await this.busy; this.busy = null; }
   private async some(now: number): Promise<number> {
     const due: { device: Row; notice: Notice }[] = [], n = await this.db.tx(async (q) => {
       const events = await q.query('SELECT id, calendar_id, created_by, data, deleted_at, extract(epoch FROM wake)::float8 * 1000 AS wake FROM events WHERE wake <= $1 ORDER BY wake LIMIT 100 FOR UPDATE SKIP LOCKED', [new Date(now).toISOString()]); if (!events.length) return 0;

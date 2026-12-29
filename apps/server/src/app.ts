@@ -5,7 +5,10 @@ import staticFiles from '@fastify/static';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { Readable } from 'node:stream';
 import { strToU8 } from 'fflate';
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
+import { readPlan } from '@baobab/plans';
+import { planBook } from '@baobab/plans/table';
+import { fillDoc } from '@baobab/sheets';
 import { z } from 'zod';
 import { exportDocx } from '@baobab/docs/docx';
 import { formPaper } from '@baobab/forms/paper';
@@ -36,6 +39,7 @@ import { orgRoutes } from './orgs-routes.ts';
 import { newKind } from './opener.ts';
 import { PdfMaker } from './pdf.ts';
 import { UploadWords } from './words.ts';
+import { canOpen, myTasks } from './tasks.ts';
 import { SheetWorker } from './sheets.ts';
 import { Teams } from './teams.ts';
 import { teamsRoutes } from './teams-routes.ts';
@@ -47,7 +51,7 @@ const password = z.string().min(10, 'Use at least 10 characters for your passwor
 const anyPassword = z.string().min(1).max(200), code = z.string().max(40).optional();
 const id = z.uuid();
 
-const FORMATS: Record<FileInfo['kind'], string[]> = { file: [], document: ['docx', 'pdf'], spreadsheet: ['xlsx', 'csv', 'pdf'], presentation: ['pptx', 'pdf'], form: ['docx', 'pdf'] };
+const FORMATS: Record<FileInfo['kind'], string[]> = { file: [], document: ['docx', 'pdf'], spreadsheet: ['xlsx', 'csv', 'pdf'], presentation: ['pptx', 'pdf'], form: ['docx', 'pdf'], plan: ['xlsx', 'pdf'] };
 const TYPES = { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', csv: 'text/csv; charset=utf-8', pdf: 'application/pdf' };
 /** What the browser may show itself. Never web pages or SVG pictures: they can hold programs. */
 const SHOWN: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac' };
@@ -143,7 +147,7 @@ export async function createApp(config: Config, db: Db) {
   app.post('/api/me/mfa/off', async (r) => { const { user } = await me(r); await accounts.stopMfa(user, z.object({ password: anyPassword, code }).parse(r.body), client(r)); return { ok: true }; });
   app.get('/api/me/sessions', async (r) => { const s = await me(r); return { current: s.id, sessions: await accounts.sessions(s.user.id) }; });
   app.delete('/api/me/sessions/:id', async (r) => { const s = await me(r); await accounts.endSession(s.user.id, id.parse((r.params as { id: string }).id)); return { ok: true }; });
-  const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), wants = z.object({ messages: z.boolean(), calls: z.boolean(), events: z.boolean(), forms: z.boolean(), shares: z.boolean(), words: z.boolean(), quiet: z.object({ from: time, to: time }).nullable(), lang: z.string().regex(/^[a-z]{2}$/).optional() });
+  const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), wants = z.object({ messages: z.boolean(), calls: z.boolean(), events: z.boolean(), forms: z.boolean(), shares: z.boolean(), tasks: z.boolean().default(true), words: z.boolean(), quiet: z.object({ from: time, to: time }).nullable(), lang: z.string().regex(/^[a-z]{2}$/).optional() });
   app.get('/api/me/notices', async (r) => ({ key: notices.sender.key, wants: await notices.device((await me(r)).id) }));
   app.put('/api/me/notices', async (r) => { const s = await me(r), b = z.object({ endpoint: z.url().max(1000), seal: z.string().max(100), auth: z.string().max(40), zone: z.string().max(60).refine(isZone, 'This time zone is not known.'), wants }).parse(r.body); limiter.hit(`notices:${s.user.id}`, 100, 3600); await notices.set(s.user.id, s.id, b); return { ok: true }; });
   app.delete('/api/me/notices', async (r) => { await notices.drop((await me(r)).id); return { ok: true }; });
@@ -156,6 +160,7 @@ export async function createApp(config: Config, db: Db) {
   const office = async (f: { id: string; kind: Made }, doc: Y.Doc, author: string, pdf = false): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array }> => {
     if (f.kind === 'spreadsheet') return { type: 'xlsx', data: await sheets.write(doc, pdf ? 'pdf' : 'xlsx', { asset: picture(f.id) }) };
     if (f.kind === 'presentation') return { type: 'pptx', data: await exportPptx(readDeck(doc), { asset: async (h) => (await files.asset(f.id, h))?.data ?? null, author, still: pdf }) };
+    if (f.kind === 'plan') { const d = new Y.Doc(); fillDoc(d, planBook(readPlan(doc))); return { type: 'xlsx', data: await sheets.write(d, pdf ? 'pdf' : 'xlsx') }; }
     if (f.kind === 'form') return { type: 'docx', data: await exportDocx(formPaper(readForm(doc)), { asset: picture(f.id), author, pdf }) };
     return { type: 'docx', data: await docx(f.id, doc, author, pdf) };
   };
@@ -191,6 +196,11 @@ export async function createApp(config: Config, db: Db) {
     return { ok: true };
   });
 
+  // ---- Tasks -------------------------------------------------------------------------------------------------------
+
+  app.get('/api/tasks', async (r) => ({ tasks: await myTasks(db, (await me(r)).user.id) }));
+  files.onTasks = (x) => { void (async () => { const open = await canOpen(db, x.file, x.touched); hub.tell([...open], { t: 'tasks', file: x.file }); if (x.given.length) { const by = x.by ? (await db.query('SELECT name FROM users WHERE id = $1', [x.by]))[0]?.name : null; for (const user of new Set(x.given.map((g) => g.user))) if (open.has(user)) notices.given(user, by ?? null, x.plan, x.given.filter((g) => g.user === user), x.file); } })().catch((e) => app.log.error(e)); };
+
   // ---- Files -------------------------------------------------------------------------------------------------------
 
   app.get('/api/files', async (r) => {
@@ -199,7 +209,7 @@ export async function createApp(config: Config, db: Db) {
     if (q.offset || q.q) return found; if (at) { const folder = await drive.folder(user.id, at, 'viewer'); return { ...found, folder, path: await drive.path(user.id, at), folders: await drive.list(user.id, 'mine', at) }; }
     return { ...found, folders: q.view === 'mine' && at === null ? await drive.list(user.id, 'mine') : q.view === 'shared' || q.view === 'trash' ? await drive.list(user.id, q.view) : [] };
   });
-  app.put('/api/files/:id', async (r) => { const { user } = await me(r); const b = z.object({ title: text(200), kind: z.enum(['document', 'spreadsheet', 'presentation', 'form', 'file']).default('document'), folder: id.nullish() }).parse(r.body); return files.create(user.id, fileId(r), b.title, b.kind, b.folder ?? null); });
+  app.put('/api/files/:id', async (r) => { const { user } = await me(r); const b = z.object({ title: text(200), kind: z.enum(['document', 'spreadsheet', 'presentation', 'form', 'plan', 'file']).default('document'), folder: id.nullish() }).parse(r.body); return files.create(user.id, fileId(r), b.title, b.kind, b.folder ?? null); });
   app.get('/api/files/:id', async (r) => { const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'); await files.opened(user.id, f.id); return f; });
   app.patch('/api/files/:id', async (r) => {
     const { user } = await me(r), file = fileId(r), b = z.object({ starred: z.boolean().optional(), trashed: z.boolean().optional(), folder: id.nullable().optional(), title: text(200).optional() }).parse(r.body);
@@ -220,7 +230,7 @@ export async function createApp(config: Config, db: Db) {
     await files.access(user.id, file, 'owner');
     await live.flush(file);
     const had = (await files.people(user.id, file)).map((p) => p.id), other = await files.share(user.id, file, b.email, b.role), { title, kind } = await files.access(user.id, file, 'owner'); await live.kick(file, other);
-    if (!had.includes(other)) notices.shared(other, user.name, title, `/${{ document: 'd', spreadsheet: 's', presentation: 'p', form: 'q', file: 'f' }[kind]}/${file}`);
+    if (!had.includes(other)) notices.shared(other, user.name, title, `/${{ document: 'd', spreadsheet: 's', presentation: 'p', form: 'q', plan: 't', file: 'f' }[kind]}/${file}`);
     return files.people(user.id, file);
   });
   app.delete('/api/files/:id/people/:user', async (r) => {

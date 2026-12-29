@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import type { DocumentContent } from '@baobab/docs';
 import type { Workbook } from '@baobab/sheets';
 import type { FormContent } from '@baobab/forms';
+import type { Plan } from '@baobab/plans';
 import type { Presentation } from '@baobab/slides';
 import { api, ApiError, messageOf, request, type Kind } from './api.ts';
 import { visiting } from './assets.ts';
@@ -13,7 +14,7 @@ import { go } from './router.ts';
 import { Shown } from './Shown.tsx';
 import { Button, Field, IconButton, Logo, MenuItem, Popover } from './ui/kit.tsx';
 
-const DocumentPreview = lazy(() => import('./editor/Panels.tsx').then((m) => ({ default: m.Preview }))), SheetPreview = lazy(() => import('./sheets/Panels.tsx').then((m) => ({ default: m.Preview }))), DeckPreview = lazy(() => import('./slides/Look.tsx')), FormPreview = lazy(() => import('./forms/Look.tsx'));
+const DocumentPreview = lazy(() => import('./editor/Panels.tsx').then((m) => ({ default: m.Preview }))), SheetPreview = lazy(() => import('./sheets/Panels.tsx').then((m) => ({ default: m.Preview }))), DeckPreview = lazy(() => import('./slides/Look.tsx')), FormPreview = lazy(() => import('./forms/Look.tsx')), PlanPreview = lazy(() => import('./plans/Look.tsx'));
 interface Seen { id: string; kind: Kind; title: string; updatedAt: string; size: number | null; name: string | null; body?: unknown }
 interface Listing { path: { id: string; name: string }[]; folders: { id: string; name: string }[]; files: Seen[] }
 
@@ -37,9 +38,9 @@ export default function Visit({ token, at }: { token: string; at: string }) {
   return (
     <div className="viewer visit">
       <header className="bar">{file && door.folder ? <IconButton label={t('Back to the files')} onClick={() => (history.length > 1 ? history.back() : go(base))}><ArrowLeft /></IconButton> : <Logo />}<span className="visit-title"><b>{seen?.title ?? list?.path.at(-1)?.name}</b><small>{t('Shared by {name}', { name: door.owner })}</small></span><span className="space" />
-        {seen && (seen.kind === 'file' ? <Button look="gold" icon={<Download />} onClick={() => save(`/files/${seen.id}/content`)}>{t('Download')}</Button> : <Popover menu align="right" className="button gold" label={t('Download')} button={<><Download />{t('Download')}</>}>{() => <><MenuItem onClick={() => save(`/files/${seen.id}/export?format=office`)}>{{ document: t('Word document (.docx)'), spreadsheet: t('Excel spreadsheet (.xlsx)'), presentation: t('PowerPoint presentation (.pptx)'), form: t('On paper: Word (.docx)'), file: '' }[seen.kind]}</MenuItem><MenuItem onClick={() => save(`/files/${seen.id}/export?format=pdf`)}>{t('PDF file (.pdf)')}</MenuItem></>}</Popover>)}</header>
+        {seen && (seen.kind === 'file' ? <Button look="gold" icon={<Download />} onClick={() => save(`/files/${seen.id}/content`)}>{t('Download')}</Button> : <Popover menu align="right" className="button gold" label={t('Download')} button={<><Download />{t('Download')}</>}>{() => <><MenuItem onClick={() => save(`/files/${seen.id}/export?format=office`)}>{{ document: t('Word document (.docx)'), spreadsheet: t('Excel spreadsheet (.xlsx)'), presentation: t('PowerPoint presentation (.pptx)'), form: t('On paper: Word (.docx)'), plan: t('Excel spreadsheet (.xlsx)'), file: '' }[seen.kind]}</MenuItem><MenuItem onClick={() => save(`/files/${seen.id}/export?format=pdf`)}>{t('PDF file (.pdf)')}</MenuItem></>}</Popover>)}</header>
       {seen ? <div className="viewer-body"><main><Suspense fallback={<div className="splash" aria-busy="true" />}>
-        {seen.kind === 'document' ? <div className="visit-doc"><DocumentPreview file={seen.id} content={seen.body as DocumentContent} /></div> : seen.kind === 'spreadsheet' ? <SheetPreview content={seen.body as Workbook} /> : seen.kind === 'form' ? <FormPreview file={seen.id} content={seen.body as FormContent} /> : seen.kind === 'presentation' ? <DeckPreview file={seen.id} content={seen.body as Presentation} />
+        {seen.kind === 'document' ? <div className="visit-doc"><DocumentPreview file={seen.id} content={seen.body as DocumentContent} /></div> : seen.kind === 'spreadsheet' ? <SheetPreview content={seen.body as Workbook} /> : seen.kind === 'form' ? <FormPreview file={seen.id} content={seen.body as FormContent} /> : seen.kind === 'plan' ? <PlanPreview content={seen.body as Plan} /> : seen.kind === 'presentation' ? <DeckPreview file={seen.id} content={seen.body as Presentation} />
           : <Shown name={seen.name ?? seen.title} size={seen.size ?? 0} url={`/api${url(`/files/${seen.id}/content?show`)}`} here={null} load={async () => (await request('GET', url(`/files/${seen.id}/content`))).blob()} onDownload={() => save(`/files/${seen.id}/content`)} />}</Suspense></main></div>
       : list && <main className="visit-list">
         {list.path.length > 1 && <nav className="path" aria-label={t('Where you are')}>{list.path.map((p, n) => <span key={p.id}>{n > 0 && <ChevronRight aria-hidden="true" />}{n === list.path.length - 1 ? <b>{p.name}</b> : <a href={n ? `${base}/d/${p.id}` : base} onClick={(e) => { e.preventDefault(); go(n ? `${base}/d/${p.id}` : base); }}>{p.name}</a>}</span>)}</nav>}

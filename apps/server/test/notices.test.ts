@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import * as Y from 'yjs';
 import { cleanForm, emptyForm, fillForm } from '@baobab/forms';
+import { LivePlan } from '@baobab/plans';
 import { quiet } from '../src/notices.ts';
 import { seal } from '../src/push.ts';
 import { start, until, type Person } from './helpers.ts';
@@ -80,4 +81,12 @@ test('a notice speaks the language of the device, and leaves what people wrote a
   const { m, s } = await setup(t), ama = await s.person(), kofi = await s.person('Kofi'), phone = await m.device(kofi, { lang: 'fr' }), shy = await m.device(await s.person('Esi'), { lang: 'xx' }), file = await ama.file('Budget', 'spreadsheet'); assert.equal(m.to(shy).length, 0);
   await ama.call('POST', `/api/files/${file}/people`, { email: kofi.email, role: 'viewer' }); await until(() => m.to(phone).length === 1); assert.deepEqual([m.to(phone)[0].title, m.to(phone)[0].body], ['Ama a partagé quelque chose avec vous', 'Budget']);
   const c = await chat(ama, [kofi]); await say(ama, c, 'New answers'); await until(() => m.to(phone).length === 2); assert.deepEqual([m.to(phone)[1].title, m.to(phone)[1].body], ['Ama', 'New answers']);
+});
+test('a task that somebody gives you, and in the morning what is due', async (t) => {
+  const { m, s } = await setup(t), ama = await s.person('Ama'), kofi = await s.person('Kofi'), box = await m.device(kofi), far = await m.device(ama, {}, 'Africa/Nairobi'), file = await ama.file('Harvest', 'plan'); await ama.call('POST', `/api/files/${file}/people`, { email: kofi.email, role: 'editor' }); await until(() => m.to(box).length === 1);
+  const a = await ama.open(file), p = new LivePlan(a.doc); a.doc.getMap('meta').set('title', 'Harvest'); const list = p.read().lists[0]!.id, one = p.add({ list, title: 'Buy sacks', due: '2026-03-10', people: [{ id: kofi.id, name: 'Kofi' }, { id: ama.id, name: 'Ama' }] }); await a.saved(); await until(() => m.to(box).length === 2);
+  assert.deepEqual([m.to(box)[1].title, m.to(box)[1].body, m.to(box)[1].path], ['Ama gave you a task', 'Buy sacks', `/t/${file}/${one}`]); assert.equal(m.to(far).length, 0); p.change(one, { title: 'Buy 40 sacks' }); await a.saved(); await calm(); assert.equal(m.to(box).length, 2);
+  // Six in Monrovia is nine in Nairobi. Each device is told once, in its own morning.
+  await s.notices.look(Date.parse('2026-03-10T06:00:00Z')); assert.equal(m.to(box).length, 2); assert.deepEqual([m.to(far)[0].title, m.to(far)[0].body], ['A task is due', 'Buy 40 sacks']); await s.notices.look(Date.parse('2026-03-10T07:30:00Z')); await s.notices.look(Date.parse('2026-03-10T08:00:00Z')); assert.equal(m.to(box).length, 3); assert.equal(m.to(far).length, 1);
+  p.add({ list, title: 'Sell', due: '2026-03-01' }); await a.saved(); await s.notices.look(Date.parse('2026-03-11T08:00:00Z')); assert.deepEqual([m.to(far)[1].title, m.to(far)[1].path], ['2 tasks are due', '/tasks']); assert.equal(m.to(box)[3].title, 'A task is due'); p.change(one, { state: 'done' }); await a.saved(); await s.notices.look(Date.parse('2026-03-12T08:00:00Z')); assert.equal(m.to(box).length, 4);
 });

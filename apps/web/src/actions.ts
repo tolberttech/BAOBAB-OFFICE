@@ -1,6 +1,6 @@
 /** Things that can be started from several places: the home page, the command window and the editor. */
 import { api, ApiError, messageOf, request, type User } from './api.ts';
-import { createDocument, createForm, createPresentation, createSpreadsheet } from './documents.ts';
+import { createDocument, createForm, createPlan, createPresentation, createSpreadsheet } from './documents.ts';
 import { endOf } from './drive.ts';
 import { inOwnWords, language, t } from './i18n.ts';
 import { go } from './router.ts';
@@ -8,6 +8,7 @@ import { toast } from './ui/kit.tsx';
 import { DEFAULT_META } from '@baobab/docs';
 import { TEMPLATES, templateContent } from '@baobab/docs/templates';
 import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
+import { PLAN_TEMPLATES } from '@baobab/plans/templates';
 import { FORM_TEMPLATES } from '@baobab/forms/templates';
 import { SLIDE_TEMPLATES } from '@baobab/slides/templates';
 
@@ -31,6 +32,9 @@ export async function newSpreadsheet(user: User, template = 'blank') {
 }
 export async function newPresentation(user: User, template = 'blank') {
   try { go(`/p/${await createPresentation(await inOwnWords(SLIDE_TEMPLATES.find((x) => x.id === template)!.make()), { owner: user.name, folder: here })}`); } catch (e) { toast(messageOf(e), { error: true }); }
+}
+export async function newPlan(user: User, template = 'blank') {
+  try { go(`/t/${await createPlan(await inOwnWords(PLAN_TEMPLATES.find((x) => x.id === template)!.make()), { owner: user.name, folder: here })}`); } catch (e) { toast(messageOf(e), { error: true }); }
 }
 export async function newForm(user: User, template = 'blank') {
   try { go(`/q/${await createForm(await inOwnWords(FORM_TEMPLATES.find((x) => x.id === template)!.make()), { owner: user.name, folder: here })}`); } catch (e) { toast(messageOf(e), { error: true }); }

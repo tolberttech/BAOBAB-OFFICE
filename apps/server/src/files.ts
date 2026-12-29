@@ -2,18 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { cleanMeta, imageType, isAssetId, mediaType, plainText, sha256Hex, Y_BODY, Y_COMMENTS, Y_META, type Comment, type DocumentContent } from '@baobab/docs';
 import { Book, typedText, type Workbook } from '@baobab/sheets';
+import { planText, readPlan, type Plan } from '@baobab/plans';
 import { formText, openForm, readForm, type FormContent } from '@baobab/forms';
 import { readDeck, type Presentation } from '@baobab/slides';
 import { deckText } from '@baobab/slides/text';
 import { yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
+import { keepTasks, type Told } from './tasks.ts';
 import { record } from './accounts.ts';
 import type { Db, Queryable, Row } from './db.ts';
 import { forbidden, notFound, UserError } from './errors.ts';
 
 export type Role = 'owner' | 'editor' | 'viewer';
 /** What is edited in Baobab. */
-export type Made = 'document' | 'spreadsheet' | 'presentation' | 'form';
+export type Made = 'document' | 'spreadsheet' | 'presentation' | 'form' | 'plan';
 /** `file` is anything else: it is kept as it was uploaded. */
 export type Kind = Made | 'file';
 export interface FileInfo { /** The folder it is in, when this person can open that folder. */ folder: string | null; /** The bytes of an upload, and its name when it was uploaded. */ size: number | null; content: string | null; name: string | null; linked: boolean; id: string; kind: Kind; title: string; preview: string; /** The place where the words of a search stand. */ hit?: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null }
@@ -33,9 +35,9 @@ const info = (r: Row, me: string): FileInfo => ({
 });
 
 /** The whole content in plain form, as versions keep it. */
-export const readContent = (kind: Made, doc: Y.Doc): DocumentContent | Workbook | Presentation | FormContent => (kind === 'form' ? readForm(doc) : kind === 'spreadsheet' ? new Book(doc, { still: true }).toWorkbook() : kind === 'presentation' ? readDeck(doc) : readDocument(doc));
-/** The same for people with only a link: which answers of a quiz are right is not for them. */
-export const readOpen = (kind: Made, doc: Y.Doc) => (kind === 'form' ? openForm(readForm(doc)) : readContent(kind, doc));
+export const readContent = (kind: Made, doc: Y.Doc): DocumentContent | Workbook | Presentation | FormContent | Plan => (kind === 'plan' ? readPlan(doc) : kind === 'form' ? readForm(doc) : kind === 'spreadsheet' ? new Book(doc, { still: true }).toWorkbook() : kind === 'presentation' ? readDeck(doc) : readDocument(doc));
+/** The same for people with only a link: which answers of a quiz are right is not for them, nor what people said about a task. */
+export const readOpen = (kind: Made, doc: Y.Doc) => (kind === 'plan' ? ((p) => ({ ...p, tasks: p.tasks.map((t) => ({ ...t, comments: [], files: [] })) }))(readPlan(doc)) : kind === 'form' ? openForm(readForm(doc)) : readContent(kind, doc));
 export function readDocument(doc: Y.Doc): DocumentContent {
   const json = yXmlFragmentToProsemirrorJSON(doc.getXmlFragment(Y_BODY)) as DocumentContent['doc'];
   if (!json.content?.length) json.content = [{ type: 'paragraph' }];
@@ -43,6 +45,8 @@ export function readDocument(doc: Y.Doc): DocumentContent {
 }
 
 export class Files {
+  /** Told after the tasks of a plan were stored. */
+  onTasks: ((t: Told) => void) | null = null;
   db: Db; private limit: number;
   constructor(db: Db, storageLimit: number) { this.db = db; this.limit = storageLimit; }
 
@@ -126,6 +130,7 @@ export class Files {
         const content = randomUUID(); await q.query('INSERT INTO contents (id, file_id, name, size, part_size, complete, created_by) SELECT $1, $2, name, size, part_size, true, $3 FROM contents WHERE id = $4', [content, id, user, source.content]);
         await q.query('INSERT INTO parts (content_id, n, data) SELECT $1, n, data FROM parts WHERE content_id = $2', [content, source.content]); await q.query('UPDATE files SET content_id = $2 WHERE id = $1', [id, content]);
       }
+      if (source.kind === 'plan') await keepTasks(q, id, readPlan(doc), user);
       await q.query('INSERT INTO assets (file_id, hash, type, data) SELECT $1, hash, type, data FROM assets WHERE file_id = $2', [id, file]);
       await record(q, 'file_created', { user, file: id, detail: { copyOf: file } });
     });
@@ -176,17 +181,17 @@ export class Files {
 
   /** Merges with what is stored instead of replacing it, so two server processes holding the same file cannot lose each other's work. */
   async save(file: string, doc: Y.Doc, by: string | null): Promise<void> {
-    await this.db.tx(async (q) => {
+    let told: Told | null = null; await this.db.tx(async (q) => {
       const [r] = await q.query('SELECT state, kind FROM files WHERE id = $1 FOR UPDATE', [file]);
       if (!r) throw notFound();
       if (r.state) Y.applyUpdate(doc, r.state, 'store');
       const state = Buffer.from(Y.encodeStateAsUpdate(doc));
       if (state.length > MAX_STATE) throw new UserError(413, 'too_large', 'This file has grown too large to save.');
-      const body = r.kind === 'form' ? formText(readForm(doc)).slice(0, 200_000) : r.kind === 'spreadsheet' ? typedText(doc) : r.kind === 'presentation' ? deckText(doc) : plainText(readDocument(doc).doc).slice(0, 200_000), title = doc.getMap(Y_META).get('title');
+      const plan = r.kind === 'plan' ? readPlan(doc) : null, body = plan ? planText(plan).slice(0, 200_000) : r.kind === 'form' ? formText(readForm(doc)).slice(0, 200_000) : r.kind === 'spreadsheet' ? typedText(doc) : r.kind === 'presentation' ? deckText(doc) : plainText(readDocument(doc).doc).slice(0, 200_000), title = doc.getMap(Y_META).get('title');
       await q.query('UPDATE files SET state = $2, title = coalesce($3, title), body = $4, updated_at = now(), updated_by = coalesce($5, updated_by) WHERE id = $1', [file, state, typeof title === 'string' && title.trim() ? clean(title.trim().slice(0, 200)) : null, clean(body), by]);
       const [last] = await q.query(`SELECT 1 FROM versions WHERE file_id = $1 AND created_at > now() - interval '${AUTO_VERSION_MINUTES} minutes' LIMIT 1`, [file]);
-      if (!last) await this.addVersion(q, file, r.kind, doc, by, null);
-    });
+      if (!last) await this.addVersion(q, file, r.kind, doc, by, null); told = plan && await keepTasks(q, file, plan, by);
+    }); if (told) this.onTasks?.(told);
   }
 
   private async addVersion(q: Queryable, file: string, kind: Made, doc: Y.Doc, by: string | null, name: string | null): Promise<string> {

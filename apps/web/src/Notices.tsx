@@ -17,7 +17,7 @@ export function NoticeLine() { const { state } = useNotices(); return <div class
 /** The part of the settings. */
 export function NoticeSettings() {
   const { state, wants } = useNotices(), { busy, run } = useSwitch(), told = state === 'on' || state === 'open', q = wants.quiet, set = (part: Partial<Wants>) => void run(() => want(part));
-  const kinds: [Kind, string, string?][] = [['messages', t('Messages')], ['calls', t('Calls')], ['events', t('Reminders and invitations')], ['shares', t('Files shared with me')], ['forms', t('New answers to my forms')]];
+  const kinds: [Kind, string, string?][] = [['messages', t('Messages')], ['calls', t('Calls')], ['events', t('Reminders and invitations')], ['shares', t('Files shared with me')], ['forms', t('New answers to my forms')], ['tasks', t('Tasks for me, and what is due each morning')]];
   const tick = (on: boolean, change: (on: boolean) => void, label: string, about?: string) => <label className="forms-switch" key={label}><input type="checkbox" checked={on} onChange={(e) => change(e.target.checked)} /><span>{label}{about && <small>{about}</small>}</span></label>;
   return <section id="notices"><h2>{t('Notices on this device')}</h2><p>{says(state)}</p>
     {!told ? <On state={state} /> : <><div className="notice-kinds">{kinds.map(([k, label]) => tick(wants[k], (on) => set({ [k]: on }), label))}</div>

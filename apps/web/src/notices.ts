@@ -4,11 +4,11 @@ import { api, messageOf } from './api.ts';
 import { language, t } from './i18n.ts';
 import { keepApp } from './shell.ts';
 
-export type Kind = 'messages' | 'calls' | 'events' | 'forms' | 'shares';
+export type Kind = 'messages' | 'calls' | 'events' | 'forms' | 'shares' | 'tasks';
 export type Wants = Record<Kind, boolean> & { words: boolean; quiet: { from: string; to: string } | null };
 /** `on`: always. `open`: only while Baobab is open. `refused`: the person said no in the browser. `none`: this browser has no notices. */
 export type State = 'on' | 'open' | 'off' | 'refused' | 'none';
-export const ALL: Wants = { messages: true, calls: true, events: true, forms: true, shares: true, words: true, quiet: null };
+export const ALL: Wants = { messages: true, calls: true, events: true, forms: true, shares: true, tasks: true, words: true, quiet: null };
 
 const has = typeof Notification !== 'undefined', zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', first = (): State => (!has ? 'none' : Notification.permission === 'granted' ? 'open' : Notification.permission === 'denied' ? 'refused' : 'off');
 const kept = (): Wants => { try { return { ...ALL, ...(JSON.parse(localStorage.getItem('baobab-notices') ?? '{}') as Partial<Wants>) }; } catch { return ALL; } };

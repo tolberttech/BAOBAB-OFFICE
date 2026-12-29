@@ -155,6 +155,16 @@ A form is a file of the kind `form`, edited live like the others. What it holds 
 
 The live connection says `{ t: "form", file }` to everyone who may read the answers, and `{ t: "answered", file, title }` to the owner.
 
+## Tasks
+
+A plan is a file of the kind `plan`, edited live like the others. What it holds is in `packages/plans/src/model.ts`.
+
+| Request | Notes |
+| --- | --- |
+| `GET /tasks` | → `{ tasks }`: what was given to this person in any plan they can open, and what nobody has yet in their own plans. Finished ones for some days. |
+
+The live connection says `{ t: "tasks", file }` to people whose list may have changed.
+
 ## Notices
 
 For devices on which Baobab is closed, by the web push standards. One device for each place where a person is signed in; signing out ends it.
@@ -162,7 +172,7 @@ For devices on which Baobab is closed, by the web push standards. One device for
 | Request | Notes |
 | --- | --- |
 | `GET /me/notices` | → `{ key, wants }`. `key` is the public key of this server; `wants` is `null` when this device is not told. |
-| `PUT /me/notices` | `{ endpoint, seal, auth, zone, wants: { messages, calls, events, forms, shares, words, quiet } }`. `quiet` is `{ from, to }` or `null`. Only addresses of the known makers of browsers are taken. |
+| `PUT /me/notices` | `{ endpoint, seal, auth, zone, wants: { messages, calls, events, forms, shares, tasks, words, quiet } }`. `quiet` is `{ from, to }` or `null`. Only addresses of the known makers of browsers are taken. |
 | `DELETE /me/notices` | This device is not told any more |
 | `POST /me/notices/test` | → `{ sent }` |
 

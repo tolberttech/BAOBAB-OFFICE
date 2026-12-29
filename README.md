@@ -2,7 +2,7 @@
 
 **Create. Collaborate. Accomplish.** An African-born productivity platform that keeps working when the internet does not.
 
-Version 0.1 contains **Home**, **Baobab Drive**, **Baobab Writer**, **Baobab Sheets**, **Baobab Slides**, **Baobab Teams** (chats, channels and calls), **Baobab Calendar** and **Baobab Forms**. The other apps in the plan are not built yet, and the product does not pretend otherwise: see the [roadmap](docs/ROADMAP.md) and [what is missing](docs/LIMITATIONS.md).
+Version 0.1 contains **Home**, **Baobab Drive**, **Baobab Writer**, **Baobab Sheets**, **Baobab Slides**, **Baobab Teams** (chats, channels and calls), **Baobab Calendar**, **Baobab Forms** and **Baobab Planner**. The other apps in the plan are not built yet, and the product does not pretend otherwise: see the [roadmap](docs/ROADMAP.md) and [what is missing](docs/LIMITATIONS.md).
 
 What works today:
 
@@ -27,7 +27,8 @@ What works today:
 - Finding a time when all guests are free, from the busy times that people allow their teams to see.
 - Forms: eight kinds of question, parts, different ways on by answer, pictures, tests with marks, templates, questions pasted from text, two people making one form at once. Answers by an address or a code to scan, without an account and also without a connection; or only from accounts, once each, with or without names. Results together, one by one and as a table, filtered with a click, and to Excel, CSV and Sheets, where a spreadsheet can take in new answers by itself while people sort it and calculate with it. The form on paper as Word or PDF.
 - Languages: English and French, also in the ready-made files and in what the server says. It follows the browser, or is chosen in Settings. The French still waits for a check by a native speaker.
-- Notices also while Baobab is closed: messages, calls, reminders, invitations, shared files and form answers. Each device chooses what, with quiet hours, and without words on a locked screen if wanted.
+- Planner: tasks as a board, a table, a month, a timeline or numbers, moved by mouse, finger or keyboard. People, days, repeating, priority, labels, steps, notes, files, comments, filters, tasks pasted from text, seven templates, to Excel and PDF. "My tasks" gathers what one person has to do from all plans, also without a connection.
+- Notices also while Baobab is closed: messages, calls, reminders, invitations, shared files, form answers, new tasks and each morning what is due. Each device chooses what, with quiet hours, and without words on a locked screen if wanted.
 - Version history: automatic and named versions, preview and restore.
 - Search inside files, light and dark theme, phone to desktop, installable as a web app.
 
@@ -60,9 +61,10 @@ npm run check      # types, tests, build, browser tests
 | `packages/sheets` | The spreadsheet format, functions, calculation, XLSX and CSV import and export, templates. Runs in the browser and on the server. |
 | `packages/slides` | The presentation format, themes, PPTX import and export, templates. Runs in the browser and on the server. |
 | `packages/calendar` | When events happen: rules, time zones, changed days, .ics import and export. Runs in the browser and on the server. |
+| `packages/plans` | What a plan is: tasks, lists, days, repeating, filters, templates, tasks from text, the table for Excel. |
 | `packages/forms` | What a form is, the way through it, checking and marking answers, results, tables, the paper version. The browser and the server use the same rules. |
 | `apps/server` | API, live editing, storage, PDF. `migrations/` holds the database. |
-| `apps/web` | The app people see: Home, Writer, Sheets, Slides, Teams, Calendar, Forms, organisations, settings, offline storage. |
+| `apps/web` | The app people see: Home, Writer, Sheets, Slides, Teams, Calendar, Forms, Planner, organisations, settings, offline storage. |
 | `e2e` | Browser tests that use the app as a person would. |
 
 Documents: [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [API](docs/API.md) · [Security](docs/SECURITY.md) · [Deployment](docs/DEPLOYMENT.md) · [Licensing](docs/LICENSING.md) · [Limitations](docs/LIMITATIONS.md)

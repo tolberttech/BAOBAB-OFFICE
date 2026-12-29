@@ -78,10 +78,13 @@ export class TeamStore {
   onAnswered: (file: string, title: string) => void = () => {};
   /** Open forms that want to know when their answers or settings change. */
   forms = new Set<(file: string, changed: boolean) => void>();
+  /** Whoever shows this person's tasks. */
+  tasks = new Set<() => void>();
   private hear(e: { t: string } & Record<string, any>) {
     if (e.t === 'ready') { this.attempt = 0; this.inView(); void this.refresh().then(() => { this.online = true; this.tell(); this.line.back(); void sendAll(); }).catch(() => this.ws?.close()); this.onCalendar(); }
     else if (e.t === 'calendar') this.onCalendar();
     else if (e.t === 'form') { for (const f of this.forms) f(e.file, !!e.changed); }
+    else if (e.t === 'tasks') { for (const f of this.tasks) f(); }
     else if (e.t === 'answered') this.onAnswered(e.file, e.title);
     else if (e.t === 'call') { this.newer.add(e.chat); if (e.call) this.calls.set(e.chat, e.call); else this.calls.delete(e.chat); this.tell(); this.line.changed(e.chat); }
     else if (['joined', 'signal', 'call-refused', 'call-moved', 'declined'].includes(e.t)) this.line.hear(e);

@@ -11,6 +11,7 @@ import { t } from '../i18n.ts';
 import type { DocSession, SessionState } from '../session.ts';
 import { teamStore } from '../teams/store.ts';
 import { Button, colorOf, Dialog, download, IconButton, MenuItem, toast } from '../ui/kit.tsx';
+import { COLOR_NAMES } from '../ui/colors.ts';
 import { Collect, type Info } from './Collect.tsx';
 import { Done } from './Done.tsx';
 import { Grow, Questions } from './Edit.tsx';
@@ -52,7 +53,7 @@ function Workspace({ live, session, state, user }: { live: LiveForm; session: Do
           <Questions form={form} live={live} editable={editable} picture={picture} onPicture={(id) => void addPicture(id)} chosen={chosen} choose={setChosen} onText={() => setText(true)} others={others} /></div>}
       </div>
       {panel && <aside className="panel-side"><header><h2>{panel === 'look' ? t('Look and settings') : t('Versions')}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>{panel === 'versions' ? <Versions<FormContent> session={session} editable={editable} connected={connected} preview={(c) => <div className="forms-version"><Look file={file} content={cleanForm(c)} /></div>} restore={(c) => { live.undo.stopCapturing(); fillForm(session.doc, cleanForm(c), HERE); }} /> : <fieldset disabled={!editable} className="forms-settings">
-        <fieldset className="cal-colors"><legend>{t('Color')}</legend>{COLORS.map((c) => <label key={c} data-color={c} title={t(c)}><input type="radio" name="form-color" aria-label={t(c)} checked={form.color === c} onChange={() => live.set({ color: c })} />{form.color === c && <span aria-hidden="true">✓</span>}</label>)}</fieldset>
+        <fieldset className="cal-colors"><legend>{t('Color')}</legend>{COLORS.map((c) => <label key={c} data-color={c} title={t(COLOR_NAMES[c]!)}><input type="radio" name="form-color" aria-label={t(COLOR_NAMES[c]!)} checked={form.color === c} onChange={() => live.set({ color: c })} />{form.color === c && <span aria-hidden="true">✓</span>}</label>)}</fieldset>
         {form.picture ? <label className="field">{t('What the picture on top shows')}<input value={form.picture.alt} maxLength={500} onChange={(e) => live.set({ picture: { ...form.picture!, alt: e.target.value } })} /></label> : <Button icon={<ImagePlus />} onClick={() => void addPicture(null)}>{t('Add a picture on top')}</Button>}
         <label className="forms-switch"><input type="checkbox" checked={form.progress} onChange={(e) => live.set({ progress: e.target.checked })} /><span>{t('Show how far people are')}<small>{t('When the form has several parts')}</small></span></label>
         <label className="field">{t('Said after sending')}<textarea rows={3} value={form.thanks} maxLength={2000} placeholder={t('Thank you.')} onChange={(e) => live.set({ thanks: e.target.value })} /></label>
