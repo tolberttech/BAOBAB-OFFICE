@@ -90,7 +90,7 @@ Not built: Mail, Calendar, Forms, Grandpa AI, desktop apps, organisations, billi
 - A shared screen comes without its sound. No recording, no subtitles, no blurred background, and no guests without an account.
 - Calls were tested in Chromium with an artificial camera and microphone, on one computer. They have not been tested between real networks, in Firefox or in Safari.
 - A call rings only while Baobab is open. When the server starts again, calls end and must be started anew.
-- No pinned messages, polls or planned messages.
+- No messages planned for later. Polls show who chose what: there are no secret ones.
 - News arrives while Baobab is open, also behind other windows. Nothing arrives while it is closed: that needs a push service.
 - A file sent in a chat opens for its people while the message exists. This holds for files of the person who sends it. A file of someone else opens only for people who may already see it.
 - People who are added to a chat can read everything written before. The app says so when they are added.

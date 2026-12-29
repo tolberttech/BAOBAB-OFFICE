@@ -9,7 +9,9 @@ export type ChatKind = 'direct' | 'group' | 'channel';
 export interface SentFile { /** Empty once the file was deleted. */ id: string | null; name: string; kind: string; role: 'viewer' | 'editor' | null }
 /** What happened in a chat, told between the messages. */
 export interface ChatEvent { did: 'made' | 'added' | 'removed' | 'left' | 'renamed' | 'called'; people?: string[]; name?: string; /** Of a call: how long, how many people were in it, and whether it began with a camera. */ seconds?: number; count?: number; video?: boolean }
-export interface Message { id: string; chat: string; n: number; rev: number; by: string | null; name: string | null; body: string; event: ChatEvent | null; replyTo: string | null; mentions: string[]; everyone: boolean; at: string; edited: boolean; deleted: boolean; files: SentFile[]; reactions: { emoji: string; by: string[] }[] }
+/** choices[n] was chosen by votes[n]. */
+export interface Poll { choices: string[]; many: boolean; closed: boolean; votes: string[][] }
+export interface Message { id: string; chat: string; n: number; rev: number; by: string | null; name: string | null; body: string; event: ChatEvent | null; replyTo: string | null; mentions: string[]; everyone: boolean; at: string; edited: boolean; deleted: boolean; files: SentFile[]; reactions: { emoji: string; by: string[] }[]; poll: Poll | null; pinned: boolean }
 export interface Person { id: string; name: string }
 export interface Chat { id: string; kind: ChatKind; team: string | null; name: string; about: string; closed: boolean; main: boolean; createdBy: string | null; /** Not given for channels that are open to the whole team. */ people: Person[] | null; /** Up to where the others have read, in chats without a team. */ reads: Record<string, number>; readTo: number; unread: number; mentioned: number; muted: boolean; pinned: boolean; blocked: boolean; /** Notes to oneself. */ self: boolean; last: { n: number; name: string | null; by: string | null; body: string; files: number; event: ChatEvent | null; at: string } | null; at: string }
 export interface Team { id: string; name: string; about: string; people: (Person & { role: 'owner' | 'member' })[] }
@@ -17,12 +19,13 @@ export interface Team { id: string; name: string; about: string; people: (Person
 /** People somebody shares a chat, a team or a file with. */
 const CIRCLE = `SELECT p.id FROM chats_of($1) c, LATERAL people_of(c.id) p UNION SELECT s.user_id FROM shares s JOIN files f ON f.id = s.file_id WHERE f.owner_id = $1 UNION SELECT f.owner_id FROM shares s JOIN files f ON f.id = s.file_id WHERE s.user_id = $1`;
 const PAGE = 40, SYNC = 500, MAX_PEOPLE = 500;
-const MESSAGE = `SELECT m.id, m.chat_id, m.n::float8 AS n, m.rev::float8 AS rev, m.user_id, u.name, m.body, m.event, m.reply_to, m.mentions, m.everyone, m.created_at, m.edited_at, m.deleted_at,
+const MESSAGE = `SELECT m.id, m.chat_id, m.n::float8 AS n, m.rev::float8 AS rev, m.user_id, u.name, m.body, m.event, m.reply_to, m.mentions, m.everyone, m.created_at, m.edited_at, m.deleted_at, m.poll, m.pinned_at,
+  CASE WHEN m.poll IS NOT NULL THEN (SELECT json_agg(json_build_object('c', v.choice, 'u', v.user_id)) FROM votes v WHERE v.message_id = m.id) END AS votes,
   (SELECT json_agg(json_build_object('id', f.file_id, 'name', f.name, 'kind', f.kind, 'role', f.role) ORDER BY f.n) FROM message_files f WHERE f.message_id = m.id) AS files,
   (SELECT json_agg(json_build_object('emoji', r.emoji, 'by', r.by) ORDER BY r.first) FROM (SELECT emoji, json_agg(user_id ORDER BY created_at) AS by, min(created_at) AS first FROM reactions WHERE message_id = m.id GROUP BY emoji) r) AS reactions
   FROM messages m LEFT JOIN users u ON u.id = m.user_id`;
 const list = (v: unknown): string[] => (Array.isArray(v) ? v : String(v ?? '').replace(/[{}]/g, '').split(',').filter(Boolean));
-const message = (r: Row): Message => ({ id: r.id, chat: r.chat_id, n: r.n, rev: r.rev, by: r.user_id, name: r.name, body: r.body, event: r.event, replyTo: r.reply_to, mentions: list(r.mentions), everyone: r.everyone, at: r.created_at, edited: !!r.edited_at, deleted: !!r.deleted_at, files: r.files ?? [], reactions: r.reactions ?? [] });
+const message = (r: Row): Message => ({ id: r.id, chat: r.chat_id, n: r.n, rev: r.rev, by: r.user_id, name: r.name, body: r.body, event: r.event, replyTo: r.reply_to, mentions: list(r.mentions), everyone: r.everyone, at: r.created_at, edited: !!r.edited_at, deleted: !!r.deleted_at, files: r.files ?? [], reactions: r.reactions ?? [], pinned: !!r.pinned_at, poll: r.poll ? { ...r.poll, votes: r.poll.choices.map((_: string, i: number) => (r.votes ?? []).flatMap((v: { c: number; u: string }) => (v.c === i ? [v.u] : []))) } : null });
 const gone = () => notFound('This chat does not exist, or you are not in it.');
 
 export class Teams {
@@ -197,12 +200,12 @@ export class Teams {
   // ---- Messages --------------------------------------------------------------------------------------------------------------------
 
   /** The browser chooses the id, so a message that was sent twice over a bad connection appears once. */
-  async post(user: string, chat: string, id: string, b: { body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; role: 'viewer' | 'editor' }[] }): Promise<Message> {
+  async post(user: string, chat: string, id: string, b: { body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; role: 'viewer' | 'editor' }[]; poll?: { choices: string[]; many: boolean } | null }): Promise<Message> {
     await this.db.tx(async (q) => {
       const c = await this.access(q, user, chat); if (await this.apart(q, user, chat, c.kind)) throw forbidden('This message cannot be sent, because one of you has blocked the other.');
       let reply: string | null = null; if (b.replyTo) { const [r] = await q.query('SELECT id, reply_to FROM messages WHERE id = $1 AND chat_id = $2', [b.replyTo, chat]); /* In a channel everything under a post answers the post itself. */ reply = r ? (c.kind === 'channel' ? r.reply_to ?? r.id : r.id) : null; }
       const inside = new Set((await q.query('SELECT id FROM people_of($1)', [chat])).map((r) => r.id)); await this.order(q);
-      const [made] = await q.query(`INSERT INTO messages (id, chat_id, n, rev, user_id, body, reply_to, mentions, everyone) SELECT $1, $2, x.n, x.n, $3, $4, $5, $6::uuid[], $7 FROM (SELECT nextval('message_rev') AS n) x ON CONFLICT (id) DO NOTHING RETURNING id`, [id, chat, user, clean(b.body), reply, b.mentions.filter((m) => inside.has(m)), b.everyone && c.kind !== 'direct']);
+      const [made] = await q.query(`INSERT INTO messages (id, chat_id, n, rev, user_id, body, reply_to, mentions, everyone, poll) SELECT $1, $2, x.n, x.n, $3, $4, $5, $6::uuid[], $7, $8::jsonb FROM (SELECT nextval('message_rev') AS n) x ON CONFLICT (id) DO NOTHING RETURNING id`, [id, chat, user, clean(b.body), reply, b.mentions.filter((m) => inside.has(m)), b.everyone && c.kind !== 'direct', b.poll ? JSON.stringify({ choices: b.poll.choices.map(clean), many: b.poll.many, closed: false }) : null]);
       if (!made) { const [there] = await q.query('SELECT user_id, chat_id FROM messages WHERE id = $1', [id]); if (there?.user_id !== user || there.chat_id !== chat) throw new UserError(409, 'id_taken', 'This message could not be sent. Try again.'); return; }
       for (const [n, f] of b.files.entries()) {
         // Only the owner of a file can open it to others. Anyone else sends a card that opens for those who may.
@@ -220,12 +223,12 @@ export class Teams {
     if (m.user_id !== user && !(others && c.team_role === 'owner')) throw forbidden('You can only change your own messages.'); return m;
   }
   async edit(user: string, chat: string, id: string, b: { body: string; mentions: string[]; everyone: boolean }): Promise<Message> {
-    await this.db.tx(async (q) => { await this.own(q, user, chat, id, false); if (!b.body.trim() && !(await q.query('SELECT 1 FROM message_files WHERE message_id = $1', [id])).length) throw new UserError(400, 'empty', 'A message needs words. Delete it instead.'); const inside = new Set((await q.query('SELECT id FROM people_of($1)', [chat])).map((r) => r.id)); await this.order(q); await q.query(`UPDATE messages SET body = $2, mentions = $3::uuid[], everyone = $4, edited_at = now(), rev = nextval('message_rev') WHERE id = $1`, [id, clean(b.body), b.mentions.filter((m) => inside.has(m)), b.everyone]); });
+    await this.db.tx(async (q) => { const m = await this.own(q, user, chat, id, false); if (m.poll) throw new UserError(409, 'poll', 'People have chosen by these words. Delete the poll and ask again instead.'); if (!b.body.trim() && !(await q.query('SELECT 1 FROM message_files WHERE message_id = $1', [id])).length) throw new UserError(400, 'empty', 'A message needs words. Delete it instead.'); const inside = new Set((await q.query('SELECT id FROM people_of($1)', [chat])).map((r) => r.id)); await this.order(q); await q.query(`UPDATE messages SET body = $2, mentions = $3::uuid[], everyone = $4, edited_at = now(), rev = nextval('message_rev') WHERE id = $1`, [id, clean(b.body), b.mentions.filter((m) => inside.has(m)), b.everyone]); });
     return this.message(user, id);
   }
   /** Takes the words away for everyone, and closes the files that were sent with it. Gives those files back. */
   async remove(user: string, chat: string, id: string): Promise<{ message: Message; files: string[] }> {
-    const files = await this.db.tx(async (q) => { await this.own(q, user, chat, id, true); await this.order(q); const gone = await q.query('DELETE FROM message_files WHERE message_id = $1 RETURNING file_id', [id]); await q.query('DELETE FROM reactions WHERE message_id = $1', [id]); await q.query(`UPDATE messages SET body = '', mentions = '{}', everyone = false, deleted_at = now(), rev = nextval('message_rev') WHERE id = $1`, [id]); return gone.flatMap((r) => (r.file_id ? [r.file_id as string] : [])); });
+    const files = await this.db.tx(async (q) => { await this.own(q, user, chat, id, true); await this.order(q); const gone = await q.query('DELETE FROM message_files WHERE message_id = $1 RETURNING file_id', [id]); await q.query('DELETE FROM reactions WHERE message_id = $1', [id]); await q.query('DELETE FROM votes WHERE message_id = $1', [id]); await q.query(`UPDATE messages SET body = '', poll = NULL, pinned_at = NULL, mentions = '{}', everyone = false, deleted_at = now(), rev = nextval('message_rev') WHERE id = $1`, [id]); return gone.flatMap((r) => (r.file_id ? [r.file_id as string] : [])); });
     return { message: await this.message(user, id), files };
   }
   async react(user: string, chat: string, id: string, emoji: string, on: boolean): Promise<Message> {
@@ -236,11 +239,24 @@ export class Teams {
     });
     return this.message(user, id);
   }
+  /** Any change to a message that everyone in the chat may make. */
+  private async touch(user: string, chat: string, id: string, f: (q: Queryable, m: Row, c: Row) => Promise<unknown>): Promise<Message> {
+    await this.db.tx(async (q) => { const c = await this.access(q, user, chat), [m] = await q.query('SELECT * FROM messages WHERE id = $1 AND chat_id = $2 AND deleted_at IS NULL AND event IS NULL FOR UPDATE', [id, chat]); if (!m) throw notFound('This message does not exist any more.'); await f(q, m, c); await this.order(q); await q.query(`UPDATE messages SET rev = nextval('message_rev') WHERE id = $1`, [id]); }); return this.message(user, id);
+  }
+  /** All choices of this person, in place of their earlier ones. */
+  async vote(user: string, chat: string, id: string, choices: number[]) {
+    return this.touch(user, chat, id, async (q, m) => { if (!m.poll) throw new UserError(400, 'no_poll', 'This message is not a poll.'); if (m.poll.closed) throw new UserError(409, 'closed', 'This poll has ended.'); const some = [...new Set(choices)]; if (some.some((c) => c >= m.poll.choices.length) || (!m.poll.many && some.length > 1)) throw new UserError(400, 'choice', 'This choice is not possible.'); await q.query('DELETE FROM votes WHERE message_id = $1 AND user_id = $2', [id, user]); for (const c of some) await q.query('INSERT INTO votes (message_id, user_id, choice) VALUES ($1, $2, $3)', [id, user, c]); });
+  }
+  async endPoll(user: string, chat: string, id: string, closed: boolean) { return this.touch(user, chat, id, async (q, m) => { if (!m.poll) throw new UserError(400, 'no_poll', 'This message is not a poll.'); if (m.user_id !== user) throw forbidden('Only the person who asked can end this poll.'); await q.query('UPDATE messages SET poll = $2::jsonb WHERE id = $1', [id, JSON.stringify({ ...m.poll, closed })]); }); }
+  async pin(user: string, chat: string, id: string, on: boolean) {
+    return this.touch(user, chat, id, async (q) => { if (on && (await q.query('SELECT count(*)::int AS n FROM messages WHERE chat_id = $1 AND pinned_at IS NOT NULL AND id <> $2', [chat, id]))[0]!.n >= 50) throw new UserError(400, 'full', 'A chat can have 50 pinned messages. Take one off first.'); await q.query(`UPDATE messages SET pinned_at = ${on ? 'coalesce(pinned_at, now())' : 'NULL'} WHERE id = $1`, [id]); });
+  }
+  async pinned(user: string, chat: string): Promise<Message[]> { await this.access(this.db, user, chat); return (await this.db.query(`${MESSAGE} WHERE m.chat_id = $1 AND m.pinned_at IS NOT NULL ORDER BY m.pinned_at DESC`, [chat])).map(message); }
   /** The files a chat lets its people open, for closing them when somebody leaves. */
   async filesOf(chats: string[]): Promise<string[]> { return chats.length ? (await this.db.query('SELECT DISTINCT f.file_id FROM message_files f JOIN messages m ON m.id = f.message_id WHERE f.role IS NOT NULL AND f.file_id IS NOT NULL AND m.chat_id = ANY($1::uuid[])', [chats])).map((r) => r.file_id) : []; }
   async chatsOf(team: string): Promise<string[]> { return (await this.db.query('SELECT id FROM chats WHERE team_id = $1', [team])).map((r) => r.id); }
   /** Everything this person wrote or was sent, for the export of their data. */
-  async export(user: string) { return (await this.db.query(`SELECT c.kind, coalesce(nullif(c.name, ''), (SELECT string_agg(u.name, ', ' ORDER BY u.name) FROM people_of(c.id) p JOIN users u ON u.id = p.id)) AS chat, t.name AS team, (SELECT json_agg(json_build_object('at', m.created_at, 'by', u.name, 'text', m.body, 'files', (SELECT json_agg(f.name) FROM message_files f WHERE f.message_id = m.id)) ORDER BY m.n) FROM messages m LEFT JOIN users u ON u.id = m.user_id WHERE m.chat_id = c.id AND m.deleted_at IS NULL AND m.event IS NULL) AS messages FROM chats c LEFT JOIN teams t ON t.id = c.team_id WHERE c.id IN (SELECT x.id FROM chats_of($1) x) ORDER BY c.created_at`, [user])); }
+  async export(user: string) { return (await this.db.query(`SELECT c.kind, coalesce(nullif(c.name, ''), (SELECT string_agg(u.name, ', ' ORDER BY u.name) FROM people_of(c.id) p JOIN users u ON u.id = p.id)) AS chat, t.name AS team, (SELECT json_agg(json_build_object('at', m.created_at, 'by', u.name, 'text', m.body, 'choices', m.poll -> 'choices', 'files', (SELECT json_agg(f.name) FROM message_files f WHERE f.message_id = m.id)) ORDER BY m.n) FROM messages m LEFT JOIN users u ON u.id = m.user_id WHERE m.chat_id = c.id AND m.deleted_at IS NULL AND m.event IS NULL) AS messages FROM chats c LEFT JOIN teams t ON t.id = c.team_id WHERE c.id IN (SELECT x.id FROM chats_of($1) x) ORDER BY c.created_at`, [user])); }
   /** The chats through which a file can be opened. */
   async chatsWith(file: string) { return (await this.db.query(`SELECT c.id, c.kind, coalesce(nullif(c.name, ''), (SELECT string_agg(u.name, ', ' ORDER BY u.name) FROM people_of(c.id) p JOIN users u ON u.id = p.id)) AS name, t.name AS team, min(f.role) AS role FROM message_files f JOIN messages m ON m.id = f.message_id JOIN chats c ON c.id = m.chat_id LEFT JOIN teams t ON t.id = c.team_id WHERE f.file_id = $1 AND f.role IS NOT NULL GROUP BY c.id, t.name`, [file])); }
 }

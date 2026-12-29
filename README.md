@@ -20,7 +20,7 @@ What works today:
 - PDF tools on the device: sign, write, draw, mark, add notes, fill in forms, turn, reorder, take out and add pages, join PDFs and photos into one.
 - Offline: open the app, work, and create files without a connection. Changes merge when it returns, including when two people changed the same file.
 - Sharing with named people as viewer or editor, and working together live.
-- Teams: chats with one person or a group, and teams with channels for their subjects, open or for chosen people. Posts with answers, mentions, reactions, pictures and files, formatting, search, who is online, who is writing and who has read it. Messages can be read and written offline.
+- Teams: chats with one person or a group, and teams with channels for their subjects, open or for chosen people. Posts with answers, mentions, reactions, polls, pinned messages, pictures and files, formatting, search, who is online, who is writing and who has read it. Messages can be read and written offline.
 - Calls for up to 8 people, with voice, camera, screen sharing and a hand to put up. A call can go into a corner while you work on. "Only voices" saves data.
 - Version history: automatic and named versions, preview and restore.
 - Search inside files, light and dark theme, phone to desktop, installable as a web app.

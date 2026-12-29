@@ -78,3 +78,15 @@ test('only a signed-in page of this site can listen', async (t) => {
   assert.equal(await refused({ origin: s.base }), 401); assert.equal(await refused({ cookie: ama.cookie, origin: 'https://evil.example' }), 403);
   const a = await listen(t, s.base, ama); let code = 0; a.ws.on('close', (c) => { code = c; }); a.ws.send('not json'); await until(() => code === 4400);
 });
+
+test('polls count each person once and keep their choices; pinned messages stay in reach', async (t) => {
+  const s = await start(t), ama = await s.person(), kofi = await s.person(), esi = await s.person(), chat = (await make(ama, 'group', [kofi.email])).json.id as string, at = `/api/chats/${chat}/messages`, k = await listen(t, s.base, kofi), id = randomUUID();
+  assert.equal((await say(ama, chat, 'When?', { poll: { choices: ['Monday'] } })).status, 400); assert.equal((await say(ama, chat, '', { poll: { choices: ['a', 'b'] } })).status, 400);
+  const made = await say(ama, chat, 'When?', { poll: { choices: ['Monday', 'Friday'], many: false } }, id); assert.deepEqual(made.json.poll, { choices: ['Monday', 'Friday'], many: false, closed: false, votes: [[], []] });
+  const vote = (p: Person, ...choices: number[]) => p.call('PUT', `${at}/${id}/vote`, { choices }); assert.equal((await vote(kofi, 0, 1)).status, 400); assert.equal((await vote(kofi, 2)).status, 400); assert.equal((await vote(esi, 0)).status, 404);
+  await vote(kofi, 0); await vote(kofi, 1); assert.deepEqual((await vote(ama, 1)).json.poll.votes.map((v: string[]) => v.toSorted()), [[], [ama.id, kofi.id].toSorted()]); await until(() => k.of('message').at(-1)?.message.poll?.votes[1].length === 2); assert.deepEqual((await vote(ama)).json.poll.votes, [[], [kofi.id]]);
+  assert.equal((await ama.call('PATCH', `${at}/${id}`, { body: 'Who?' })).status, 409); assert.equal((await kofi.call('PUT', `${at}/${id}/poll`, { closed: true })).status, 403); assert.equal((await ama.call('PUT', `${at}/${id}/poll`, { closed: true })).json.poll.closed, true); assert.equal((await vote(kofi, 0)).status, 409); assert.equal((await kofi.call('PUT', `${at}/${(await say(ama, chat, 'Just words')).json.id}/vote`, { choices: [0] })).status, 400);
+  // Pinned by anyone in the chat, seen by all of them, gone with the message.
+  assert.equal((await esi.call('PUT', `${at}/${id}/pin`, { on: true })).status, 404); assert.equal((await kofi.call('PUT', `${at}/${id}/pin`, { on: true })).json.pinned, true); assert.deepEqual((await ama.call('GET', `/api/chats/${chat}/pinned`)).json.map((m: Message) => m.id), [id]); assert.equal((await esi.call('GET', `/api/chats/${chat}/pinned`)).status, 404);
+  const gone = (await ama.call('DELETE', `${at}/${id}`)).json as Message; assert.equal(gone.poll, null); assert.equal(gone.pinned, false); assert.deepEqual((await kofi.call('GET', `/api/chats/${chat}/pinned`)).json, []);
+});

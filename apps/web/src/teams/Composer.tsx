@@ -1,19 +1,21 @@
 /** Where a message is written. Enter sends it, Shift and Enter start a new line. */
-import { Bold, Code, HardDrive, Italic, List, Paperclip, SendHorizontal, Smile, Strikethrough, Upload, X } from 'lucide-react';
+import { BarChart3, Bold, Code, HardDrive, Italic, List, Paperclip, SendHorizontal, Smile, Strikethrough, Upload, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { messageOf, type Kind } from '../api.ts';
 import { pickFiles, upload } from '../drive.ts';
 import { KindIcon } from '../Files.tsx';
 import { t } from '../i18n.ts';
 import { Button, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 import { Face, PickFiles, Signs } from './parts.tsx';
+import { NewPoll } from './Poll.tsx';
 import type { Message, Someone, TeamStore } from './store.ts';
 import { flat, meant } from './words.ts';
 
 interface Added { id: string; name: string; kind: Kind; /** Only its owner can open a file to others. */ mine: boolean }
 const drafts = new Map<string, string>();
 export function Composer({ store, chat, answer, edit, label, onDone, focus }: { store: TeamStore; chat: string; answer?: Message | null; edit?: Message | null; label: string; /** After sending, and when giving up an answer or a change. */ onDone?: () => void; focus?: boolean }) {
-  const key = `${chat} ${edit?.id ?? answer?.id ?? ''}`, [text, setText] = useState(() => edit?.body ?? drafts.get(key) ?? ''), [files, setFiles] = useState<Added[]>([]), [role, setRole] = useState<'viewer' | 'editor'>('viewer'), [picking, setPicking] = useState(false), [at, setAt] = useState(0), [ask, setAsk] = useState<{ from: number; q: string } | null>(null), box = useRef<HTMLTextAreaElement>(null), wish = useRef<number | null>(null);
+  const key = `${chat} ${edit?.id ?? answer?.id ?? ''}`, [text, setText] = useState(() => edit?.body ?? drafts.get(key) ?? ''), [files, setFiles] = useState<Added[]>([]), [role, setRole] = useState<'viewer' | 'editor'>('viewer'), [picking, setPicking] = useState(false), [asking, setAsking] = useState(false), [at, setAt] = useState(0), [ask, setAsk] = useState<{ from: number; q: string } | null>(null), box = useRef<HTMLTextAreaElement>(null), wish = useRef<number | null>(null);
   const c = store.chat(chat), people = store.peopleOf(chat), touch = matchMedia('(pointer: coarse)').matches;
   useEffect(() => { if (!edit) { if (text) drafts.set(key, text); else drafts.delete(key); } }, [text, key, edit]);
   useEffect(() => { if (focus || edit || answer) box.current?.focus(); }, [focus, edit, answer]);
@@ -46,11 +48,12 @@ export function Composer({ store, chat, answer, edit, label, onDone, focus }: { 
       {files.length > 0 && <div className="added"><ul aria-label={t('Files to send')}>{files.map((f) => <li key={f.id}><KindIcon file={{ kind: f.kind, title: f.name }} /><span>{f.name}</span><IconButton label={t('Take {name} out', { name: f.name })} onClick={() => setFiles(files.filter((x) => x.id !== f.id))}><X /></IconButton></li>)}</ul>
         {files.some((f) => f.mine) ? <label>{t('People here can')} <select value={role} onChange={(e) => setRole(e.target.value as 'viewer')}><option value="viewer">{t('read')}</option><option value="editor">{t('read and change')}</option></select></label> : null}{files.some((f) => !f.mine) && <small>{t('Files of others open only for people who may already see them.')}</small>}</div>}
       <div className="composer-tools">
-        {!edit && <Popover menu label={t('Send a file')} button={<Paperclip />}>{() => <><MenuItem icon={<Upload />} onClick={() => void pickFiles().then((l) => take(l.map((x) => x.file)))}>{t('From this device')}</MenuItem><MenuItem icon={<HardDrive />} onClick={() => setPicking(true)}>{t('From Baobab')}</MenuItem></>}</Popover>}
+        {!edit && <Popover menu label={t('Send a file or a poll')} button={<Paperclip />}>{() => <><MenuItem icon={<Upload />} onClick={() => void pickFiles().then((l) => take(l.map((x) => x.file)))}>{t('From this device')}</MenuItem><MenuItem icon={<HardDrive />} onClick={() => setPicking(true)}>{t('From Baobab')}</MenuItem><MenuItem icon={<BarChart3 />} onClick={() => setAsking(true)}>{t('Poll')}</MenuItem></>}</Popover>}
         <Popover label={t('Picture signs')} button={<Smile />}>{(close) => <Signs onPick={(s) => { close(); put(s); }} />}</Popover>
         <span className="looks"><IconButton label={t('Bold')} onClick={() => wrap('*')}><Bold /></IconButton><IconButton label={t('Italic')} onClick={() => wrap('_')}><Italic /></IconButton><IconButton label={t('Strikethrough')} onClick={() => wrap('~')}><Strikethrough /></IconButton><IconButton label={t('Code')} onClick={() => wrap('`')}><Code /></IconButton><IconButton label={t('List')} onClick={lines}><List /></IconButton></span>
         <span className="space" /><Button type="submit" look="primary" icon={<SendHorizontal />} disabled={!text.trim() && !files.length}>{edit ? t('Save') : t('Send')}</Button>
       </div>
+      {asking && createPortal(<NewPoll onClose={() => setAsking(false)} onSend={(question, poll) => { setAsking(false); void store.send(chat, { body: question, replyTo: answer?.id ?? null, mentions: [], everyone: false, files: [], poll }); onDone?.(); }} />, document.body)}
       {picking && <PickFiles onClose={() => setPicking(false)} onPick={(l) => { setPicking(false); setFiles((old) => [...old, ...l.filter((f) => !old.some((o) => o.id === f.id)).map((f) => ({ id: f.id, name: f.title, kind: f.kind, mine: f.role === 'owner' }))].slice(0, 20)); }} />}
     </form>
   );

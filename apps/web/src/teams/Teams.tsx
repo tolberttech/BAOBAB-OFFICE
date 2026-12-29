@@ -8,6 +8,7 @@ import { go } from '../router.ts';
 import { Button, Dialog, Field, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 import { askNotify, mayNotify, newsSeen } from './notify.ts';
 import { Face, Offline, PickPeople } from './parts.tsx';
+import { Pinned } from './Poll.tsx';
 import { lastWords, teamStore, type Chat, type Message, type Someone, type Team, type TeamStore } from './store.ts';
 import { Talk } from './Talk.tsx';
 import { flat } from './words.ts';
@@ -28,7 +29,7 @@ export default function Teams({ user, path }: { user: User; path: string }) {
       <Offline store={store} />
       <div className="desk">
         <Lists store={store} at={at} onAsk={setAsk} />
-        {q.trim().length > 1 ? <Found store={store} q={q} onOpen={(m) => void jump(m)} /> : at === 'activity' ? <Activity store={store} onOpen={(m) => void jump(m)} /> : chat ? <main className="talk" key={chat.id}><TalkBar store={store} chat={chat} panel={panel} onPanel={setPanel} onAsk={setAsk} /><Going store={store} chat={chat} /><Talk store={store} chat={chat} aim={aim} onAimed={aimed} /></main>
+        {q.trim().length > 1 ? <Found store={store} q={q} onOpen={(m) => void jump(m)} /> : at === 'activity' ? <Activity store={store} onOpen={(m) => void jump(m)} /> : chat ? <main className="talk" key={chat.id}><TalkBar store={store} chat={chat} panel={panel} onPanel={setPanel} onAsk={setAsk} /><Going store={store} chat={chat} /><Pinned store={store} chat={chat} onOpen={(m) => void jump(m)} /><Talk store={store} chat={chat} aim={aim} onAimed={aimed} /></main>
           : at && store.loaded && (store.online || store.chats.length) ? <main className="talk empty-talk"><Users /><h2>{t('This chat is not here')}</h2><p>{t('It was deleted, or you are no longer in it.')}</p></main> : <Welcome store={store} onAsk={setAsk} />}
         {panel && chat && <aside className="panel-side" aria-label={panel === 'people' ? t('People') : t('Files')}><header><h2>{panel === 'people' ? t('People') : t('Files')}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>{panel === 'people' ? <People store={store} chat={chat} onAsk={setAsk} /> : <Sent store={store} chat={chat} />}</aside>}
       </div>

@@ -16,11 +16,12 @@ export interface ChatEvent { did: 'made' | 'added' | 'removed' | 'left' | 'renam
 /** One device in a call. */
 export interface InCall { id: string; user: string; name: string; mic: boolean; cam: boolean; screen: boolean; hand: boolean; low: boolean }
 export interface Call { id: string; chat: string; at: string; by: string; video: boolean; people: InCall[]; were: string[] }
-export interface Message { id: string; chat: string; n: number; rev: number; by: string | null; name: string | null; body: string; event: ChatEvent | null; replyTo: string | null; mentions: string[]; everyone: boolean; at: string; edited: boolean; deleted: boolean; files: SentFile[]; reactions: { emoji: string; by: string[] }[]; /** Only on this device: not sent yet, or refused. */ waiting?: true; problem?: string }
+export interface Poll { choices: string[]; many: boolean; closed: boolean; votes: string[][] }
+export interface Message { id: string; chat: string; n: number; rev: number; by: string | null; name: string | null; body: string; event: ChatEvent | null; replyTo: string | null; mentions: string[]; everyone: boolean; at: string; edited: boolean; deleted: boolean; files: SentFile[]; reactions: { emoji: string; by: string[] }[]; poll?: Poll | null; pinned?: boolean; /** Only on this device: not sent yet, or refused. */ waiting?: true; problem?: string }
 export interface Chat { id: string; kind: 'direct' | 'group' | 'channel'; team: string | null; name: string; about: string; closed: boolean; main: boolean; createdBy: string | null; people: Someone[] | null; reads: Record<string, number>; readTo: number; unread: number; mentioned: number; muted: boolean; pinned: boolean; blocked: boolean; self: boolean; last: { n: number; name: string | null; by: string | null; body: string; files: number; event: ChatEvent | null; at: string } | null; at: string; /** From which number on the messages here have no gaps. */ from?: number }
 export interface Team { id: string; name: string; about: string; people: (Someone & { role: 'owner' | 'member' })[] }
 /** A message on its way. */
-export interface Out { id: string; chat: string; at: string; body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; name: string; kind: Kind; role: 'viewer' | 'editor' }[]; problem?: string }
+export interface Out { id: string; chat: string; at: string; body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; name: string; kind: Kind; role: 'viewer' | 'editor' }[]; poll?: { choices: string[]; many: boolean }; problem?: string }
 interface All { rev: number; messages: Message[]; fresh: boolean; chats: Chat[]; teams: Team[]; here: string[]; calls: Call[] }
 
 export const eventText = (e: ChatEvent, who: string) => (e.did === 'called' ? ((e.count ?? 0) > 1 ? t('{who} started a call. It lasted {time}.', { who, time: lasting(e.seconds ?? 0) }) : t('{who} called. Nobody answered.', { who })) : e.did === 'made' ? (e.name ? t('{who} started “{name}”', { who, name: e.name }) : t('{who} started this chat', { who })) : e.did === 'renamed' ? (e.name ? t('{who} changed the name to “{name}”', { who, name: e.name }) : t('{who} took the name away', { who })) : e.did === 'left' ? t('{who} left', { who }) : e.did === 'added' ? t('{who} added {people}', { who, people: e.people?.join(', ') ?? '' }) : t('{who} removed {people}', { who, people: e.people?.join(', ') ?? '' }));
@@ -29,6 +30,8 @@ export class TeamStore {
   readonly me: Someone; /** Calls that are going on, by chat. */ calls = new Map<string, Call>(); readonly line = new Calls(this); /** Calls heard about while the lists were being fetched: these are newer than the answer. */ private newer = new Set<string>(); onRing: (call: Call, c: Chat) => void = () => {};
   chats: Chat[] = []; teams: Team[] = []; here = new Set<string>(); online = false; loaded = false; version = 0;
   private listeners = new Set<() => void>(); private said = new Map<string, Message[]>(); private outs: Out[] = []; private typing = new Map<string, Map<string, number>>(); private rev = 0; private ws: WebSocket | null = null; private timer = 0; private attempt = 0; private ended = false; private asking: Promise<void> | null = null; private again = false; private soon = 0;
+  /** Grows whenever pinned messages may have changed. */
+  pins = 0;
   /** The chat on the screen. What arrives there is read at once while the person looks. */
   open: string | null = null; onNews: (m: Message, c: Chat) => void = () => {};
 
@@ -61,7 +64,7 @@ export class TeamStore {
     if (e.t === 'ready') { this.attempt = 0; void this.refresh().then(() => { this.online = true; this.tell(); this.line.back(); void sendAll(); }).catch(() => this.ws?.close()); }
     else if (e.t === 'call') { this.newer.add(e.chat); if (e.call) this.calls.set(e.chat, e.call); else this.calls.delete(e.chat); this.tell(); this.line.changed(e.chat); }
     else if (['joined', 'signal', 'call-refused', 'call-moved', 'declined'].includes(e.t)) this.line.hear(e);
-    else if (e.t === 'message') this.take(e.message as Message, true);
+    else if (e.t === 'message') { if (e.pins) this.pins++; this.take(e.message as Message, true); this.tell(); }
     // Several of these come together when a team is made.
     else if (e.t === 'chats') { clearTimeout(this.soon); this.soon = window.setTimeout(() => void this.refresh().catch(() => {}), 120); }
     else if (e.t === 'here') { if (e.on) this.here.add(e.user); else this.here.delete(e.user); this.tell(); }
@@ -104,7 +107,7 @@ export class TeamStore {
   /** The messages of a chat with those on their way at the end, or null before any are here. */
   messages(chat: string): Message[] | null {
     const list = this.said.get(chat), outs = this.outs.filter((o) => o.chat === chat); if (!list && !outs.length) return null;
-    return [...list ?? [], ...outs.map((o, i): Message => ({ id: o.id, chat, n: 1e15 + i, rev: 0, by: this.me.id, name: this.me.name, body: o.body, event: null, replyTo: o.replyTo, mentions: o.mentions, everyone: o.everyone, at: o.at, edited: false, deleted: false, files: o.files, reactions: [], waiting: true, ...(o.problem ? { problem: o.problem } : {}) }))];
+    return [...list ?? [], ...outs.map((o, i): Message => ({ id: o.id, chat, n: 1e15 + i, rev: 0, by: this.me.id, name: this.me.name, body: o.body, event: null, replyTo: o.replyTo, mentions: o.mentions, everyone: o.everyone, at: o.at, edited: false, deleted: false, files: o.files, reactions: [], ...(o.poll ? { poll: { ...o.poll, closed: false, votes: o.poll.choices.map(() => []) } } : {}), waiting: true, ...(o.problem ? { problem: o.problem } : {}) }))];
   }
   /** Shows what is on this device first, then what the server has. */
   async show(chat: string) {
@@ -133,7 +136,7 @@ export class TeamStore {
 
   private lastTyping = 0;
   type(chat: string) { const now = Date.now(); if (now - this.lastTyping < 3000 || this.ws?.readyState !== 1) return; this.lastTyping = now; this.ws.send(JSON.stringify({ t: 'typing', chat })); }
-  async send(chat: string, o: Pick<Out, 'body' | 'replyTo' | 'mentions' | 'everyone' | 'files'>) {
+  async send(chat: string, o: Pick<Out, 'body' | 'replyTo' | 'mentions' | 'everyone' | 'files' | 'poll'>) {
     const out: Out = { id: crypto.randomUUID(), chat, at: new Date().toISOString(), ...o }; this.outs = [...this.outs, out]; this.lastTyping = 0; this.tell(); await local().then((d) => d.put('sends', out)).catch(() => {}); await countPending(); await sendMessages();
   }
   /** In the order they were written. One that is refused stays, with the reason, and does not hold up the others. */
@@ -149,6 +152,8 @@ export class TeamStore {
   }
   async drop(id: string) { this.outs = this.outs.filter((o) => o.id !== id); await local().then((d) => d.delete('sends', id)).catch(() => {}); this.tell(); await countPending(); }
   async retry(id: string) { this.outs = this.outs.map((o) => { if (o.id !== id) return o; const { problem: _, ...x } = o; return x; }); this.tell(); await sendMessages(); }
+  /** Choosing in a poll, ending one, and pinning. */
+  async act(m: Message, what: 'vote' | 'poll' | 'pin', body: object) { this.take(await api<Message>('PUT', `/chats/${m.chat}/messages/${m.id}/${what}`, body), true); if (what === 'pin') this.pins++; this.tell(); }
   async edit(m: Message, body: string, more: { mentions: string[]; everyone: boolean }) { this.take(await api<Message>('PATCH', `/chats/${m.chat}/messages/${m.id}`, { body, ...more }), true); }
   async remove(m: Message) { this.take(await api<Message>('DELETE', `/chats/${m.chat}/messages/${m.id}`), true); }
   async react(m: Message, emoji: string) { const on = !m.reactions.find((r) => r.emoji === emoji)?.by.includes(this.me.id); this.take(await api<Message>('POST', `/chats/${m.chat}/messages/${m.id}/reactions`, { emoji, on }), true); }

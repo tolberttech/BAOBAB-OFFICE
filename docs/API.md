@@ -84,9 +84,11 @@ A chat is `direct`, `group` or `channel` (of a team). Chats one is not in answer
 | `GET`, `PATCH`, `DELETE /chats/:id` | `{ name?, about?, muted?, pinned?, blocked? }`. Only channels are deleted, by an owner of the team. |
 | `POST /chats/:id/people`, `DELETE /chats/:id/people/:user` | For groups and closed channels. Removing oneself is leaving. |
 | `GET /chats/:id/messages?before=` | Newest first page. In a channel a page is 40 posts with all their answers. |
-| `PUT /chats/:id/messages/:message` | `{ body, replyTo?, mentions?, everyone?, files?: [{ id, role }] }`. The id is made on the device, so repeating is safe. |
+| `PUT /chats/:id/messages/:message` | `{ body, replyTo?, mentions?, everyone?, files?: [{ id, role }], poll?: { choices, many } }`. With a poll the body is the question. The id is made on the device, so repeating is safe. |
 | `PATCH`, `DELETE /chats/:id/messages/:message` | One's own. An owner of the team can delete others' in channels. |
 | `POST …/messages/:message/reactions` | `{ emoji, on }` |
+| `PUT …/messages/:message/vote`, `/poll`, `/pin` | `{ choices: [0, 2] }` replaces one's earlier choices; `{ closed }` by the person who asked; `{ on }` by anyone in the chat |
+| `GET /chats/:id/pinned` | Pinned messages, newest first |
 | `POST /chats/:id/read` | `{ n }`: read up to this message |
 | `GET /chats/:id/files`, `/chats/search?q=&chat=`, `/chats/activity`, `/people?q=` | Files sent, messages by words, what concerns this person, people by name or complete email |
 | `PUT`, `PATCH`, `DELETE /teams/:id` | `{ name, about?, people?, first }`, where `first` names the first channel |
