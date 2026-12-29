@@ -424,3 +424,12 @@ test('the table of contents tells the pages and leads to them', async ({ page })
   await page.getByRole('button', { name: 'Insert' }).click(); await page.getByRole('menuitem', { name: 'Table of contents' }).click(); const lines = page.locator('.contents p'); await expect(lines).toHaveText(['Rain', 'Harvest']); await expect(lines.nth(1)).toHaveAttribute('data-page', '2');
   await lines.nth(1).click(); await expect(page.locator('.status')).toContainText('Page 2 of 2'); await page.keyboard.type('Good '); await expect(lines.nth(1)).toHaveText('Good Harvest');
 });
+
+test('a new look of words is a tracked change that can be taken back, also through Word', async ({ page }) => {
+  await register(page); await blank(page); await text(page).click(); await page.keyboard.type('The rent is due.'); await page.getByRole('button', { name: 'Changes', exact: true }).click(); await page.getByLabel('Track changes').check(); const panel = page.locator('.changes');
+  await text(page).getByText('The rent').dblclick({ position: { x: 5, y: 5 } }); await page.keyboard.press('Control+b'); await page.keyboard.press('Control+i'); await expect(panel.locator('li')).toHaveCount(1); await expect(panel.locator('li')).toContainText('Bold, Italic: The'); await expect(text(page).locator('strong')).toHaveText('The'); await expect(page.locator('.status')).toContainText('4 words');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/restyled.png` });
+  await saved(page); const [file] = await Promise.all([page.waitForEvent('download'), (async () => { await page.getByRole('button', { name: 'Download' }).click(); await page.getByRole('menuitem', { name: /Word document/ }).click(); })()]), { doc } = await importDocx(new Uint8Array(await readFile((await file.path())!))); expect([...walk(doc)].flatMap((n) => (n.marks ?? []).map((m) => m.type)).sort()).toEqual(['bold', 'italic', 'restyled']);
+  await page.reload(); await page.getByRole('button', { name: 'Changes: 1' }).click(); await panel.getByRole('button', { name: 'Reject' }).click(); await expect(text(page).locator('strong, em')).toHaveCount(0); await expect(panel.getByText('There are no changes to look at.')).toBeVisible();
+  await text(page).click(); await page.keyboard.press('Control+z'); await expect(text(page).locator('strong')).toHaveText('The'); await panel.getByRole('button', { name: 'Accept' }).click(); await expect(text(page).locator('strong')).toHaveText('The'); await expect(panel.locator('li')).toHaveCount(0);
+});

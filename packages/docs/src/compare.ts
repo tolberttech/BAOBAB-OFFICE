@@ -18,6 +18,8 @@ function common<T>(a: T[], b: T[], same: (x: T, y: T) => number): [number, numbe
   return [...out, ...tail.reverse()];
 }
 
+import { restyled } from './restyle.ts';
+
 const words = (n: Node) => plainText(n).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 function likeness(x: string[], y: string[]): number {
   if (!x.length || !y.length) return 0; const count = new Map<string, number>(); for (const w of x) count.set(w, (count.get(w) ?? 0) + 1);
@@ -27,7 +29,7 @@ function likeness(x: string[], y: string[]): number {
 export function compare(before: Node, after: Node, by: { author: string; at: string }): Node {
   const mark = (type: 'insertion' | 'deletion'): Mark => ({ type, attrs: { author: by.author, authorId: null, at: by.at } }), INS = mark('insertion'), DEL = mark('deletion');
   const clean = (n: Node): Node => (n.marks?.some((m) => m.type === 'comment') ? { ...n, marks: n.marks.filter((m) => m.type !== 'comment') } : n);
-  const paint = (n: Node, m: Mark): Node => (n.type === 'codeBlock' ? n : n.text !== undefined || !n.content && !ALONE.has(n.type) && !TEXT.has(n.type) ? { ...n, marks: [...(n.marks ?? []).filter((x) => x.type !== 'comment' && x.type !== 'insertion' && x.type !== 'deletion'), m] } : { ...n, ...(n.content ? { content: n.content.map((c) => paint(c, m)) } : {}) });
+  const paint = (n: Node, m: Mark): Node => (n.type === 'codeBlock' ? n : n.text !== undefined || !n.content && !ALONE.has(n.type) && !TEXT.has(n.type) ? { ...n, marks: [...(n.marks ?? []).filter((x) => x.type !== 'comment' && x.type !== 'insertion' && x.type !== 'deletion' && x.type !== 'restyled'), m] } : { ...n, ...(n.content ? { content: n.content.map((c) => paint(c, m)) } : {}) });
 
   const tokens = (n: Node): Node[] => (n.content ?? []).flatMap((c) => (c.text === undefined ? [clean(c)] : (c.text.match(/[\p{L}\p{N}\p{M}'’]+|\s+|[^\p{L}\p{N}\p{M}\s]/gu) ?? []).map((text) => ({ ...clean(c), text }))));
   const key = (n: Node) => n.text ?? `${n.type}${JSON.stringify(n.attrs ?? {})}`;
@@ -37,7 +39,7 @@ export function compare(before: Node, after: Node, by: { author: string; at: str
     const runs: [number, number][][] = []; for (const p of pairs) { const last = runs.at(-1)?.at(-1); if (last && last[0] === p[0] - 1 && last[1] === p[1] - 1) runs.at(-1)!.push(p); else runs.push([p]); }
     pairs = runs.filter((r) => r.some(([i]) => /[\p{L}\p{N}]/u.test(x[i]!.text ?? 'x')) || (!r[0]![0] && !r[0]![1]) || (r.at(-1)![0] === x.length - 1 && r.at(-1)![1] === y.length - 1)).flat();
     const out: Node[] = []; let i = 0, j = 0;
-    for (const [p, q] of [...pairs, [x.length, y.length] as [number, number]]) { out.push(...x.slice(i, p).map((n) => paint(n, DEL)), ...y.slice(j, q).map((n) => paint(n, INS))); if (q < y.length) out.push(y[q]!); i = p + 1; j = q + 1; }
+    for (const [p, q] of [...pairs, [x.length, y.length] as [number, number]]) { out.push(...x.slice(i, p).map((n) => paint(n, DEL)), ...y.slice(j, q).map((n) => paint(n, INS))); if (q < y.length) out.push(restyled(x[p]!, y[q]!, by)); i = p + 1; j = q + 1; }
     const joined: Node[] = []; for (const n of out) { const last = joined.at(-1); if (n.text !== undefined && last?.text !== undefined && JSON.stringify(last.marks ?? []) === JSON.stringify(n.marks ?? [])) last.text += n.text; else joined.push({ ...n }); }
     const { content: _, ...rest } = b; return { ...rest, ...(joined.length ? { content: joined } : {}) };
   };

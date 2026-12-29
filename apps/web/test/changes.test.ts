@@ -36,6 +36,21 @@ test('accepting and rejecting give the new and the old text back', () => {
   const pasted = act(at(start, 12), (tr) => tr.replaceSelection(schema.nodeFromJSON({ type: 'doc', content: [p('alpha'), p('beta')] }).slice(1, 12))); assert.equal(end(pasted, true).split('|').length, 4); assert.match(show(pasted.doc), /\[alpha\].*\[beta\]/); assert.equal(end(pasted, false).replaceAll('|', ''), old.replaceAll('|', ''));
 });
 
+test('a new look is a change too: the first look is kept until someone decides', () => {
+  const mark = (s: EditorState, from: number, to: number, type: string, on = true, attrs?: object, me = ama) => act(s, (tr) => (on ? tr.addMark(from, to, schema.marks[type]!.create(attrs)) : tr.removeMark(from, to, schema.marks[type]!)), me);
+  const looks = (doc: Node) => { const out: string[] = []; doc.descendants((n) => { if (n.isText) out.push(`${n.text}:${n.marks.filter((m) => m.type.name !== 'restyled').map((m) => m.type.name + (m.attrs.color ?? '')).join('+')}`); }); return out; }, said = (s: EditorState) => changesOf(s.doc).map((c) => [c.text, ...(c.look ?? []).map((l) => `${l.off ? '-' : ''}${l.name}`)]);
+  const start = open({ type: 'paragraph', content: [{ type: 'text', text: 'one ' }, { type: 'text', text: 'two', marks: [{ type: 'bold' }] }, { type: 'text', text: ' three' }] });
+  let s = mark(start, 1, 14, 'italic'); assert.deepEqual(said(s), [['one two three', 'Italic']], 'one change over words with different looks'); s = mark(s, 5, 8, 'bold', false); assert.deepEqual(said(s), [['one ', 'Italic'], ['two', '-Bold', 'Italic'], [' three', 'Italic']]);
+  assert.deepEqual(looks(settle(s.tr, changesOf(s.doc), false).doc), ['one :', 'two:bold', ' three:']); assert.deepEqual(looks(settle(s.tr, changesOf(s.doc), true).doc), ['one two three:italic']); assert.deepEqual(changesOf(settle(s.tr, changesOf(s.doc), true).doc), []);
+  s = mark(s, 5, 8, 'bold'); s = mark(s, 1, 14, 'italic', false, undefined, kofi); assert.deepEqual(changesOf(s.doc), [], 'back to the first look'); assert.ok(s.doc.eq(start.doc));
+  // Red, then blue: one change, and rejecting gives black again. New words of one's own simply get their look.
+  s = mark(mark(start, 1, 4, 'textStyle', true, { color: '#ff0000' }), 1, 4, 'textStyle', true, { color: '#0000ff' }, kofi); assert.deepEqual(changesOf(s.doc).map((c) => [c.author, c.look]), [['Kofi', [{ name: 'Text colour', off: false }]]]); assert.deepEqual(looks(settle(s.tr, changesOf(s.doc), false).doc), ['one :', 'two:bold', ' three:']);
+  s = act(at(start, 5), (tr) => tr.insertText('and ')); assert.deepEqual(changesOf(mark(s, 5, 8, 'bold').doc).map((c) => c.kind), ['insertion']);
+  s = act(at(mark(start, 1, 4, 'bold'), 3), (tr) => tr.insertText('X')); assert.deepEqual(changesOf(s.doc).map((c) => [c.kind, c.text]), [['restyled', 'on'], ['insertion', 'X'], ['restyled', 'e']]);
+  // What is kept is not trusted.
+  const bad = open({ type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [{ type: 'restyled', attrs: { author: 'A', before: '[{"type":"link","attrs":{"href":"javascript:1"}},{"type":"textStyle","attrs":{"color":"red;background:url(x)"}},{"type":"bold"}]' } }] }] }); assert.deepEqual(looks(settle(bad.tr, changesOf(bad.doc), false).doc), ['x:bold']);
+});
+
 test('several people: each change keeps its author, and one can be settled alone', () => {
   let s = act(at(open(p('Pay 100 now')), 5, 8), (tr) => tr.insertText('200')); s = act(at(s, 1), (tr) => tr.insertText('Please ')), s = act(at(s, 1), (tr) => tr.insertText('Do '), kofi);
   assert.deepEqual(changesOf(s.doc).map((c) => [c.author, c.kind, c.text]), [['Kofi', 'insertion', 'Do '], ['Ama', 'insertion', 'Please '], ['Ama', 'deletion', '100'], ['Ama', 'insertion', '200']]);

@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { deflateSync } from 'node:zlib';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { partOf, partsOf, cleanEntry, cleanMeta, type Mark, DEFAULT_META, plainText, sha256Hex, walk, type Comment, type DocumentContent, type Node } from '../src/index.ts';
+import { compare, partOf, partsOf, cleanEntry, cleanMeta, type Mark, DEFAULT_META, plainText, sha256Hex, walk, type Comment, type DocumentContent, type Node } from '../src/index.ts';
 import { merge } from '../src/merge.ts';
 import { exportDocx, importDocx } from '../src/docx/index.ts';
 
@@ -264,4 +264,12 @@ test('a cover, left pages, a first number and the number of all pages go to Word
   // A cover in the second part only: the first part keeps its own words on every page.
   const plain = partOf({ ...DEFAULT_META, header: 'Letters', pageNumbers: 'left' }), doc: Node = { type: 'doc', content: [p('one'), { type: 'sectionBreak', attrs: { part: plain, here: false } }, p('two')] }, meta = { ...DEFAULT_META, ...page };
   const back = await importDocx(await exportDocx({ doc, meta, comments: [] }, { asset: async () => null }), 'x.docx'); assert.deepEqual(partOf(back.meta), partOf(meta)); const first = partsOf(back.doc, back.meta)[0]!.settings; assert.deepEqual([first.header, first.firstOwn, first.pageNumbers], ['Letters', false, 'left']);
+});
+
+test('words with a new look keep the old one in Word and back', async () => {
+  const before = JSON.stringify([{ type: 'bold' }, { type: 'textStyle', attrs: { color: '#c00000' } }]), node = { type: 'text', text: 'rent', marks: [{ type: 'italic' }, { type: 'restyled', attrs: { author: 'Ama', authorId: 'a', at: '2026-05-04T10:00:00.000Z', before } }] }, content = { doc: { type: 'doc', content: [{ type: 'paragraph', content: [node] }] }, meta: DEFAULT_META, comments: [] }, file = await exportDocx(content, { asset: async () => null });
+  const xml = strFromU8(unzipSync(file)['word/document.xml']!); assert.match(xml, /<w:rPr><w:i\/>.*<w:rPrChange w:id="\d+" w:author="Ama" w:date="2026-05-04T10:00:00Z"><w:rPr><w:b\/>.*<w:color w:val="C00000"\/><\/w:rPr><\/w:rPrChange><\/w:rPr>/);
+  const { doc, warnings } = await importDocx(file), marks = doc.content![0]!.content![0]!.marks!; assert.deepEqual(marks.map((m) => m.type), ['italic', 'restyled']); assert.deepEqual(JSON.parse(marks[1]!.attrs!.before), JSON.parse(before)); assert.equal(marks[1]!.attrs!.author, 'Ama'); assert.deepEqual(warnings, []);
+  assert.doesNotMatch(strFromU8(unzipSync(await exportDocx(content, { asset: async () => null, pdf: true }))['word/document.xml']!), /rPrChange/);
+  const p = (...content: Node[]): Node => ({ type: 'doc', content: [{ type: 'paragraph', content }] }), both = compare(p({ type: 'text', text: 'The rent is due' }), p({ type: 'text', text: 'The ' }, { type: 'text', text: 'rent', marks: [{ type: 'bold' }] }, { type: 'text', text: ' is due' }), { author: 'B', at: '' }); assert.deepEqual(both.content![0]!.content!.map((n) => [n.text, (n.marks ?? []).map((m) => m.type).join()]), [['The ', ''], ['rent', 'bold,restyled'], [' is due', '']]);
 });

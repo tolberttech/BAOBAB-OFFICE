@@ -5,7 +5,7 @@
  * The caller keeps the original file, so nothing is ever truly lost.
  */
 import { unzipSync, strFromU8 } from 'fflate';
-import { type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
+import { styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
 import { readOmml } from './omml.ts';
 import { mathSource } from '../math.ts';
@@ -24,7 +24,7 @@ function ifChoice(instr: string): Choice | null {
 const LIMIT_BYTES = 200 * 1024 * 1024, LIMIT_ENTRIES = 5000;
 
 const WARNINGS = {
-  tracked: 'Tracked changes to formatting and to the ends of paragraphs were accepted. Added and deleted words are still marked.',
+  tracked: 'Tracked changes to the look and the ends of paragraphs were accepted. Added, deleted and reformatted words are still marked.',
   textbox: 'Text boxes were moved into the body text.',
   chart: 'Charts and diagrams could not be brought in.',
   picture: 'Some pictures use a format browsers cannot show (such as EMF or WMF) and were left out.',
@@ -479,7 +479,11 @@ class Importer {
     if (props.hidden) return;
     const field = this.fields.at(-1);
     const link = ctx.link ?? (field?.showing ? safeLink(/^\s*HYPERLINK\s+"([^"]+)"/.exec(field.instr)?.[1]) : null);
-    const marks = this.marks(props, ctx.heading, link);
+    const marks = this.marks(props, ctx.heading, link), change = child(rPr, 'rPrChange');
+    if (change) {
+      const old = child(change, 'rPr'), was: RunProps = Object.assign({}, ctx.style, ...this.chain(val(old, 'rStyle')).map((s) => s.run), this.runProps(old)), before = styleKey(this.marks(was, ctx.heading, link)), date = new Date(change.attrs.date ?? '');
+      if (before !== styleKey(marks)) marks.push({ type: 'restyled', attrs: { author: (change.attrs.author ?? '').slice(0, 100) || 'Unknown', authorId: null, at: Number.isNaN(date.getTime()) ? '' : date.toISOString(), before } });
+    }
     const push = (n: Node) => ctx.inline.push(n);
     const text = (t: string) => { if (t) push({ type: 'text', text: props.caps ? t.toUpperCase() : t, ...(marks.length ? { marks } : {}) }); };
     const visit = (children: El[]) => {
@@ -510,7 +514,7 @@ class Importer {
         }
       }
     };
-    const first = ctx.inline.length; if (child(rPr, 'rPrChange')) this.warn('tracked');
+    const first = ctx.inline.length;
     visit(r.children);
     if (this.changes.length) for (const n of ctx.inline.slice(first)) if (n.type !== 'text' && n.type !== 'pageBreak') n.marks = [...(n.marks ?? []), ...this.changes];
   }

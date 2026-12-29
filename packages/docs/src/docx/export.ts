@@ -5,7 +5,7 @@ import {
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk } from '../index.ts';
+import { styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
@@ -82,6 +82,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
 
   const textWidth = (p: PartSettings) => (((paperOf(p)[0] - p.marginLeft - p.marginRight) / 25.4) * 96 - (p.columns - 1) * 48) / p.columns;
 
+  let changes = 10_000; const when = (at: unknown) => { const date = new Date(String(at)); return `${(Number.isNaN(date.getTime()) ? new Date(0) : date).toISOString().slice(0, 19)}Z`; };
   const runOptions = (n: Node, around: Around): Omit<IRunOptions, 'children'> & Record<string, unknown> => {
     const has = (t: string) => n.marks?.find((m) => m.type === t);
     const style = has('textStyle')?.attrs, size = parseFloat(style?.fontSize ?? '');
@@ -93,15 +94,17 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       ...(has('code') ? { font: 'Courier New' } : style?.fontFamily ? { font: String(style.fontFamily).split(',')[0]!.replace(/["']/g, '').trim() } : {}),
       ...(high ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: high } } : {}),
       ...(has('link') ? { style: 'Hyperlink' } : {}),
+      // A PDF shows only the new look.
+      ...(has('restyled') && !options.pdf ? { revision: { ...runOptions({ ...n, marks: [...styleBefore(has('restyled')!.attrs?.before), ...n.marks!.filter((m) => m.type === 'link')] }, around), id: changes++, author: printable(String(has('restyled')!.attrs?.author || 'Unknown')), date: when(has('restyled')!.attrs?.at) } } : {}),
     };
   };
 
-  let changes = 10_000; const sources = cited(doc, meta.citationStyle);
+   const sources = cited(doc, meta.citationStyle);
   let fields = 0;
   const tracked = (n: Node, run: XmlComponent): ParagraphChild => {
     for (const [type, kind] of [['deletion', 'del'], ['insertion', 'ins']] as const) {
-      const m = n.marks?.find((x) => x.type === type); if (!m) continue; const date = new Date(m.attrs?.at);
-      run = new Tracked(kind, changes++, printable(String(m.attrs?.author || 'Unknown')), `${(Number.isNaN(date.getTime()) ? new Date(0) : date).toISOString().slice(0, 19)}Z`, kind === 'del' ? asDeleted(run) : run);
+      const m = n.marks?.find((x) => x.type === type); if (!m) continue;
+      run = new Tracked(kind, changes++, printable(String(m.attrs?.author || 'Unknown')), when(m.attrs?.at), kind === 'del' ? asDeleted(run) : run);
     }
     return run as unknown as ParagraphChild;
   };
