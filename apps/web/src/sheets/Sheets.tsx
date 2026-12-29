@@ -14,6 +14,7 @@ import { box, Grid, PrintSheet, type Mark, type Pane } from './Grid.tsx';
 import { forgetWidths, heightOf } from './measure.ts';
 import { ChartPanel, FilterMenu, FindBar, FunctionsPanel, Preview, RulesPanel, SizeDialog } from './Panels.tsx';
 import { TextBox } from './TextBox.tsx';
+import { Incoming } from './Incoming.tsx';
 import { NamesPanel } from './Names.tsx';
 import { NotesPanel } from './Notes.tsx';
 import { makePivot, pivotHere, PivotPanel, showBehind } from './Pivot.tsx';
@@ -172,7 +173,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
         <MenuItem icon={<FileSpreadsheet />} onClick={makeXlsx}>{t('Excel spreadsheet (.xlsx)')}</MenuItem><MenuItem icon={<Download />} onClick={makePdf}>{t('PDF')}</MenuItem><MenuItem icon={<FileText />} onClick={makeCsv}>{t('This sheet as text (.csv)')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print this sheet')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
       {editable ? <Toolbar desk={desk} onPicture={() => void picture()} onChart={addChart} onTable={() => (book.tableAt(s, sel.r, sel.c) ? setPanel('table') : setDialog('table'))} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={setDialog} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
-      <ImportNotes file={file} />
+      <ImportNotes file={file} /><Incoming file={file} book={book} s={s} editable={editable} connected={state.connected} />
       <div className="formula-bar"><NameBox desk={desk} onDone={back} /><SquareFunction aria-hidden="true" /><TextBox desk={desk} where="bar" shown={book.input(s, sel.r, sel.c)} /></div>
       <div className="desk">
         <div className="sheet-area" onDragOver={(e) => { if (editable && e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/')); if (!f || !editable) return; e.preventDefault(); e.stopPropagation(); void picture(f); }}>

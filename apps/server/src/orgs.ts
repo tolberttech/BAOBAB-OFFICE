@@ -11,7 +11,7 @@ export const START: Rules = { outside: 'all', mfa: false, trash: null, messages:
 export interface Member { id: string; name: string; email: string; role: OrgRole; managed: boolean; suspended: boolean; mfa: boolean; seen: string | null; used: number; files: number; joined: boolean }
 const RANK: Record<OrgRole, number> = { member: 0, admin: 1, owner: 2 };
 /** What administrators see of what people do: signing in, sharing, deleting and running the organisation. Never what somebody wrote or opened. */
-export const LOGGED = ['registered', 'signed_in', 'signed_out', 'login_failed', 'password_changed', 'mfa_on', 'mfa_off', 'password_reset_by_operator', 'mfa_reset_by_operator', 'shared', 'unshared', 'folder_shared', 'folder_unshared', 'link_made', 'link_removed', 'sent_in_chat', 'form_opened', 'form_closed', 'calendar_address', 'data_exported', 'file_deleted', 'folder_deleted', 'trash_emptied', 'virus_found', 'team_made', 'team_deleted', 'team_people_added', 'team_person_removed'];
+export const LOGGED = ['registered', 'signed_in', 'signed_out', 'login_failed', 'password_changed', 'mfa_on', 'mfa_off', 'password_reset_by_operator', 'mfa_reset_by_operator', 'shared', 'unshared', 'folder_shared', 'folder_unshared', 'link_made', 'link_removed', 'sent_in_chat', 'form_opened', 'form_closed', 'flow_started', 'flow_stopped', 'calendar_address', 'data_exported', 'file_deleted', 'folder_deleted', 'trash_emptied', 'virus_found', 'team_made', 'team_deleted', 'team_people_added', 'team_person_removed'];
 /** Everything of members that people outside can still see. $1 is the organisation. */
 const OURS = 'SELECT id FROM users WHERE org_id = $1', NOT_OURS = `(SELECT org_id FROM users x WHERE x.id = `;
 const OUT = {

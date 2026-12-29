@@ -171,6 +171,9 @@ export class Files {
     return doc;
   }
 
+  /** Takes in what another server process has stored since. */
+  async catchUp(file: string, doc: Y.Doc) { const [r] = await this.db.query('SELECT state FROM files WHERE id = $1', [file]); if (!r) throw notFound(); if (r.state) Y.applyUpdate(doc, r.state, 'store'); }
+
   /** Merges with what is stored instead of replacing it, so two server processes holding the same file cannot lose each other's work. */
   async save(file: string, doc: Y.Doc, by: string | null): Promise<void> {
     await this.db.tx(async (q) => {

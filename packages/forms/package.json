@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./templates": "./src/templates.ts",
     "./table": "./src/table.ts",
+    "./flow": "./src/flow.ts",
     "./paper": "./src/paper.ts"
   },
   "dependencies": {

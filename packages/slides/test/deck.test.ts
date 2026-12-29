@@ -71,3 +71,9 @@ test('themes and templates: words can always be read on their background', () =>
 test('the numbers of a chart', () => {
   const d = chartOf({ chart: 'column', grid: [['', 'A', null], ['x', 1, 2], ['y', null, 3], [null, null, null]] }); assert.deepEqual(d.labels, ['x', 'y']); assert.deepEqual(d.series.map((s) => [s.name, ...s.values]), [['A', 1, null], ['Series 2', 2, 3]]);
 });
+test('slides that two people put at the same place with the same key can still be told apart', () => {
+  for (let i = 0; i < 40; i++) {
+    const d = live(5), all = d.doc.getMap('slides') as Y.Map<Y.Map<unknown>>, before = d.read().slides.map((s) => s.id); for (const [n, k] of ['cc', 'nn', 'nn', 'nn', 'no'].entries()) all.get(before[n]!)!.set('k', k);
+    const list = d.read().slides.map((s) => s.id), [one] = d.duplicateSlides([list[1]!]); assert.deepEqual(d.read().slides.map((s) => s.id), [list[0], list[1], one, list[2], list[3], list[4]]); d.moveSlides([list[4]!], list[2]!); assert.deepEqual(d.read().slides.map((s) => s.id), [list[0], list[1], one, list[2], list[4], list[3]]);
+  }
+});

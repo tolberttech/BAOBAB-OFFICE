@@ -20,7 +20,7 @@ interface Peer { socket: WebSocket; user: string; role: Role; clients: Set<numbe
 
 class Room {
   readonly doc: Y.Doc; readonly peers = new Set<Peer>(); readonly presence: awareness.Awareness;
-  dirty = false; changed = false; lastEditor: string | null = null;
+  dirty = false; changed = false; stopped = false; lastEditor: string | null = null;
   private file: string; private files: Files; private timer: NodeJS.Timeout | null = null; private firstDirty = 0; private saving: Promise<void> | null = null;
 
   constructor(file: string, doc: Y.Doc, files: Files) {
@@ -65,7 +65,7 @@ class Room {
       throw error;
     } finally { this.saving = null; }
   }
-  stop() { if (this.timer) clearTimeout(this.timer); this.presence.destroy(); this.doc.destroy(); }
+  stop() { this.stopped = true; if (this.timer) clearTimeout(this.timer); this.presence.destroy(); this.doc.destroy(); }
 }
 
 export class Live {
@@ -135,9 +135,16 @@ export class Live {
   /** The last person left: store everything, keep a version, and free the memory. */
   private async finish(file: string, room: Room) {
     try { await room.save(); if (room.changed) await this.files.closeVersion(file, room.doc, room.lastEditor); room.changed = false; } catch (error) { if ((error as { status?: number }).status !== 404) return; }
-    if (!room.peers.size && !this.joining.has(file) && !room.dirty) { this.rooms.delete(file); room.stop(); }
+    // Two can finish the same room, for example a person who leaves while answers of a form arrive. The second must not take away the room opened since.
+    if (!room.stopped && !room.peers.size && !this.joining.has(file) && !room.dirty) { this.rooms.delete(file); room.stop(); }
   }
 
+  /** A change made by the server on behalf of a person. `make` gives what to add, or null for nothing. People who have the file open see it at once. */
+  async work(file: string, user: string, make: (doc: Y.Doc) => Promise<Uint8Array | null>) {
+    this.join(file, 1); let room: Room | null = null;
+    try { room = await this.open(file); await this.files.catchUp(file, room.doc); const update = await make(room.doc); if (update) { const was = room.changed; Y.applyUpdate(room.doc, update, { user }); await room.save(); room.changed = was; } }
+    finally { this.join(file, -1); if (room && !room.peers.size && !this.closing) await this.finish(file, room); }
+  }
   /** A file as it is right now, including changes not yet written to the database. */
   async current(file: string): Promise<Y.Doc> { const room = await this.rooms.get(file); return room?.doc ?? this.files.load(file); }
   async flush(file: string) { await (await this.rooms.get(file))?.save(); }

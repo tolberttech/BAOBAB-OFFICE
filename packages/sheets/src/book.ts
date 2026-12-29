@@ -364,9 +364,11 @@ export class Book {
   /** A lock guards against mistakes. It is no secret: whoever may change the file may also take it off. */
   protect(s: SheetView, open: Rect[] | null) { this.change(() => { const set = map(s.y, 'set'); if (open) { for (const q of open) this.ensure(s, q.r2, q.c2); this.flush(); set.set('protect', { open: open.filter((q) => q.r2 < s.rows.length && q.c2 < s.cols.length).slice(0, 2000).map((q) => this.save(s, q)) }); } else set.delete('protect'); }); }
   locked(s: SheetView, r: number, c: number): boolean { return !!s.protect && !s.protect.some((q) => inside(q, r, c)); }
+  /** Set for what the server brings by itself, such as new answers of a form: a lock is there against the mistakes of people. */
+  free = false;
   /** Refuses a change to a locked sheet, unless all the cells of `q` may be filled in. */
   allow(s: SheetView, q?: Rect) {
-    if (!s.protect) return;
+    if (!s.protect || this.free) return;
     if (q) { let all = true; for (let r = q.r1; all && r <= q.r2; r++) for (let c = q.c1; c <= q.c2; c++) if (this.locked(s, r, c)) { all = false; break; } if (all) return; }
     throw new SheetError(s.protect.length ? 'This part of the sheet is locked. Only the cells meant for filling in can be changed.' : 'This sheet is locked. It can be unlocked in the menu of the sheet.');
   }
@@ -480,11 +482,12 @@ export class Book {
   }
 
   // Rows and columns
-  insert(s: SheetView, axis: 'rows' | 'cols', at: number, n: number) {
+  /** `ids` are for whoever has to find the new rows or columns again. */
+  insert(s: SheetView, axis: 'rows' | 'cols', at: number, n: number, ids?: string[]) {
     this.allow(s);
     const list = axis === 'rows' ? s.rows : s.cols;
     if (list.length + n > (axis === 'rows' ? MAX_ROWS : MAX_COLS)) throw new SheetError(axis === 'rows' ? 'A sheet can have 100 000 rows.' : 'A sheet can have 1000 columns.');
-    const made = Array.from({ length: n }, newId), from = at > 0 ? at - 1 : at, look = map<string>(s.y, 'look');
+    const made = ids ?? Array.from({ length: n }, newId), from = at > 0 ? at - 1 : at, look = map<string>(s.y, 'look');
     this.change(() => {
       // The new cells look like their neighbours before them.
       const neighbours: [string, string][] = [], others = axis === 'rows' ? s.cols : s.rows;
@@ -817,10 +820,11 @@ export class Book {
   removeNotes(ids: string[]) { this.change(() => { for (const id of ids) this.notes.delete(id); }); }
 
   // Sheets
-  addSheet(): string {
-    let n = this.order.length + 1; while (this.places.sheetByName(`Sheet${n}`)) n++;
+  /** With `like` it gets that name, or one near it, and columns with these ids in front. */
+  addSheet(like?: { name: string; cols: string[] }): string {
+    let n = this.order.length + 1, name = ''; while (this.places.sheetByName(`Sheet${n}`)) n++; if (like && validSheetName(like.name)) { name = like.name; for (let i = 2; this.places.sheetByName(name); i++) name = `${like.name.slice(0, 25)} (${i})`; }
     const id = newId(), y = new Y.Map() as YSheet;
-    y.set('rows', Y.Array.from(ids(DEFAULT_ROWS))); y.set('cols', Y.Array.from(ids(DEFAULT_COLS))); for (const p of PARTS) y.set(p, p === 'set' ? new Y.Map<unknown>([['name', `Sheet${n}`], ['order', Math.max(0, ...this.order.map((s) => s.order)) + 1]]) : new Y.Map());
+    y.set('rows', Y.Array.from(ids(DEFAULT_ROWS))); y.set('cols', Y.Array.from([...(like?.cols ?? []), ...ids(Math.max(4, DEFAULT_COLS - (like?.cols.length ?? 0)))])); for (const p of PARTS) y.set(p, p === 'set' ? new Y.Map<unknown>([['name', name || `Sheet${n}`], ['order', Math.max(0, ...this.order.map((s) => s.order)) + 1]]) : new Y.Map());
     this.change(() => this.sheets.set(id, y));
     return id;
   }

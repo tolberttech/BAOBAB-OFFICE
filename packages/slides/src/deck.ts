@@ -116,7 +116,9 @@ export class Deck {
   /** The key for a place in the list: after `after`, or first. */
   private spot(m: Map, after: string | null, without: Set<string> = new Set()): [string | null, string | null] {
     const list = inOrder(m).filter(([id]) => !without.has(id) && !pageOf(id)), i = after === null ? -1 : list.findIndex(([id]) => id === after), key = (n: number) => { const v = list[n]?.[1]; return v === undefined ? null : String((v instanceof Y.Map ? v.get('k') : v.k) ?? ''); };
-    return [i < 0 ? null : key(i), key(i + 1)];
+    const a = i < 0 ? null : key(i); let end = i + 1; while (a !== null && end < list.length && key(end) === a) end++;
+    // Two people can have made the same key at the same moment. Those behind get new ones, and what comes now goes before them.
+    const b = key(end); if (end === i + 1) return [a, b]; const room = between(a, b); keys(end - i - 1, room, b).forEach((k, n) => { const [id, v] = list[i + 1 + n]!; if (v instanceof Y.Map) v.set('k', k); else m.set(id, { ...v, k }); }); return [a, room];
   }
   addSlide(layout: Layout, after: string | null): string { const { size, theme, masters } = this.read(), s = newSlide(layout, size, theme, masters); return this.insertSlides([s], after)[0] ?? ''; }
   insertSlides(list: Slide[], after: string | null): string[] {

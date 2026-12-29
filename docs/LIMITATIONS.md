@@ -114,7 +114,7 @@ Not built: Mail, Grandpa AI, desktop apps, billing. They do not appear in the ap
 - Whoever can open the file of a test, also only to read, can see the right answers. Pupils should get the address.
 - With marks shown after sending, the right answers can be passed on, or the test taken again unless it is once each.
 - Two people typing in the same title at the same moment: the later letter wins for the whole title. Different questions, and different parts of one question, never disturb each other.
-- Tables in Sheets are a copy of the moment. They do not grow with new answers.
+- A spreadsheet that takes in new answers does so through the server, so not while the server cannot be reached. A heading keeps its first words when the question is changed later. When an older version of the spreadsheet is brought back, the answers stop arriving in it and a new one has to be made; Baobab says so.
 - No emails about new answers. Notices about them come at most every quarter of an hour for each form.
 - 300 questions, 200 choices, 50,000 answers or 100 MB of answers in a form. Answers do not count towards the storage shown to a person.
 - Answers waiting on a device are in that browser only. Deleting its data deletes them.

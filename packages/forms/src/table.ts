@@ -7,11 +7,16 @@ export interface Sent { id: string; at: string; name: string | null; email: stri
 export type Entry = string | number | null | { day: number; time?: boolean };
 /** The number a spreadsheet keeps for a day written as 2027-01-05 or 2027-01-05T09:00. */
 const isoSerial = (s: string): number => Date.parse(`${s.length === 10 ? `${s}T00:00` : s}:00Z`) / 86_400_000 + 25_569;
+const lineWords = (q: Question, line: string, d: Data): Entry => ((d[q.id] as Record<string, string[]> | undefined)?.[line] ?? []).map((x) => q.cols?.find((c) => c.id === x)?.text ?? '?').join('; ') || null;
+function one(q: Question, d: Data): Entry { const v = d[q.id]; if (v === undefined) return null; if (typeof v === 'number') return v; if (q.check === 'number') return number(v as string) ?? String(v); if (q.type === 'date' && q.what !== 'time') return { day: isoSerial(v as string), ...(q.what === 'both' ? { time: true } : {}) }; return words(q, v); }
+/** The columns of the questions. `key` stays the same when a title changes. */
+export const answerColumns = (questions: { q: Question; gone: boolean }[], words = { question: 'Question', deleted: 'deleted' }): { key: string; name: string; get: (d: Data) => Entry }[] => questions.flatMap(({ q, gone }) => { const name = `${q.title || words.question}${gone ? ` (${words.deleted})` : ''}`; return q.type === 'grid' ? (q.choices ?? []).map((l) => ({ key: `q${q.id}x${l.id}`, name: `${name}: ${l.text}`, get: (d: Data) => lineWords(q, l.id, d) })) : [{ key: `q${q.id}`, name, get: (d: Data) => one(q, d) }]; });
+/** A moment as the clocks showed it `zone` minutes away from world time. */
+export const sentAt = (at: string, zone: number): Entry => ({ day: isoSerial(new Date(+new Date(at) + zone * 60_000).toISOString().slice(0, 16)), time: true });
 /** `zone` is the difference to world time in minutes, for the times of sending. */
 export function answerTable(f: FormContent, questions: { q: Question; gone: boolean }[], all: Sent[], zone = 0): Entry[][] {
-  const head: Entry[] = ['No.', 'Sent', 'Name', 'Email', 'Seconds', ...(f.quiz ? ['Marks', 'Out of'] : [])], cols = questions.flatMap(({ q, gone }): { name: string; get: (d: Data) => Entry }[] => { const name = `${q.title || 'Question'}${gone ? ' (deleted)' : ''}`; if (q.type === 'grid') return (q.choices ?? []).map((l) => ({ name: `${name}: ${l.text}`, get: (d) => ((d[q.id] as Record<string, string[]> | undefined)?.[l.id] ?? []).map((x) => q.cols?.find((c) => c.id === x)?.text ?? '?').join('; ') || null }));
-    return [{ name, get: (d) => { const v = d[q.id]; if (v === undefined) return null; if (typeof v === 'number') return v; if (q.check === 'number') return number(v as string) ?? String(v); if (q.type === 'date' && q.what !== 'time') return { day: isoSerial(v as string), ...(q.what === 'both' ? { time: true } : {}) }; return words(q, v); } }]; });
-  return [[...head, ...cols.map((c) => c.name)], ...all.map((a, i) => { const m = f.quiz ? marks(f, a.data, a.given) : null; return [i + 1, { day: isoSerial(new Date(+new Date(a.at) + zone * 60_000).toISOString().slice(0, 16)), time: true }, a.name, a.email, a.seconds, ...(m ? [m.points, m.of] : []), ...cols.map((c) => c.get(a.data))]; })];
+  const cols = answerColumns(questions);
+  return [['No.', 'Sent', 'Name', 'Email', 'Seconds', ...(f.quiz ? ['Marks', 'Out of'] : []), ...cols.map((c) => c.name)], ...all.map((a, i) => { const m = f.quiz ? marks(f, a.data, a.given) : null; return [i + 1, sentAt(a.at, zone), a.name, a.email, a.seconds, ...(m ? [m.points, m.of] : []), ...cols.map((c) => c.get(a.data))]; })];
 }
 export function answerBook(title: string, rows: Entry[][]): Workbook {
   const s = emptySheet('Answers'), wide = rows[0]?.length ?? 1; s.rows = Math.max(s.rows, rows.length + 20); s.cols = Math.max(s.cols, wide); s.frozen = { rows: 1, cols: 0 };
