@@ -5,7 +5,7 @@
  * The caller keeps the original file, so nothing is ever truly lost.
  */
 import { unzipSync, strFromU8 } from 'fflate';
-import { numberPlace, otherSide, type Zones, zonesText, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
+import { numberPlace, otherSide, type Zones, zonesText, shapeKey, shapeOf, sign, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
 import { readOmml } from './omml.ts';
 import { mathSource } from '../math.ts';
@@ -24,7 +24,7 @@ function ifChoice(instr: string): Choice | null {
 const LIMIT_BYTES = 200 * 1024 * 1024, LIMIT_ENTRIES = 5000;
 
 const WARNINGS = {
-  tracked: 'Tracked changes to the look and the ends of paragraphs were accepted. Added, deleted and reformatted words are still marked.',
+  tracked: 'Tracked changes to the rows of tables were accepted. Changed words and paragraphs are still marked.',
   textbox: 'Text boxes were moved into the body text.',
   chart: 'Charts and diagrams could not be brought in.',
   picture: 'Some pictures use a format browsers cannot show (such as EMF or WMF) and were left out.',
@@ -93,7 +93,8 @@ export async function importDocx(bytes: Uint8Array, fileName = 'document.docx'):
 }
 
 /** What a paragraph turned into, before list items are gathered into lists. */
-interface Block { node: Node; list?: { numId: string; level: number } }
+interface Block { node: Node; list?: { numId: string; level: number }; /** The end of this paragraph is new, or goes. */ border?: { parted?: string; joins?: string } }
+const authorOf = (e: El) => { const date = new Date(e.attrs.date ?? ''); return { author: (e.attrs.author ?? '').slice(0, 100) || 'Unknown', authorId: null, at: Number.isNaN(date.getTime()) ? '' : date.toISOString() }; };
 
 class Importer {
   private files: Record<string, Uint8Array>;
@@ -382,6 +383,7 @@ class Importer {
       }
     };
     visit(elements);
+    for (const [i, b] of flat.entries()) if (b.border) { const words = (x: Block | undefined) => (x && (x.node.type === 'paragraph' || x.node.type === 'heading') ? x : undefined), at = words(flat[i + 1]) ?? (words(flat[i - 1]) ? undefined : b); if (at) at.node.attrs = { ...at.node.attrs, ...b.border }; }
     // A table of contents written as a bare field gives one node per line; one is enough.
     return this.gatherLists(flat.filter((b, i) => b.node.type !== 'tableOfContents' || flat[i - 1]?.node.type !== 'tableOfContents'));
   }
@@ -409,15 +411,29 @@ class Importer {
     return out;
   }
 
-  private paragraph(p: El, part: string): Block[] {
-    const pPr = child(p, 'pPr');
-    const style = this.resolved(val(pPr, 'pStyle') ?? this.defaultStyle);
-    const props: ParaProps = { ...style.para, ...this.paraProps(pPr) };
-    if (child(child(pPr, 'rPr'), 'ins') || child(child(pPr, 'rPr'), 'del') || child(pPr, 'pPrChange')) this.warn('tracked');
-
+  /** What a paragraph looks like: its own settings on top of those of its style. */
+  private form(pPr: El | undefined) {
+    const style = this.resolved(val(pPr, 'pStyle') ?? this.defaultStyle), props: ParaProps = { ...style.para, ...this.paraProps(pPr) };
     let level = 0;
     for (const s of style.chain) { const m = /^heading ([1-6])$/.exec(s.name); if (m) level = Number(m[1]); }
     if (!level && props.outline !== undefined && props.outline < 6) level = props.outline + 1;
+    const heading = HEADINGS[level - 1], usual = { before: heading?.before ?? 0, after: heading?.after ?? PARAGRAPH.after, line: PARAGRAPH.line };
+    const inList = !!props.numId && props.numId !== '0' && !level, before = props.before ?? 0, after = props.after ?? 0, line = props.line ?? 1;
+    const attrs: Record<string, unknown> = defined({
+      ...(level ? { level } : {}),
+      textAlign: props.align && props.align !== 'left' ? props.align : undefined,
+      spaceBefore: before !== usual.before ? before : undefined, spaceAfter: after !== usual.after ? after : undefined, lineHeight: line !== usual.line ? line : undefined,
+      // List indentation comes from the list itself.
+      indent: !inList && props.indent ? props.indent : undefined, firstLine: !inList && props.firstLine ? props.firstLine : undefined,
+    });
+    return { props, level, inList, attrs };
+  }
+
+  private paragraph(p: El, part: string): Block[] {
+    const pPr = child(p, 'pPr');
+    const style = this.resolved(val(pPr, 'pStyle') ?? this.defaultStyle);
+    const { props, level, inList, attrs } = this.form(pPr), change = child(pPr, 'pPrChange'), mark = child(pPr, 'rPr');
+    if (change) { const was = this.form(child(change, 'pPr')), before = shapeOf(was.level ? 'heading' : 'paragraph', was.attrs); if (shapeKey(before) !== shapeKey(shapeOf(level ? 'heading' : 'paragraph', attrs))) attrs.reshaped = sign(authorOf(change), before); }
 
     const inline: Node[] = [], extra: Block[] = [];
     let toc = false;
@@ -425,19 +441,8 @@ class Importer {
     this.inlines(p.children, ctx);
     if (toc || (this.fields.some((f) => /^\s*TOC\b/.test(f.instr)) && this.fields.length)) return [{ node: { type: 'tableOfContents' } }];
 
-    const heading = HEADINGS[level - 1];
-    const usual = { before: heading?.before ?? 0, after: heading?.after ?? PARAGRAPH.after, line: PARAGRAPH.line };
-    const inList = !!props.numId && props.numId !== '0' && !level;
     if (props.numId && props.numId !== '0' && level) this.warn('headingNumbers');
     if (inList && this.nums.get(props.numId!)?.get(props.level ?? 0)?.simple === false) this.warn('numbering');
-    const before = props.before ?? 0, after = props.after ?? 0, line = props.line ?? 1;
-    const attrs = defined({
-      ...(level ? { level } : {}),
-      textAlign: props.align && props.align !== 'left' ? props.align : undefined,
-      spaceBefore: before !== usual.before ? before : undefined, spaceAfter: after !== usual.after ? after : undefined, lineHeight: line !== usual.line ? line : undefined,
-      // List indentation comes from the list itself.
-      indent: !inList && props.indent ? props.indent : undefined, firstLine: !inList && props.firstLine ? props.firstLine : undefined,
-    });
     // A page break splits the paragraph it sits in.
     const groups: Node[][] = [[]];
     for (const n of merge(inline)) if (n.type === 'pageBreak') groups.push([]); else groups.at(-1)!.push(n);
@@ -451,13 +456,15 @@ class Importer {
       if (i) result.push({ node: { type: 'pageBreak' } });
       if (g.length || groups.length === 1) result.push(make(g));
     });
+    // Word notes at the end of a paragraph that it is new or goes; here the one behind it says so.
+    const last = result.at(-1); if (last) for (const [k, name] of [['parted', 'ins'], ['joins', 'del']] as const) { const m = child(mark, name) ?? child(mark, name === 'ins' ? 'moveTo' : 'moveFrom'); if (m) (last.border ??= {})[k] = sign(authorOf(m)); }
     const end = this.ends.get(child(pPr, 'sectPr')!); if (end) { if (result.length === 1 && !inline.length && !extra.length) return [{ node: end }]; extra.push({ node: end }); }
     return [...result, ...extra];
   }
 
   private changed(e: El, read: () => void) {
-    const type = e.name === 'ins' || e.name === 'moveTo' ? 'insertion' : 'deletion', date = new Date(e.attrs.date ?? '');
-    const mark: Mark = { type, attrs: { author: (e.attrs.author ?? '').slice(0, 100) || 'Unknown', authorId: null, at: Number.isNaN(date.getTime()) ? '' : date.toISOString() } }, outer = this.changes;
+    const type = e.name === 'ins' || e.name === 'moveTo' ? 'insertion' : 'deletion';
+    const mark: Mark = { type, attrs: authorOf(e) }, outer = this.changes;
     this.changes = [...outer.filter((m) => m.type !== type), mark]; read(); this.changes = outer;
   }
 
@@ -513,8 +520,8 @@ class Importer {
     const link = ctx.link ?? (field?.showing ? safeLink(/^\s*HYPERLINK\s+"([^"]+)"/.exec(field.instr)?.[1]) : null);
     const marks = this.marks(props, ctx.heading, link), change = child(rPr, 'rPrChange');
     if (change) {
-      const old = child(change, 'rPr'), was: RunProps = Object.assign({}, ctx.style, ...this.chain(val(old, 'rStyle')).map((s) => s.run), this.runProps(old)), before = styleKey(this.marks(was, ctx.heading, link)), date = new Date(change.attrs.date ?? '');
-      if (before !== styleKey(marks)) marks.push({ type: 'restyled', attrs: { author: (change.attrs.author ?? '').slice(0, 100) || 'Unknown', authorId: null, at: Number.isNaN(date.getTime()) ? '' : date.toISOString(), before } });
+      const old = child(change, 'rPr'), was: RunProps = Object.assign({}, ctx.style, ...this.chain(val(old, 'rStyle')).map((s) => s.run), this.runProps(old)), before = styleKey(this.marks(was, ctx.heading, link));
+      if (before !== styleKey(marks)) marks.push({ type: 'restyled', attrs: { ...authorOf(change), before } });
     }
     const push = (n: Node) => ctx.inline.push(n);
     const text = (t: string) => { if (t) push({ type: 'text', text: props.caps ? t.toUpperCase() : t, ...(marks.length ? { marks } : {}) }); };

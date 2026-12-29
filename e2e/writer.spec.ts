@@ -281,6 +281,27 @@ test('changes are tracked between two people, reviewed, and go to Word and back'
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), panel.getByRole('button', { name: /Compare with a Word file/ }).click()]); await chooser.setFiles({ name: 'Lease old.docx', mimeType: 'application/octet-stream', buffer: word }); await expect(page.getByLabel('Name of the file')).toHaveValue('Lease, compared with Lease old'); await expect(text(page).locator('ins', { hasText: 'Paid by Friday' })).toBeVisible();
 });
 
+test('headings, alignment, new and joined paragraphs wait to be accepted as well', async ({ page }) => {
+  await register(page); await blank(page); await text(page).click(); await page.keyboard.type('Report'); await page.keyboard.press('Enter'); await page.keyboard.type('It rained.'); await page.keyboard.press('Enter'); await page.keyboard.type('Maize grows.');
+  await page.getByRole('button', { name: 'Changes', exact: true }).click(); await page.getByLabel('Track changes').check(); const panel = page.locator('.changes'), paper = text(page);
+  await paper.getByText('Report').click(); await page.keyboard.press('Control+Alt+1'); await expect(paper.locator('h1.reshaped')).toHaveText('Report'); await page.keyboard.press('Control+e'); await expect(panel.locator('li')).toHaveCount(1); await expect(panel.locator('li')).toContainText('Heading 1, Centre'); await page.keyboard.press('End'); await page.keyboard.press('Enter'); await page.keyboard.type('Part one'); await expect(panel.locator('li')).toHaveCount(2); await expect(panel.locator('li').last()).toContainText('Part one');
+  await paper.getByText('Maize').click(); await page.keyboard.press('Home'); await page.keyboard.press('Backspace'); await expect(paper.locator('p.joins')).toHaveText('Maize grows.'); await expect(panel.locator('li').last()).toContainText('Joined with the paragraph before');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/borders.png` });
+  await saved(page); await page.reload(); await page.getByRole('button', { name: 'Changes: 3' }).click(); await expect(panel.locator('li')).toHaveCount(3);
+  await panel.locator('li').nth(2).getByRole('button', { name: 'Accept' }).click(); await expect(paper.getByText('It rained.Maize grows.')).toBeVisible(); await panel.locator('li').nth(1).getByRole('button', { name: 'Reject' }).click(); await panel.locator('li').first().getByRole('button', { name: 'Reject' }).click();
+  await expect(paper.locator('> *')).toHaveText(['Report', 'It rained.Maize grows.']); await expect(paper.locator('h1')).toHaveCount(0); await expect(paper.locator('.waits')).toHaveCount(0);
+});
+
+test('keys from Word work, and all of them are listed', async ({ page }) => {
+  await register(page); await blank(page); const paper = text(page); await paper.click(); await page.keyboard.type('the old house');
+  await page.keyboard.press('Shift+F3'); await expect(paper).toHaveText('the old House'); await page.keyboard.press('Control+a'); await page.keyboard.press('Shift+F3'); await expect(paper).toHaveText('THE OLD HOUSE'); await page.keyboard.press('Shift+F3'); await page.keyboard.press('Shift+F3'); await expect(paper).toHaveText('The Old House');
+  await page.keyboard.press('Control+e'); await expect(paper.locator('p')).toHaveCSS('text-align', 'center'); await page.keyboard.press('Control+j'); await expect(paper.locator('p')).toHaveCSS('text-align', 'justify'); await page.keyboard.press('Control+m'); await expect(paper.locator('p')).toHaveAttribute('style', /margin-left: 36pt/); await page.keyboard.press('Control+Shift+M'); await expect(paper.locator('p')).not.toHaveAttribute('style', /margin-left/);
+  const size = page.getByLabel('Text size'); await expect(size).toHaveValue('11'); await page.keyboard.press('Control+Shift+>'); await expect(size).toHaveValue('12'); await page.keyboard.press('Control+Shift+<'); await page.keyboard.press('Control+Shift+<'); await expect(size).toHaveValue('10'); await page.keyboard.press('Control+b'); await page.keyboard.press('Control+Space'); await expect(size).toHaveValue('11'); await expect(paper.locator('strong')).toHaveCount(0);
+  await page.keyboard.press('Control+/'); const list = page.getByRole('dialog', { name: 'Keyboard shortcuts' }); await expect(list.getByText('Track changes')).toBeVisible(); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/keys.png` });
+  await page.keyboard.type('indent'); await expect(list.locator('dt')).toHaveText(['More indent', 'Less indent']); await page.keyboard.press('Escape'); await expect(list.getByRole('searchbox')).toHaveValue(''); await page.keyboard.press('Escape'); await expect(list).toHaveCount(0);
+  await page.keyboard.press('Control+k'); await page.getByPlaceholder('Find a file, or type what you want to do').fill('shortcuts'); await page.keyboard.press('Enter'); await expect(list).toBeVisible();
+});
+
 test('typing with an input method works while changes are tracked', async ({ page }) => {
   await register(page); await blank(page); await page.keyboard.type('Hello '); await page.keyboard.press('Control+Shift+E'); const cdp = await page.context().newCDPSession(page);
   // A phone's keyboard, and those for many languages, send words like this.

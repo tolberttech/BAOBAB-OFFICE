@@ -12,11 +12,12 @@ export function IconButton({ label, active, children, ...rest }: ButtonHTMLAttri
   return <button type="button" title={label} aria-label={label} {...(active === undefined ? {} : { 'aria-pressed': active })} {...rest} className={`icon-button ${rest.className ?? ''}`}>{children}</button>;
 }
 
+// A browser may close a dialog without asking (a second Escape); then the page has to know as well.
 export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId();
   useEffect(() => { const d = ref.current; if (!d || d.open) return; const first = d.contains(document.activeElement) ? document.activeElement as HTMLElement : null; d.showModal(); (first ?? d.querySelector<HTMLElement>('.dialog-body > :not(header) :is(input, select, textarea):not(:disabled)'))?.focus(); }, []);
   return (
-    <dialog ref={ref} aria-labelledby={id} className={wide ? 'wide' : ''} onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => { if (e.target === ref.current) onClose(); }}>
+    <dialog ref={ref} aria-labelledby={id} className={wide ? 'wide' : ''} onCancel={(e) => { e.preventDefault(); onClose(); }} onClose={(e) => { if (e.target === e.currentTarget) onClose(); }} onMouseDown={(e) => { if (e.target === ref.current) onClose(); }}>
       <div className="dialog-body">
         <header><h2 id={id}>{title}</h2><IconButton label={t('Close')} onClick={onClose}><X /></IconButton></header>
         {children}

@@ -18,7 +18,7 @@ function common<T>(a: T[], b: T[], same: (x: T, y: T) => number): [number, numbe
   return [...out, ...tail.reverse()];
 }
 
-import { restyled } from './restyle.ts';
+import { reshaped, restyled, sign } from './restyle.ts';
 
 const words = (n: Node) => plainText(n).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 function likeness(x: string[], y: string[]): number {
@@ -31,6 +31,9 @@ export function compare(before: Node, after: Node, by: { author: string; at: str
   const clean = (n: Node): Node => (n.marks?.some((m) => m.type === 'comment') ? { ...n, marks: n.marks.filter((m) => m.type !== 'comment') } : n);
   const paint = (n: Node, m: Mark): Node => (n.type === 'codeBlock' ? n : n.text !== undefined || !n.content && !ALONE.has(n.type) && !TEXT.has(n.type) ? { ...n, marks: [...(n.marks ?? []).filter((x) => x.type !== 'comment' && x.type !== 'insertion' && x.type !== 'deletion' && x.type !== 'restyled'), m] } : { ...n, ...(n.content ? { content: n.content.map((c) => paint(c, m)) } : {}) });
 
+  /** A paragraph that is new, or goes, together with the end of the one before it. */
+  const wait = (n: Node, key: 'parted' | 'joins'): Node => ({ ...n, attrs: { ...n.attrs, reshaped: null, parted: null, joins: null, [key]: sign(by) } });
+
   const tokens = (n: Node): Node[] => (n.content ?? []).flatMap((c) => (c.text === undefined ? [clean(c)] : (c.text.match(/[\p{L}\p{N}\p{M}'’]+|\s+|[^\p{L}\p{N}\p{M}\s]/gu) ?? []).map((text) => ({ ...clean(c), text }))));
   const key = (n: Node) => n.text ?? `${n.type}${JSON.stringify(n.attrs ?? {})}`;
   const inline = (a: Node, b: Node): Node => {
@@ -41,7 +44,7 @@ export function compare(before: Node, after: Node, by: { author: string; at: str
     const out: Node[] = []; let i = 0, j = 0;
     for (const [p, q] of [...pairs, [x.length, y.length] as [number, number]]) { out.push(...x.slice(i, p).map((n) => paint(n, DEL)), ...y.slice(j, q).map((n) => paint(n, INS))); if (q < y.length) out.push(restyled(x[p]!, y[q]!, by)); i = p + 1; j = q + 1; }
     const joined: Node[] = []; for (const n of out) { const last = joined.at(-1); if (n.text !== undefined && last?.text !== undefined && JSON.stringify(last.marks ?? []) === JSON.stringify(n.marks ?? [])) last.text += n.text; else joined.push({ ...n }); }
-    const { content: _, ...rest } = b; return { ...rest, ...(joined.length ? { content: joined } : {}) };
+    const { content: _, ...rest } = reshaped(a, b, by); return { ...rest, ...(joined.length ? { content: joined } : {}) };
   };
 
   const pair = (a: Node, b: Node): Node | null => {
@@ -58,9 +61,9 @@ export function compare(before: Node, after: Node, by: { author: string; at: str
     const exact = common(x, y, (p, q) => (p.key === q.key ? 1 : 0)), pairs: [number, number][] = [];
     const alike = (p: Item, q: Item) => { if (p.node.type !== q.node.type && !(TEXT.has(p.node.type) && TEXT.has(q.node.type))) return 0; if (p.node.type === 'tableRow' && p.node.content?.length !== q.node.content?.length || p.node.type === 'table' && columns(p.node) !== columns(q.node)) return 0; if (TEXT.has(p.node.type) && (!p.words.length || !q.words.length)) return 0.01; const l = likeness(p.words, q.words); return l >= 0.35 ? l * 0.9 : 0; };
     let u = 0, v = 0; for (const [p, q] of [...exact, [x.length, y.length] as [number, number]]) { pairs.push(...common(x.slice(u, p), y.slice(v, q), alike).map(([i, j]): [number, number] => [i + u, j + v])); if (q < y.length) pairs.push([p, q]); u = p + 1; v = q + 1; }
-    const out: Node[] = []; let i = 0, j = 0;
+    const out: Node[] = []; let i = 0, j = 0; const add = (n: Node, m: Mark, key: 'parted' | 'joins') => out.push(TEXT.has(n.type) ? wait(paint(n, m), key) : paint(n, m));
     for (const [p, q] of [...pairs, [x.length, y.length] as [number, number]]) {
-      for (const d of x.slice(i, p)) if (!ALONE.has(d.node.type)) out.push(paint(d.node, DEL)); for (const n of y.slice(j, q)) out.push(paint(n.node, INS));
+      for (const d of x.slice(i, p)) if (!ALONE.has(d.node.type)) add(d.node, DEL, 'joins'); for (const n of y.slice(j, q)) add(n.node, INS, 'parted');
       if (q < y.length) out.push(pair(x[p]!.node, y[q]!.node) ?? y[q]!.node); i = p + 1; j = q + 1;
     }
     return out;

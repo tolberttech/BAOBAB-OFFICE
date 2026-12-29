@@ -5,7 +5,7 @@ import {
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk } from '../index.ts';
+import { logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
@@ -151,7 +151,28 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     return out;
   };
 
+  // Which ends of paragraphs are new or go. The paragraph behind the end says so; Word notes it at the end itself.
+  const borders = new Map<Node, { insertion?: Signed; deletion?: Signed }>();
+  if (!options.pdf) {
+    const look = (nodes: Node[], before: Node | null): Node | null => {
+      for (const n of nodes) {
+        if (n.type === 'paragraph' || n.type === 'heading') { const at = before ?? n; for (const [k, name] of [['parted', 'insertion'], ['joins', 'deletion']] as const) { const s = signed(n.attrs?.[k]); if (s) borders.set(at, { ...borders.get(at), [name]: s }); } before = n; }
+        else if (/^(listItem|bulletList|orderedList|blockquote)$/.test(n.type)) before = look(n.content ?? [], before);
+        else { before = null; if (n.type === 'table') for (const r of n.content ?? []) for (const c of r.content ?? []) look(c.content ?? [], null); }
+      }
+      return before;
+    };
+    look(doc.content ?? [], null);
+  }
+  const by = (s: Signed) => ({ id: changes++, author: printable(s.author || 'Unknown'), date: when(s.at) });
   const paragraphOptions = (n: Node, around: Around): IParagraphOptions => {
+    const border = borders.get(n), who = options.pdf ? null : signed(n.attrs?.reshaped), was = who && shapeBefore(n.attrs?.reshaped);
+    return {
+      ...formOptions(n, around), ...(border ? { run: Object.fromEntries(Object.entries(border).map(([k, s]) => [k, by(s)])) } : {}),
+      ...(who && was ? { revision: { ...by(who), ...formOptions(was, around), ...(was.type === 'heading' ? { heading: LEVELS[Number(was.attrs.level) - 1] } : {}) } } : {}),
+    } as IParagraphOptions;
+  };
+  const formOptions = (n: Node, around: Around): IParagraphOptions => {
     const a = n.attrs ?? {}, indent = Number(a.indent) || 0, first = Number(a.firstLine) || 0;
     const spacing = {
       ...(typeof a.spaceBefore === 'number' ? { before: twips(a.spaceBefore) } : {}), ...(typeof a.spaceAfter === 'number' ? { after: twips(a.spaceAfter) } : {}),

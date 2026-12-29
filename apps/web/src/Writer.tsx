@@ -108,7 +108,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       const k = e.key.toLowerCase();
       if (k === 'f' && !e.shiftKey) { e.preventDefault(); setFind(true); }
       if (k === 'h' && !e.shiftKey && live.current.editable) { e.preventDefault(); setFind(true); }
-      if (k === 's') { e.preventDefault(); toast(session.state.connected ? t('Baobab saves as you type.') : t('Saved on this device. It is sent when you are online again.')); }
+      if (k === 's' && !e.shiftKey) { e.preventDefault(); toast(session.state.connected ? t('Baobab saves as you type.') : t('Saved on this device. It is sent when you are online again.')); }
       if (k === 'e' && e.shiftKey && live.current.editable) { e.preventDefault(); const on = !live.current.tracking; session.setMeta({ tracking: on }); toast(on ? t('Changes are marked from now on.') : t('Changes are made right away again.')); }
       if (k === 'm' && e.altKey) { e.preventDefault(); addComment(); }
     };

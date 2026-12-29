@@ -8,7 +8,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 
 ## Writer
 
-- Tracked changes cover words and their look (bold, colour, size, font and the like), pictures and footnotes. “As it was before” hides new words but still shows the new look. Changes to the look of whole paragraphs, such as headings and alignment, new and joined paragraphs, and table rows and columns are made right away. Accepting or rejecting removes a paragraph that loses all its words.
+- Tracked changes cover words and their look (bold, colour, size, font and the like), pictures, footnotes, and paragraphs: headings, alignment, distances, new and joined paragraphs. “As it was before” hides new words but still shows new looks and new paragraphs. Making or undoing a list, a quote or code, and table rows and columns are done right away. Accepting or rejecting removes a table row that loses all its words.
 - Comparing works with a Word file and with earlier versions. An empty line that was added or removed is not marked.
 - No grammar help. Spelling uses the browser's own checker.
 - While writing, the text stands on pages with their headers, footers, numbers and footnotes. Where a page ends is measured in the browser: in a test the PDF had the same eleven pages, six of the ten page ends fell in the same place and the others close by. It differs more when a font is missing. Pages are not shown on phones, or when a part has columns; there, and with “One long sheet”, the text is one sheet. A row of a table is never cut in two, so a row higher than a page makes that page longer. Rows of the heading are not repeated on screen.
@@ -26,7 +26,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 ## Word files
 
 - Opens `.docx` itself. `.doc`, `.odt`, `.rtf`, templates, Works and WordPerfect files go through LibreOffice on the server first, which needs a connection; what LibreOffice does not understand is lost. Tested with `.doc`, `.odt` and `.rtf` files that LibreOffice wrote, not with ones from old versions of Word. Files with a password cannot be opened. Saving in the old forms is not possible.
-- These are changed or left out on opening, and the person is told each time: tracked changes to paragraphs, text boxes, charts, custom numbering, tab stops, embedded files, and pictures in EMF or WMF. The original file can always be downloaded again.
+- These are changed or left out on opening, and the person is told each time: tracked changes to table rows, text boxes, charts, custom numbering, tab stops, embedded files, and pictures in EMF or WMF. The original file can always be downloaded again.
 - Tested with a file built on Word's template, a LibreOffice file, files made for the tests, and exports opened in LibreOffice. **Not tested in Microsoft Word itself**, which was not available. Try it with your own files before relying on it.
 
 ## Sheets

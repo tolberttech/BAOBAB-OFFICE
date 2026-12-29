@@ -56,7 +56,7 @@ for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 
     await fits(page);
     await scan(page, `${name}-writer`);
     await page.getByRole('button', { name: 'Changes', exact: true }).click(); await page.getByLabel('Track changes').check(); await text.getByText('[Explain the problem').click({ clickCount: 3 }); await page.keyboard.type('Families walk four hours for water.');
-    await expect(page.locator('.changes li').first()).toBeVisible(); await scan(page, `${name}-changes`); await page.getByLabel('Track changes').uncheck(); await expect(page.locator('.saved')).toHaveText('Saved');
+    await expect(page.locator('.changes li').first()).toBeVisible(); await scan(page, `${name}-changes`); await page.keyboard.press('Control+/'); await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible(); await scan(page, `${name}-keys`); await page.keyboard.press('Escape'); await page.getByLabel('Track changes').uncheck(); await expect(page.locator('.saved')).toHaveText('Saved');
     const insert = async (item: string) => { await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: item }).click(); };
     await insert('Mail merge, labels, envelopes…'); await page.getByLabel('Name of a field').fill('First name'); await page.getByRole('button', { name: 'Add field' }).click(); await scan(page, `${name}-merge`);
     await page.getByRole('button', { name: 'Labels and envelopes…' }).click(); await page.getByLabel('On each label').fill('Library'); await page.getByLabel('Sheet of labels').selectOption('own'); await scan(page, `${name}-labels`); await page.getByRole('dialog').getByRole('button', { name: 'Close' }).last().click();

@@ -7,14 +7,16 @@ import { TextAlign } from '@tiptap/extension-text-align';
 import { TextStyleKit } from '@tiptap/extension-text-style';
 import { Plugin, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
-import { outline, plainText, safeLink, type Node as DocNode } from '@baobab/docs';
+import { EDGES, outline, plainText, safeLink, signed, type Node as DocNode } from '@baobab/docs';
 import { t } from '../i18n.ts';
 import { Deletion, Insertion, Restyled } from './changes.ts';
+import { colorNumber } from './color.ts';
 import { Entry } from './entries.ts';
 import { SectionBreak } from './parts.ts';
 import { Bibliography, Citation, Equation, Field } from './fields.ts';
 import { Find } from './find.ts';
 import { FocusNow } from './focus.ts';
+import { WordKeys } from './keys.ts';
 import { numberOf, pageAt, pagesOf } from './pages.ts';
 
 declare module '@tiptap/core' {
@@ -41,6 +43,9 @@ function lineStart(editor: Editor, extend: boolean): boolean {
   const pos = Math.min($head.pos, Math.max($head.start(), found.pos)); view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, extend ? $anchor.pos : pos, pos)).scrollIntoView()); return true;
 }
 
+/** Changes to a whole paragraph that wait to be accepted. Copied text never brings them along, and a split paragraph does not hand them on. */
+const waiting = (name: (typeof EDGES)[number]) => ({ [name]: { default: null, keepOnSplit: false, parseHTML: () => null, renderHTML: (a: Record<string, unknown>) => { const s = signed(a[name]); return s ? { [`data-${name}`]: '', class: `waits ${name} change-${colorNumber(s.authorId ?? s.author)}`, title: s.author } : {}; } } });
+
 const ParagraphFormat = Extension.create({
   name: 'paragraphFormat',
   addGlobalAttributes() {
@@ -48,6 +53,7 @@ const ParagraphFormat = Extension.create({
     return [{ types: ['paragraph', 'heading'], attributes: {
       ...length('indent', 'margin-left'), ...length('firstLine', 'text-indent'), ...length('spaceBefore', 'margin-top'), ...length('spaceAfter', 'margin-bottom'),
       lineHeight: { default: null, parseHTML: (e) => { const n = Number(e.style.lineHeight); return n > 0 ? n : null; }, renderHTML: (a) => (typeof a.lineHeight === 'number' ? { style: `line-height: ${a.lineHeight}; --line: ${a.lineHeight}` } : {}) },
+      ...waiting('reshaped'), ...waiting('parted'), ...waiting('joins'),
     } }];
   },
   addCommands() {
@@ -189,5 +195,5 @@ export const documentExtensions = (picture: Partial<PictureOptions> = {}): AnyEx
   Table.extend({ addAttributes() { return { ...this.parent?.(), borders: { default: true, parseHTML: (e: HTMLElement) => e.getAttribute('data-borders') !== 'none', renderHTML: (a: Record<string, unknown>) => (a.borders === false ? { 'data-borders': 'none', class: 'no-borders' } : {}) } }; } }).configure({ resizable: true, cellMinWidth: 40 }),
   TableRow,
   TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }), TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }),
-  ParagraphFormat, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Entry, SectionBreak, Find,
+  WordKeys, ParagraphFormat, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Entry, SectionBreak, Find,
 ];

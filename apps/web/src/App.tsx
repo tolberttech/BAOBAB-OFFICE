@@ -21,6 +21,7 @@ import { endTeams, teamStore, type TeamStore } from './teams/store.ts';
 import { MfaSetup, Settings } from './Settings.tsx';
 import { Button, Dialog, Field, Toasts } from './ui/kit.tsx';
 
+const Shortcuts = lazy(() => import('./Shortcuts.tsx'));
 const Writer = lazy(() => import('./Writer.tsx'));
 const Sheets = lazy(() => import('./sheets/Sheets.tsx'));
 const Slides = lazy(() => import('./slides/Slides.tsx'));
@@ -63,7 +64,7 @@ function First({ user, again, onSignOut }: { user: User; again: () => Promise<vo
 
 function Office({ path }: { path: string }) {
   // Someone who signed in here before can go on working without a connection.
-  const [user, setUserState] = useState<User | null>(remembered), [checked, setChecked] = useState(user !== null), [leaving, setLeaving] = useState(0), [palette, setPalette] = useState(false);
+  const [user, setUserState] = useState<User | null>(remembered), [checked, setChecked] = useState(user !== null), [leaving, setLeaving] = useState(0), [palette, setPalette] = useState(false), [keys, setKeys] = useState(false);
   const setUser = useCallback((u: User | null) => { if (u) localStorage.setItem('baobab-user', JSON.stringify(u)); else localStorage.removeItem('baobab-user'); setUserState(u); }, []);
   if (user) useOwner(user.id);
   const again = useCallback(async () => setUser((await api<{ user: User }>('GET', '/me')).user), [setUser]), invite = /^\/join\/([\w-]{20,100})$/.exec(path)?.[1];
@@ -78,9 +79,9 @@ function Office({ path }: { path: string }) {
   useEffect(() => { const make = user && !user.needs && /^\/new\/(document|spreadsheet|presentation|form|plan|notebook)$/.exec(path)?.[1]; if (!make || location.pathname !== path) return; go('/', true); void ({ document: newDocument, spreadsheet: newSpreadsheet, presentation: newPresentation, form: newForm, plan: newPlan, notebook: newNotebook } as Record<string, (u: User) => Promise<void>>)[make]!(user); }, [path, user]);
   useEffect(() => { if (id) { askOlder(); startOutbox(); void sendAll(); /* Work kept here should outlast a full disk. The browser decides. */ void navigator.storage?.persist?.().catch(() => {}); } }, [id]);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
-    addEventListener('keydown', key);
-    return () => removeEventListener('keydown', key);
+    const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === '/' || e.key === '?')) { e.preventDefault(); setKeys((k) => !k); } };
+    const show = () => setKeys(true); addEventListener('keydown', key); addEventListener('baobab-keys', show);
+    return () => { removeEventListener('keydown', key); removeEventListener('baobab-keys', show); };
   }, []);
 
   const leave = async () => {
@@ -104,7 +105,8 @@ function Office({ path }: { path: string }) {
       </Suspense></div>
       {!speaker && <><CallHere store={teamStore(user)} /><Reminders store={calendarStore(user, teamStore(user))} teams={teamStore(user)} /></>}
       <Arrivals user={user} path={path} />
-      {palette && <CommandPalette user={user} onClose={() => setPalette(false)} onSignOut={signOut} />}
+      {palette && <CommandPalette user={user} onClose={() => setPalette(false)} onSignOut={signOut} onKeys={() => setKeys(true)} />}
+      {keys && <Suspense><Shortcuts kind={path.split('/')[1] ?? ''} onClose={() => setKeys(false)} /></Suspense>}
       {leaving > 0 && (
         <Dialog title={t('Some work is only on this device')} onClose={() => setLeaving(0)}>
           <p>{t('{n} files or messages have not reached the server yet. Signing out deletes them from this device.', { n: leaving })}</p>

@@ -1,4 +1,4 @@
-import { Building2, CalendarDays, FilePlus2, FileSpreadsheet, House, ListChecks, ListTodo, NotebookText, SquareKanban, LogOut, MessagesSquare, Moon, Presentation, Settings, Upload } from 'lucide-react';
+import { Building2, CalendarDays, FilePlus2, FileSpreadsheet, House, Keyboard, ListChecks, ListTodo, NotebookText, SquareKanban, LogOut, MessagesSquare, Moon, Presentation, Settings, Upload } from 'lucide-react';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { TEMPLATES } from '@baobab/docs/templates';
@@ -27,18 +27,18 @@ function place(hit: string | undefined, title: string, query: string): ReactNode
 }
 
 /** Ctrl+K from anywhere: find a file by any word in it, or start something. */
-export function CommandPalette({ user, onClose, onSignOut }: { user: User; onClose: () => void; onSignOut: () => void }) {
-  const [query, setQuery] = useState(''), [files, setFiles] = useState<FileInfo[]>([]), [at, setAt] = useState(0), dialog = useRef<HTMLDialogElement>(null);
+export function CommandPalette({ user, onClose, onSignOut, onKeys }: { onKeys: () => void; user: User; onClose: () => void; onSignOut: () => void }) {
+  const [query, setQuery] = useState(''), [found, setFound] = useState<{ q: string; files: FileInfo[] }>({ q: '', files: [] }), [at, setAt] = useState(0), dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { if (!dialog.current!.open) dialog.current!.showModal(); }, []);
   useEffect(() => {
     let current = true;
     const run = async () => {
       const q = query.trim().toLowerCase();
       const here = (await (await local()).getAll('files')).filter((f) => !f.trashedAt && f.title.toLowerCase().includes(q)).sort((a, b) => (b.openedAt ?? b.updatedAt).localeCompare(a.openedAt ?? a.updatedAt));
-      if (current) setFiles(here.slice(0, 6));
+      if (current) setFound({ q, files: here.slice(0, 6) });
       if (!q) return;
-      const found = await api<{ files: FileInfo[] }>('GET', `/files?q=${encodeURIComponent(q)}`).catch(() => null);
-      if (current && found) setFiles([...here.slice(0, 4), ...found.files.filter((f) => !here.slice(0, 4).some((h) => h.id === f.id))].slice(0, 8));
+      const more = await api<{ files: FileInfo[] }>('GET', `/files?q=${encodeURIComponent(q)}`).catch(() => null);
+      if (current && more) setFound({ q, files: [...here.slice(0, 4), ...more.files.filter((f) => !here.slice(0, 4).some((h) => h.id === f.id))].slice(0, 8) });
     };
     const timer = setTimeout(run, query ? 180 : 0);
     return () => { current = false; clearTimeout(timer); };
@@ -58,15 +58,17 @@ export function CommandPalette({ user, onClose, onSignOut }: { user: User; onClo
     ...PLAN_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => ({ id: `plan-${x.id}`, icon: <SquareKanban />, label: t('New: {name}', { name: t(x.name) }), run: () => newPlan(user, x.id) })), { id: 'tasks', icon: <ListTodo />, label: t('Go to my tasks'), run: () => go('/tasks') },
     { id: 'home', icon: <House />, label: t('Go to Home'), run: () => go('/') }, { id: 'teams', icon: <MessagesSquare />, label: t('Go to Teams'), run: () => go('/teams') }, { id: 'calendar', icon: <CalendarDays />, label: t('Go to Calendar'), run: () => go('/calendar') }, { id: 'org', icon: <Building2 />, label: user.org ? t('Go to {name}', { name: user.org.name }) : t('Start an organisation'), run: () => go('/organisation') }, { id: 'settings', icon: <Settings />, label: t('Settings'), run: () => go('/settings') },
     { id: 'theme', icon: <Moon />, label: t('Switch between light and dark'), run: () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark') },
+    { id: 'keys', icon: <Keyboard />, label: t('Keyboard shortcuts'), note: 'Ctrl /', run: onKeys },
     { id: 'out', icon: <LogOut />, label: t('Sign out'), run: onSignOut },
   ];
-  const q = query.trim().toLowerCase(), shown = commands.filter((c) => c.label.toLowerCase().includes(q));
+  // What was found for other words must not be opened by someone who types fast.
+  const q = query.trim().toLowerCase(), files = found.q === q ? found.files : found.files.filter((f) => f.title.toLowerCase().includes(q)), shown = commands.filter((c) => c.label.toLowerCase().includes(q));
   const store = teamStore(user), chats = q ? store.chats.map((c) => ({ id: c.id, icon: <MessagesSquare />, label: store.nameOf(c), note: c.team ? store.team(c.team)?.name : t('Chat'), run: () => go(`/teams/${c.id}`) })).filter((c) => c.label.toLowerCase().includes(q)).slice(0, 5) : [];
   const items: Item[] = [...chats, ...files.map((f) => ({ id: f.id, icon: <KindIcon file={f} />, label: f.title, hit: place(f.hit, f.title, q), note: f.role === 'owner' ? '' : f.owner, run: () => go(pathOf(f)) })), ...(q ? shown : shown.slice(0, 7))];
   const chosen = Math.min(at, Math.max(0, items.length - 1));
   const choose = (i: Item | undefined) => { if (i) { onClose(); i.run(); } };
   return (
-    <dialog ref={dialog} className="palette" aria-label={t('Search and commands')} onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => { if (e.target === dialog.current) onClose(); }}>
+    <dialog ref={dialog} className="palette" aria-label={t('Search and commands')} onCancel={(e) => { e.preventDefault(); onClose(); }} onClose={(e) => { if (e.target === e.currentTarget) onClose(); }} onMouseDown={(e) => { if (e.target === dialog.current) onClose(); }}>
       <input autoFocus role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={items[chosen] && `palette-${items[chosen].id}`} placeholder={t('Find a file, or type what you want to do')} value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }}
         onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setAt((chosen + 1) % items.length); } else if (e.key === 'ArrowUp') { e.preventDefault(); setAt((chosen - 1 + items.length) % items.length); } else if (e.key === 'Enter') { e.preventDefault(); choose(items[chosen]); } }} />
       <ul id="palette-list" role="listbox">

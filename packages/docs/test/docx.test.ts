@@ -154,7 +154,7 @@ test('warns about everything it cannot keep', async () => {
     <w:p><w:r><w:object/></w:r></w:p>
     <w:p><w:pPr><w:sectPr><w:cols w:num="5"/></w:sectPr></w:pPr></w:p>
     <w:sectPr/>`));
-  assert.deepEqual(warnings.map((w) => w.code).sort(), ['chart', 'columns', 'embedded', 'textbox', 'tracked']);
+  assert.deepEqual(warnings.map((w) => w.code).sort(), ['chart', 'columns', 'embedded', 'textbox']);
   const text = plainText(doc);
   assert.ok(text.includes('kept') && text.includes('x = 1') && !text.includes('gone'));
   assert.deepEqual(findText(doc, 'gone')!.marks!.map((m) => m.type), ['deletion'], 'deleted words stay, marked as deleted');
