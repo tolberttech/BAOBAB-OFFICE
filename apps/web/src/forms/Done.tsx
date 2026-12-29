@@ -1,4 +1,5 @@
 /** What comes after sending: thanks, and in a quiz the marks and the right answers. */
+import './look.css';
 import { CircleCheck, CircleX, Hourglass } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { asks, words, type Data, type FormContent, type Marks, type Question } from '@baobab/forms';

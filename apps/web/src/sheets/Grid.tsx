@@ -2,6 +2,7 @@
  * Draws the part of a sheet that is in view, and turns pointing into choices. Only visible cells exist on the page, so a sheet with
  * a hundred thousand rows scrolls like a small one. Rows and columns that stay in view are separate panes over the same drawing.
  */
+import './look.css';
 import { ExternalLink, ListFilter, Minus, Plus } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as Pointer, type ReactNode } from 'react';
 import { address, colName, inside, numberSigns, isError, linkAt, meets, rangeName, type Book, type Drawn, type Group, type Note, type Rect, type SheetView, type Spark, type Style } from '@baobab/sheets';

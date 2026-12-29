@@ -1,4 +1,6 @@
 /** One page of a notebook: its name, and its text in the editor of Writer with marks, drawings and links between pages. */
+import '../editor/look.css';
+import './look.css';
 import { InputRule, type Editor } from '@tiptap/core';
 import { Extension } from '@tiptap/core';
 import { Collaboration } from '@tiptap/extension-collaboration';

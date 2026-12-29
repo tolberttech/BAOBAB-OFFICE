@@ -1,3 +1,4 @@
+import './look.css';
 import './signs.ts';
 /** Draws a chart from cells. The sheet it reads from is its table of values, so every number shown on hover can also be read there. */
 import { useId, useState, type ReactNode } from 'react';

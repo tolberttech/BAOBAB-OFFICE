@@ -1,3 +1,4 @@
+import './look.css';
 import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Check, ImagePlus, Plus, RotateCcw, Trash2 } from 'lucide-react';

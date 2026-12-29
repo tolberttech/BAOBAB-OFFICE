@@ -1,4 +1,5 @@
 /** Making a signature: drawn, typed, or taken from a photo of paper. It can be remembered, on this device only. */
+import './look.css';
 import { Eraser, ImageUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { pickFile } from '../actions.ts';

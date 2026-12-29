@@ -1,4 +1,5 @@
 /** Baobab Notes: a notebook with sections and pages. */
+import './look.css';
 import type { Editor } from '@tiptap/core';
 import { ArrowLeft, BookOpen, Download, MessageSquare, FileText, FileType, History, NotebookTabs, Paintbrush, Printer, Tags as TagsIcon, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';

@@ -1,4 +1,5 @@
 /** Everything one person has to do, from all plans they can open. */
+import './look.css';
 import { ArrowLeft, CloudOff, Hourglass, ListTodo } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { addDays, late, LivePlan, today, type Task } from '@baobab/plans';

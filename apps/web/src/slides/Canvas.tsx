@@ -1,4 +1,5 @@
 /** The slide being worked on: choosing, moving, sizing, turning, cropping and writing, with a mouse, a finger or the keyboard. */
+import './look.css';
 import { MessageSquare } from 'lucide-react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
@@ -21,7 +22,7 @@ export function follow(e: ReactPointerEvent, scale: number, move: (dx: number, d
   addEventListener('pointermove', go); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
 }
 
-export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPicture, onMenu, onTalk, ways, children }: { /** Whether the ways things go are shown. */ ways?: boolean; desk: SlideDesk; show: Presentation; slide: Slide; scale: number; others: Other[]; focus: React.RefObject<HTMLDivElement | null>; onKey: (e: KeyboardEvent) => void; /** Asks for a picture for an empty place. */ onPicture: (id: string) => void; onMenu: (x: number, y: number) => void; /** Shows the comments. */ onTalk?: () => void; children?: ReactNode }) {
+export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPicture, onDiagram, onMenu, onTalk, ways, children }: { /** Opens the list of a diagram. */ onDiagram: () => void; /** Whether the ways things go are shown. */ ways?: boolean; desk: SlideDesk; show: Presentation; slide: Slide; scale: number; others: Other[]; focus: React.RefObject<HTMLDivElement | null>; onKey: (e: KeyboardEvent) => void; /** Asks for a picture for an empty place. */ onPicture: (id: string) => void; onMenu: (x: number, y: number) => void; /** Shows the comments. */ onTalk?: () => void; children?: ReactNode }) {
   const [dragged, setOver] = useState<Over | null>(null), over = dragged && wired(slide.items, dragged) as Over, [dock, setDock] = useState<{ on: Item; side: Side | null } | null>(null), [guides, setGuides] = useState<Guide[]>([]), [band, setBand] = useState<Rect | null>(null), { size } = show, reach = 7 / scale, frame = useRef<HTMLDivElement>(null);
   const items = desk.items.map((i) => (over?.[i.id] ? { ...i, ...over[i.id] } as Item : i)), one = items.length === 1 ? items[0]! : null, busy = !!desk.editing || !!desk.cell;
   const rest = (ids: string[]) => slide.items.filter((i) => !ids.includes(i.id) && !(i.fixed && i.w >= size.w)).map(bounds);
@@ -54,7 +55,7 @@ export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPictu
   };
   const twice = (e: React.MouseEvent) => {
     const id = (e.target as Element).closest<HTMLElement>('[data-item]:not([data-fixed])')?.dataset.item, item = slide.items.find((i) => i.id === id), cell = (e.target as Element).closest<HTMLElement>('[data-cell]')?.dataset.cell?.split(':').map(Number); if (!item || !desk.editable || busy) return;
-    if (item.kind === 'shape') desk.edit(item.id, { x: e.clientX, y: e.clientY }); else if (item.kind === 'table') desk.editCell(item.id, cell?.[0] ?? 0, cell?.[1] ?? 0); else if (item.kind === 'picture' && item.asset) desk.crop(item.id);
+    if (item.kind === 'shape') desk.edit(item.id, { x: e.clientX, y: e.clientY }); else if (item.kind === 'table') desk.editCell(item.id, cell?.[0] ?? 0, cell?.[1] ?? 0); else if (item.kind === 'picture' && item.asset) desk.crop(item.id); else if (item.kind === 'diagram') onDiagram();
   };
 
   const box = items.length ? (one ? one : around(items)) : null, rot = one?.rot ?? 0;
@@ -89,7 +90,7 @@ export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPictu
     <div className={`canvas${desk.editable ? '' : ' reading'}`} onPointerDown={press} onDoubleClick={twice} onContextMenu={(e) => { if (!desk.editable) return; e.preventDefault(); onMenu(e.clientX, e.clientY); }}>
       <div ref={frame} className="canvas-frame">
         <div ref={focus} className="canvas-focus" tabIndex={0} role="listbox" aria-multiselectable="true" aria-label={t('Things on the slide. Tab goes to the next one, Enter writes in it.')} aria-activedescendant={desk.sel.length ? `item-${desk.sel.at(-1)}` : undefined} onKeyDown={onKey}>
-          <SlideView slide={slide} show={show} file={desk.file} scale={scale} over={over} hide={desk.editing} hints={desk.editable} cropping={desk.cropping} play="try" itemProps={(i) => (i.fixed ? { 'aria-hidden': true } : { id: `item-${i.id}`, role: 'option', 'aria-selected': desk.sel.includes(i.id), 'aria-label': nameOf(i) })} />
+          <SlideView slide={slide} show={show} file={desk.file} scale={scale} over={over} hide={desk.editing} hints={desk.editable} cropping={desk.cropping} play="try" itemProps={(i) => (i.fixed ? { 'aria-hidden': true } : { id: `item-${i.id}`, role: 'option', 'aria-selected': desk.sel.includes(i.id), 'aria-label': nameOf(i, i.kind === 'diagram' ? 10_000 : undefined) })} />
         </div>
         {edited && <TextEdit key={edited.id} desk={desk} item={edited} slide={slide} show={show} scale={scale} />}
         {cell && <CellEdit key={`${cell.id}:${desk.cell!.r}:${desk.cell!.c}`} desk={desk} table={cell} scale={scale} show={show} />}
@@ -102,7 +103,7 @@ export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPictu
           {box && one?.kind === 'line' ? (desk.editable && ends(one).map((p, n) => <span key={n} className="handle round" style={{ left: p[0] * scale, top: p[1] * scale }} onPointerDown={(e) => end(e, one, n as 0 | 1)} />))
             : box && <div className={`held${busy ? ' busy' : ''}${desk.cropping ? ' cropping' : ''}`} style={{ ...px(box), transform: rot ? `rotate(${rot}deg)` : undefined }}>
               {desk.editable && !busy && (items.length === 1 ? HANDLES : HANDLES.filter((h) => h.length === 2)).map((h) => <span key={h} className={`handle ${h}`} style={{ left: h.includes('w') ? 0 : h.includes('e') ? '100%' : '50%', top: h.includes('n') ? 0 : h.includes('s') ? '100%' : '50%', cursor: cursor(h, rot) }} onPointerDown={(e) => grab(e, h)} />)}
-              {desk.editable && !busy && !desk.cropping && one && one.kind !== 'table' && one.kind !== 'chart' && <span className="handle turn" onPointerDown={turn} />}
+              {desk.editable && !busy && !desk.cropping && one && one.kind !== 'table' && one.kind !== 'chart' && one.kind !== 'diagram' && <span className="handle turn" onPointerDown={turn} />}
             </div>}
           {dock && SIDES.map((side) => { const [x, y] = sidePoint(dock.on, side); return <i key={side} className="dock" data-on={dock.side === side} style={{ left: x * scale, top: y * scale }} />; })}
           {onTalk && talks.map(([i, n]) => <button type="button" key={`talk${i.id}`} className="talk-mark" style={{ left: (i.x + i.w) * scale, top: i.y * scale }} aria-label={t('{n} comments on {name}', { n, name: nameOf(i) })} onPointerDown={(e) => e.stopPropagation()} onClick={() => { desk.select([i.id]); onTalk(); }}><MessageSquare />{n > 1 && n}</button>)}

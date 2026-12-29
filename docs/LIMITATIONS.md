@@ -55,7 +55,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 
 ## Slides
 
-- No SmartArt, WordArt or 3D. No recording of a whole show; a voice can be recorded for each slide.
+- Diagrams (as SmartArt in PowerPoint) come in twelve forms drawn from a list of at most 60 points; overlapping circles show six. In a PowerPoint file they are ordinary shapes, and Baobab makes a diagram of them again as long as nobody changed the words there. SmartArt from PowerPoint becomes shapes. No WordArt or 3D. No recording of a whole show; a voice can be recorded for each slide.
 - A sound or a video may be 50 MB, and counts against the storage. Which formats play depends on the browser: MP4 (H.264) and MP3 play everywhere. WMV and AVI are not read. Videos are kept as they are, not made smaller. Videos from YouTube and other sites are not embedded: use a link.
 - There is one set of master slides in a presentation, with the eight layouts of Baobab and up to 60 of your own. A layout has at most one title, one subtitle, two texts and one picture as places. From a PowerPoint file with one master, the most used layout of each kind becomes a master slide, and the other used ones, and those somebody made, become own layouts. Files with several masters keep the background parts as copies on each slide.
 - The date on slides is always today's, written the way of the device that shows it.

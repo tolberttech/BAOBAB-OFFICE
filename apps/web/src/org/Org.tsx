@@ -1,4 +1,5 @@
 /** The organisation: its people, its rules and what happened in it. Members see who is in it; administrators run it. */
+import './look.css';
 import { ArrowLeft, Copy, Download, Link2, Lock, LockOpen, MoreHorizontal, KeyRound, ShieldCheck, ShieldOff, Trash2, UserPlus, UserRoundCog } from 'lucide-react';
 import qrcode from 'qrcode-generator';
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';

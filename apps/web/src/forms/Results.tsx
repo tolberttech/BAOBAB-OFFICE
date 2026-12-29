@@ -1,4 +1,5 @@
 /** What people answered: together, one by one, and as a table. */
+import './look.css';
 import { ChevronDown, ChevronLeft, ChevronRight, CloudOff, Copy, RefreshCw, FileSpreadsheet, Inbox, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { asks, empty, marks, OTHER, own, pages, summary, withOld, words, type Data, type FormContent, type Question, type Summary } from '@baobab/forms';

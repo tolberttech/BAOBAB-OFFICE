@@ -1,4 +1,5 @@
 /** The call on the screen: large, or as a small picture beside the work. And the card when somebody calls. */
+import './look.css';
 import { Camera, CameraOff, Hand, Maximize2, MessageSquare, Mic, MicOff, Minimize2, MonitorUp, MonitorX, Phone, PhoneOff, Settings2, Video } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n.ts';

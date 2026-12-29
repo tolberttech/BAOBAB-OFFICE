@@ -1,4 +1,5 @@
 /** The messages of one chat. */
+import './look.css';
 import { ArrowDown, Check, Clock, Copy, CornerUpLeft, Ellipsis, Forward, Pencil, Pin, PinOff, SmilePlus, Trash2, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { messageOf } from '../api.ts';

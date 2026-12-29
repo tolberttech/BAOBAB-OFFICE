@@ -1,4 +1,5 @@
 /** A notebook to look at only: for people with a link to the file, and for earlier versions. */
+import './look.css';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useMemo, useState } from 'react';
 import { DEFAULT_META, type Node } from '@baobab/docs';

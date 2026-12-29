@@ -1,3 +1,4 @@
+import './look.css';
 import { Languages, CaseLower, CaseSensitive, CaseUpper, ChartSpline, CopyMinus, Crosshair, DatabaseZap, Eraser, Image as ImageIcon, Sheet as SheetIcon, Link, TableColumnsSplit, MessageSquarePlus, Table2, Tag, AlignCenter, AlignLeft, AlignRight, ArrowDownAZ, ArrowDownToLine, ArrowUpAZ, ArrowUpToLine, Banknote, Baseline, Bold, ChartColumn, ChevronDown, DecimalsArrowLeft, DecimalsArrowRight, FoldVertical, Grid2x2, Italic, ListChecks, ListFilter, PaintBucket, Palette, Percent, Redo2, RemoveFormatting, Search, Sigma, Snowflake, Square, SquareFunction, Strikethrough, TableCellsMerge, TableProperties, Underline, Undo2, WrapText, Wrench } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { CURRENCIES, currencyFormat, DEFAULT_FONT, DEFAULT_SIZE, said, show as plainShow, type Style } from '@baobab/sheets';

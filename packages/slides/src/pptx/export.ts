@@ -3,9 +3,10 @@ import { strToU8, zipSync } from 'fflate';
 import { imageType, MEDIA_TYPES, mediaType } from '@baobab/docs';
 import { bookOf, cleanLook, emptySheet, type Cell } from '@baobab/sheets';
 import { chartXml, exportXlsx } from '@baobab/sheets/xlsx';
-import { backOf, cellLook, decoration, HANG, INDENT, isOwn, joinAt, layoutItems, SLOTS, slideName, usual, type Blend, type ChartItem, type Color, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
+import { backOf, cellLook, decoration, HANG, INDENT, isOwn, joinAt, layoutItems, SLOTS, slideName, usual, type Blend, type ChartItem, type Color, type DiagramItem, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
 import { changedMasters, layoutName, layoutsOf, masterOf, plainMaster } from '../masters.ts';
 import { axesOf, ends, lineOf } from '../lines.ts';
+import { placed } from '../diagram.ts';
 import { timingXml, transitionXml } from './timing.ts';
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
@@ -35,7 +36,7 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
   // Master pages: what stands on every slide goes into the master, and the rest into its layout.
   type Links = [string, string, boolean?][]; const linking = (links: Links) => (type: string, target: string, out?: boolean) => { links.push([type, target, out]); return `rId${links.length}`; };
   const behindXml = async (items: Item[], from: number, s: Slide, link: ReturnType<typeof linking>, every = false) => {
-    const out: string[] = []; for (const [n, i] of items.entries()) { const id = from + n, x = i.role ? null : i.kind === 'picture' ? await picture(i.asset).then((f) => f && pictureXml(i, id, link('image', `../${f}`), theme)) : i.kind === 'line' ? lineXml(i, id, theme, { ...s, items }) : i.kind === 'table' ? frame(i, id, tableXml(i, s, theme)) : i.kind === 'shape' ? shapeXml(i, id, s, theme, (href) => link('hyperlink', href, true)) : null; if (x) out.push(every ? x.replace(/ name="/, ' name="Every slide: ') : x); } return out;
+    const out: string[] = []; for (const [n, i] of items.entries()) { const id = from + n, x = i.role ? null : i.kind === 'picture' ? await picture(i.asset).then((f) => f && pictureXml(i, id, link('image', `../${f}`), theme)) : i.kind === 'line' ? lineXml(i, id, theme, { ...s, items }) : i.kind === 'diagram' ? diagramXml(i, id, theme, s) : i.kind === 'table' ? frame(i, id, tableXml(i, s, theme)) : i.kind === 'shape' ? shapeXml(i, id, s, theme, (href) => link('hyperlink', href, true)) : null; if (x) out.push(every ? x.replace(/ name="/, ' name="Every slide: ') : x); } return out;
   };
   const masters = changedMasters(p), every = masterOf({ masters }, 'all'), ground: Slide = every ?? plainMaster('all', size, theme), layouts = layoutsOf({ masters }), first0: Links = [...layouts.map((_, i): [string, string] => ['slideLayout', `../slideLayouts/slideLayout${i + 1}.xml`]), ['theme', '../theme/theme1.xml']];
   const ink = (s: Pick<Slide, 'bg' | 'blend'>) => usual({}, 0, s, theme).color, inked = !!every?.items.some((i) => i.kind === 'shape' && !i.color && i.text.length);
@@ -63,6 +64,7 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
         parts.push(frame(i, id, `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${link('chart', `../charts/chart${charts}.xml`)}"/></a:graphicData>`));
       } else if (i.kind === 'table') parts.push(frame(i, id, tableXml(i, s, theme)));
       else if (i.kind === 'line') parts.push(lineXml(i, id, theme, s));
+      else if (i.kind === 'diagram') parts.push(diagramXml(i, id, theme, s));
       else parts.push(shapeXml(i, id, s, theme, (href) => link('hyperlink', href, true), o.fit?.(s.id, i.id)));
     }
     if (s.notes.trim()) {
@@ -135,6 +137,13 @@ function pathXml(path: string): string {
     if (c[0] === 'Z') return '<a:close/>'; if (c[0] === 'C') return Array.from({ length: Math.floor(pts.length / 3) }, (_, k) => `<a:cubicBezTo>${pts.slice(k * 3, k * 3 + 3).join('')}</a:cubicBezTo>`).join('');
     return pts.map((x, k) => (c[0] === 'M' && !k ? `<a:moveTo>${x}</a:moveTo>` : `<a:lnTo>${x}</a:lnTo>`)).join('');
   }).join('');
+}
+/** The mark of the note that holds the list of a diagram. */
+const DIAGRAM_NOTE = '{B0A0BAB0-0FF1-4CE0-9D1A-6A3A00000001}';
+/** A diagram becomes a group of ordinary shapes. The list it is made of goes along in a note that other programs leave alone. */
+function diagramXml(i: DiagramItem, id: number, t: Theme, s: Slide): string {
+  const spot = (tag: string, end: string) => `<a:${tag} x="${emu(i.x)}" y="${emu(i.y)}"/><a:${end} cx="${emu(i.w)}" cy="${emu(i.h)}"/>`, note = `<a:extLst><a:ext uri="${DIAGRAM_NOTE}"><bo:diagram xmlns:bo="urn:baobab-office:slides" form="${i.form}"${i.tint ? ` tint="${i.tint}"` : ''}${i.mixed ? ' mixed="1"' : ''}${i.soft ? ' soft="1"' : ''} words="${esc(i.words).replaceAll('\n', '&#10;').replaceAll('\t', '&#9;')}"/></a:ext></a:extLst>`;
+  return `<p:grpSp><p:nvGrpSpPr>${named(i, id, 'Diagram').replace(/\/>$/, `>${note}</p:cNvPr>`)}<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>${spot('off', 'ext')}${spot('chOff', 'chExt')}</a:xfrm></p:grpSpPr>${placed(i).map((x, n) => (x.kind === 'line' ? lineXml(x, id * 1000 + n, t, { ...s, items: [] }) : shapeXml(x, id * 1000 + n, s, t, () => ''))).join('')}</p:grpSp>`;
 }
 const empty = (i: Item, id: number) => `<p:sp><p:nvSpPr>${named(i, id, 'Picture')}<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${HOLDERS.picture}/></p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}</p:spPr></p:sp>`;
 const pictureXml = (i: Extract<Item, { kind: 'picture' }>, id: number, rel: string, t: Theme, play?: { link: string; embed: string }) => { const m = i.media, trim = m && (m.from || m.cut) ? `<p14:trim${m.from ? ` st="${Math.round(m.from * 1000)}"` : ''}${m.cut ? ` end="${Math.round(m.cut * 1000)}"` : ''}/>` : '', c = i.crop?.map((v) => Math.round(v * 100_000)); return `<p:pic><p:nvPicPr>${play ? named(i, id, m!.sound ? 'Sound' : 'Video').replace(/\/>$/, '><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr>') : named(i, id, 'Picture')}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>${play ? `<p:nvPr><a:${m!.sound ? 'audio' : 'video'}File r:link="${play.link}"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="${play.embed}">${trim}</p14:media></p:ext></p:extLst></p:nvPr>` : '<p:nvPr/>'}</p:nvPicPr><p:blipFill><a:blip r:embed="${rel}"/>${c ? `<a:srcRect l="${c[0]}" t="${c[1]}" r="${c[2]}" b="${c[3]}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(i)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${shade(i.shadow, t)}</p:spPr></p:pic>`; };

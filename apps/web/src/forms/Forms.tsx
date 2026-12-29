@@ -1,4 +1,5 @@
 /** Baobab Forms: making a form, collecting answers and reading them. */
+import './look.css';
 import { Eye, FileText, History, Download, Paintbrush, Redo2, Send, Undo2, X, ImagePlus, FileSpreadsheet } from 'lucide-react';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { cleanForm, COLORS, marks, openForm, rightOf, fillForm, fromText, HERE, LiveForm, readForm, type Data, type FormContent } from '@baobab/forms';

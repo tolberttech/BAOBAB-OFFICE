@@ -1,4 +1,5 @@
 /** Master pages on the screen: the list on the left, the bar above, and the switches for what stands on every slide. */
+import './look.css';
 import { CopyPlus, ImagePlus, LayoutTemplate, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { changedMasters, footItem, footOf, isOwn, masterId, masterOf, pageOf, PLACE_ROLES, placeItem, type Foot, type Presentation } from '@baobab/slides';

@@ -1,4 +1,5 @@
 /** Recording for a page. It goes on while other pages are read, and what was recorded is kept also when the notebook is left. */
+import './look.css';
 import type { Editor } from '@tiptap/core';
 import { Mic, Square, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';

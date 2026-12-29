@@ -1,4 +1,5 @@
 /** The tasks of a chat: the plans that were sent there, to work on without leaving the conversation. */
+import './look.css';
 import { SquareKanban } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { LivePlan, type State } from '@baobab/plans';

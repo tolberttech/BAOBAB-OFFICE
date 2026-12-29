@@ -1,4 +1,5 @@
 /** Finding a time when everybody is free: the busy times of all people beside each other, and the best times to choose from. */
+import './look.css';
 import { addDays, daysBetween, localTime, moment, wall } from '@baobab/calendar';
 import { findTimes, meets, type Span } from '@baobab/calendar/free';
 import { ChevronLeft, ChevronRight } from 'lucide-react';

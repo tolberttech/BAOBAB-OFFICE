@@ -1,4 +1,5 @@
 /** Names for places, values and functions of your own, used in formulas instead of addresses. */
+import './look.css';
 import { Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { FormulaSyntax, inputIn, inputOut, limitOut, quoteSheet, rangeName, SheetError } from '@baobab/sheets';

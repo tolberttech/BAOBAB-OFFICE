@@ -1,4 +1,5 @@
 /** Where a message is written. Enter sends it, Shift and Enter start a new line. */
+import './look.css';
 import { BarChart3, Bold, Code, HardDrive, Italic, List, Paperclip, SendHorizontal, Smile, Strikethrough, Upload, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';

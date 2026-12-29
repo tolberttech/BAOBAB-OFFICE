@@ -1,4 +1,5 @@
 /** One task with everything about it, in the panel at the side. */
+import './look.css';
 import { ArrowDown, ArrowUp, Check, Copy, Paperclip, CircleCheck, Hourglass, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { COLORS, daysBetween, addDays, MAX_AFTER, MAX_STEPS, mayWait, PRIORITIES, tooEarly, UNITS, type Priority, type State, type Task } from '@baobab/plans';

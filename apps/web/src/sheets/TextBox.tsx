@@ -1,4 +1,5 @@
 /** Where a cell is typed: on the sheet itself or in the bar above it. Both show the same text. */
+import './look.css';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { FUNCTIONS, rangeName, writing } from '@baobab/sheets';
 import { t } from '../i18n.ts';

@@ -1,4 +1,5 @@
 /** Says that the answers of a form arrive in this sheet by themselves, and helps when they no longer do. */
+import './look.css';
 import { ClipboardList, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { Book, SheetView } from '@baobab/sheets';

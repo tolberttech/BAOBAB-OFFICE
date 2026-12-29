@@ -1,4 +1,5 @@
 /** The sections and pages of a notebook, to go through, move and search. */
+import './look.css';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, FilePlus2, FolderInput, IndentDecrease, IndentIncrease, MoreVertical, Pencil, Plus, Search, Star, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { plainText } from '@baobab/docs';

@@ -1,4 +1,5 @@
 /** A presentation, only to look at: all slides, and the show. */
+import './look.css';
 import { Play } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import * as Y from 'yjs';

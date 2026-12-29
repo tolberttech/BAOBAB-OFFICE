@@ -1,3 +1,4 @@
+import './look.css';
 import { ClipboardPaste, Copy, Download, EyeOff, FileImage, FileText, Film, History, MonitorUp, Paintbrush, PanelsTopLeft, Play, Plus, Presentation as Icon, Printer, Scissors, SlidersHorizontal, SquarePlus, Trash2, Eye, ArrowUp, ArrowDown, X, MessageSquare, MessageSquarePlus, Workflow } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
@@ -110,6 +111,8 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
   const menuCopy = async (cut: boolean) => { const o = desk.copyItems(cut); if (o) try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([o.text], { type: 'text/plain' }), 'text/html': new Blob([pack(o)], { type: 'text/html' }) })]); } catch { toast(t('The browser does not allow this button to copy. Press Ctrl+C instead.')); } };
   const menuPaste = async () => { try { const [i] = await navigator.clipboard.read(); if (!i) return; const get = async (k: string) => (i.types.includes(k) ? await (await i.getType(k)).text() : ''), pic = i.types.find((k) => k.startsWith('image/')); takeIn(await get('text/html'), await get('text/plain'), pic ? [new File([await i.getType(pic)], 'picture', { type: pic })] : []); } catch { toast(t('The browser does not allow this button to read the clipboard. Press Ctrl+V instead.')); } };
 
+  /** The list of the diagram stands beside the slide, ready to be written in. */
+  const diagram = () => { setPanel('format'); setTimeout(() => document.querySelector<HTMLTextAreaElement>('.diagram-edit textarea')?.focus(), 60); };
   const comment = () => { setPanel('comments'); setWriting(true); };
   /** Keys that mean the same on the stage and in the list of slides. */
   const common = (e: KeyboardEvent): boolean => {
@@ -139,13 +142,13 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
         extra={<span className="present"><Button look="gold" icon={<Play />} onClick={() => present(null)} title={t('Present from the first slide (F5)')}>{t('Present')}</Button><Popover menu align="right" label={t('Ways to present')} button={<Icon />}>{() => <><MenuItem icon={<Play />} hint="F5" onClick={() => present(null)}>{t('From the first slide')}</MenuItem><MenuItem icon={<Play />} hint="Shift F5" onClick={() => present(s?.id ?? null)}>{t('From this slide')}</MenuItem><MenuItem icon={<MonitorUp />} onClick={() => openSpeaker(file)}>{t('Open the speaker window')}</MenuItem></>}</Popover></span>}
         downloads={<><MenuItem icon={<Icon />} onClick={makePptx}>{t('PowerPoint presentation (.pptx)')}</MenuItem><MenuItem icon={<Download />} onClick={makePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('slides')} hint="Ctrl P">{t('Print the slides')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('notes')}>{t('Print with notes')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('six')}>{t('Print handouts, six on a page')}</MenuItem>
           {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
-      {editable ? <Toolbar desk={desk} onPicture={() => void pickPicture()} onMedia={() => void pickMedia()} onRecord={() => setVoice(true)} onLink={() => setLink(true)} /> : <ReadingNotice info={info} />}
+      {editable ? <Toolbar desk={desk} onPicture={() => void pickPicture()} onMedia={() => void pickMedia()} onRecord={() => setVoice(true)} onLink={() => setLink(true)} onDiagram={diagram} /> : <ReadingNotice info={info} />}
       {desk.master && <MasterBar desk={desk} />}
       <ImportNotes file={file} />
       <div className="desk">
         {desk.master ? <MasterThumbs desk={desk} show={show} /> : <Thumbs desk={desk} show={show} others={others} onKey={common} />}
         <div className="stage">
-          <div ref={area} className="stage-area" onPointerDown={(e) => { if (e.target === e.currentTarget) desk.select([]); }}>{s ? <Canvas key={s.id} desk={desk} show={show} slide={s} scale={scale} others={theirs} focus={focus} onKey={key} onPicture={(id) => void pickPicture(id)} onMenu={(x, y) => setMenu({ x, y })} onTalk={() => setPanel('comments')} ways={panel === 'animation'} />
+          <div ref={area} className="stage-area" onPointerDown={(e) => { if (e.target === e.currentTarget) desk.select([]); }}>{s ? <Canvas key={s.id} desk={desk} show={show} slide={s} scale={scale} others={theirs} focus={focus} onKey={key} onPicture={(id) => void pickPicture(id)} onDiagram={diagram} onMenu={(x, y) => setMenu({ x, y })} onTalk={() => setPanel('comments')} ways={panel === 'animation'} />
             : <div className="empty"><Icon /><p>{t('There are no slides yet.')}</p>{editable && <Button look="primary" icon={<Plus />} onClick={() => desk.addSlide('title')}>{t('Add a slide')}</Button>}</div>}</div>
           {s && !desk.master && <Notes key={s.id} value={s.notes} editable={editable} onChange={(n) => desk.deck.setNotes(s.id, n)} />}
         </div>

@@ -1,4 +1,5 @@
 /** Drawing and writing by hand: with a finger, a pen or the mouse. What is drawn becomes a picture in the page, and can be drawn on again later. */
+import './look.css';
 import { Eraser, Highlighter, Pencil, Redo2, Trash2, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n.ts';

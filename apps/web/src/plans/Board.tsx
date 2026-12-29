@@ -1,4 +1,5 @@
 /** The board: columns of cards. The columns are the lists, or people, states or priorities. */
+import './look.css';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, ListChecks, MessageSquare, MoreVertical, Paperclip, Pencil, Plus, Repeat, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { PRIORITIES, type Priority, type State, type Task } from '@baobab/plans';

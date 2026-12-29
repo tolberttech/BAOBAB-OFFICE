@@ -1,4 +1,5 @@
 /** Baobab Teams: chats, teams and their channels. */
+import './look.css';
 import { ArrowLeft, AtSign, Ban, Bell, BellOff, ChevronDown, Ellipsis, Files as FilesIcon, Hash, ListChecks, Lock, LogOut, MessageSquarePlus, NotebookPen, Pencil, Phone, Pin, PinOff, Plus, Search, Settings2, Trash2, UserPlus, Users, Video, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, messageOf, pathOf, type Kind, type User } from '../api.ts';

@@ -1,4 +1,5 @@
 /** Pictures over the cells, and their panel. */
+import './look.css';
 import { ImageOff, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Book, Picture, SheetView } from '@baobab/sheets';

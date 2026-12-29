@@ -1,4 +1,5 @@
 /** The dialogs for rules about typing, links, small charts, and help with lists and numbers. */
+import './look.css';
 import { useMemo, useState, type ReactNode } from 'react';
 import { address, ENTRY_TESTS, formatted, FormulaSyntax, nowSerial, goalSeek, inputIn, inputOut, limitOut, linkAt, linkFormula, parseAddress, parseRange, partsOf, quoteSheet, rangeName, removeDuplicates, safeLink, SheetError, SPARKS, splitText, writingAs, type EntryKind, type EntryTest, type Rect, type Spark, type Texts } from '@baobab/sheets';
 import { t } from '../i18n.ts';

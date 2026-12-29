@@ -1,4 +1,5 @@
 /** The other ways to look at a plan: a table, a month, a timeline and numbers. */
+import './look.css';
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { addDays, daysBetween, late, PRIORITIES, today, type Plan, type Priority, type State, type Task } from '@baobab/plans';

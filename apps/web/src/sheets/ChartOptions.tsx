@@ -1,4 +1,5 @@
 /** How a chart looks beyond its kind: the same choices for sheets and slides. */
+import './look.css';
 import { useEffect, useState } from 'react';
 import { chartCan, type ChartKind, type ChartLook } from '@baobab/sheets';
 import { t } from '../i18n.ts';

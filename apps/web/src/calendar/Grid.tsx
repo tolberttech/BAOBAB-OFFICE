@@ -1,4 +1,5 @@
 /** The ways to look at time: days with hours, months, and a list. Everything is placed by the clock of this person. */
+import './look.css';
 import { addDays, daysBetween, lanes, localTime, wall, weekday, written } from '@baobab/calendar';
 import { Repeat, Video } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';

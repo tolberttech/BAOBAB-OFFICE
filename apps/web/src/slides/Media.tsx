@@ -1,4 +1,5 @@
 /** Sound and video on slides: taken from the device or recorded, played while editing and presenting, without a connection too. */
+import './look.css';
 import { Captions, CaptionsOff, Mic, Pause, Play, Square } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { mediaType } from '@baobab/docs';

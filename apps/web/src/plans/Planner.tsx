@@ -1,4 +1,5 @@
 /** Baobab Planner: tasks for a team, seen as a board, a table, a month, a timeline or numbers. */
+import './look.css';
 import { ChartNoAxesColumn, CalendarDays, Columns3, Download, FileSpreadsheet, Filter as Funnel, GanttChart, History, ListPlus, Paintbrush, Redo2, Search, Table2, Undo2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { cleanPlan, COLORS, fillPlan, fits, fromText, HERE, LivePlan, PRIORITIES, readPlan, type Filter, type Plan, type Priority } from '@baobab/plans';

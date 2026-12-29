@@ -1,3 +1,4 @@
+import './look.css';
 import { ChevronDown, ChevronUp, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { bookOf, chartData, CHART_KINDS, FormulaSyntax, FUNCTIONS, inputIn, limitOut, parseRange, rangeName, SheetError, type IconSet, type RuleKind, type Style, type Workbook } from '@baobab/sheets';

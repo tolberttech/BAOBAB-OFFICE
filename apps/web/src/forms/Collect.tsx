@@ -1,4 +1,5 @@
 /** Who may answer, when, and the address to send to them. */
+import './look.css';
 import { Copy, Download, ExternalLink, RefreshCw } from 'lucide-react';
 import qrcode from 'qrcode-generator';
 import { useRef, useState } from 'react';

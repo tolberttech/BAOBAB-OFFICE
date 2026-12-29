@@ -1,4 +1,5 @@
 /** Baobab Calendar. */
+import './look.css';
 import { addDays, localTime, next, wall, weekday, written } from '@baobab/calendar';
 import { ArrowLeft, CalendarPlus, ChevronLeft, ChevronRight, FileUp, Menu, Plus, Rss, Search, Settings2, Sparkles, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';

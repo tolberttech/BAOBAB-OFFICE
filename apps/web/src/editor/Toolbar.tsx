@@ -1,3 +1,4 @@
+import './look.css';
 import type { Editor } from '@tiptap/core';
 import { useEditorState } from '@tiptap/react';
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, CaseSensitive, ChevronDown, Code, Highlighter, Image, IndentDecrease, IndentIncrease, Italic, Link, List, ListOrdered, ListTree, MessageSquarePlus, Minus, Plus, Quote, Redo2, RemoveFormatting, Rows3, Search, SeparatorHorizontal, Strikethrough, Subscript, Superscript, Table, Underline, Undo2, BookMarked, CalendarDays, Omega, Sigma, RectangleHorizontal, SquareSplitVertical, ClipboardPen, TextCursorInput, Users } from 'lucide-react';

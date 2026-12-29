@@ -1,4 +1,5 @@
 /** Presenting: the show for the room, and a window with notes, the next slide and a clock for the speaker. Both work without a connection. */
+import './look.css';
 import { ChevronLeft, ChevronRight, CirclePause, CirclePlay, Eraser, Maximize, Minus, MonitorUp, Moon, Pause, Pencil, Play, Plus, Pointer, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { assetsOf, Deck, slideName, lengthOf, momentsAt, playOf, type Presentation, type Slide } from '@baobab/slides';

@@ -1,4 +1,5 @@
 /** Questions to everyone in a chat, and the messages that stay in reach at its top. */
+import './look.css';
 import { Lock, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, messageOf } from '../api.ts';

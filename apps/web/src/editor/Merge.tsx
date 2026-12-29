@@ -1,3 +1,4 @@
+import './look.css';
 import type { Editor } from '@tiptap/core';
 import { ChevronLeft, ChevronRight, FileSpreadsheet, FileStack, FolderArchive, Plus, Split, Table2, Tags, X } from 'lucide-react';
 import { useEffect, useState } from 'react';

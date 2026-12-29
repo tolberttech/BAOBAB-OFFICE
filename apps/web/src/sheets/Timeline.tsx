@@ -1,4 +1,5 @@
 /** Years, quarters, months or days in a row, over the cells. One is pressed, or several are drawn over, and the pivot tables of the list count only that time. */
+import './look.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ListRestart, X } from 'lucide-react';
 import { fromSerial, OPEN_END, periodsOf, pickTimeline, said, serial, SheetError, show, timelineState, timeUnits, type Slicer, type TimeUnit } from '@baobab/sheets';

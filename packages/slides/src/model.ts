@@ -2,6 +2,7 @@
  * The Baobab presentation: a plain description used for versions, templates and file conversion. The live, shared form is in deck.ts.
  * Places and sizes are in units of 1/96 inch, so a wide slide is 1280 by 720. Text sizes are in points.
  */
+import { DIAGRAMS, type DiagramForm } from './diagram.ts';
 import { cleanLook, type ChartLook } from '@baobab/sheets/look';
 import { cleanActing, STILL, type Acting } from './acts.ts';
 import { settle, SIDES, type Axes, type Side } from './lines.ts';
@@ -46,7 +47,9 @@ export interface Media { asset: string; sound?: 1; /** Starts by itself. */ auto
 export type Join = [r1: number, c1: number, r2: number, c2: number];
 export interface TableItem extends Box { kind: 'table'; cols: number[]; rows: { h: number; cells: string[] }[]; joins?: Join[]; head?: 1; size?: number }
 export interface ChartItem extends Box, ChartLook { kind: 'chart'; chart: ChartKind; title: string; grid: ChartGrid }
-export type Item = ShapeItem | LineItem | PictureItem | TableItem | ChartItem;
+/** A diagram that draws itself from a list: see diagram.ts. Points are lines, and a tab sets one under the line before it. */
+export interface DiagramItem extends Box { kind: 'diagram'; form: DiagramForm; words: string; tint?: Color; /** Each point in the next colour of the theme. */ mixed?: 1; /** Light boxes with a coloured edge. */ soft?: 1 }
+export type Item = ShapeItem | LineItem | PictureItem | TableItem | ChartItem | DiagramItem;
 
 export const LAYOUTS = ['title', 'content', 'two', 'section', 'picture', 'titleOnly', 'quote', 'blank'] as const;
 export type OwnLayout = `own-${string}`;
@@ -160,7 +163,7 @@ export function cellLook(i: Pick<TableItem, 'head'>, r: number, s: Pick<Slide, '
   const shade: Color | undefined = (r - (i.head ? 1 : 0)) % 2 ? (t.bg === 'dk1' ? 'dk2' : 'lt2') : undefined, under = shade ? hexOf(shade, t) : groundOf(s, t);
   return { ...(shade ? { fill: shade } : {}), color: inkOn(under, t), b: false };
 }
-export function itemWords(i: Item): string { return i.kind === 'shape' ? plain(i.text) : i.kind === 'table' ? i.rows.map((r) => r.cells.join(' ')).join('\n') : i.kind === 'chart' ? [i.title, ...(i.grid[0] ?? []), ...i.grid.map((r) => r[0])].filter((x) => typeof x === 'string').join(' ') : ''; }
+export function itemWords(i: Item): string { return i.kind === 'shape' ? plain(i.text) : i.kind === 'table' ? i.rows.map((r) => r.cells.join(' ')).join('\n') : i.kind === 'diagram' ? i.words.replace(/^[\t ]+/gm, '') : i.kind === 'chart' ? [i.title, ...(i.grid[0] ?? []), ...i.grid.map((r) => r[0])].filter((x) => typeof x === 'string').join(' ') : ''; }
 
 // ---- Values from other people's browsers and files are checked before use ---------------------------------------------
 
@@ -244,6 +247,7 @@ export function cleanItem(raw: unknown): Item | null {
       return cols.length && rows.length ? tidy({ kind: 'table', ...box, cols, rows, joins: cleanJoins(r.joins, rows.length, cols.length), head: flag(r.head), size: typeof r.size === 'number' ? num(r.size, 4, 100, 16) : undefined }) as TableItem : null;
     }
     case 'chart': return tidy({ kind: 'chart', ...box, chart: one(r.chart, CHART_KINDS) ?? 'column', title: str(r.title, 300), ...cleanLook(r), grid: cleanGrid(r.grid) }) as ChartItem;
+    case 'diagram': return tidy({ kind: 'diagram', ...box, rot: undefined, flipH: undefined, flipV: undefined, form: one(r.form, DIAGRAMS) ?? 'boxes', words: str(r.words, 10_000).replace(/[^\S\n\t ]/g, ' '), tint: cleanColor(r.tint), mixed: flag(r.mixed), soft: flag(r.soft) }) as DiagramItem;
     default: return null;
   }
 }

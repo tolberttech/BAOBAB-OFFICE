@@ -1,4 +1,5 @@
 /** What people say about themselves: whether they want to be disturbed, with a few words, for a time. */
+import './look.css';
 import { useState } from 'react';
 import { api, messageOf } from '../api.ts';
 import { locale, t } from '../i18n.ts';

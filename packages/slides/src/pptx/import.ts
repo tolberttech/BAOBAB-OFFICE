@@ -5,8 +5,9 @@ import { imageType, mediaType, safeLink, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
 import { isDateFormat, show, type ChartLook } from '@baobab/sheets';
 import { readLook } from '@baobab/sheets/xlsx';
-import { cleanItem, cleanPresentation, hexOf, isOwn, LAYOUTS, LINE, MAX_OWN, newId, SLOTS, THEMES, TRANSITIONS, usual, type Align, type ChartGrid, type ChartKind, type Color, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
+import { cleanItem, cleanPresentation, hexOf, isOwn, LAYOUTS, LINE, MAX_OWN, newId, plain, SLOTS, THEMES, TRANSITIONS, usual, type Align, type ChartGrid, type ChartKind, type Color, type DiagramItem, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
 import { PRESETS } from './export.ts';
+import { partsOf } from '../diagram.ts';
 import { changedMasters, masterId, type MasterPage } from '../masters.ts';
 import { readTiming } from './timing.ts';
 
@@ -207,6 +208,12 @@ class Reader {
       const more = { ...(about.descr ? { alt: about.descr } : {}), ...(/^Fixed /.test(about.name ?? '') ? { fixed: 1 as const } : {}) }, ph = o.behind ? undefined : find(c.children.find((x) => /^nv/.test(x.name)), 'ph');
       if (o.behind && (find(c.children.find((x) => /^nv/.test(x.name)), 'ph') || (o.builtIn && about.name === 'Baobab decoration') || /^Every slide: /.test(about.name ?? ''))) continue;
       const cast = this.shadow(child(c, 'spPr'), p); if (c.name === 'cxnSp' && cast.shadow) this.warn('effects');
+      const mark = c.name === 'grpSp' && child(c, 'nvGrpSpPr') ? find(child(c, 'nvGrpSpPr')!, 'diagram') : undefined, xf = mark && child(child(c, 'grpSpPr'), 'xfrm'), spot = xf && this.box(xf);
+      if (mark && spot) {
+        // The list is only right as long as nobody has changed the words in the shapes themselves.
+        const made = cleanItem({ kind: 'diagram', ...more, ...move({ ...spot, rot: 0, flipH: false, flipV: false }), id: newId(), ...mark.attrs, mixed: mark.attrs.mixed ? 1 : undefined, soft: mark.attrs.soft ? 1 : undefined }) as DiagramItem, said = (x: string[]) => x.join('').replace(/\s+/g, '');
+        if (!spot.rot && !spot.flipH && !spot.flipV && said(findAll(c, 't').map(textOf)) === said(partsOf(made).map((x) => (x.kind === 'shape' ? plain(x.text) : '')))) { out.push(made); continue; }
+      }
       if (c.name === 'grpSp') {
         const g = child(c, 'grpSpPr'), f = child(g, 'xfrm'), box = f && this.box(f), off = child(f, 'chOff'), ext = child(f, 'chExt'), cx = px(off?.attrs.x), cy = px(off?.attrs.y), sx = box && px(ext?.attrs.cx) ? box.w / px(ext?.attrs.cx) : 1, sy = box && px(ext?.attrs.cy) ? box.h / px(ext?.attrs.cy) : 1;
         const inner: Move = !box ? move : (b) => {

@@ -1,4 +1,5 @@
 /** Equations: how they are drawn in the text, and the window in which they are written. */
+import './look.css';
 import '@fontsource/stix-two-math/400.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';

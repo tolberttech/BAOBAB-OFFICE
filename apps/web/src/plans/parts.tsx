@@ -1,4 +1,5 @@
 /** What all views of a plan share: names, days in words, writing a new task, and moving things with a mouse, a finger or the keyboard. */
+import './look.css';
 import { CalendarDays, Check, ChevronsUp, ChevronUp, Circle, CircleCheck, Contrast, Hourglass, Minus, ArrowDown, Plus } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { late, PRIORITIES, today, waiting, type Color, type LivePlan, type Plan, type Priority, type Repeat, type State, type Task } from '@baobab/plans';

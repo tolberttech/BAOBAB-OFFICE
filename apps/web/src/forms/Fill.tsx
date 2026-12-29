@@ -1,4 +1,5 @@
 /** A form as people who answer see it. The same parts show it while it is made, as a preview and in the answers. */
+import './look.css';
 import { ArrowDown, ArrowUp, Check, Heart, Star } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { asks, empty, OTHER, own, pages, problem, type Choice, type Data, type FormContent, type Question, type Value } from '@baobab/forms';

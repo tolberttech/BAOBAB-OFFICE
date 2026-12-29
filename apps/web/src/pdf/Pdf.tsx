@@ -1,4 +1,5 @@
 /** Reading and changing PDF files: pages, words, drawings, signatures, notes and forms. All of it works without a connection. */
+import './look.css';
 import { ArrowDown, ArrowUp, CalendarDays, Check, CopyPlus, EyeOff, FileOutput, FilePlus2, Highlighter, ImagePlus, LoaderCircle, Minus, MousePointer2, PanelLeft, Pencil, Plus, Redo2, RotateCcw, RotateCw, Save, ScanText, Search, Signature, StickyNote, Trash2, Type, Undo2, X } from 'lucide-react';
 import { TextLayer } from 'pdfjs-dist';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as Press, type ReactNode } from 'react';

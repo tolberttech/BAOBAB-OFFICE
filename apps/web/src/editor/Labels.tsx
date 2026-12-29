@@ -1,3 +1,4 @@
+import './look.css';
 import { ChevronLeft, ChevronRight, Printer } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';

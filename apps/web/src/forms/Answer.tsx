@@ -1,4 +1,5 @@
 /** The page people come to with the address of a form. They need no account, unless the form asks for one. */
+import './look.css';
 import { CircleCheck, CloudOff, FileQuestion, Hourglass, Lock, LogIn, PenLine, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Data, FormContent } from '@baobab/forms';

@@ -185,3 +185,18 @@ test('a thing goes to another place after a wait, by a way that is pulled, typed
   const { presentation, warnings } = await importPptx(await pptx(page)), i = presentation.slides[0]!.items[0]!; expect(warnings).toEqual([]); expect([i.go, i.goWait, i.goPace, i.goTurn]).toEqual(['free', 0.4, 0.6, 1]); const [x, y] = i.goWay!.slice(-2) as [number, number]; expect(Math.abs(x - 200 / k)).toBeLessThan(3); expect(Math.abs(y - 100 / k)).toBeLessThan(3);
   await page.keyboard.press('Control+z'); await expect(side.getByLabel('How it moves')).toHaveValue('line'); await saved(page);
 });
+
+test('a diagram is written as a list, changes its form and colours, comes from a list on the slide, and becomes single shapes', async ({ page }) => {
+  await register(page); await start(page); await write(page, 0, 'Our year'); await page.keyboard.press('Control+m'); await expect(thumbs(page).getByRole('option')).toHaveCount(2); await write(page, 0, 'Work'); await write(page, 1, 'Plan', 'Plant', 'Harvest');
+  const list = page.getByLabel('Points, one on each line'), it = stage(page).locator('[data-kind=diagram]'), side = page.locator('.panel-side');
+  // The list of the layout becomes a diagram in its place.
+  await panel(page, 'Format'); await thing(page, /Plant/).click(); await side.getByRole('button', { name: 'Make a diagram of this list' }).click(); await page.getByRole('dialog', { name: 'Make a diagram of this list' }).getByRole('button', { name: 'Pyramid' }).click(); await expect(thing(page, 'Diagram: Plan Plant Harvest')).toBeVisible(); await expect(thing(page, /^Text/)).toHaveCount(0); await expect(list).toHaveValue('Plan\nPlant\nHarvest');
+  // A new one takes the empty place of the layout.
+  await stage(page).focus(); await page.keyboard.press('Control+m'); await expect(thumbs(page).getByRole('option')).toHaveCount(3); await write(page, 0, 'Who does what'); await expect(it).toHaveCount(0);
+  await page.getByRole('button', { name: 'Diagram', exact: true }).click(); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/diagrams.png` }); await page.getByRole('dialog', { name: 'Diagram' }).getByRole('button', { name: 'Tree' }).click();
+  await expect(list).toBeFocused(); await expect(it.getByText('Market')).toBeVisible(); await expect(thing(page, /^Text/)).toHaveCount(0); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/diagram-tree.png` });
+  await list.fill('Ama\nKofi\nYaw\nEsi'); await list.press('Control+End'); await side.getByRole('button', { name: 'Under the line before' }).click(); await expect(list).toHaveValue('Ama\nKofi\nYaw\n\tEsi'); await expect(list).toBeFocused(); await expect(it.getByText('Esi')).toBeVisible(); await expect(it.getByText('Market')).toHaveCount(0);
+  await side.getByRole('button', { name: 'Circle', exact: true }).click(); await side.getByLabel('Each point in another colour').check(); await expect(it.locator('.shape path[fill="var(--a3)"]').first()).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/diagram.png` });
+  await saved(page); await page.reload(); await thumbs(page).getByRole('option').nth(2).click(); await thing(page, 'Diagram: Ama Kofi Yaw Esi').dblclick(); await expect(list).toBeFocused(); await side.getByRole('button', { name: 'Turn into single shapes' }).click(); await expect(it).toHaveCount(0); await expect(thing(page, /^Shape: Kofi/)).toBeVisible(); await stage(page).focus(); await page.keyboard.press('Control+z'); await expect(it).toHaveCount(1);
+});

@@ -1,3 +1,4 @@
+import './look.css';
 import { Copy, Link, Link2Off, MessagesSquare, QrCode, X } from 'lucide-react';
 import qrcode from 'qrcode-generator';
 import { useCallback, useEffect, useState } from 'react';

@@ -1,4 +1,5 @@
 /** A plan to look at only: for people with a link to the file, and for earlier versions. */
+import './look.css';
 import type { Plan } from '@baobab/plans';
 import { Due, Faces, Labels, listName, Prio, STATE_ICONS } from './parts.tsx';
 

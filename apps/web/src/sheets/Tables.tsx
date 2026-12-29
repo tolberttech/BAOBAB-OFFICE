@@ -1,4 +1,5 @@
 /** Tables: making one, and its name, look and totals in the panel beside the sheet. */
+import './look.css';
 import { useEffect, useState } from 'react';
 import { changeTable, dropTable, makeTable, parseRange, rangeName, setTotal, setTotals, SheetError, TABLE_LOOKS, totalOf, type TableLook, type Total } from '@baobab/sheets';
 import { t } from '../i18n.ts';

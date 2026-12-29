@@ -1,7 +1,8 @@
 /** Draws a slide. The editor, the small pictures, the show, the speaker's window and printing all use this, so a slide looks the same everywhere. */
+import './look.css';
 import { ImagePlus } from 'lucide-react';
-import { memo, useEffect, useLayoutEffect, useId, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
-import { backOf, behind, cellLook, chartOf, decoration, DIMMED, GROWN, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, shapePath, SLOTS, stepsOf, usual, type Blend, type ChartItem, type Color, type Item, type Moment, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
+import { memo, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
+import { backOf, behind, cellLook, chartOf, decoration, DIMMED, GROWN, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, partsOf, shapePath, SLOTS, stepsOf, usual, type Blend, type ChartItem, type Color, type DiagramItem, type Item, type Moment, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
 import { assetUrl } from '../assets.ts';
 import { FALLBACK } from '../fonts.ts';
 import { locale, t } from '../i18n.ts';
@@ -87,12 +88,14 @@ function ShapeView({ i, slide, theme, live, hide, hints, state }: { i: ShapeItem
 }
 export const boxStyle = (i: Item): CSSProperties => ({ left: i.x, top: i.y, width: i.w, height: i.h, transform: i.rot ? `rotate(${i.rot}deg)` : undefined });
 interface Extra { hide?: string | null; hints?: boolean; live?: boolean; cropping?: string | null; /** Whether sounds and videos can be played here, and how. */ play?: 'try' | 'show' }
+/** The shapes of a diagram. Nobody touches them one by one, so they are no things of their own. */
+const DiagramView = ({ i, slide, theme }: { i: DiagramItem; slide: Slide; theme: Theme }) => { const parts = useMemo(() => partsOf(i), [i]); return parts.length ? <>{parts.map((p) => <div key={p.id} className="item diagram-part" style={{ ...boxStyle(p), transform: p.kind === 'line' && (p.flipH || p.flipV) ? `scale(${p.flipH ? -1 : 1}, ${p.flipV ? -1 : 1})` : undefined }}>{p.kind === 'line' ? <LineView i={p} /> : <ShapeView i={p} slide={slide} theme={theme} />}</div>)}</> : <div className="diagram-none">{t('This diagram has no words yet.')}</div>; };
 /** Which things are not there yet in a show, and which just came. `n` is the number of a paragraph. */
 export type StateOf = (id: string, n?: number) => Moment | undefined;
 const ItemView = memo(function ItemView({ i, slide, theme, file, hide, hints, live, cropping, play, state, props }: Extra & { i: Item; slide: Slide; theme: Theme; file: string; state?: StateOf; props?: HTMLAttributes<HTMLDivElement> }) {
   const flip = i.kind === 'line' && (i.flipH || i.flipV) ? ` scale(${i.flipH ? -1 : 1}, ${i.flipV ? -1 : 1})` : i.kind === 'picture' && (i.flipH || i.flipV) ? ` scale(${i.flipH ? -1 : 1}, ${i.flipV ? -1 : 1})` : '', style = boxStyle(i);
   return <div className="item" data-item={i.id} data-kind={i.kind} data-fixed={i.fixed} {...props} {...shown(state?.(i.id), { ...style, transform: `${style.transform ?? ''}${flip}` || undefined })}>
-    {i.kind === 'shape' ? <ShapeView i={i} slide={slide} theme={theme} live={live} hide={hide === i.id} hints={hints} state={i.each && state ? (n) => state(i.id, n) : undefined} /> : i.kind === 'picture' ? <PictureView i={i} file={file} hints={hints} whole={cropping === i.id} play={play} waiting={state?.(i.id)?.hidden} delay={state?.(i.id)?.moves.find((x) => x.does === 'in')?.wait} /> : i.kind === 'line' ? <LineView i={i} /> : i.kind === 'table' ? <TableView i={i} slide={slide} theme={theme} /> : <ChartItemView i={i} />}
+    {i.kind === 'shape' ? <ShapeView i={i} slide={slide} theme={theme} live={live} hide={hide === i.id} hints={hints} state={i.each && state ? (n) => state(i.id, n) : undefined} /> : i.kind === 'picture' ? <PictureView i={i} file={file} hints={hints} whole={cropping === i.id} play={play} waiting={state?.(i.id)?.hidden} delay={state?.(i.id)?.moves.find((x) => x.does === 'in')?.wait} /> : i.kind === 'line' ? <LineView i={i} /> : i.kind === 'table' ? <TableView i={i} slide={slide} theme={theme} /> : i.kind === 'diagram' ? <DiagramView i={i} slide={slide} theme={theme} /> : <ChartItemView i={i} />}
   </div>;
 });
 
@@ -114,6 +117,6 @@ export function SlideView({ slide, show, file, scale, over, itemProps, children,
 }
 /** A small picture of a slide. Nothing in it can be reached; whatever holds it says what it is. */
 export const Thumb = memo(function Thumb({ slide, show, file, w }: { slide: Slide; show: Parameters<typeof SlideView>[0]['show']; file: string; w: number }) { return <div className="thumb-slide" aria-hidden="true" inert><SlideView slide={slide} show={show} file={file} scale={w / show.size.w} /></div>; });
-export const KIND_WORDS: Record<Item['kind'], string> = { shape: 'Shape', line: 'Line', picture: 'Picture', table: 'Table', chart: 'Chart' };
+export const KIND_WORDS: Record<Item['kind'], string> = { shape: 'Shape', line: 'Line', picture: 'Picture', table: 'Table', chart: 'Chart', diagram: 'Diagram' };
 /** What a thing is called when it is read aloud. */
-export function nameOf(i: Item): string { const said = i.kind === 'shape' ? i.text.map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim().slice(0, 80) : i.kind === 'chart' ? i.title : '', kind = i.kind === 'shape' && i.role ? HINTS[i.role] : i.kind === 'picture' && i.media ? (i.media.sound ? 'Sound' : 'Video') : i.kind === 'shape' && !i.fill && !i.line ? 'Text box' : KIND_WORDS[i.kind]; return [t(kind), said || i.alt].filter(Boolean).join(': '); }
+export function nameOf(i: Item, most = 80): string { const said = i.kind === 'shape' ? i.text.map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim().slice(0, 80) : i.kind === 'chart' ? i.title : i.kind === 'diagram' ? i.words.replace(/\s+/g, ' ').trim().slice(0, most) : '', kind = i.kind === 'shape' && i.role ? HINTS[i.role] : i.kind === 'picture' && i.media ? (i.media.sound ? 'Sound' : 'Video') : i.kind === 'shape' && !i.fill && !i.line ? 'Text box' : KIND_WORDS[i.kind]; return [t(kind), said || i.alt].filter(Boolean).join(': '); }

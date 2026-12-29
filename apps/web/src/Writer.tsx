@@ -1,3 +1,4 @@
+import './editor/look.css';
 import { Collaboration } from '@tiptap/extension-collaboration';
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret';
 import type { Editor } from '@tiptap/core';

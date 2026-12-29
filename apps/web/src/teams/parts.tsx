@@ -1,4 +1,5 @@
 /** Small parts of Teams: the words of a message, picture signs, people, files. */
+import './look.css';
 import { Check, CloudOff, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, pathOf, type FileInfo } from '../api.ts';

@@ -1,4 +1,5 @@
 /** Filter buttons over the cells: every value of a column or of a pivot field with a button of its own. */
+import './look.css';
 import { useMemo, useState } from 'react';
 import { ListChecks, ListRestart, X } from 'lucide-react';
 import { addSlicers, betweenOf, pickSlicer, SheetError, slicerState, type Book, type Slicer, type SheetView } from '@baobab/sheets';

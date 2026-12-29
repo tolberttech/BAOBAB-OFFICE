@@ -1,4 +1,5 @@
 /** A form to look at only: for people with a link to the file, and for earlier versions. */
+import './look.css';
 import { useCallback } from 'react';
 import { asks, type FormContent } from '@baobab/forms';
 import { assetUrl } from '../assets.ts';

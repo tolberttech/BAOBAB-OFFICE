@@ -1,3 +1,4 @@
+import './look.css';
 import type { Editor } from '@tiptap/core';
 import { BookOpen, List, Pencil, Plus, Quote } from 'lucide-react';
 import { useState } from 'react';

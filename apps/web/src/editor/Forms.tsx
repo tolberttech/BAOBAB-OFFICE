@@ -1,4 +1,5 @@
 /** The window for a form field's settings, and the bar above a text of which only the fields are open. */
+import './look.css';
 import { useEffect, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { ClipboardPen } from 'lucide-react';

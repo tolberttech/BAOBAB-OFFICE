@@ -1,7 +1,8 @@
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, BringToFront, ChartColumn, ChevronDown, Crop, Film, FlipHorizontal2, FlipVertical2, FoldVertical, Image, IndentDecrease, IndentIncrease, Italic, Layers, LayoutTemplate, Link, Mic, List, ListOrdered, MoveRight, PaintBucket, PenLine, Plus, Redo2, SendToBack, Shapes, Slash, Strikethrough, Table, Trash2, Type, Underline, Undo2, UnfoldVertical, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, CornerDownRight, Spline, Workflow } from 'lucide-react';
+import './look.css';
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, BringToFront, ChartColumn, ChevronDown, Crop, Film, FlipHorizontal2, FlipVertical2, FoldVertical, Image, IndentDecrease, IndentIncrease, Italic, Layers, LayoutTemplate, Link, Mic, List, ListOrdered, MoveRight, Network, PaintBucket, PenLine, Plus, Redo2, SendToBack, Shapes, Slash, Strikethrough, Table, Trash2, Type, Underline, Undo2, UnfoldVertical, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, CornerDownRight, Spline, Workflow } from 'lucide-react';
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { safeLink } from '@baobab/docs';
-import { CHART_KINDS, hexOf, joinAt, layoutsOf, newSlide, outline, SHAPES, SLOTS, type ChartItem, type ChartKind, type Color, type Layout, type LineItem, type ShapeItem, type ShapeName, type Theme } from '@baobab/slides';
+import { CHART_KINDS, hexOf, joinAt, layoutsOf, newSlide, outline, SHAPES, SLOTS, type ChartItem, type ChartKind,  type Color, type Layout, type LineItem, type ShapeItem, type ShapeName, type Theme } from '@baobab/slides';
 import { COLORS } from '../editor/Toolbar.tsx';
 import { FONTS } from '../fonts.ts';
 import { t } from '../i18n.ts';
@@ -9,6 +10,7 @@ import { pageName } from './names.ts';
 import { KIND_NAMES } from '../sheets/Chart.tsx';
 import { Button, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 import type { SlideDesk } from './desk.ts';
+import { addDiagram, DiagramPick } from './Diagram.tsx';
 import type { Line } from './place.ts';
 import { Thumb } from './View.tsx';
 
@@ -29,7 +31,7 @@ function LayoutThumb({ layout, show }: { layout: Layout; show: ReturnType<SlideD
 
 export const examples: Record<ChartKind, ChartItem['grid']> = Object.fromEntries(CHART_KINDS.map((k) => [k, k === 'pie' || k === 'doughnut' ? [[null, t('Part of the whole')], [t('First'), 45], [t('Second'), 30], [t('Third'), 25]] : k === 'scatter' ? [[null, t('Result')], [1, 12], [2, 19], [3, 23], [4, 31]] : [[null, t('This year'), t('Last year')], [t('First'), 30, 24], [t('Second'), 42, 35], [t('Third'), 38, 40], ...(k === 'radar' ? [[t('Fourth'), 34, 28], [t('Fifth'), 40, 33]] : [])]])) as Record<ChartKind, ChartItem['grid']>;
 
-export function Toolbar({ desk, onPicture, onMedia, onRecord, onLink }: { desk: SlideDesk; onPicture: () => void; onMedia: () => void; onRecord: () => void; onLink: () => void }) {
+export function Toolbar({ desk, onPicture, onMedia, onRecord, onLink, onDiagram }: { desk: SlideDesk; onDiagram: () => void; onPicture: () => void; onMedia: () => void; onRecord: () => void; onLink: () => void }) {
   const { theme } = desk.deck.read(), now = desk.look(), items = desk.items, one = desk.one, shapes = desk.textItems, table = one?.kind === 'table' ? one : null, line = items.find((i): i is LineItem => i.kind === 'line'), first = shapes[0], none = !desk.s;
   const plain = (label: string, icon: ReactNode, run: () => void, disabled = false) => <IconButton label={label} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={run}>{icon}</IconButton>, toggle = (label: string, active: boolean, icon: ReactNode, run: () => void) => <IconButton label={label} active={active} onMouseDown={(e) => e.preventDefault()} onClick={run}>{icon}</IconButton>;
   const tint = (c: Color | undefined) => ({ '--c': c ? hexOf(c, theme) : 'transparent' }) as CSSProperties, Align = { left: AlignLeft, center: AlignCenter, right: AlignRight, justify: AlignJustify }[now?.para.align ?? 'left'];
@@ -50,6 +52,7 @@ export function Toolbar({ desk, onPicture, onMedia, onRecord, onLink }: { desk: 
         <Popover menu label={t('Sound and video')} disabled={none} button={<Film />}>{() => <><MenuItem icon={<Film />} onClick={onMedia}>{t('Sound or video from this device')}</MenuItem><MenuItem icon={<Mic />} onClick={onRecord}>{t('Record your voice')}</MenuItem></>}</Popover>
         <Popover label={t('Table')} disabled={none} button={<Table />}>{(close) => <TablePick onPick={(r, c) => { close(); desk.addTable(r, c); }} />}</Popover>
         <Popover menu label={t('Chart')} disabled={none} button={<ChartColumn />}>{() => <>{CHART_KINDS.map((k) => <MenuItem key={k} onClick={() => desk.add([{ kind: 'chart', chart: k, title: '', grid: examples[k], ...desk.place(720, 420) } as Omit<ChartItem, 'id'>])}>{t(KIND_NAMES[k])}</MenuItem>)}</>}</Popover>
+        <Popover label={t('Diagram')} disabled={none} button={<Network />}>{(close) => <DiagramPick theme={theme} onPick={(form) => { close(); addDiagram(desk, form); onDiagram(); }} />}</Popover>
       </span>
       {now && <>
         <span className="group">

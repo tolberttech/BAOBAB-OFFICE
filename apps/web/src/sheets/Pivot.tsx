@@ -1,4 +1,5 @@
 /** The panel that writes the formula of a pivot table. Every choice changes the table on the sheet at once. */
+import './look.css';
 import { ArrowUp, Calculator, Pencil, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { betweenField, betweenOf, colName, headers, HOWS, inputIn, inputOut, isDateFormat, isError, makeTable, ownFields, readOwn, PERIODS, pivotItems, pivotText, quoteSheet, rangeName, readPivot, said, show as plainShow, suggest, valueText, type Edit, type How, type Pivot, type PivotValue, type Rect, type Scalar, type SheetView } from '@baobab/sheets';
