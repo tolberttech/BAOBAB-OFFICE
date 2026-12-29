@@ -50,6 +50,7 @@ function lineStart(editor: Editor, extend: boolean): boolean {
 }
 
 /** A table row that is new, or goes, until someone decides. */
+/** For rows, and for the cells of columns. */
 const waitingRow = (name: (typeof ROWS)[number]) => ({ [name]: { default: null, parseHTML: () => null, renderHTML: (a: Record<string, unknown>) => { const s = signed(a[name]); return s ? { [`data-${name}`]: '', class: `row-${name} change-${colorNumber(s.authorId ?? s.author)}`, title: s.author } : {}; } } });
 /** Changes to a whole paragraph that wait to be accepted. Copied text never brings them along, and a split paragraph does not hand them on. */
 const waiting = (name: (typeof EDGES)[number]) => ({ [name]: { default: null, keepOnSplit: false, parseHTML: () => null, renderHTML: (a: Record<string, unknown>) => { const s = signed(a[name]); return s ? { [`data-${name}`]: '', class: `waits ${name} change-${colorNumber(s.authorId ?? s.author)}`, title: s.author } : {}; } } });
@@ -208,6 +209,6 @@ export const documentExtensions = (picture: Partial<PictureOptions> = {}): AnyEx
   TextStyleKit.configure({ lineHeight: false }), TextAlign.configure({ types: ['paragraph', 'heading'] }), Highlight.configure({ multicolor: true }), Subscript, Superscript,
   Table.extend({ addAttributes() { return { ...this.parent?.(), borders: { default: true, parseHTML: (e: HTMLElement) => e.getAttribute('data-borders') !== 'none', renderHTML: (a: Record<string, unknown>) => (a.borders === false ? { 'data-borders': 'none', class: 'no-borders' } : {}) } }; } }).configure({ resizable: true, cellMinWidth: 40 }),
   TableRow.extend({ addAttributes() { return { ...this.parent?.(), ...waitingRow('added'), ...waitingRow('gone') }; } }),
-  TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }), TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }),
+  ...[TableCell, TableHeader].map((x) => x.extend({ addAttributes() { return { ...this.parent?.(), ...background, ...waitingRow('added'), ...waitingRow('gone') }; } })),
   WordKeys, ParagraphFormat, ParagraphLook, Numbers, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Chart, TextBox, Counter, CrossRef, Entry, SectionBreak, Find,
 ];

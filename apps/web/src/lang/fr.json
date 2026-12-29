@@ -910,6 +910,8 @@
 "Next change": "Modification suivante",
 "Accept all": "Tout accepter",
 "Reject all": "Tout refuser",
+"New table column": "Nouvelle colonne de tableau",
+"Deleted table column": "Colonne de tableau supprimée",
 "{n} new table rows": "{n} nouvelles lignes de tableau",
 "New table row": "Nouvelle ligne de tableau",
 "{n} deleted table rows": "{n} lignes de tableau supprimées",

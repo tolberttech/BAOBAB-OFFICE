@@ -728,7 +728,7 @@ class Importer {
     const rowEls: El[] = [];
     const collect = (list: El[]) => { for (const e of list) { if (e.name === 'tr') rowEls.push(e); else if (e.name === 'sdt') collect(child(e, 'sdtContent')?.children ?? []); else if (e.name === 'ins') collect(e.children); } };
     collect(t.children);
-    const ends: number[] = [];
+    const ends: number[] = [], byColumn: { cell: Node; row: Record<string, unknown> }[][] = [];
     for (const tr of rowEls) {
       const trPr = child(tr, 'trPr'), header = on(child(trPr, 'tblHeader'));
       const waits = Object.fromEntries(([['added', 'ins'], ['gone', 'del']] as const).flatMap(([k, name]) => { const m = child(trPr, name); return m ? [[k, sign(authorOf(m))]] : []; }));
@@ -738,7 +738,7 @@ class Importer {
       blank(Number(val(trPr, 'gridBefore') ?? 0));
       const tcs = tr.children.flatMap((e) => (e.name === 'tc' ? [e] : e.name === 'sdt' ? all(child(e, 'sdtContent'), 'tc') : []));
       for (const tc of tcs) {
-        const tcPr = child(tc, 'tcPr'), span = Math.max(1, Number(val(tcPr, 'gridSpan') ?? 1)), merge = child(tcPr, 'vMerge'); if (child(tcPr, 'cellIns') || child(tcPr, 'cellDel') || child(tcPr, 'cellMerge')) this.warn('tracked');
+        const tcPr = child(tc, 'tcPr'), span = Math.max(1, Number(val(tcPr, 'gridSpan') ?? 1)), merge = child(tcPr, 'vMerge'); if (child(tcPr, 'cellMerge')) this.warn('tracked');
         if (merge && merge.attrs.val !== 'restart' && open.has(col)) {
           const above = open.get(col)!;
           above.attrs = { ...above.attrs, rowspan: (above.attrs?.rowspan ?? 1) + 1 };
@@ -749,11 +749,11 @@ class Importer {
         const widths = grid.slice(col, col + span);
         const node: Node = {
           type: header ? 'tableHeader' : 'tableCell',
-          attrs: defined({ colspan: span, rowspan: 1, colwidth: widths.length === span && widths.every((w) => w > 0) ? widths : null, background: fill }),
+          attrs: defined({ colspan: span, rowspan: 1, colwidth: widths.length === span && widths.every((w) => w > 0) ? widths : null, background: fill, ...(span === 1 ? Object.fromEntries(([['added', 'cellIns'], ['gone', 'cellDel']] as const).flatMap(([k, name]) => { const m = child(tcPr, name); return m ? [[k, sign(authorOf(m))]] : []; })) : {}) }),
           content: content.length ? content : [{ type: 'paragraph' }],
         };
         if (merge) open.set(col, node); else for (let c = col; c < col + span; c++) open.delete(c);
-        cells.push({ node, col, span });
+        cells.push({ node, col, span }); if (span === 1) (byColumn[col] ??= []).push({ cell: node, row: waits });
         col += span;
       }
       ends.push(col);
@@ -765,6 +765,8 @@ class Importer {
         ends.pop();
       }
     }
+    // Cells can wait only as a whole column. Single ones that came or go stay as they are.
+    for (const list of byColumn) for (const k of ['added', 'gone'] as const) if (list?.some((x) => x.cell.attrs?.[k]) && !list.every((x) => x.cell.attrs?.[k] || x.row.added || x.row.gone)) { this.warn('tracked'); for (const x of list) delete x.cell.attrs?.[k]; }
     // Rows that stop short are filled, because the editor needs every row to be the same width.
     rows.forEach((row, i) => { for (let c = ends[i]!; c < columns; c++) row.content!.push({ type: 'tableCell', content: [{ type: 'paragraph' }] }); });
     if (!rows.length) return { type: 'paragraph' };

@@ -25,7 +25,7 @@ export function restyled(was: Node, now: Node, by: { author: string; at: string 
 
 /** Changes to a whole paragraph, kept in three attributes as JSON: `reshaped` holds its earlier form, `parted` says that it was split off or added behind the one before, `joins` that it is to be joined with that one. */
 export const EDGES = ['reshaped', 'parted', 'joins'] as const;
-/** A whole table row that is new, or goes. */
+/** A whole table row that is new, or goes. On cells, the same for a whole column: every cell in it carries the note. */
 export const ROWS = ['added', 'gone'] as const;
 export interface Signed { author: string; authorId: string | null; at: string }
 export interface Shape { type: 'paragraph' | 'heading'; attrs: Record<string, string | number> }

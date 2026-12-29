@@ -2,14 +2,14 @@
 import { Extension, Mark, mergeAttributes } from '@tiptap/core';
 import { Slice, type Mark as PmMark, type Node, type Schema } from '@tiptap/pm/model';
 import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
-import { removeRow, TableMap } from '@tiptap/pm/tables';
+import { removeColumn, removeRow, TableMap } from '@tiptap/pm/tables';
 import { AddMarkStep, AttrStep, Mapping, RemoveMarkStep, ReplaceAroundStep, ReplaceStep } from '@tiptap/pm/transform';
 import { shapeBefore, shapeKey, shapeOf, sign, signed, styleBefore, styleKey, STYLE_MARKS, type Shape } from '@baobab/docs';
 import { colorNumber } from './color.ts';
 
 export type Kind = 'insertion' | 'deletion' | 'restyled';
-/** One thing that can be accepted or rejected: words, something about the paragraph that starts at `from`, or a whole table row with the words in it. */
-interface Part { from: number; to: number; kind: Kind; edge?: 'reshaped' | 'parted' | 'joins' | 'row' }
+/** One thing that can be accepted or rejected: words, something about the paragraph that starts at `from`, or a whole table row or column with the words in it. A column has a part for each of its cells. */
+interface Part { from: number; to: number; kind: Kind; edge?: 'reshaped' | 'parted' | 'joins' | 'row' | 'column' }
 export interface Author { id: string; name: string }
 export interface Change { from: number; to: number; kind: Kind; author: string; authorId: string | null; at: string; /** ¶ stands for the end of a paragraph. */ text: string; parts: Part[]; /** What is different about the look of the words: a mark or attribute, and whether it was taken away. */ look?: { name: string; off: boolean }[] }
 
@@ -48,6 +48,29 @@ function dropRow(tr: Transaction, pos: number): void {
   const $r = tr.doc.resolve(pos), table = $r.parent; if (table.type.name !== 'table') return;
   if (table.childCount > 1) { removeRow(tr, { map: TableMap.get(table), table, tableStart: $r.start() } as Parameters<typeof removeRow>[1], $r.index()); return; }
   const $t = tr.doc.resolve($r.before()); if ($t.parent.canReplace($t.index(), $t.index() + 1)) tr.delete($r.before(), $r.after()); else tr.replaceWith($r.before(), $r.after(), tr.doc.type.schema.nodes.paragraph!.create());
+}
+type Sided = Parameters<typeof removeColumn>[1];
+/** Takes out the column that begins with the cell at `pos`. The last one takes the table along. */
+function dropColumn(tr: Transaction, pos: number): void {
+  const $c = tr.doc.resolve(pos), table = $c.node(-1), start = $c.start(-1); if (table?.type.name !== 'table') return; const map = TableMap.get(table);
+  if (map.width > 1) { removeColumn(tr, { map, table, tableStart: start } as Sided, map.findCell(pos - start).left); return; }
+  const $t = tr.doc.resolve(start - 1); if ($t.parent.canReplace($t.index(), $t.index() + 1)) tr.delete(start - 1, $c.after(-1)); else tr.replaceWith(start - 1, $c.after(-1), tr.doc.type.schema.nodes.paragraph!.create());
+}
+/** The cells that begin in one column and are no wider than it, from the top. */
+function cellsOf(table: Node, map: TableMap, col: number): { pos: number; node: Node }[] {
+  const out: { pos: number; node: Node }[] = []; for (let r = 0; r < map.height; r++) { const pos = map.map[r * map.width + col]!, node = table.nodeAt(pos); if (node && node.attrs.colspan === 1 && (!r || map.map[(r - 1) * map.width + col] !== pos)) out.push({ pos, node }); } return out;
+}
+/** Tables that became wider or narrower, with the columns that are new or gone. Splitting and joining cells never does that. */
+function columnsMoved(before: Node, after: Node, mapping: Mapping): { table: number; now: number; cols: number[]; grown: boolean }[] {
+  const out: { table: number; now: number; cols: number[]; grown: boolean }[] = [], back = mapping.invert();
+  before.descendants((was, table) => {
+    if (was.type.name !== 'table') return !was.isTextblock; const r = mapping.mapResult(table, 1), is = r.deletedAfter ? null : after.nodeAt(r.pos); if (is?.type.name !== 'table' || is.eq(was)) return true;
+    const a = TableMap.get(was), b = TableMap.get(is), by = b.width - a.width; if (!by || a.height !== b.height) return true;
+    const [node, map, at, m] = by > 0 ? [is, b, r.pos, back] as const : [was, a, table, mapping] as const, cols: number[] = [];
+    for (let c = 0; c < map.width; c++) { const cells = cellsOf(node, map, c); if (cells.length && cells.every((x) => m.mapResult(at + 1 + x.pos, 1).deletedAfter)) cols.push(c); }
+    if (cols.length === Math.abs(by)) out.push({ table, now: r.pos, cols, grown: by > 0 }); return true;
+  });
+  return out;
 }
 /** Every paragraph and heading that touches a place in the text, with where it starts. */
 function shaped(doc: Node, from = 0, to = doc.content.size): { pos: number; node: Node }[] { const out: { pos: number; node: Node }[] = []; doc.nodesBetween(from, to, (n, pos) => { if (n.isTextblock) { if (SHAPED.has(n.type.name)) out.push({ pos, node: n }); return false; } return true; }); return out; }
@@ -123,22 +146,44 @@ function rowsGone(state: EditorState, tr: Transaction, me: Author, now: Date): T
     const back = new Mapping(tr.mapping.maps.slice(0, i).reverse().map((m) => m.invert())); for (const r of rowsIn(state.doc, back.map(s.from, 1), back.map(s.to, -1))) found.set(r.pos, r.node);
   });
   if (!found.size || [...found.values()].every((n) => signed(n.attrs.added)?.authorId === me.id)) return null;
-  const next = state.tr; cross(next, state.doc, found, me, stamp(now));
+  const next = state.tr; cross(next, found, me, stamp(now));
   next.setSelection(TextSelection.near(next.doc.resolve(Math.min(next.mapping.map(state.selection.from), next.doc.content.size)))); return carry(tr, next);
 }
-/** Crosses out rows of `doc`, the text that `next` started from. */
-function cross(next: Transaction, doc: Node, rows: Map<number, Node>, me: Author, at: string): void {
-  const { schema } = doc.type;
+/** Crosses out the words between two places. One's own new ones really go. */
+function strike(next: Transaction, from: number, to: number, me: Author, at: string): void {
+  const { schema } = next.doc.type; for (const p of pieces(next.doc, from, to).reverse()) if (markOf(p.node, 'insertion')?.attrs.authorId === me.id && !markOf(p.node, 'deletion')) next.delete(p.from, p.to); else if (!markOf(p.node, 'deletion') && allows(p.parent, schema)) next.addMark(p.from, p.to, schema.marks.deletion!.create({ author: me.name, authorId: me.id, at }));
+}
+/** Crosses out rows, given by where they were in the text that `next` started from. */
+function cross(next: Transaction, rows: Map<number, Node>, me: Author, at: string): void {
   for (const [pos, n] of [...rows].sort(([a], [b]) => b - a)) {
     const here = next.mapping.map(pos); if (signed(n.attrs.added)?.authorId === me.id) { dropRow(next, here); continue; }
-    for (const p of pieces(next.doc, here, here + next.doc.nodeAt(here)!.nodeSize).reverse()) if (markOf(p.node, 'insertion')?.attrs.authorId === me.id && !markOf(p.node, 'deletion')) next.delete(p.from, p.to); else if (!markOf(p.node, 'deletion') && allows(p.parent, schema)) next.addMark(p.from, p.to, schema.marks.deletion!.create({ author: me.name, authorId: me.id, at }));
+    strike(next, here, here + next.doc.nodeAt(here)!.nodeSize, me, at);
     if (!n.attrs.gone) next.setNodeAttribute(here, 'gone', sign({ author: me.name, authorId: me.id, at }));
   }
 }
 
+/** Deleting table columns: they stay, crossed out, until someone decides. One's own new ones really go. */
+function columnsGone(state: EditorState, tr: Transaction, me: Author, now: Date): Transaction | null {
+  if (!tr.steps.some((s) => s instanceof ReplaceStep && s.to > s.from && !s.slice.size)) return null; const moved = columnsMoved(state.doc, tr.doc, tr.mapping).filter((m) => !m.grown); if (!moved.length) return null;
+  const next = state.tr, at = stamp(now), own = (c: { node: Node }) => signed(c.node.attrs.added)?.authorId === me.id; let some = false;
+  for (const { table, cols } of moved) {
+    const node = state.doc.nodeAt(table)!, map = TableMap.get(node);
+    for (const c of [...cols].reverse()) {
+      const cells = cellsOf(node, map, c); if (cells.every(own)) { dropColumn(next, next.mapping.map(table + 1 + cells[0]!.pos)); continue; } some = true;
+      for (const x of [...cells].reverse()) { const here = next.mapping.map(table + 1 + x.pos); strike(next, here, here + next.doc.nodeAt(here)!.nodeSize, me, at); if (!x.node.attrs.gone) next.setNodeAttribute(here, 'gone', sign({ author: me.name, authorId: me.id, at })); }
+    }
+  }
+  if (!some) return null; next.setSelection(TextSelection.near(next.doc.resolve(Math.min(next.mapping.map(state.selection.from), next.doc.content.size)))); return carry(tr, next);
+}
+/** Notes the columns that came in. */
+function columnsNew(state: EditorState, next: Transaction, me: Author, now: Date): void {
+  const note = sign({ author: me.name, authorId: me.id, at: stamp(now) });
+  for (const { now: at, cols } of columnsMoved(state.doc, next.doc, next.mapping).filter((m) => m.grown)) { const table = next.doc.nodeAt(at)!, map = TableMap.get(table); for (const c of cols) for (const x of cellsOf(table, map, c)) { next.setNodeAttribute(at + 1 + x.pos, 'added', note); if (x.node.attrs.gone) next.setNodeAttribute(at + 1 + x.pos, 'gone', null); } }
+}
+
 /** Turns an ordinary edit into a suggested one, or returns null when the edit should simply go through. */
 export function suggest(state: EditorState, tr: Transaction, me: Author, now = new Date()): Transaction | null {
-  const rows = rowsGone(state, tr, me, now); if (rows) return rows; const next = words(state, tr, me, now); if (!tr.steps.some((s) => s instanceof AttrStep || s instanceof ReplaceAroundStep)) return next;
+  const whole = rowsGone(state, tr, me, now) ?? columnsGone(state, tr, me, now); if (whole) return whole; const next = words(state, tr, me, now); if (next) columnsNew(state, next, me, now); if (!tr.steps.some((s) => s instanceof AttrStep || s instanceof ReplaceAroundStep)) return next;
   if (next) { reshape(state, next, me, now); return next; }
   const same = state.tr; for (const s of tr.steps) same.step(s); if (!reshape(state, same, me, now)) return null;
   same.setSelection(tr.selection.map(same.doc, same.mapping.slice(tr.steps.length))); if (tr.storedMarksSet) same.setStoredMarks(tr.storedMarks); return carry(tr, same);
@@ -194,7 +239,7 @@ function words(state: EditorState, tr: Transaction, me: Author, now: Date): Tran
   }
   // The borders come last. One's own new ones really go.
   const mine = [...borders].filter(([, n]) => mineToo(n)); for (const [pos, n] of borders) if (!mineToo(n) && !n.attrs.joins) next.setNodeAttribute(next.mapping.map(pos), 'joins', sign({ author: me.name, authorId: me.id, at }));
-  const settled = next.mapping.maps.length; cross(next, state.doc, new Map(edits.flatMap((e) => (e.to > e.from ? rowsIn(state.doc, e.from, e.to) : [])).map((r) => [r.pos, r.node])), me, at); for (const [pos] of mine) join(next, next.mapping.map(pos), { ...me, at }); if (caret !== null) caret = next.mapping.slice(settled).map(caret, -1);
+  const settled = next.mapping.maps.length; cross(next, new Map(edits.flatMap((e) => (e.to > e.from ? rowsIn(state.doc, e.from, e.to) : [])).map((r) => [r.pos, r.node])), me, at); for (const [pos] of mine) join(next, next.mapping.map(pos), { ...me, at }); if (caret !== null) caret = next.mapping.slice(settled).map(caret, -1);
   if (caret !== null) next.setSelection(TextSelection.near(next.doc.resolve(Math.min(caret, next.doc.content.size)), -1));
   if (tr.storedMarksSet) next.setStoredMarks(tr.storedMarks);
   return finish();
@@ -212,12 +257,19 @@ function shapeChange(before: Shape, now: Shape): { name: string; off: boolean }[
 export function changesOf(doc: Node): Change[] {
   const out: Change[] = [], whole: { to: number; kind: Kind; author: string; authorId: string | null }[] = [];
   const add = (part: Part, by: { author: string; authorId: string | null; at: string }, text: string, look?: Change['look']) => {
-    // What someone wrote in their own new row, or crossed out together with a row, belongs to that row.
+    // What someone wrote in their own new row, or crossed out together with a row, belongs to that row. The same goes for columns.
     if (whole.some((w) => part.to <= w.to && part.kind === w.kind && by.authorId === w.authorId && by.author === w.author)) return;
-    const last = part.edge === 'row' ? out.findLast((c) => c.parts[0]!.edge === 'row' && c.kind === part.kind) : out.findLast((c) => c.parts[0]!.edge === 'row' ? false : c.kind === part.kind && !!c.parts[0]!.edge === !!part.edge || c.kind === part.kind && part.kind !== 'restyled');
+    const last = part.edge === 'row' ? out.findLast((c) => c.parts[0]!.edge === 'row' && c.kind === part.kind) : out.findLast((c) => ['row', 'column'].includes(c.parts[0]!.edge!) ? false : c.kind === part.kind && !!c.parts[0]!.edge === !!part.edge || c.kind === part.kind && part.kind !== 'restyled');
     if (last && last.to === part.from && last.authorId === by.authorId && last.author === by.author && JSON.stringify(last.look) === JSON.stringify(look)) { last.to = part.to; last.text += text; last.parts.push(part); } else out.push({ from: part.from, to: part.to, kind: part.kind, ...by, text, parts: [part], ...(look ? { look } : {}) });
   };
   doc.descendants((n, pos) => {
+    if (n.type.name === 'table') { const map = TableMap.get(n); for (let c = 0; c < map.width; c++) for (const [k, kind] of [['gone', 'deletion'], ['added', 'insertion']] as const) {
+      const found: Change[] = []; for (const x of cellsOf(n, map, c)) {
+        const s = signed(x.node.attrs[k]); if (!s) continue; const from = pos + 1 + x.pos, to = from + x.node.nodeSize, part: Part = { from, to, kind, edge: 'column' }, words = x.node.textBetween(0, x.node.content.size, ' ', ' ').trim(), one = found.find((f) => f.authorId === s.authorId && f.author === s.author);
+        if (one) { one.parts.push(part); if (words && one.text.length < 200) one.text += `${one.text ? ' · ' : ''}${words}`; } else found.push({ from, to, kind, ...s, text: words, parts: [part] });
+      } out.push(...found);
+    } }
+    if (cell(n)) for (const [k, kind] of [['gone', 'deletion'], ['added', 'insertion']] as const) { const s = signed(n.attrs[k]); if (s) whole.push({ to: pos + n.nodeSize, kind, author: s.author, authorId: s.authorId }); }
     if (n.type.name === 'tableRow') for (const [k, kind] of [['gone', 'deletion'], ['added', 'insertion']] as const) {
       const s = signed(n.attrs[k]); if (!s) continue; const to = pos + n.nodeSize; add({ from: pos, to, kind, edge: 'row' }, s, `${n.children.map((c) => c.textBetween(0, c.content.size, ' ', ' ').trim()).filter(Boolean).join(' · ').slice(0, 200)}¶`); whole.push({ to, kind, author: s.author, authorId: s.authorId });
     }
@@ -250,7 +302,7 @@ export function settle(tr: Transaction, changes: Change[], accept: boolean): Tra
     tr.delete(from, to); if (whole) emptied.push(tr.mapping.slice(before).map($f.before(), -1), tr.mapping.maps.length);
   }
   // Then the paragraphs themselves, from the top: an earlier form comes back, and paragraphs become one again. Those that are joined with an empty one stand where it stood.
-  for (const c of parts.filter((p) => p.edge && p.edge !== 'row').sort((a, b) => a.to - b.to || (a.edge === 'reshaped' ? -1 : 1))) {
+  for (const c of parts.filter((p) => p.edge && p.edge !== 'row' && p.edge !== 'column').sort((a, b) => a.to - b.to || (a.edge === 'reshaped' ? -1 : 1))) {
     const old = c.edge === 'reshaped' ? c.from : c.to - 1, r = tr.mapping.slice(first).mapResult(old, 1), node = r.deletedAfter ? null : tr.doc.nodeAt(r.pos); if (!node || !SHAPED.has(node.type.name) || !start.nodeAt(old)) continue;
     if (c.edge === 'reshaped') { const was = shapeBefore(node.attrs.reshaped); if (accept || !was) tr.setNodeAttribute(r.pos, 'reshaped', null); else tr.setNodeMarkup(r.pos, schema.nodes[was.type], { ...was.attrs, parted: node.attrs.parted, joins: node.attrs.joins }); continue; }
     tr.setNodeAttribute(r.pos, c.edge!, null); if ((c.kind === 'insertion') !== accept) join(tr, r.pos);
@@ -267,10 +319,10 @@ export function settle(tr: Transaction, changes: Change[], accept: boolean): Tra
     const at = tr.mapping.slice(steps).map(r), row = tr.doc.resolve(at).nodeAfter; if (row?.type.name !== 'tableRow' || row.textContent || pieces(tr.doc, at, at + row.nodeSize).length) continue;
     const $r = tr.doc.resolve(at); if ($r.parent.childCount > 1) tr.delete(at, at + row.nodeSize); else if ($r.node($r.depth - 1).canReplace($r.index($r.depth - 1), $r.index($r.depth - 1) + 1)) tr.delete($r.before(), $r.after());
   }
-  // Whole rows come last, from the bottom. A row that stays keeps the words its author wrote or crossed out with it as they are decided here.
-  for (const c of parts.filter((p) => p.edge === 'row').sort((a, b) => b.from - a.from)) {
-    const r = tr.mapping.slice(first).mapResult(c.from, 1), row = r.deletedAfter ? null : tr.doc.nodeAt(r.pos), key = c.kind === 'insertion' ? 'added' : 'gone', who = row?.type.name === 'tableRow' && signed(row.attrs[key]); if (!row || !who) continue;
-    if ((c.kind === 'insertion') !== accept) { dropRow(tr, r.pos); continue; } const to = r.pos + row.nodeSize, own = (s: { author: string; authorId: string | null } | null | undefined) => !!s && s.author === who.author && s.authorId === who.authorId;
+  // Whole columns and rows come last, from the bottom. The first cell of a column that goes takes the others along. A row that stays keeps the words its author wrote or crossed out with it as they are decided here.
+  for (const c of parts.filter((p) => p.edge === 'row' || p.edge === 'column').sort((a, b) => (a.edge === b.edge ? b.from - a.from : a.edge === 'column' ? -1 : 1))) {
+    const r = tr.mapping.slice(first).mapResult(c.from, 1), row = r.deletedAfter ? null : tr.doc.nodeAt(r.pos), key = c.kind === 'insertion' ? 'added' : 'gone', who = row && (c.edge === 'row' ? row.type.name === 'tableRow' : cell(row)) && signed(row.attrs[key]); if (!row || !who) continue;
+    if ((c.kind === 'insertion') !== accept) { (c.edge === 'row' ? dropRow : dropColumn)(tr, r.pos); continue; } const to = r.pos + row.nodeSize, own = (s: { author: string; authorId: string | null } | null | undefined) => !!s && s.author === who.author && s.authorId === who.authorId;
     tr.setNodeAttribute(r.pos, key, null); for (const p of pieces(tr.doc, r.pos, to)) { const m = markOf(p.node, c.kind); if (m && own(m.attrs as { author: string; authorId: string | null })) tr.removeMark(p.from, p.to, m); }
     const edge = c.kind === 'insertion' ? 'parted' : 'joins'; for (const b of shaped(tr.doc, r.pos, to)) if (own(signed(b.node.attrs[edge]))) tr.setNodeAttribute(b.pos, edge, null);
   }

@@ -26,6 +26,8 @@ function likeness(x: string[], y: string[]): number {
   let shared = 0; for (const w of y) { const n = count.get(w) ?? 0; if (n) { shared++; count.set(w, n - 1); } } return (2 * shared) / (x.length + y.length);
 }
 
+/** A row while the columns of its table are compared: all the cells it had, and all it has now. */
+type Row = Node & { old?: Node[]; fresh?: Node[] };
 export function compare(before: Node, after: Node, by: { author: string; at: string }): Node {
   const mark = (type: 'insertion' | 'deletion'): Mark => ({ type, attrs: { author: by.author, authorId: null, at: by.at } }), INS = mark('insertion'), DEL = mark('deletion');
   const clean = (n: Node): Node => (n.marks?.some((m) => m.type === 'comment') ? { ...n, marks: n.marks.filter((m) => m.type !== 'comment') } : n);
@@ -52,8 +54,24 @@ export function compare(before: Node, after: Node, by: { author: string; at: str
   const pair = (a: Node, b: Node): Node | null => {
     if (a.type !== b.type) return TEXT.has(a.type) && TEXT.has(b.type) ? inline(a, b) : null;
     if (TEXT.has(a.type)) return inline(a, b); if (ALONE.has(a.type)) return b;
-    if (a.type === 'tableRow') return a.content?.length === b.content?.length ? { ...b, content: b.content!.map((c, i) => ({ ...c, content: blocks(a.content![i]!.content ?? [], c.content ?? []) })) } : null;
+    if (a.type === 'tableRow') return a.content?.length === b.content?.length ? { ...b, ...((a as Row).old ? { old: (a as Row).old } : {}), content: b.content!.map((c, i) => ({ ...c, content: blocks(a.content![i]!.content ?? [], c.content ?? []) })) } : null;
+    if (a.type === 'table' && columns(a) !== columns(b)) return wider(a, b);
     return { ...b, content: blocks(a.content ?? [], b.content ?? []) };
+  };
+  /** Which columns of two tables belong together, when neither has joined cells. */
+  const beside = (a: Node, b: Node): [number, number][] => {
+    const of = (t: Node): string[][] | null => { const w = columns(t); return t.content?.every((r) => r.content?.length === w && r.content.every((c) => (Number(c.attrs?.colspan) || 1) === 1 && (Number(c.attrs?.rowspan) || 1) === 1)) ? Array.from({ length: w }, (_, i) => t.content!.flatMap((r) => words(r.content![i]!))) : null; }, x = of(a), y = of(b);
+    return x && y ? common(x, y, (p, q) => { const l = p.length && q.length ? likeness(p, q) : 0; return l >= 0.35 ? l : 0; }) : [];
+  };
+  /** A table that got other columns: its rows are compared by the columns that stayed, and then the others are put back in. */
+  const wider = (a: Node, b: Node): Node => {
+    const same = beside(a, b), some = (t: Node, side: 0 | 1, name: 'old' | 'fresh') => t.content!.map((r): Row => ({ ...r, content: same.map((p) => r.content![p[side]]!), [name]: r.content! }));
+    const waits = (list: Node[] | undefined, i: number, like: Node, m: Mark, key: 'added' | 'gone'): Node => { const c = list?.[i]; return { ...(c ? paint(c, m) : { type: like.type, content: [{ type: 'paragraph' }] }), attrs: { ...c?.attrs, added: null, gone: null, [key]: sign(by) } }; };
+    return { ...b, content: blocks(some(a, 0, 'old'), some(b, 1, 'fresh')).map((r) => {
+      const { old, fresh, ...row } = r as Row, out: Node[] = []; let i = 0, j = 0;
+      for (const [n, [p, q]] of [...same, [columns(a), columns(b)] as [number, number]].entries()) { const like = row.content![Math.min(n, same.length - 1)]!; for (; i < p; i++) out.push(waits(old, i, like, DEL, 'gone')); for (; j < q; j++) out.push(waits(fresh, j, like, INS, 'added')); if (n < same.length) out.push(row.content![n]!); i = p + 1; j = q + 1; }
+      return { ...row, content: out };
+    }) };
   };
   const columns = (n: Node) => Math.max(0, ...(n.content ?? []).map((r) => (r.content ?? []).reduce((s, c) => s + (Number(c.attrs?.colspan) || 1), 0)));
   const blocks = (a: Node[], b: Node[]): Node[] => {
@@ -61,7 +79,7 @@ export function compare(before: Node, after: Node, by: { author: string; at: str
     const item = (node: Node): Item => ({ node, key: `${TEXT.has(node.type) ? 'text' : node.type}${plainText(node)}${node.type === 'table' ? columns(node) : ''}`, words: words(node) }), x = a.map(item), y = b.map(item);
     // What stayed exactly the same comes first; only between those places is it worth looking for things that are alike.
     const exact = common(x, y, (p, q) => (p.key === q.key ? 1 : 0)), pairs: [number, number][] = [];
-    const alike = (p: Item, q: Item) => { if (p.node.type !== q.node.type && !(TEXT.has(p.node.type) && TEXT.has(q.node.type))) return 0; if (p.node.type === 'tableRow' && p.node.content?.length !== q.node.content?.length || p.node.type === 'table' && columns(p.node) !== columns(q.node)) return 0; if (TEXT.has(p.node.type) && (!p.words.length || !q.words.length)) return 0.01; const l = likeness(p.words, q.words); return l >= 0.35 ? l * 0.9 : 0; };
+    const alike = (p: Item, q: Item) => { if (p.node.type !== q.node.type && !(TEXT.has(p.node.type) && TEXT.has(q.node.type))) return 0; if (p.node.type === 'tableRow' && p.node.content?.length !== q.node.content?.length || p.node.type === 'table' && columns(p.node) !== columns(q.node) && !beside(p.node, q.node).length) return 0; if (TEXT.has(p.node.type) && (!p.words.length || !q.words.length)) return 0.01; const l = likeness(p.words, q.words); return l >= 0.35 ? l * 0.9 : 0; };
     let u = 0, v = 0; for (const [p, q] of [...exact, [x.length, y.length] as [number, number]]) { pairs.push(...common(x.slice(u, p), y.slice(v, q), alike).map(([i, j]): [number, number] => [i + u, j + v])); if (q < y.length) pairs.push([p, q]); u = p + 1; v = q + 1; }
     const out: Node[] = []; let i = 0, j = 0; const add = (n: Node, m: Mark, key: 'parted' | 'joins') => out.push(TEXT.has(n.type) ? wait(paint(n, m), key) : rows(paint(n, m), key === 'parted' ? 'added' : 'gone'));
     for (const [p, q] of [...pairs, [x.length, y.length] as [number, number]]) {

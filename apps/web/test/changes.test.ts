@@ -4,7 +4,7 @@ import { getSchema } from '@tiptap/core';
 import type { Node } from '@tiptap/pm/model';
 import { EditorState, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { chainCommands, deleteSelection, joinBackward, splitBlock } from '@tiptap/pm/commands';
-import { addRowAfter, deleteRow, deleteTable } from '@tiptap/pm/tables';
+import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable } from '@tiptap/pm/tables';
 import { shapeOf } from '@baobab/docs';
 import { changesOf, settle, suggest } from '../src/editor/changes.ts';
 import { documentExtensions } from '../src/editor/extensions.ts';
@@ -153,4 +153,27 @@ test('a whole table that goes or comes, text around it, and cells over several r
   const only = open(tableOf(['a'])); s = run(at(only, 4), deleteTable); assert.equal(show(settle(s.tr, changesOf(s.doc), true).doc), '');
   // What is kept is not trusted, and copied rows never bring a note along.
   const bad = open({ type: 'table', content: [{ type: 'tableRow', attrs: { added: 'nonsense', gone: '{"author":5}' }, content: [cellOf('a')] }] }, p('x')); assert.deepEqual(changesOf(bad.doc).map((c) => [c.kind, c.author]), [['deletion', '5']]);
+});
+
+/** Each row, with + before the cells of a new column and - before those of one that goes. */
+const cols = (doc: Node) => { const out: string[] = []; doc.descendants((n) => { if (n.type.name === 'tableRow') { out.push(n.children.map((c) => `${c.attrs.added ? '+' : ''}${c.attrs.gone ? '-' : ''}${c.textContent}`).join(',')); return false; } return true; }); return out; };
+test('table columns that are new or go wait too, each as one change', () => {
+  const start = open(p('Before'), tableOf(['Item', 'Price', 'Shop'], ['Rice', '40', ''], ['Oil', '90', 'Makola']), p('After')), settled = (x: EditorState, accept: boolean, which = changesOf(x.doc)) => { const d = settle(x.tr, which, accept).doc; d.check(); return d; }, told = (x: EditorState) => changesOf(x.doc).map((c) => [c.kind, c.text, c.parts.length]);
+  let s = run(at(start, find(start.doc, '40')), deleteColumn); assert.deepEqual(cols(s.doc), ['Item,-Price,Shop', 'Rice,-40,', 'Oil,-90,Makola']); assert.deepEqual(told(s), [['deletion', 'Price · 40 · 90', 3]]);
+  assert.deepEqual(cols(settled(s, true)), ['Item,Shop', 'Rice,', 'Oil,Makola']); assert.ok(settled(s, false).eq(start.doc)); assert.deepEqual(changesOf(settled(s, true)), []);
+  // Two at once are two changes; with all three the table goes.
+  s = run(at(s, find(s.doc, 'Shop')), deleteColumn); assert.equal(changesOf(s.doc).length, 2); assert.deepEqual(cols(settled(s, true, changesOf(s.doc).slice(1))), ['Item,-Price', 'Rice,-40', 'Oil,-90']); s = run(at(s, find(s.doc, 'Item')), deleteColumn); assert.equal(show(settled(s, true)), 'Before|After'); assert.ok(settled(s, false).eq(start.doc));
+  // A new column with words in it is one change; what Kofi writes in it is his.
+  let n = run(at(start, find(start.doc, '40')), addColumnAfter); assert.deepEqual(cols(n.doc), ['Item,Price,+,Shop', 'Rice,40,+,', 'Oil,90,+,Makola']); assert.deepEqual(told(n), [['insertion', '', 3]]); n = act(at(n, find(n.doc, '40') + 2 + 4 - 0), (tr) => tr.insertText('kg')); assert.deepEqual(told(n), [['insertion', 'kg', 3]]);
+  assert.ok(settled(n, false).eq(start.doc)); const kept = settled(n, true); assert.deepEqual(cols(kept), ['Item,Price,,Shop', 'Rice,40,kg,', 'Oil,90,,Makola']); assert.ok(!show(kept).includes('[')); assert.deepEqual(changesOf(kept), []);
+  const two = act(at(n, find(n.doc, 'kg') + 2), (tr) => tr.insertText('s'), kofi); assert.deepEqual(changesOf(two.doc).map((c) => [c.author, c.text]), [['Ama', 'kgs'], ['Kofi', 's']]); assert.ok(settled(two, false).eq(start.doc));
+  // One's own new column really goes; someone else's is crossed out.
+  assert.ok(run(n, deleteColumn).doc.eq(start.doc)); const both = run(n, deleteColumn, kofi); assert.deepEqual(cols(both.doc)[1], 'Rice,40,+-kg,'); assert.equal(changesOf(both.doc).length, 2); for (const yes of [true, false]) assert.ok(settled(both, yes).eq(start.doc));
+});
+test('columns together with rows and joined cells', () => {
+  const start = open(tableOf(['a', 'b'], ['c', 'd']), p('x')); let s = run(run(at(start, find(start.doc, 'd')), addColumnAfter), addRowAfter); s = run(at(s, find(s.doc, 'a')), deleteColumn); assert.deepEqual(changesOf(s.doc).map((c) => [c.kind, c.parts[0]!.edge]), [['deletion', 'column'], ['insertion', 'column'], ['insertion', 'row']]);
+  for (const yes of [true, false]) { const d = settle(s.tr, changesOf(s.doc), yes).doc; d.check(); assert.deepEqual(changesOf(d), []); assert.deepEqual(cols(d), yes ? ['b,', 'd,', ','] : ['a,b', 'c,d']); }
+  // A cell over two columns gets narrower only once the column has gone.
+  const wide = open({ type: 'table', content: [{ type: 'tableRow', content: [cellOf('head', { colspan: 2 }), cellOf('z')] }, { type: 'tableRow', content: [cellOf('1'), cellOf('2'), cellOf('3')] }] }, p('x')); s = run(at(wide, find(wide.doc, '2')), deleteColumn); assert.deepEqual(cols(s.doc), ['head,z', '1,-2,3']); assert.equal(s.doc.firstChild!.firstChild!.firstChild!.attrs.colspan, 2);
+  const less = settle(s.tr, changesOf(s.doc), true).doc; less.check(); assert.deepEqual(cols(less), ['head,z', '1,3']); assert.equal(less.firstChild!.firstChild!.firstChild!.attrs.colspan, 1); assert.ok(settle(s.tr, changesOf(s.doc), false).doc.eq(wide.doc));
 });

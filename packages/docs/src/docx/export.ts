@@ -328,7 +328,8 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         const width = final.slice(col, col + span).reduce((s, w) => s + w, 0);
         const children = await blocks(c.content, { depth: 0, width: Math.max(20, width - 16), header: c.type === 'tableHeader' });
         if (!(children.at(-1) instanceof Paragraph)) children.push(new Paragraph({}));
-        cells.push(new TableCell({ children: children as (Paragraph | Table)[], columnSpan: span, rowSpan: down, width: { size: Math.round(width * 15), type: WidthType.DXA }, verticalAlign: VerticalAlignTable.TOP, ...(fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill } } : {}) }));
+        const comes = signed(c.attrs?.added), goes = signed(c.attrs?.gone);
+        cells.push(new TableCell({ ...(comes ? { insertion: by(comes) } : {}), ...(goes ? { deletion: by(goes) } : {}), children: children as (Paragraph | Table)[], columnSpan: span, rowSpan: down, width: { size: Math.round(width * 15), type: WidthType.DXA }, verticalAlign: VerticalAlignTable.TOP, ...(fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill } } : {}) }));
         for (let i = 0; i < span; i++) occupied[col + i] = down - 1;
         col += span;
       }
