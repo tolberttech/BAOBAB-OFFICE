@@ -10,11 +10,14 @@ import { Button, Dialog, download, Field, IconButton, toast } from './ui/kit.tsx
 
 interface Device { id: string; createdAt: string; seenAt: string; agent: string; ip: string }
 interface Event { at: string; action: string; detail: Record<string, unknown>; ip: string; title: string | null }
-const ACTIONS: Record<string, string> = {
+export const ACTIONS: Record<string, string> = {
   file_uploaded: 'Uploaded', file_moved: 'Moved', folder_created: 'Folder made', folder_deleted: 'Folder deleted', folder_restored: 'Folder restored', folder_shared: 'Folder shared', folder_trashed: 'Folder put in the trash', folder_unshared: 'Folder no longer shared', link_made: 'Link made', link_removed: 'Link turned off', trash_emptied: 'Trash emptied', virus_found: 'Refused a file with a virus',
   registered: 'Account created', signed_in: 'Signed in', signed_out: 'Signed out', login_failed: 'Failed attempt to sign in', password_changed: 'Password changed', mfa_on: 'Two-step sign-in turned on', mfa_off: 'Two-step sign-in turned off',
   password_reset_by_operator: 'Password reset by the server’s operator', mfa_reset_by_operator: 'Two-step sign-in reset by the server’s operator', file_created: 'Made a document', file_imported: 'Imported a document', file_trashed: 'Moved a document to the trash', file_restored: 'Restored a document',
   file_deleted: 'Deleted a document for ever', shared: 'Shared a document', unshared: 'Stopped sharing a document', version_saved: 'Saved a version', exported: 'Downloaded a document', data_exported: 'Downloaded all data',
+  sent_in_chat: 'Sent in a chat', form_opened: 'Opened a form for answers', form_closed: 'Closed a form', calendar_address: 'Made an address for a calendar', team_made: 'Made a team', team_deleted: 'Deleted a team', team_people_added: 'Added people to a team', team_person_removed: 'Took somebody out of a team',
+  password_reset_by_admin: 'An administrator gave a new password', mfa_reset_by_admin: 'An administrator reset two-step sign-in', org_made: 'Started the organisation', org_renamed: 'Named the organisation', org_rules: 'Changed the rules', org_invited: 'Made an invitation', org_joined: 'Joined the organisation', org_left: 'Left the organisation',
+  org_role: 'Changed the role', org_suspended: 'Locked out', org_restored: 'Unlocked', org_password_reset: 'Gave a new password', org_mfa_reset: 'Reset two-step sign-in', org_removed: 'Took out of the organisation', org_deleted: 'Deleted the account', org_outside_ended: 'Ended sharing outside',
 };
 const device = (a: string) => { const b = /Edg\//.test(a) ? 'Edge' : /Firefox\//.test(a) ? 'Firefox' : /OPR\//.test(a) ? 'Opera' : /Chrome\//.test(a) ? 'Chrome' : /Safari\//.test(a) ? 'Safari' : t('Browser'), o = /Android/.test(a) ? 'Android' : /iPhone|iPad/.test(a) ? 'iOS' : /Windows/.test(a) ? 'Windows' : /Mac OS/.test(a) ? 'macOS' : /Linux/.test(a) ? 'Linux' : ''; return o ? t('{browser} on {system}', { browser: b, system: o }) : b; };
 const values = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>; };
@@ -33,6 +36,8 @@ export function Settings({ user, onUser, onSignOut, onDeleted }: { user: User; o
         <fieldset className="choices"><legend>{t('Appearance')}</legend>{([['system', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']] as const).map(([id, label]) => <label key={id}><input type="radio" name="look" checked={look === id} onChange={() => { applyTheme(id); setLook(id); }} />{t(label)}</label>)}</fieldset>
       </section>
       <NoticeSettings />
+      {user.org ? <section><h2>{t('Organisation')}</h2><p>{t('You are in {name}.', { name: user.org.name })} {user.org.managed && t('Your account belongs to it: its administrators can lock it or give you a new password.')}</p><Button onClick={() => go('/organisation')}>{user.org.role === 'member' ? t('See who is in it') : t('Manage it')}</Button></section>
+        : <section><h2>{t('Organisation')}</h2><p>{t('For a school, a clinic or a company: invite people, and decide together how things are shared.')}</p><Button onClick={() => go('/organisation')}>{t('Start one')}</Button></section>}
       <section><h2>{t('Two-step sign-in')}</h2><p>{user.mfa ? t('On. Signing in needs your password and a code from your phone.') : t('Off. Turn it on so that a stolen password is not enough to get in.')}</p><Button look={user.mfa ? 'plain' : 'primary'} onClick={() => setMfa(user.mfa ? 'off' : 'on')}>{user.mfa ? t('Turn off') : t('Turn on')}</Button></section>
       <section><h2>{t('Password')}</h2>
         <form onSubmit={(e) => { const form = e.currentTarget, v = values(e); void act(() => api('POST', '/me/password', { password: v.password, next: v.next, code: v.code }), t('Password changed. Other devices were signed out.')).then((ok) => { if (ok) form.reset(); }); }}>
@@ -43,7 +48,7 @@ export function Settings({ user, onUser, onSignOut, onDeleted }: { user: User; o
       <section><h2>{t('Your data')}</h2><p>{t('Download every document you own as Word files and as open JSON, with the files you imported and your activity.')}</p>
         <Button icon={<Download />} disabled={busy} onClick={() => act(async () => { download(await (await request('GET', '/me/export')).blob(), 'Baobab Office export.zip'); }, t('Your data was downloaded.'))}>{t('Download my data')}</Button></section>
       <section><h2>{t('Activity')}</h2><ul className="rows activity" tabIndex={0} aria-label={t('Recent activity')}>{events.map((e, i) => <li key={i}><span>{t(ACTIONS[e.action] ?? e.action)}{(e.title ?? e.detail.title ?? e.detail.name) ? <b> {String(e.title ?? e.detail.title ?? e.detail.name)}</b> : null}</span><small>{when(e.at)}</small></li>)}</ul></section>
-      <section className="danger-zone"><h2>{t('Delete account')}</h2><p>{t('Deletes your account and every document you own, for everyone. Download your data first.')}</p><Button look="danger" onClick={() => setDeleting(true)}>{t('Delete my account')}</Button></section>
+      {!user.org?.managed && <section className="danger-zone"><h2>{t('Delete account')}</h2><p>{t('Deletes your account and every document you own, for everyone. Download your data first.')}</p><Button look="danger" onClick={() => setDeleting(true)}>{t('Delete my account')}</Button></section>}
       {mfa === 'on' && <MfaSetup onClose={() => setMfa(null)} onDone={() => { onUser({ ...user, mfa: true }); load(); }} />}
       {mfa === 'off' && <Dialog title={t('Turn off two-step sign-in')} onClose={() => setMfa(null)}><form onSubmit={(e) => { const v = values(e); void act(() => api('POST', '/me/mfa/off', v), t('Two-step sign-in is off.')).then((ok) => { if (ok) { setMfa(null); onUser({ ...user, mfa: false }); } }); }}><Field label={t('Password')} name="password" type="password" required autoComplete="current-password" />{code}<footer><Button type="submit" look="danger" disabled={busy}>{t('Turn off')}</Button></footer></form></Dialog>}
       {deleting && <Dialog title={t('Delete your account?')} onClose={() => setDeleting(false)}><form onSubmit={(e) => { const v = values(e); void act(() => api('POST', '/me/delete', v), t('Your account was deleted.')).then((ok) => { if (ok) onDeleted(); }); }}><p>{t('This cannot be undone. Enter your password to go ahead.')}</p><Field label={t('Password')} name="password" type="password" required autoComplete="current-password" />{code}<footer><Button onClick={() => setDeleting(false)}>{t('Keep my account')}</Button><Button type="submit" look="danger" disabled={busy}>{t('Delete everything')}</Button></footer></form></Dialog>}
@@ -51,7 +56,7 @@ export function Settings({ user, onUser, onSignOut, onDeleted }: { user: User; o
   );
 }
 
-function MfaSetup({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+export function MfaSetup({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [setup, setSetup] = useState<{ secret: string; url: string } | null>(null), [codes, setCodes] = useState<string[] | null>(null), [error, setError] = useState('');
   const run = async (work: () => Promise<void>) => { setError(''); try { await work(); } catch (e) { setError(messageOf(e)); } };
   const qr = (url: string) => { const q = qrcode(0, 'M'); q.addData(url); q.make(); return q.createDataURL(5, 12); };

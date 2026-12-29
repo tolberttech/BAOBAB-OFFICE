@@ -1,5 +1,5 @@
 export type Role = 'owner' | 'editor' | 'viewer';
-export interface User { id: string; email: string; name: string; mfa: boolean; createdAt: string }
+export interface User { id: string; email: string; name: string; mfa: boolean; createdAt: string; org?: { id: string; name: string; role: 'owner' | 'admin' | 'member'; /** The account was made for the organisation. */ managed: boolean } | null; /** What must be done before anything else. */ needs?: 'password' | 'mfa' | null }
 export type Made = 'document' | 'spreadsheet' | 'presentation' | 'form';
 /** `file` is anything that was uploaded and kept as it is. */
 export type Kind = Made | 'file';
@@ -18,7 +18,9 @@ export class ApiError extends Error {
 }
 export const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-let onSignedOut = () => {};
+let onSignedOut = () => {}, onNeeds = () => {};
+/** The organisation asks for something before this person can go on. */
+export const whenNeeds = (f: () => void) => { onNeeds = f; };
 export const whenSignedOut = (f: () => void) => { onSignedOut = f; };
 
 export async function request(method: string, path: string, body?: unknown): Promise<Response> {
@@ -31,7 +33,7 @@ export async function request(method: string, path: string, body?: unknown): Pro
   const data = await response.json().catch(() => null) as { error?: string; message?: string } | null;
   // A proxy in front of a stopped server answers with its own page; to the person that is the same as being offline.
   if (!data?.error && response.status >= 500) throw new ApiError(0, 'offline', 'The server cannot be reached right now.');
-  if (data?.error === 'signed_out') onSignedOut();
+  if (data?.error === 'signed_out') onSignedOut(); if (data?.error?.startsWith('needs_')) onNeeds();
   throw new ApiError(response.status, data?.error ?? 'error', data?.message ?? 'Something went wrong. Try again.');
 }
 export const api = async <T>(method: string, path: string, body?: unknown): Promise<T> => (await request(method, path, body)).json() as Promise<T>;

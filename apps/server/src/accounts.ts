@@ -4,23 +4,24 @@ import { UserError } from './errors.ts';
 import type { Limiter } from './limits.ts';
 import { base32, checkPassword, checkTotp, decrypt, encrypt, hashPassword, hashRecoveryCode, hashToken, newRecoveryCode, newToken } from './secrets.ts';
 
-export interface User { id: string; email: string; name: string; mfa: boolean; createdAt: string }
+export interface User { id: string; email: string; name: string; mfa: boolean; createdAt: string; org: { id: string; name: string; role: 'owner' | 'admin' | 'member'; /** The account was made for the organisation. */ managed: boolean } | null; /** What must be done before anything else. */ needs: 'password' | 'mfa' | null }
 export interface Session { id: string; user: User }
 export interface Client { ip: string; agent: string }
 
 const SESSION_DAYS = 30;
-const toUser = (r: Row): User => ({ id: r.id, email: r.email, name: r.name, mfa: r.totp_enabled, createdAt: new Date(r.created_at).toISOString() });
+const toUser = (r: Row): User => ({ id: r.id, email: r.email, name: r.name, mfa: r.totp_enabled, createdAt: new Date(r.created_at).toISOString(), org: r.org_id ? { id: r.org_id, name: r.org_name, role: r.org_role, managed: r.managed } : null, needs: r.must_change ? 'password' : r.org_mfa && !r.totp_enabled ? 'mfa' : null });
+const WHO = "SELECT u.*, o.name AS org_name, (o.rules->>'mfa')::boolean AS org_mfa FROM users u LEFT JOIN orgs o ON o.id = u.org_id";
 const wrong = () => new UserError(401, 'wrong_login', 'The email or password is not right.');
 
 export async function record(q: Queryable, action: string, who: { user?: string | null; file?: string; ip?: string; detail?: Record<string, unknown> }) {
-  await q.query('INSERT INTO audit (user_id, file_id, action, detail, ip) VALUES ($1, $2, $3, $4, $5)', [who.user ?? null, who.file ?? null, action, JSON.stringify(who.detail ?? {}), who.ip ?? '']);
+  await q.query('INSERT INTO audit (user_id, file_id, action, detail, ip, org_id, actor) SELECT $1::uuid, $2::uuid, $3, $4::jsonb, $5, u.org_id, CASE WHEN u.org_id IS NOT NULL THEN u.name END FROM (SELECT 1) one LEFT JOIN users u ON u.id = $1::uuid', [who.user ?? null, who.file ?? null, action, JSON.stringify(who.detail ?? {}), who.ip ?? '']);
 }
 
 export class Accounts {
   private db: Db; private key: Buffer; private limiter: Limiter;
   constructor(db: Db, key: Buffer, limiter: Limiter) { this.db = db; this.key = key; this.limiter = limiter; }
 
-  async register(input: { email: string; name: string; password: string }, client: Client): Promise<{ token: string; user: User }> {
+  async register(input: { email: string; name: string; password: string }, client: Client, also?: (q: Queryable, user: string) => Promise<void>): Promise<{ token: string; user: User }> {
     // A whole school can share one address, and may join in one lesson.
     this.limiter.hit(`register:${client.ip}`, 300, 3600);
     const hash = await hashPassword(input.password), email = input.email.toLowerCase();
@@ -28,7 +29,7 @@ export class Accounts {
       const [row] = await q.query('INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, $3, $4) ON CONFLICT (email) DO NOTHING RETURNING *', [randomUUID(), email, input.name, hash]);
       if (!row) throw new UserError(409, 'email_taken', 'There is already an account with this email. Sign in instead.');
       await record(q, 'registered', { user: row.id, ip: client.ip });
-      return { token: await this.start(q, row.id, client), user: toUser(row) };
+      if (also) await also(q, row.id); return { token: await this.start(q, row.id, client), user: toUser((await q.query(`${WHO} WHERE u.id = $1`, [row.id]))[0]!) };
     });
   }
 
@@ -37,11 +38,12 @@ export class Accounts {
     this.limiter.hit(`login:${client.ip}`, 200, 900);
     this.limiter.hit(`login:${email}`, 50, 900);
     this.limiter.hit(key, 10, 900);
-    const [row] = await this.db.query('SELECT * FROM users WHERE email = $1', [email]);
+    const [row] = await this.db.query(`${WHO} WHERE u.email = $1`, [email]);
     if (!(await checkPassword(input.password, row?.password_hash))) {
       if (row) await record(this.db, 'login_failed', { user: row.id, ip: client.ip });
       throw wrong();
     }
+    if (row!.suspended_at) throw new UserError(403, 'suspended', 'Your organisation has locked this account. Ask one of its administrators.');
     if (row!.totp_enabled) {
       if (!input.code) throw new UserError(401, 'code_required', 'Enter the 6-digit code from your authenticator app.');
       if (!(await this.checkCode(row!, input.code))) {
@@ -65,7 +67,7 @@ export class Accounts {
 
   async session(token: string | undefined): Promise<Session | null> {
     if (!token || token.length > 100) return null;
-    const [r] = await this.db.query(`SELECT s.id AS session_id, s.seen_at < now() - interval '10 minutes' AS stale, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now()`, [hashToken(token)]);
+    const [r] = await this.db.query(`SELECT s.id AS session_id, s.seen_at < now() - interval '10 minutes' AS stale, u.*, o.name AS org_name, (o.rules->>'mfa')::boolean AS org_mfa FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN orgs o ON o.id = u.org_id WHERE u.suspended_at IS NULL AND s.token_hash = $1 AND s.expires_at > now()`, [hashToken(token)]);
     if (!r) return null;
     if (r.stale) await this.db.query(`UPDATE sessions SET seen_at = now(), expires_at = now() + interval '${SESSION_DAYS} days' WHERE id = $1`, [r.session_id]);
     return { id: r.session_id, user: toUser(r) };
@@ -102,7 +104,7 @@ export class Accounts {
   private secret = (row: Row) => decrypt(this.key, row.totp_secret, `totp:${row.id}`);
 
   async changePassword(user: User, session: string, input: { password: string; next: string; code?: string }, client: Client) {
-    await this.confirm(user.id, input.password, input.code);
+    await this.confirm(user.id, input.password, input.code); if (user.needs === 'password' && input.next === input.password) throw new UserError(400, 'same', 'Choose another password than the one you were given.');
     await this.setPassword(user.id, input.next, session);
     await record(this.db, 'password_changed', { user: user.id, ip: client.ip });
   }
@@ -110,7 +112,7 @@ export class Accounts {
   async setPassword(userId: string, password: string, keepSession?: string) {
     const hash = await hashPassword(password);
     await this.db.tx(async (q) => {
-      await q.query('UPDATE users SET password_hash = $2 WHERE id = $1', [userId, hash]);
+      await q.query('UPDATE users SET password_hash = $2, must_change = false WHERE id = $1', [userId, hash]);
       await q.query('DELETE FROM sessions WHERE user_id = $1 AND id IS DISTINCT FROM $2', [userId, keepSession ?? null]);
     });
   }
@@ -139,6 +141,7 @@ export class Accounts {
     return codes;
   }
   async stopMfa(user: User, input: { password: string; code?: string }, client: Client) {
+    if ((await this.db.query("SELECT 1 FROM orgs WHERE id = $1 AND (rules->>'mfa')::boolean", [user.org?.id ?? null])).length) throw new UserError(409, 'org_rule', 'Your organisation needs two-step sign-in for everyone.');
     await this.confirm(user.id, input.password, input.code);
     await this.clearMfa(user.id);
     await record(this.db, 'mfa_off', { user: user.id, ip: client.ip });
@@ -154,5 +157,5 @@ export class Accounts {
     return (await this.db.query('SELECT a.at, a.action, a.detail, a.ip, f.title FROM audit a LEFT JOIN files f ON f.id = a.file_id AND f.owner_id = a.user_id WHERE a.user_id = $1 ORDER BY a.id DESC LIMIT 100', [userId]))
       .map((r) => ({ at: r.at, action: r.action, detail: r.detail, ip: r.ip, title: r.title }));
   }
-  async find(email: string): Promise<User | null> { const [r] = await this.db.query('SELECT * FROM users WHERE email = $1', [email.toLowerCase()]); return r ? toUser(r) : null; }
+  async find(email: string): Promise<User | null> { const [r] = await this.db.query(`${WHO} WHERE u.email = $1`, [email.toLowerCase()]); return r ? toUser(r) : null; }
 }

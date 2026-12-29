@@ -1,4 +1,4 @@
-import { CalendarDays, FilePlus2, FileText, FileSpreadsheet, House, ListChecks, LogOut, MessagesSquare, Moon, Presentation, Settings, Upload } from 'lucide-react';
+import { Building2, CalendarDays, FilePlus2, FileText, FileSpreadsheet, House, ListChecks, LogOut, MessagesSquare, Moon, Presentation, Settings, Upload } from 'lucide-react';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { TEMPLATES } from '@baobab/docs/templates';
@@ -42,7 +42,7 @@ export function CommandPalette({ user, onClose, onSignOut }: { user: User; onClo
     ...SHEET_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => ({ id: `sheet-${x.id}`, icon: <FileSpreadsheet />, label: t('New: {name}', { name: t(x.name) }), run: () => newSpreadsheet(user, x.id) })),
     ...SLIDE_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => ({ id: `deck-${x.id}`, icon: <Presentation />, label: t('New: {name}', { name: t(x.name) }), run: () => newPresentation(user, x.id) })),
     ...FORM_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => ({ id: `form-${x.id}`, icon: <ListChecks />, label: t('New: {name}', { name: t(x.name) }), run: () => newForm(user, x.id) })),
-    { id: 'home', icon: <House />, label: t('Go to Home'), run: () => go('/') }, { id: 'teams', icon: <MessagesSquare />, label: t('Go to Teams'), run: () => go('/teams') }, { id: 'calendar', icon: <CalendarDays />, label: t('Go to Calendar'), run: () => go('/calendar') }, { id: 'settings', icon: <Settings />, label: t('Settings'), run: () => go('/settings') },
+    { id: 'home', icon: <House />, label: t('Go to Home'), run: () => go('/') }, { id: 'teams', icon: <MessagesSquare />, label: t('Go to Teams'), run: () => go('/teams') }, { id: 'calendar', icon: <CalendarDays />, label: t('Go to Calendar'), run: () => go('/calendar') }, { id: 'org', icon: <Building2 />, label: user.org ? t('Go to {name}', { name: user.org.name }) : t('Start an organisation'), run: () => go('/organisation') }, { id: 'settings', icon: <Settings />, label: t('Settings'), run: () => go('/settings') },
     { id: 'theme', icon: <Moon />, label: t('Switch between light and dark'), run: () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark') },
     { id: 'out', icon: <LogOut />, label: t('Sign out'), run: onSignOut },
   ];

@@ -19,7 +19,8 @@ export interface Team { id: string; name: string; about: string; people: (Person
 /** People somebody shares a chat, a team, a file or a calendar with, or invited, or was invited by. */
 const CIRCLE = `SELECT p.id FROM chats_of($1) c, LATERAL people_of(c.id) p UNION SELECT s.user_id FROM shares s JOIN files f ON f.id = s.file_id WHERE f.owner_id = $1 UNION SELECT f.owner_id FROM shares s JOIN files f ON f.id = s.file_id WHERE s.user_id = $1
   UNION SELECT p.user_id FROM calendar_people p JOIN calendars c ON c.id = p.calendar_id WHERE c.owner_id = $1 UNION SELECT c.owner_id FROM calendar_people p JOIN calendars c ON c.id = p.calendar_id WHERE p.user_id = $1 AND c.owner_id IS NOT NULL
-  UNION SELECT g.user_id FROM guests g JOIN events e ON e.id = g.event_id WHERE e.created_by = $1 UNION SELECT e.created_by FROM guests g JOIN events e ON e.id = g.event_id WHERE g.user_id = $1 AND e.created_by IS NOT NULL`;
+  UNION SELECT g.user_id FROM guests g JOIN events e ON e.id = g.event_id WHERE e.created_by = $1 UNION SELECT e.created_by FROM guests g JOIN events e ON e.id = g.event_id WHERE g.user_id = $1 AND e.created_by IS NOT NULL
+  UNION SELECT c.id FROM users c JOIN users me ON me.org_id = c.org_id WHERE me.id = $1 AND c.suspended_at IS NULL`;
 const PAGE = 40, SYNC = 500, MAX_PEOPLE = 500;
 const MESSAGE = `SELECT m.id, m.chat_id, m.n::float8 AS n, m.rev::float8 AS rev, m.user_id, u.name, m.body, m.event, m.reply_to, m.mentions, m.everyone, m.created_at, m.edited_at, m.deleted_at, m.poll, m.pinned_at,
   CASE WHEN m.poll IS NOT NULL THEN (SELECT json_agg(json_build_object('c', v.choice, 'u', v.user_id)) FROM votes v WHERE v.message_id = m.id) END AS votes,

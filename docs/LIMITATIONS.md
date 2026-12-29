@@ -2,7 +2,7 @@
 
 ## The product
 
-Not built: Mail, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
+Not built: Mail, Grandpa AI, desktop apps, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
 
 ## Writer
 
@@ -83,6 +83,15 @@ Not built: Mail, Grandpa AI, desktop apps, organisations, billing. They do not a
 - Letters outside Western European alphabets are put in as a sharp picture, because the built-in PDF font lacks them. They look and print right, but cannot be searched.
 - When pages from another PDF are added, its form fields are not.
 
+## Organisations
+
+- A person can be in one organisation at a time.
+- A rule about sharing outside counts for new sharing. What was shared before goes on until an administrator ends it. Chats and teams with people outside are not taken apart, but no files can be given away in them any more.
+- An open copy on somebody else's device cannot be called back: ending access stops new changes and closes the file, not what was downloaded.
+- There is no legal hold, no single sign-on (SAML, OpenID, SCIM) and no groups or departments. Administrators cannot open files of members, also not when that is legally asked of them; only when an account is deleted do its files go to somebody else.
+- Deleting old messages covers chats where everybody is of the organisation. Files and messages may live on in backups of the server for as long as those are kept.
+- Invitations are links to send yourself. Baobab sends no email.
+
 ## Calendar
 
 - Guests need a Baobab account. No invitation goes out by email, and answers do not go back to Outlook or Google.
@@ -146,6 +155,6 @@ Not built: Mail, Grandpa AI, desktop apps, organisations, billing. They do not a
 
 - No email of any kind: no confirmation, reset, invitation or notice. Sharing works only with people who already have an account.
 - English only. The text is ready for translation, but no language is claimed until someone has translated and tested it.
-- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, Calendar, Forms, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
+- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, Calendar, Forms, organisations, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
 - One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.
 - No automatic backups or monitoring. [Deployment](DEPLOYMENT.md) gives a backup command that was tested.

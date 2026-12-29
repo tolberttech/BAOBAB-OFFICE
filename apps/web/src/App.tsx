@@ -1,6 +1,7 @@
 import { localTime } from '@baobab/calendar';
+import { KeyRound, ShieldCheck } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { api, ApiError, whenSignedOut, type User } from './api.ts';
+import { api, ApiError, messageOf, whenNeeds, whenSignedOut, type User } from './api.ts';
 import { AuthScreen } from './AuthScreen.tsx';
 import { Reminders } from './calendar/Soon.tsx';
 import './forms/waiting.ts';
@@ -15,8 +16,8 @@ import { checkNotices, forget } from './notices.ts';
 import { go, usePath } from './router.ts';
 import { badge, tell, tellCall, tellNews } from './teams/notify.ts';
 import { endTeams, teamStore, type TeamStore } from './teams/store.ts';
-import { Settings } from './Settings.tsx';
-import { Button, Dialog, Toasts } from './ui/kit.tsx';
+import { MfaSetup, Settings } from './Settings.tsx';
+import { Button, Dialog, Field, Toasts } from './ui/kit.tsx';
 
 const Writer = lazy(() => import('./Writer.tsx'));
 const Sheets = lazy(() => import('./sheets/Sheets.tsx'));
@@ -28,6 +29,8 @@ const Viewer = lazy(() => import('./Viewer.tsx'));
 const Forms = lazy(() => import('./forms/Forms.tsx'));
 const Answer = lazy(() => import('./forms/Answer.tsx'));
 const Visit = lazy(() => import('./Visit.tsx'));
+const Org = lazy(() => import('./org/Org.tsx'));
+const Join = lazy(() => import('./org/Org.tsx').then((m) => ({ default: m.Join })));
 const Speaker = lazy(() => import('./slides/Show.tsx').then((m) => ({ default: m.Speaker })));
 const remembered = (): User | null => { try { return JSON.parse(localStorage.getItem('baobab-user') ?? 'null'); } catch { return null; } };
 
@@ -39,17 +42,33 @@ function CallHere({ store }: { store: TeamStore }) { const line = store.line, bu
   // What lies behind a large call can be neither reached nor read.
   useEffect(() => { document.querySelector('.under')?.toggleAttribute('inert', large); }, [large]); return busy ? <Suspense fallback={null}><CallView store={store} /></Suspense> : null; }
 
+/** An invitation, opened by somebody who is not signed in. Those who have an account sign in and are asked then. */
+function Invited({ token, onUser }: { token: string; onUser: (u: User) => void }) {
+  const [to, setTo] = useState<string | null>(null), [bad, setBad] = useState(''); useEffect(() => { api<{ name: string }>('GET', `/join/${token}`).then((i) => setTo(i.name)).catch((e) => setBad(messageOf(e))); }, [token]);
+  if (bad) return <AuthScreen why={bad} onUser={(u) => { go('/', true); onUser(u); }} />;
+  return to === null ? <div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div> : <AuthScreen invite={token} why={t('{name} invites you to Baobab Office. A new account belongs to {name}: its administrators can lock it or give you a new password. If you have an account already, sign in to join with it.', { name: to })} onUser={(u) => { if (u.org) go('/', true); onUser(u); }} />;
+}
+/** What an organisation asks for before somebody can go on. */
+function First({ user, again, onSignOut }: { user: User; again: () => Promise<void>; onSignOut: () => void }) {
+  const [setup, setSetup] = useState(false), [error, setError] = useState(''), check = () => { setSetup(false); void again().catch((e) => setError(messageOf(e))); };
+  return <main className="sorry org-first">{user.needs === 'mfa' ? <><ShieldCheck /><h1>{t('One more step to stay safe')}</h1><p>{t('{name} needs two-step sign-in for everyone: a code from your phone together with your password. It takes a minute.', { name: user.org?.name ?? '' })}</p>{error && <p className="error" role="alert">{error}</p>}<Button look="primary" onClick={() => setSetup(true)}>{t('Set it up')}</Button>{setup && <MfaSetup onClose={check} onDone={() => {}} />}</>
+    : <><KeyRound /><h1>{t('Choose a password of your own')}</h1><p>{t('You signed in with a password that somebody gave you. Nobody but you should know the next one.')}</p>
+      <form onSubmit={(e) => { e.preventDefault(); const v = Object.fromEntries(new FormData(e.currentTarget)); setError(''); void api('POST', '/me/password', v).then(again).catch((x) => setError(messageOf(x))); }}><Field label={t('The password you were given')} name="password" type="password" required autoComplete="current-password" /><Field label={t('New password')} name="next" type="password" required minLength={10} autoComplete="new-password" hint={t('At least 10 characters. A few unrelated words work well.')} />{user.mfa && <Field label={t('Code from your authenticator app')} name="code" required autoComplete="one-time-code" />}{error && <p className="error" role="alert">{error}</p>}<Button type="submit" look="primary">{t('Save and go on')}</Button></form></>}
+    <button type="button" className="plain-link" onClick={onSignOut}>{t('Sign out')}</button></main>;
+}
+
 function Office({ path }: { path: string }) {
   // Someone who signed in here before can go on working without a connection.
   const [user, setUserState] = useState<User | null>(remembered), [checked, setChecked] = useState(user !== null), [leaving, setLeaving] = useState(0), [palette, setPalette] = useState(false);
   const setUser = useCallback((u: User | null) => { if (u) localStorage.setItem('baobab-user', JSON.stringify(u)); else localStorage.removeItem('baobab-user'); setUserState(u); }, []);
   if (user) useOwner(user.id);
+  const again = useCallback(async () => setUser((await api<{ user: User }>('GET', '/me')).user), [setUser]), invite = /^\/join\/([\w-]{20,100})$/.exec(path)?.[1];
 
   useEffect(() => {
-    whenSignedOut(() => setUser(null));
+    whenSignedOut(() => setUser(null)); let asking = false; whenNeeds(() => { if (asking) return; asking = true; void again().catch(() => {}).finally(() => { asking = false; }); });
     api<{ user: User }>('GET', '/me').then((r) => setUser(r.user)).catch((e) => { if (!(e instanceof ApiError) || !e.offline) setUser(null); }).finally(() => setChecked(true));
   }, [setUser]);
-  const id = user?.id, name = user?.name;
+  const id = user && !user.needs ? user.id : undefined, name = user?.name;
   useEffect(() => { if (!id) { endCalendar(); endTeams(); return; } void checkNotices(); const store = teamStore({ id, name: name ?? '' }); store.onNews = (m, c) => tellNews(store, m, c); store.onAnswered = (file, title) => { if (document.visibilityState !== 'visible' || !document.hasFocus()) tell('forms', t('New answers'), { body: title, tag: file, data: { path: `/q/${file}` } }, t('New answers to a form')); }; store.onRing = (call, c) => tellCall(store, call, c); calendarStore({ id, name: name ?? '' }, store).onRemind = ({ id: tag, what: w }) => { if (document.visibilityState !== 'visible' || !document.hasFocus()) tell('events', w.title || t('Event'), { body: [w.allDay ? '' : clock(localTime(w.from, here)), w.place].filter(Boolean).join(', '), tag, data: { path: `/calendar/${w.event.id}` } }, t('A reminder')); }; let last = -1; return store.subscribe(() => { if (store.unread !== last) badge(last = store.unread); }); }, [id, name]);
   useEffect(() => { if (id) { startOutbox(); void sendAll(); /* Work kept here should outlast a full disk. The browser decides. */ void navigator.storage?.persist?.().catch(() => {}); } }, [id]);
   useEffect(() => {
@@ -69,12 +88,13 @@ function Office({ path }: { path: string }) {
   const signOut = async () => { await sendAll(); const n = await pendingCount().catch(() => 0); if (n) setLeaving(n); else await leave(); };
 
   if (!checked) return <div className="splash" aria-busy="true"><img src="/icon.svg" alt="Baobab Office" width="72" /></div>;
-  if (!user) return <><AuthScreen onUser={setUser} /><Toasts /></>;
+  if (!user) return <>{invite ? <Invited token={invite} onUser={setUser} /> : <AuthScreen onUser={setUser} />}<Toasts /></>;
+  if (user.needs) return <><First user={user} again={again} onSignOut={leave} /><Toasts /></>;
   const [, kind, doc, speaker] = /^\/([dspfq])\/([0-9a-f-]{36})(\/speaker)?$/.exec(path) ?? [];
   return (
     <>
       <div className="under"><Suspense fallback={<div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>}>
-        {doc ? (kind === 'f' ? <Viewer key={doc} file={doc} user={user} /> : kind === 'q' ? <Forms key={doc} file={doc} user={user} /> : kind === 's' ? <Sheets key={doc} file={doc} user={user} /> : kind === 'p' ? (speaker ? <Speaker key={doc} file={doc} /> : <Slides key={doc} file={doc} user={user} />) : <Writer key={doc} file={doc} user={user} />) : /^\/calendar(\/|$)/.test(path) ? <Calendar user={user} path={path} /> : /^\/teams(\/|$)/.test(path) ? <Teams user={user} path={path} /> : path === '/settings' ? <Settings user={user} onUser={setUser} onSignOut={signOut} onDeleted={leave} /> : <Home user={user} view={path.slice(1)} onSignOut={signOut} onSearch={() => setPalette(true)} />}
+        {doc ? (kind === 'f' ? <Viewer key={doc} file={doc} user={user} /> : kind === 'q' ? <Forms key={doc} file={doc} user={user} /> : kind === 's' ? <Sheets key={doc} file={doc} user={user} /> : kind === 'p' ? (speaker ? <Speaker key={doc} file={doc} /> : <Slides key={doc} file={doc} user={user} />) : <Writer key={doc} file={doc} user={user} />) : /^\/calendar(\/|$)/.test(path) ? <Calendar user={user} path={path} /> : /^\/teams(\/|$)/.test(path) ? <Teams user={user} path={path} /> : invite ? <Join token={invite} user={user} onUser={setUser} /> : path === '/organisation' ? <Org user={user} onUser={setUser} /> : path === '/settings' ? <Settings user={user} onUser={setUser} onSignOut={signOut} onDeleted={leave} /> : <Home user={user} view={path.slice(1)} onSignOut={signOut} onSearch={() => setPalette(true)} />}
       </Suspense></div>
       {!speaker && <><CallHere store={teamStore(user)} /><Reminders store={calendarStore(user, teamStore(user))} teams={teamStore(user)} /></>}
       {palette && <CommandPalette user={user} onClose={() => setPalette(false)} onSignOut={signOut} />}

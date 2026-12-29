@@ -5,7 +5,7 @@ The order is that of the brief. A phase is done when its software works, is docu
 | Phase | Contents | State |
 | --- | --- | --- |
 | 0 | Audit, architecture, licensing | **Done** |
-| 1 | Accounts, Home, settings, database, deployment | **Done** for single people. Organisations move to Phase 11. Email is missing: see below. |
+| 1 | Accounts, Home, settings, database, deployment | **Done** for single people. Email is missing: see below. |
 | 2 | Writer | **First release done.** Track changes, comparison, mail merge, bibliography and columns were added later. Equations, form fields and sections too. |
 | 3 | Sheets | **First release done.** Pivot tables, comments on cells, results that spread and names were added after it. So were rules about typing, links, small charts in cells and help with lists. So were tables that grow by themselves and lend their names to formulas, pictures, locked sheets, groups that fold away, and the rows behind a pivot number. |
 | 4 | Slides | **First release done.** Blends, shadows, comments, connected lines, joined table cells, sound and video, and own master slides were added after it. |
@@ -15,7 +15,7 @@ The order is that of the brief. A phase is done when its software works, is docu
 | 8 | Collaboration and Teams | **Done for up to 8 people in a call.** Remaining: larger meetings, which need a media server. |
 | 9 | Mail, Calendar, Forms | **Calendar and Forms done.** Mail needs an email provider. |
 | 10 | Desktop apps | Needs signing certificates |
-| 11 | Organisations, roles, single sign-on, retention, languages, billing | |
+| 11 | Organisations, roles, single sign-on, retention, languages, billing | **Organisations, roles, rules, activity log and retention done.** Single sign-on, languages and billing are open. |
 
 ## Next: more of Microsoft Office
 

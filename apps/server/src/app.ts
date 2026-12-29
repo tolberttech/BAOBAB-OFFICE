@@ -28,6 +28,8 @@ import { Hub } from './hub.ts';
 import { CLOSE, Live } from './live.ts';
 import { isZone } from '@baobab/calendar';
 import { Notices } from './notices.ts';
+import { Orgs } from './orgs.ts';
+import { orgRoutes } from './orgs-routes.ts';
 import { PdfMaker } from './pdf.ts';
 import { SheetWorker } from './sheets.ts';
 import { Teams } from './teams.ts';
@@ -52,7 +54,7 @@ const SECURITY = {
 };
 
 export async function createApp(config: Config, db: Db) {
-  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), calendars = new Calendars(db, teams, config.secretKey), forms = new Forms(db, files, live, config.secretKey), hub = new Hub(), notices = new Notices(db, hub, config.secretKey, config.publicUrl?.startsWith('https:') ? config.publicUrl : 'https://baobab-office.invalid', config.push, (e) => app.log.error(e));
+  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), calendars = new Calendars(db, teams, config.secretKey), forms = new Forms(db, files, live, config.secretKey), orgs = new Orgs(db, accounts, config.secretKey), hub = new Hub(), notices = new Notices(db, hub, config.secretKey, config.publicUrl?.startsWith('https:') ? config.publicUrl : 'https://baobab-office.invalid', config.push, (e) => app.log.error(e));
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 1024 * 1024, logger: config.logLevel === 'silent' ? false : { level: config.logLevel, redact: ['req.headers.cookie', 'req.headers.authorization'] }, forceCloseConnections: true });
   const COOKIE = config.production ? '__Host-baobab' : 'baobab';
   await app.register(cookie);
@@ -74,6 +76,7 @@ export async function createApp(config: Config, db: Db) {
   });
   app.setErrorHandler((error: any, request, reply) => {
     if (error instanceof UserError) return reply.status(error.status).send({ error: error.code, message: error.message });
+    if (error.code === 'BO001') return reply.status(403).send({ error: 'outside', message: 'The rules of an organisation do not allow sharing with people outside it.' });
     if (error instanceof z.ZodError) return reply.status(400).send({ error: 'invalid', message: error.issues[0]?.message.startsWith('Invalid') || error.issues[0]?.message.startsWith('Too') ? `Check this value: ${error.issues[0].path.join('.') || 'request'}.` : error.issues[0]?.message });
     if (error.statusCode === 413) return reply.status(413).send({ error: 'too_large', message: 'This file is too large.' });
     if (error.statusCode < 500) return reply.status(error.statusCode).send({ error: 'invalid', message: 'The request could not be understood.' });
@@ -86,6 +89,7 @@ export async function createApp(config: Config, db: Db) {
     const session = await accounts.session(r.cookies[COOKIE]);
     if (!session) throw new UserError(401, 'signed_out', 'Sign in to continue.');
     limiter.hit(`api:${session.user.id}`, 1200, 60);
+    if (session.user.needs && !/^\/api\/me(\/password|\/mfa(\/confirm)?|\/notices)?(\?|$)/.test(r.url)) throw new UserError(403, `needs_${session.user.needs}`, session.user.needs === 'mfa' ? 'Your organisation needs two-step sign-in. Turn it on to go on.' : 'Choose a password of your own to go on.');
     return session;
   };
   const setCookie = (reply: FastifyReply, token: string) => reply.setCookie(COOKIE, token, { path: '/', httpOnly: true, sameSite: 'lax', secure: config.production, maxAge: 30 * 86400 });
@@ -173,7 +177,7 @@ export async function createApp(config: Config, db: Db) {
   });
   app.post('/api/me/delete', async (r, reply) => {
     const { user } = await me(r), input = z.object({ password: anyPassword, code }).parse(r.body);
-    await accounts.confirm(user.id, input.password, input.code);
+    await accounts.confirm(user.id, input.password, input.code); await orgs.mayGo(user);
     const owned = await db.query('SELECT id FROM files WHERE owner_id = $1', [user.id]);
     await db.query('DELETE FROM users WHERE id = $1', [user.id]);
     for (const f of owned) await live.kick(f.id, undefined, CLOSE.gone);
@@ -320,6 +324,9 @@ export async function createApp(config: Config, db: Db) {
   });
 
   const calls = new Calls(hub, teams, config.relay, async (m) => hub.tell(await teams.people(m.chat), { t: 'message', message: m }), (c) => notices.call(c));
+  orgRoutes(app, { me, limiter, orgs, accounts, client, setCookie, account: z.object({ email, name: text(100), password }), tidy: () => teams.tidy(), out: async (user) => { await live.kickUser(user); hub.kick(user); }, closed: async (list, gone) => { for (const f of list) await live.kick(f, undefined, gone ? CLOSE.gone : undefined); } });
+  const sweep = async () => { const done = await orgs.sweep(); for (const f of done.files) await live.kick(f, undefined, CLOSE.gone); for (const c of done.chats) hub.tell(await teams.people(c), { t: 'chats' }); };
+  const sweeping = setInterval(() => void sweep().catch((e) => app.log.error(e)), 3600_000).unref(); app.addHook('preClose', async () => clearInterval(sweeping));
   calendarRoutes(app, { me, limiter, calendars, hub, notices });
   formsRoutes(app, { me, maybe: async (r) => accounts.session(r.cookies[COOKIE]), limiter, forms, hub, live, sheets, notices, download });
   teamsRoutes(app, { me, limiter, teams, hub, live, files, calls, notices });
@@ -334,7 +341,7 @@ export async function createApp(config: Config, db: Db) {
       if (!teamsLive && (!match || !id.safeParse(match[1]).success)) return refuse('404 Not Found');
       if (!request.headers.origin || !sameSite(request)) return refuse('403 Forbidden');
       const token = app.parseCookie(request.headers.cookie ?? '')[COOKIE], session = await accounts.session(token);
-      if (!session) return refuse('401 Unauthorized');
+      if (!session || session.user.needs) return refuse('401 Unauthorized');
       if (teamsLive) return hub.connect(request, socket, head, session.user.id, session.id, async () => !!await accounts.session(token));
       const user = session.user.id, file = match![1]!, access = await files.access(user, file, 'viewer').catch(() => null);
       if (!access) return refuse('403 Forbidden'); if (access.kind === 'file') return refuse('404 Not Found');
@@ -355,7 +362,7 @@ export async function createApp(config: Config, db: Db) {
     return reply.status(404).send({ error: 'not_found', message: 'There is nothing at this address.' });
   });
   app.addHook('preClose', async () => { await live.close(); await notices.close(); hub.close(); limiter.close(); });
-  return { app, accounts, files, live, drive, teams, notices };
+  return { app, accounts, files, live, drive, teams, notices, orgs, sweep, config };
 }
 
 const safeName = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/^\.+/, '').replace(/\s+/g, ' ').trim().slice(0, 150) || 'Untitled';

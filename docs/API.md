@@ -97,6 +97,22 @@ A chat is `direct`, `group` or `channel` (of a team). Chats one is not in answer
 
 A page says `{ t: "join", chat, mic, cam }` to start or join a call and gets `joined` with its place, the people and the addresses of helpers; `was` takes an earlier place back after a break. `{ t: "signal", to, data }` passes a WebRTC greeting to one place in the same call. `state` tells what is on, `leave` ends it, `decline` says no. The server sends `call` to everyone in the chat when a call begins, changes or ends (`call: null`), `declined`, `call-moved` and `call-refused`.
 
+## Organisations
+
+`GET /me` gives `org: { id, name, role, managed }` or null, and `needs`: `password` or `mfa` when the person must do that first. Until then every other address answers 403 `needs_password` or `needs_mfa`. What a rule about sharing forbids answers 403 `outside`, whatever the address.
+
+| Address | What it does |
+|---|---|
+| `GET`, `POST`, `PATCH /org` | The organisation with its members (administrators also get `invites` and `outside`, a count of what is shared outside); `{ name }` starts one; `{ name?, rules? }` → administrators. `rules` is `{ outside: all, people or none, mfa, trash, messages, log }`, the last three in days or null |
+| `POST /org/leave` | Out of it, with an account of one's own. The last one closes it. |
+| `POST /org/invites`, `DELETE /org/invites/:id` | `{ role, uses, days }` → administrators; only owners invite administrators |
+| `GET`, `POST /join/:token`, `POST /join/:token/register` | What an invitation is for; join with the account one has; `{ email, name, password }` makes an account that belongs to the organisation |
+| `PATCH /org/members/:id` | `{ role?, suspended? }`. Roles → owners |
+| `POST /org/members/:id/reset` | `{ what: password or mfa, password, code? }` → `{ password }`, the new one, once. `password` and `code` in the question are those of the administrator. |
+| `POST /org/members/:id/remove` | `{ heir, password, code? }`. `heir` gets the files; null deletes them. An account of the person's own only leaves. |
+| `POST /org/outside/end` | Ends what the rule of today forbids |
+| `GET /org/log?before=&who=&format=csv` | What happened, newest first → administrators |
+
 ## Calendar
 
 Times are written as people say them, `2027-01-05T09:00`, with a `zone` such as `Africa/Monrovia`; whole days are `2027-01-05` and belong to no zone. An event is `{ title, place, notes, allDay, start, end, zone, rule, changes, remind, busy, chat }`, described in `packages/calendar/src/index.ts`. `changes` holds single days of a repeating event by the start each would have: `null` when it is left out.
