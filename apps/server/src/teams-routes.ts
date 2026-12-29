@@ -8,6 +8,8 @@ import type { Files } from './files.ts';
 import type { Hub } from './hub.ts';
 import type { Limiter } from './limits.ts';
 import type { Notices } from './notices.ts';
+import { isZone } from '@baobab/calendar';
+import type { Calendars } from './calendar.ts';
 import { STATES, type Planned, type Statuses } from './planned.ts';
 import type { Live } from './live.ts';
 import type { Message, Teams } from './teams.ts';
@@ -17,8 +19,8 @@ const said = z.object({ body: z.string().max(8000, 'A message can have 8000 lett
 /** One picture sign, also those made of several parts, such as flags and skin tones. */
 const emoji = z.string().max(32).regex(/^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3)[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\u{E0020}-\u{E007F}]*$/u, 'Choose a picture sign.');
 
-export function teamsRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) => Promise<Session>; limiter: Limiter; teams: Teams; hub: Hub; live: Live; files: Files; calls: Calls; notices: Notices; statuses: Statuses; planned: Planned }) {
-  const { me, limiter, teams, hub, live, files, calls, notices, statuses, planned } = o, at = (r: FastifyRequest, key: string) => { const p = id.safeParse((r.params as Record<string, string>)[key]); if (!p.success) throw notFound('This chat does not exist, or you are not in it.'); return p.data; };
+export function teamsRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) => Promise<Session>; limiter: Limiter; teams: Teams; hub: Hub; live: Live; files: Files; calls: Calls; notices: Notices; statuses: Statuses; planned: Planned; calendars: Calendars }) {
+  const { me, limiter, teams, hub, live, files, calls, notices, statuses, planned, calendars } = o, at = (r: FastifyRequest, key: string) => { const p = id.safeParse((r.params as Record<string, string>)[key]); if (!p.success) throw notFound('This chat does not exist, or you are not in it.'); return p.data; };
   const tell = async (chat: string, event: object, also: string[] = []) => hub.tell([...await teams.people(chat), ...also], event), tellMessage = async (m: Message, pins = false) => { /* What somebody chose in a secret poll goes to nobody else. */ const { mine: _, ...poll } = m.poll ?? {}; await tell(m.chat, { t: 'message', message: m.poll?.secret ? { ...m, poll } : m, ...(pins || m.deleted ? { pins: true } : {}) }); return m; };
   /** Those who can no longer see a file through a chat lose their open connection to it at once. */
   const close = async (list: string[], user?: string) => { for (const f of list) await live.kick(f, user); await calls.check(); };
@@ -26,9 +28,13 @@ export function teamsRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) =
   hub.onSaid = (peer, s) => { const { user } = peer; if (calls.hear(peer, s)) return; if (s.t !== 'typing' || !id.safeParse(s.chat).success) return; const chat = String(s.chat); void teams.inChat(user, chat).then(async (ok) => { if (ok) hub.tell((await teams.people(chat)).filter((p) => p !== user), { t: 'typing', chat, user }); }).catch(() => {}); };
   hub.onHere = (user, on) => { void teams.known(user).then((all) => hub.tell(all, { t: 'here', user, on })).catch(() => {}); };
 
+  /** Says who is in a call to those who share a chat with them, unless they do not want that. Never with whom. */
+  const doing = async (user: string) => { const on = (await statuses.follow([user])).length > 0; hub.tell([...await teams.known(user), user], { t: 'doing', user, on: on && calls.busy(user) }); };
+  calls.onBusy = (user) => { void doing(user).catch(() => {}); };
+
   app.get('/api/chats', async (r) => {
     const { user } = await me(r), { since } = z.object({ since: z.coerce.number().int().min(0).optional() }).parse(r.query), rev = await teams.rev(), news = since === undefined ? null : await teams.since(user.id, since);
-    const chats = await teams.overview(user.id), known = await teams.known(user.id); return { rev, messages: news ?? [], fresh: news === null, chats, calls: calls.of(chats.map((c) => c.id)), teams: await teams.teams(user.id), here: known.filter((p) => hub.here(p)), statuses: await statuses.of([...known, user.id]), planned: await planned.list(user.id) };
+    const chats = await teams.overview(user.id), known = await teams.known(user.id), all = [...known, user.id], follow = await statuses.follow(all); return { follows: follow.includes(user.id), incall: follow.filter((p) => calls.busy(p)), rev, messages: news ?? [], fresh: news === null, chats, calls: calls.of(chats.map((c) => c.id)), teams: await teams.teams(user.id), here: known.filter((p) => hub.here(p)), statuses: await statuses.of([...known, user.id]), planned: await planned.list(user.id) };
   });
   app.post('/api/chats', async (r) => {
     const { user } = await me(r), b = z.object({ id, kind: z.enum(['direct', 'group', 'channel']), people, name: name.default(''), team: id.nullable().default(null), closed: z.boolean().default(false) }).parse(r.body); limiter.hit(`chats:${user.id}`, 100, 3600);
@@ -39,6 +45,12 @@ export function teamsRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) =
   app.get('/api/people', async (r) => { const { user } = await me(r); limiter.hit(`people:${user.id}`, 300, 600); return teams.find(user.id, z.object({ q: z.string().max(254).default('') }).parse(r.query).q); });
   // ---- Being disturbed, and messages for later
   app.put('/api/me/status', async (r) => { const { user } = await me(r), b = z.object({ state: z.enum(STATES), words: z.string().trim().max(80, 'A status can have 80 letters.'), until: z.iso.datetime().nullable() }).parse(r.body); limiter.hit(`status:${user.id}`, 60, 600); const status = await statuses.set(user.id, b); hub.tell([...await teams.known(user.id), user.id], { t: 'status', user: user.id, status }); return { status }; });
+  app.put('/api/me/status/follows', async (r) => { const { user } = await me(r), { on } = z.object({ on: z.boolean() }).parse(r.body); limiter.hit(`status:${user.id}`, 60, 600); await statuses.setFollow(user.id, on); hub.tell([user.id], { t: 'follows', on }); await doing(user.id); return { ok: true }; });
+  /** When the people of one's chats are busy today by their calendars, as far as they show that to this person. */
+  app.post('/api/chats/busy', async (r) => {
+    const { user } = await me(r), { zone } = z.object({ zone: z.string().refine(isZone, 'This time zone is not known.') }).parse(r.body); limiter.hit(`doing:${user.id}`, 120, 600); const now = Date.now(), people = await statuses.follow([user.id, ...(await teams.known(user.id)).slice(0, 200)]);
+    return { busy: Object.fromEntries((await calendars.busy(user.id, people, now, now + 86_400_000, zone, null)).filter((p) => p.busy.length).map((p) => [p.id, p.busy])) };
+  });
   const plans = async (user: string) => { const list = await planned.list(user); hub.tell([user], { t: 'planned', planned: list }); return list; };
   app.put('/api/chats/:id/planned/:message', async (r) => { const { user } = await me(r), { at: time, ...b } = said.extend({ at: z.iso.datetime(), replyTo: id.nullable().default(null), files: z.array(z.object({ id, role: z.enum(['viewer', 'editor']).default('viewer') })).max(20).default([]) }).refine((x) => x.body.trim() || x.files.length, 'Write something first.').parse(r.body); limiter.hit(`say:${user.id}`, 120, 60); await planned.put(user.id, at(r, 'id'), at(r, 'message'), new Date(time), b); return plans(user.id); });
   app.delete('/api/chats/planned/:message', async (r) => { const { user } = await me(r); await planned.drop(user.id, at(r, 'message')); return plans(user.id); });

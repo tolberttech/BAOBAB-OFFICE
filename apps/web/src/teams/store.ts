@@ -25,7 +25,7 @@ export interface Out { id: string; chat: string; at: string; body: string; reply
 export interface Status { state: 'free' | 'busy' | 'quiet' | 'away'; words: string; until: string | null }
 /** A message that is sent later. */
 export interface Plan { id: string; chat: string; at: string; body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; role: 'viewer' | 'editor' }[]; problem: string | null }
-interface All { statuses?: Record<string, Status>; planned?: Plan[]; rev: number; messages: Message[]; fresh: boolean; chats: Chat[]; teams: Team[]; here: string[]; calls: Call[] }
+interface All { follows?: boolean; incall?: string[]; statuses?: Record<string, Status>; planned?: Plan[]; rev: number; messages: Message[]; fresh: boolean; chats: Chat[]; teams: Team[]; here: string[]; calls: Call[] }
 
 export const eventText = (e: ChatEvent, who: string) => (e.did === 'called' ? ((e.count ?? 0) > 1 ? t('{who} started a call. It lasted {time}.', { who, time: lasting(e.seconds ?? 0) }) : t('{who} called. Nobody answered.', { who })) : e.did === 'made' ? (e.name ? t('{who} started “{name}”', { who, name: e.name }) : t('{who} started this chat', { who })) : e.did === 'renamed' ? (e.name ? t('{who} changed the name to “{name}”', { who, name: e.name }) : t('{who} took the name away', { who })) : e.did === 'left' ? t('{who} left', { who }) : e.did === 'added' ? t('{who} added {people}', { who, people: e.people?.join(', ') ?? '' }) : t('{who} removed {people}', { who, people: e.people?.join(', ') ?? '' }));
 
@@ -36,8 +36,17 @@ export class TeamStore {
   private statuses: Record<string, Status> = {}; planned: Plan[] = [];
   /** What somebody says about themselves now. */
   statusOf(id: string): Status | null { const s = this.statuses[id]; return s && (!s.until || +new Date(s.until) > Date.now()) ? s : null; }
+  /** Who is in a call, and when people are busy by their calendars. */
+  private incall = new Set<string>(); private busy: Record<string, [from: number, to: number][]> = {}; /** This person's status follows their calls and calendar. */ follows = true; private asked = 0; private before = '';
+  /** What somebody does now, unless they said something else about themselves. */
+  doing(id: string): { what: 'call' } | { what: 'event'; until: number } | null { const s = this.statusOf(id)?.state; if (s && s !== 'free') return null; if (this.incall.has(id)) return { what: 'call' }; const now = Date.now(), e = this.busy[id]?.find(([a, b]) => a <= now && b > now); return e ? { what: 'event', until: e[1] } : null; }
+  async setFollows(on: boolean) { const set = (x: boolean) => { this.follows = x; this.tell(); }; set(on); try { await api('PUT', '/me/status/follows', { on }); } catch (e) { set(!on); throw e; } }
+  private askSoon = 0;
+  private askBusy(wait = 0) { clearTimeout(this.askSoon); this.askSoon = window.setTimeout(() => { if (this.ended || !this.ws) return; this.asked = Date.now(); void api<{ busy: Record<string, [number, number][]> }>('POST', '/chats/busy', { zone: Intl.DateTimeFormat().resolvedOptions().timeZone }).then(({ busy }) => { this.busy = busy; this.tell(); }).catch(() => {}); }, wait); }
+  /** An event begins or ends without anyone saying so, and other people's calendars change. */
+  private tick() { if (this.online && document.visibilityState === 'visible' && Date.now() - this.asked > 600_000) this.askBusy(); const now = Object.keys(this.busy).filter((id) => this.doing(id)?.what === 'event').join(); if (now !== this.before) { this.before = now; this.tell(); } }
   /** Whether somebody is here, and in which state. */
-  seen(id: string): boolean | 'busy' | 'quiet' | 'away' { const s = this.statusOf(id)?.state; return this.here.has(id) || (id === this.me.id && this.online) ? (s && s !== 'free' ? s : true) : false; }
+  seen(id: string): boolean | 'busy' | 'quiet' | 'away' | 'call' | 'event' { const s = this.statusOf(id)?.state ?? 'free', d = this.doing(id)?.what; if (d && (this.here.has(id) || (id === this.me.id && this.online))) return d; return this.here.has(id) || (id === this.me.id && this.online) ? (s !== 'free' ? s : true) : false; }
   /** This person does not want to be disturbed. */
   get quiet() { return this.statusOf(this.me.id)?.state === 'quiet'; }
   /** Grows whenever pinned messages may have changed. */
@@ -54,9 +63,9 @@ export class TeamStore {
 
   private async begin() {
     try { const d = await local(), [chats, outs, meta] = await Promise.all([d.getAll('chats'), d.getAll('sends'), d.get('meta', 'teams')]); this.chats = chats; this.outs = outs.sort((a, b) => a.at.localeCompare(b.at)); const m = meta?.value as { rev: number; teams: Team[] } | undefined; if (m) { this.rev = m.rev; this.teams = m.teams; } } catch { /* without storage it works with the server alone */ }
-    if (this.ended) return; this.loaded = true; this.tell(); whenSending('teams', this.sendOuts); addEventListener('online', this.wake); addEventListener('offline', this.lost); for (const n of ['focus', 'blur']) addEventListener(n, this.inView); document.addEventListener('visibilitychange', this.inView); this.watch = window.setInterval(() => { if (this.ws && Date.now() - this.heard > 75_000) this.lost(); /* A status ends by itself. */ for (const [id, s] of Object.entries(this.statuses)) if (s.until && +new Date(s.until) <= Date.now()) { delete this.statuses[id]; this.tell(); } }, 15_000); document.addEventListener('visibilitychange', this.look); addEventListener('focus', this.look); this.connect();
+    if (this.ended) return; this.loaded = true; this.tell(); whenSending('teams', this.sendOuts); addEventListener('online', this.wake); addEventListener('offline', this.lost); for (const n of ['focus', 'blur']) addEventListener(n, this.inView); document.addEventListener('visibilitychange', this.inView); this.watch = window.setInterval(() => { if (this.ws && Date.now() - this.heard > 75_000) this.lost(); /* A status ends by itself. */ for (const [id, s] of Object.entries(this.statuses)) if (s.until && +new Date(s.until) <= Date.now()) { delete this.statuses[id]; this.tell(); } this.tick(); }, 15_000); document.addEventListener('visibilitychange', this.look); addEventListener('focus', this.look); this.connect();
   }
-  stop() { this.line.stop(); this.ended = true; clearTimeout(this.timer); clearTimeout(this.soon); this.ws?.close(); whenSending('teams', null); removeEventListener('online', this.wake); removeEventListener('offline', this.lost); for (const n of ['focus', 'blur']) removeEventListener(n, this.inView); document.removeEventListener('visibilitychange', this.inView); clearInterval(this.watch); document.removeEventListener('visibilitychange', this.look); removeEventListener('focus', this.look); }
+  stop() { this.line.stop(); this.ended = true; clearTimeout(this.timer); clearTimeout(this.soon); clearTimeout(this.askSoon); this.ws?.close(); whenSending('teams', null); removeEventListener('online', this.wake); removeEventListener('offline', this.lost); for (const n of ['focus', 'blur']) removeEventListener(n, this.inView); document.removeEventListener('visibilitychange', this.inView); clearInterval(this.watch); document.removeEventListener('visibilitychange', this.look); removeEventListener('focus', this.look); }
   private heard = 0; private watch = 0;
   /** The connection is gone. A browser alone can take minutes to notice. */
   private lost = () => { const ws = this.ws; if (!ws) return; ws.onclose = null; ws.onmessage = null; ws.close(); this.gone(); };
@@ -81,8 +90,10 @@ export class TeamStore {
   /** Whoever shows this person's tasks. */
   tasks = new Set<() => void>();
   private hear(e: { t: string } & Record<string, any>) {
-    if (e.t === 'ready') { this.attempt = 0; this.inView(); void this.refresh().then(() => { this.online = true; this.tell(); this.line.back(); void sendAll(); }).catch(() => this.ws?.close()); this.onCalendar(); }
-    else if (e.t === 'calendar') this.onCalendar();
+    if (e.t === 'ready') { this.attempt = 0; this.inView(); void this.refresh().then(() => { this.online = true; this.tell(); this.line.back(); void sendAll(); }).catch(() => this.ws?.close()); this.onCalendar(); this.askBusy(300); }
+    else if (e.t === 'calendar') { this.onCalendar(); this.askBusy(1000); }
+    else if (e.t === 'doing') { if (e.on) this.incall.add(e.user); else this.incall.delete(e.user); this.tell(); }
+    else if (e.t === 'follows') { this.follows = e.on; this.askBusy(); this.tell(); }
     else if (e.t === 'form') { for (const f of this.forms) f(e.file, !!e.changed); }
     else if (e.t === 'tasks') { for (const f of this.tasks) f(); }
     else if (e.t === 'answered') this.onAnswered(e.file, e.title);
@@ -103,7 +114,7 @@ export class TeamStore {
     return (this.asking = (async () => {
       do {
         this.again = false; this.newer.clear(); const all = await api<All>('GET', `/chats${this.rev ? `?since=${Math.max(0, this.rev - 20)}` : ''}`); if (this.ended) return; const old = new Map(this.chats.map((c) => [c.id, c]));
-        this.chats = all.chats.map((c) => ({ ...c, from: all.fresh ? undefined : old.get(c.id)?.from })); this.teams = all.teams; this.here = new Set(all.here); this.statuses = all.statuses ?? {}; this.planned = all.planned ?? []; const calls = new Set([...this.calls.keys(), ...all.calls.map((c) => c.chat)]); this.calls = new Map([...all.calls.filter((c) => !this.newer.has(c.chat)).map((c) => [c.chat, c] as const), ...[...this.calls].filter(([c]) => this.newer.has(c) || c === this.line.chat)]); for (const c of calls) this.line.changed(c);
+        this.chats = all.chats.map((c) => ({ ...c, from: all.fresh ? undefined : old.get(c.id)?.from })); this.teams = all.teams; this.here = new Set(all.here); this.statuses = all.statuses ?? {}; this.planned = all.planned ?? []; this.incall = new Set(all.incall); this.follows = all.follows ?? true; const calls = new Set([...this.calls.keys(), ...all.calls.map((c) => c.chat)]); this.calls = new Map([...all.calls.filter((c) => !this.newer.has(c.chat)).map((c) => [c.chat, c] as const), ...[...this.calls].filter(([c]) => this.newer.has(c) || c === this.line.chat)]); for (const c of calls) this.line.changed(c);
         const d = await local().catch(() => null); if (all.fresh) { this.said.clear(); await d?.clear('messages'); } for (const c of old.keys()) if (!this.chat(c)) { this.said.delete(c); if (d) for (const id of await d.getAllKeysFromIndex('messages', 'chat', c)) await d.delete('messages', id); }
         for (const m of all.messages) this.take(m, false); this.rev = Math.max(this.rev, all.rev);
         if (d) { const tx = d.transaction(['chats', 'meta'], 'readwrite'), s = tx.objectStore('chats'); void s.clear(); for (const c of this.chats) void s.put(c); void tx.objectStore('meta').put({ key: 'teams', value: { rev: this.rev, teams: this.teams } }); await tx.done; }

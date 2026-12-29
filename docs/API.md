@@ -80,6 +80,8 @@ A chat is `direct`, `group` or `channel` (of a team). Chats one is not in answer
 | Request | Notes |
 | --- | --- |
 | `GET /chats?since=` | → `{ rev, chats, teams, here, messages, fresh }`: what this person can see, and the messages changed after `since`. With `fresh` too much has happened, and open chats are read again. |
+| `PUT /me/status/follows` | `{ on }`: whether the status of this person follows their calls and their calendar. On at first. `GET /chats` says it as `follows`, and `incall` lists those who are in a call now. |
+| `POST /chats/busy` | `{ zone }` → `{ busy: { [person]: [[from, to]] } }`: when the people of one's chats are busy in the next 24 hours, in milliseconds, as far as `POST /calendars/busy` would say it. |
 | `POST /chats` | `{ id, kind, people?, name?, team?, closed? }`. People by id or email. A second direct chat with the same person answers with the first. |
 | `GET`, `PATCH`, `DELETE /chats/:id` | `{ name?, about?, muted?, pinned?, blocked? }`. Only channels are deleted, by an owner of the team. |
 | `POST /chats/:id/people`, `DELETE /chats/:id/people/:user` | For groups and closed channels. Removing oneself is leaving. |
@@ -180,7 +182,7 @@ For devices on which Baobab is closed, by the web push standards. One device for
 
 A page says `{ t: "look", on }` on the live connection when it comes into view or leaves it. A device in view gets no notices.
 
-`WS /api/live` sends JSON: `ready`, `beat` every 30 seconds, `message` with the whole message, `chats` when lists changed, `here`, `read`, and `typing`, which a page sends too.
+`WS /api/live` sends JSON: `ready`, `beat` every 30 seconds, `message` with the whole message, `chats` when lists changed, `here`, `doing` (somebody came into a call or left it, without saying which), `read`, and `typing`, which a page sends too.
 
 ## Live editing
 

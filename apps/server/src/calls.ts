@@ -18,6 +18,10 @@ export class Calls {
 
   private show(c: Going): Call { return { id: c.id, chat: c.chat, at: new Date(c.at).toISOString(), by: c.by, video: c.video, people: c.people.map(({ peer: _, timer: _t, ...p }) => p), were: [...c.were] }; }
   of(chats: Iterable<string>): Call[] { return [...chats].flatMap((c) => { const g = this.going.get(c); return g ? [this.show(g)] : []; }); }
+  /** Whether this person is in a call now, on any device. */
+  busy(user: string) { for (const c of this.going.values()) if (c.people.some((p) => p.user === user)) return true; return false; }
+  /** Someone came into a call, or left one. */
+  onBusy: (user: string) => void = () => {};
   private async tell(chat: string) { const c = this.going.get(chat); this.hub.tell([...await this.teams.people(chat), ...(c?.people.map((p) => p.user) ?? [])], { t: 'call', chat, call: c ? this.show(c) : null }); }
   /** Addresses that help two browsers behind home routers to find each other. The password of a relay lasts a day. */
   private ice(user: string) {
@@ -49,11 +53,11 @@ export class Calls {
     const first = !c; if (!c) { c = { id: randomUUID(), chat, at: Date.now(), by: peer.user, video: s.cam === true, people: [], were: new Set() }; this.going.set(chat, c); }
     // Someone who answers on another device moves there.
     for (const p of c.people.filter((x) => x.user === peer.user)) { clearTimeout(p.timer); if (p.peer) this.hub.say(p.peer, { t: 'call-moved', chat }); c.people = c.people.filter((x) => x !== p); }
-    c.people.push(me); c.were.add(peer.user); this.hub.say(peer, { t: 'joined', chat, me: me.id, call: this.show(c), ice: this.ice(peer.user) }); await this.tell(chat); if (first) this.rings(this.show(c));
+    c.people.push(me); c.were.add(peer.user); this.onBusy(peer.user); this.hub.say(peer, { t: 'joined', chat, me: me.id, call: this.show(c), ice: this.ice(peer.user) }); await this.tell(chat); if (first) this.rings(this.show(c));
   }
   private lost(peer: Peer) { const found = this.find(peer); if (!found) return; const [c, me] = found; me.peer = null; me.timer = setTimeout(() => { if (!me.peer) this.drop(c, me); }, this.relay.grace ?? 12_000).unref(); }
   private drop(c: Going, me: Member) {
-    clearTimeout(me.timer); if (!c.people.includes(me)) return; c.people = c.people.filter((p) => p !== me); if (c.people.length || this.going.get(c.chat) !== c) { void this.tell(c.chat).catch(() => {}); return; }
+    clearTimeout(me.timer); if (!c.people.includes(me)) return; c.people = c.people.filter((p) => p !== me); this.onBusy(me.user); if (c.people.length || this.going.get(c.chat) !== c) { void this.tell(c.chat).catch(() => {}); return; }
     this.going.delete(c.chat); void this.tell(c.chat).catch(() => {});
     void this.teams.called(c.chat, c.by, { did: 'called', seconds: Math.round((Date.now() - c.at) / 1000), count: c.were.size, video: c.video }).then((m) => m && this.ended(m)).catch(() => {});
   }

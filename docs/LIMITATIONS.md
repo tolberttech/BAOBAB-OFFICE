@@ -180,7 +180,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - Messages are not end-to-end encrypted: whoever runs the server can read them.
 - On a device the newest messages of a chat that was opened there can be read offline. Changing, deleting, reacting and searching need a connection.
 - Search finds whole words, and the beginning of the last word typed. It knows no word forms.
-- A person counts as online while Baobab is open somewhere. A status says more, but it is set by hand: a call or an event in the calendar does not change it.
+- A person counts as online while Baobab is open somewhere. A status says more, and follows calls at once. Events show to people of the same team who may see when someone is busy; a changed event of somebody else can take ten minutes to show. Up to 200 people are looked up.
 
 ## Offline
 

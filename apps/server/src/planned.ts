@@ -10,6 +10,9 @@ export class Statuses {
   constructor(db: Db) { this.db = db; }
   /** Those of these people who said something that still holds. */
   async of(users: string[]): Promise<Record<string, Status>> { return Object.fromEntries((await this.db.query('SELECT user_id, state, words, until FROM statuses WHERE user_id = ANY($1::uuid[]) AND (until IS NULL OR until > now())', [users])).map((r) => [r.user_id, { state: r.state, words: r.words, until: r.until && new Date(r.until).toISOString() }])); }
+  /** Those of these people whose status follows their calls and their calendar. */
+  async follow(users: string[]): Promise<string[]> { return (await this.db.query('SELECT id FROM users WHERE id = ANY($1::uuid[]) AND status_follows', [users])).map((r) => r.id); }
+  async setFollow(user: string, on: boolean) { await this.db.query('UPDATE users SET status_follows = $2 WHERE id = $1', [user, on]); }
   async set(user: string, s: Status): Promise<Status | null> {
     if (s.state === 'free' && !s.words) { await this.db.query('DELETE FROM statuses WHERE user_id = $1', [user]); return null; }
     await this.db.query('INSERT INTO statuses (user_id, state, words, until) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id) DO UPDATE SET state = $2, words = $3, until = $4', [user, s.state, s.words, s.until]); return s;
