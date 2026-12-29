@@ -18,9 +18,10 @@ import { Arrivals } from './Arrivals.tsx';
 import { go, usePath } from './router.ts';
 import { badge, tell, tellCall, tellNews } from './teams/notify.ts';
 import { endTeams, teamStore, type TeamStore } from './teams/store.ts';
-import { MfaSetup, Settings } from './Settings.tsx';
 import { Button, Dialog, Field, Toasts } from './ui/kit.tsx';
 
+/** Not needed by anybody who signs in, so they come when they are opened. */
+const Settings = lazy(() => import('./Settings.tsx').then((m) => ({ default: m.Settings }))), MfaSetup = lazy(() => import('./Settings.tsx').then((m) => ({ default: m.MfaSetup })));
 const Shortcuts = lazy(() => import('./Shortcuts.tsx'));
 const Writer = lazy(() => import('./Writer.tsx'));
 const Sheets = lazy(() => import('./sheets/Sheets.tsx'));
@@ -56,7 +57,7 @@ function Invited({ token, onUser }: { token: string; onUser: (u: User) => void }
 /** What an organisation asks for before somebody can go on. */
 function First({ user, again, onSignOut }: { user: User; again: () => Promise<void>; onSignOut: () => void }) {
   const [setup, setSetup] = useState(false), [error, setError] = useState(''), check = () => { setSetup(false); void again().catch((e) => setError(messageOf(e))); };
-  return <main className="sorry org-first">{user.needs === 'mfa' ? <><ShieldCheck /><h1>{t('One more step to stay safe')}</h1><p>{t('{name} needs two-step sign-in for everyone: a code from your phone together with your password. It takes a minute.', { name: user.org?.name ?? '' })}</p>{error && <p className="error" role="alert">{t(error)}</p>}<Button look="primary" onClick={() => setSetup(true)}>{t('Set it up')}</Button>{setup && <MfaSetup onClose={check} onDone={() => {}} />}</>
+  return <main className="sorry org-first">{user.needs === 'mfa' ? <><ShieldCheck /><h1>{t('One more step to stay safe')}</h1><p>{t('{name} needs two-step sign-in for everyone: a code from your phone together with your password. It takes a minute.', { name: user.org?.name ?? '' })}</p>{error && <p className="error" role="alert">{t(error)}</p>}<Button look="primary" onClick={() => setSetup(true)}>{t('Set it up')}</Button>{setup && <Suspense fallback={null}><MfaSetup onClose={check} onDone={() => {}} /></Suspense>}</>
     : <><KeyRound /><h1>{t('Choose a password of your own')}</h1><p>{t('You signed in with a password that somebody gave you. Nobody but you should know the next one.')}</p>
       <form onSubmit={(e) => { e.preventDefault(); const v = Object.fromEntries(new FormData(e.currentTarget)); setError(''); void api('POST', '/me/password', v).then(again).catch((x) => setError(messageOf(x))); }}><Field label={t('The password you were given')} name="password" type="password" required autoComplete="current-password" /><Field label={t('New password')} name="next" type="password" required minLength={10} autoComplete="new-password" hint={t('At least 10 characters. A few unrelated words work well.')} />{user.mfa && <Field label={t('Code from your authenticator app')} name="code" required autoComplete="one-time-code" />}{error && <p className="error" role="alert">{t(error)}</p>}<Button type="submit" look="primary">{t('Save and go on')}</Button></form></>}
     <button type="button" className="plain-link" onClick={onSignOut}>{t('Sign out')}</button></main>;

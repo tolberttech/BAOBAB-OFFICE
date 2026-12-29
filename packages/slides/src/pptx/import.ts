@@ -1,4 +1,5 @@
 /** Reads PowerPoint files. What Baobab cannot keep is left out and named, never dropped in silence. */
+import { skinOf } from '../skins.ts';
 import { bendFrom, type Art } from '../art.ts';
 import { ends, holds, lineOf, sidePoint, SIDES } from '../lines.ts';
 import { strFromU8, unzipSync } from 'fflate';
@@ -62,9 +63,6 @@ interface Paint { hex: string; slot?: Slot; clear: number; blend?: { to: Paint; 
 interface TextLook { art?: Art; shadow?: Shadow; size?: number; b?: boolean; i?: boolean; u?: boolean; s?: boolean; caps?: boolean; color?: Paint; font?: string; align?: Align; list?: 'bullet' | 'number' | 'none'; line?: number; linePt?: number; before?: number; beforePct?: number; after?: number }
 
 const FEW: Record<string, string> = { black: '000000', white: 'ffffff', red: 'ff0000', green: '008000', blue: '0000ff', yellow: 'ffff00', gray: '808080', orange: 'ffa500', purple: '800080', cyan: '00ffff', magenta: 'ff00ff', brown: 'a52a2a' };
-
-/** The styles of PowerPoint for a table without any colours. */
-const BARE = ['{2D5ABB26-0587-4C30-8999-92F81FD0307C}', '{5940675A-B579-460E-94D1-54222C63F5DA}'];
 
 class Reader {
   private files: Record<string, Uint8Array>; private warnings = new Set<Code>(); private parts = new Map<string, El | undefined>(); private pages = new Map<string, Page>(); private assets = new Map<string, Uint8Array>(); private hashes = new Map<string, string | null>();
@@ -366,15 +364,14 @@ class Reader {
   // ---- Tables, charts, SmartArt ---------------------------------------------------------------------------------------------------
 
   /** What each cell of a table has by itself, compared with what Baobab gives it anyway. */
-  private cells(tbl: El, trs: El[], head: 1 | undefined, size: number, p: Page, o: { layout?: Page; master?: Page }): Record<string, CellStyle> {
+  private cells(trs: El[], table: Parameters<typeof cellLook>[0], size: number, known: boolean, p: Page, o: { layout?: Page; master?: Page }): Record<string, CellStyle> {
     const out: Record<string, CellStyle> = {}, back = [p, o.layout, o.master].map((x) => x && this.back(x)).find(Boolean), slide: Pick<Slide, 'bg' | 'blend'> = {}; if (back) { const b = this.both(back); slide.bg = b.color; if (b.blend) slide.blend = b.blend; }
-    const pr = child(tbl, 'tblPr'), id = pr && child(pr, 'tableStyleId'), style = id ? textOf(id).trim() : '', bare = !style || BARE.includes(style); // PowerPoint's usual style looks like Baobab's own.
-    let lost = !bare && style !== '{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}';
+    let lost = !known;
     trs.forEach((tr, r) => all(tr, 'tc').forEach((tc, c) => {
-      const tp = child(tc, 'tcPr'), ps = all(child(tc, 'txBody'), 'p'), looks = ps.flatMap((q) => { const under = this.look(child(q, 'pPr'), p), rs = all(q, 'r').filter((x) => textOf(child(x, 't') ?? x)); return rs.map((x) => ({ ...under, ...this.look(child(x, 'rPr'), p) })); }), l = looks[0] ?? { ...this.look(child(ps[0], 'pPr'), p), ...this.look(child(ps[0], 'endParaRPr'), p) }, x: CellStyle = {}, table = { head, size }, was = cellLook(table, r, c, slide, this.theme);
-      const f = this.fill(tp, p), hex = (k: Color | undefined) => k && hexOf(k, this.theme); if (f ? f.hex !== hex(was.fill) : was.fill && (f === null || bare)) x.fill = f ? this.use(f) : 'none';
+      const tp = child(tc, 'tcPr'), ps = all(child(tc, 'txBody'), 'p'), looks = ps.flatMap((q) => { const under = this.look(child(q, 'pPr'), p), rs = all(q, 'r').filter((x) => textOf(child(x, 't') ?? x)); return rs.map((x) => ({ ...under, ...this.look(child(x, 'rPr'), p) })); }), l = looks[0] ?? { ...this.look(child(ps[0], 'pPr'), p), ...this.look(child(ps[0], 'endParaRPr'), p) }, x: CellStyle = {}, was = cellLook(table, r, c, slide, this.theme);
+      const f = this.fill(tp, p), hex = (k: Color | undefined) => k && hexOf(k, this.theme); if (f ? f.hex !== hex(was.fill) : was.fill && f === null) x.fill = f ? this.use(f) : 'none';
       const now = cellLook({ ...table, styles: { [`${r}:${c}`]: x } }, r, c, slide, this.theme); if (l.color && l.color.hex !== hex(now.color)) x.color = this.use(l.color);
-      if (l.b !== undefined ? l.b !== now.b : bare && now.b) x.b = l.b ? 1 : 0; if (l.i) x.i = 1; if (l.u) x.u = 1; if (l.s) x.s = 1; if (l.size && l.size !== size) x.size = l.size; if (l.font && l.font !== this.theme.body) x.font = l.font; if (l.align && l.align !== 'left') x.align = l.align;
+      if (l.b !== undefined && l.b !== now.b) x.b = l.b ? 1 : 0; if (l.i) x.i = 1; if (l.u) x.u = 1; if (l.s) x.s = 1; if (l.size && l.size !== size) x.size = l.size; if (l.font && l.font !== this.theme.body) x.font = l.font; if (l.align && l.align !== 'left') x.align = l.align;
       const v = tp?.attrs.anchor; if (v === 'b') x.v = 'bottom'; else if (v !== 'ctr') x.v = 'top'; if (Object.keys(x).length) out[`${r}:${c}`] = x;
       const same = (y: TextLook) => JSON.stringify([y.b, y.i, y.u, y.s, y.size, y.font, y.color?.hex, y.align]); if (looks.some((y) => same(y) !== same(l)) || ['lnL', 'lnR', 'lnT', 'lnB'].some((n) => child(child(tp, n), 'solidFill'))) lost = true;
     }));
@@ -386,8 +383,8 @@ class Reader {
       const cols = all(child(tbl, 'tblGrid'), 'gridCol').map((g) => px(g.attrs.w)), trs = all(tbl, 'tr'), size = findAll(tbl, 'rPr').map((r) => Number(r.attrs.sz)).find(Boolean);
       const rows = trs.map((r) => ({ h: px(r.attrs.h), cells: all(r, 'tc').map((x) => { return all(child(x, 'txBody'), 'p').map((q) => q.children.map((v) => (v.name === 'br' ? '\n' : v.name === 'r' || v.name === 'fld' ? textOf(child(v, 't') ?? v) : '')).join('')).join('\n'); }) }));
       const joins = trs.flatMap((r, y) => all(r, 'tc').flatMap((x, k) => { const a = Number(x.attrs.rowSpan) || 1, b = Number(x.attrs.gridSpan) || 1; return !on(x.attrs.hMerge) && !on(x.attrs.vMerge) && a * b > 1 ? [[y, k, y + a - 1, k + b - 1]] : []; }));
-      const w = cols.reduce((a, v) => a + v, 0), h = rows.reduce((a, r) => a + r.h, 0), plainTable = { kind: 'table', ...at, w: w || at.w, h: h || at.h, cols, rows, joins, head: on(child(tbl, 'tblPr')?.attrs.firstRow) ? 1 : undefined, size: size && size !== 1600 ? size / 100 : size ? undefined : 18 };
-      const made = cleanItem({ ...plainTable, styles: this.cells(tbl, trs, plainTable.head ? 1 : undefined, size ? size / 100 : 18, p, o) }); return made ? [made] : [];
+      const pr = child(tbl, 'tblPr'), said = (k: string) => (on(pr?.attrs[k]) ? 1 as const : undefined), id = child(pr, 'tableStyleId'), was = id ? textOf(id) : '', skin = !was && this.ours ? {} : skinOf(was), w = cols.reduce((a, v) => a + v, 0), h = rows.reduce((a, r) => a + r.h, 0), plainTable = { kind: 'table', ...at, w: w || at.w, h: h || at.h, cols, rows, joins, head: said('firstRow'), last: said('lastRow'), side: said('firstCol'), flat: said('bandRow') ? undefined : 1 as const, ...skin, size: size && size !== 1600 ? size / 100 : size ? undefined : 18 };
+      const made = cleanItem({ ...plainTable, styles: this.cells(trs, { ...plainTable, size: size ? size / 100 : 18 }, size ? size / 100 : 18, !!skin, p, o) }); return made ? [made] : [];
     }
     const id = child(data, 'chart')?.attrs.id, link = id && p.links.find((l) => l.id === id);
     if (link) { const made = this.chart(link.target); if (!made) { this.warn('charts'); return []; } if (!this.ours) this.warn('chartStyle'); return [{ kind: 'chart', ...at, ...made }]; }

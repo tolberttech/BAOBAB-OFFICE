@@ -70,14 +70,14 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - A line hangs on the middle of a side, not on every place PowerPoint offers. Lines with corners have one or two, and do not look for a way around other things.
 - Comments are for people who may change the presentation. Copies of slides leave their comments behind. PowerPoint files get comments in the older form, which every version opens; there a finished conversation comes back as an open one.
 - A thing can come in, stand out, go to another place and go away once each on a slide. Of a way in a PowerPoint file its form is kept, not that a thing turns with it. A slide that goes on by itself shares its time between its clicks. The PowerPoint form of all this was checked with our own reader, not in PowerPoint.
-- Each cell of a table has one look for all its words, and the lines between cells are those of the theme. A colour can change into one other colour, in one direction. Shadows are for shapes and pictures.
+- Each cell of a table has one look for all its words, and the lines between cells come from the ready-made look of the table: they cannot be chosen one by one. A colour can change into one other colour, in one direction. Shadows are for shapes and pictures.
 - The speaker's window works on the same device as the show. Opening it can end the full screen; a button brings it back.
 - Text that is too long for its box becomes smaller, as in PowerPoint, but not by exactly the same amount.
 
 ## PowerPoint files
 
 - Opens `.pptx`, `.pptm` (without its macros), `.ppsx` and `.potx` itself; `.ppt`, `.pps` and `.odp` by way of LibreOffice, as described under Word files.
-- These are changed or left out on opening, and the person is told each time: animations of other kinds, along a path or with a pause, sound and video, effects other than shadows, colours that change more than once or in rings, SmartArt (it becomes shapes), chart styles, the lines and ready-made styles of tables, embedded files, equations and macros. The original file can always be downloaded again.
+- These are changed or left out on opening, and the person is told each time: animations of other kinds, along a path or with a pause, sound and video, effects other than shadows, colours that change more than once or in rings, SmartArt (it becomes shapes), chart styles, lines of single cells in tables and those ready-made table styles that Baobab has nothing similar to (37 of the 74 have one, which is close to theirs, not the very same), embedded files, equations and macros. The original file can always be downloaded again.
 - Tested with a file on PowerPoint's own template made by python-pptx, and by going through LibreOffice and back. **Not tested in Microsoft PowerPoint itself**, which was not available. Try it with your own files before relying on it.
 
 ## Drive

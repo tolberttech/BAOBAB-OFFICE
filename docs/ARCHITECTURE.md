@@ -123,4 +123,4 @@ Sentences are written in English where they are used, inside `t()`. A language i
 
 ## Weight
 
-The first page travels as about 230 KB. The build keeps each file of text also compressed (`small` in `vite.config.ts`), and the server sends the smallest form the browser reads. The editors come when a file is opened; after the first visit the service worker keeps all of them for work offline. `e2e/weight.spec.ts` fails when the first page grows past 300 KB.
+The first page travels as about 270 KB. The build keeps each file of text also compressed (`small` in `vite.config.ts`), and the server sends the smallest form the browser reads. The editors come when a file is opened; after the first visit the service worker keeps all of them for work offline. `e2e/weight.spec.ts` fails when the first page grows past 280 KB.

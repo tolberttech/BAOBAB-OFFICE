@@ -1,3 +1,4 @@
+import { TableLook } from './TableLook.tsx';
 import './look.css';
 import { ArrowDown, ArrowUp, Link2, PenLine, Play, RefreshCw, Timer, Trash2, Unlock } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -76,6 +77,7 @@ export function FormatPanel({ desk, onReplace, onPoster }: { desk: SlideDesk; on
     {i.kind === 'picture' && i.asset && <Button icon={<RefreshCw />} onClick={() => onReplace(i.id)}>{t('Another picture')}</Button>}
     {i.kind === 'shape' && <section><label className="field">{t('Shape')}<select value={i.path ? 'own' : i.shape} onChange={(e) => set({ shape: e.target.value, path: undefined })}>{i.path && <option value="own">{t('Drawn by hand')}</option>}{Object.entries(SHAPE_NAMES).map(([k, n]) => <option key={k} value={k}>{t(n)}</option>)}</select></label>{i.fill && <label className="field">{t('See-through: {n}%', { n: i.clear ?? 0 })}<input type="range" min={0} max={95} step={5} value={i.clear ?? 0} onChange={(e) => set({ clear: Number(e.target.value) || undefined })} /></label>}{i.fill && <Blending theme={desk.deck.read().theme} base={i.fill} blend={i.blend} onChange={(blend) => set({ blend })} />}</section>}
     {i.kind === 'shape' && !isEmptyText(i.text) && <LetteringPart desk={desk} i={i} back={underOf(i, s, desk.deck.read().theme)} set={set} />}
+    {i.kind === 'table' && <TableLook i={i} s={s} theme={desk.deck.read().theme} set={set} />}
     {i.kind === 'line' && <LineSection desk={desk} i={i} set={set} />}
     {(i.kind === 'shape' || (i.kind === 'picture' && i.asset)) && <section><label className="field">{t('Shadow')}<select value={shadeOf(i.shadow)} onChange={(e) => set({ shadow: SHADOWS[e.target.value as keyof typeof SHADOWS] })}><option value="">{t('None')}</option><option value="soft">{t('Soft')}</option><option value="far">{t('Floating')}</option><option value="hard">{t('Sharp')}</option>{shadeOf(i.shadow) === 'own' && <option value="own">{t('As in the file')}</option>}</select></label></section>}
     <section><h3>{t('Place and size')}</h3><div className="four"><Num label={t('Left')} value={i.x} onChange={(x) => set({ x })} /><Num label={t('Top')} value={i.y} onChange={(y) => set({ y })} />{i.kind !== 'table' && <><Num label={t('Width')} min={1} value={i.w} onChange={(w) => set({ w })} /><Num label={t('Height')} min={0} value={i.h} onChange={(h) => set({ h })} /></>}{i.kind !== 'table' && i.kind !== 'chart' && i.kind !== 'diagram' && <Num label={t('Turned (degrees)')} value={i.rot ?? 0} onChange={(rot) => set({ rot: ((rot % 360) + 360) % 360 || undefined })} />}</div></section>

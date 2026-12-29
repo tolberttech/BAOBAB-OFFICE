@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as Y from 'yjs';
-import { cleanItem, cellLook, Deck, fillDeck, inkOn, newId, SHADOWS, THEMES, usual, words, type Item, type Presentation, type TableItem } from '../src/index.ts';
+import { cleanItem, cellLook, contrast, groundOf, hexOf, lineAbove, skinId, skinOf, SKINS, Deck, fillDeck, inkOn, newId, SHADOWS, THEMES, usual, words, type Item, type Presentation, type TableItem } from '../src/index.ts';
 import { exportPptx, importPptx } from '../src/pptx/index.ts';
 
 const show = (items: object[], more: object = {}): Presentation => ({ meta: { title: 'x' }, size: { w: 1280, h: 720 }, theme: THEMES[0]!, slides: [{ id: 's1', layout: 'blank', notes: '', items: items.map((i) => ({ id: newId(), x: 100, y: 100, w: 400, h: 200, ...i }) as Item), ...more }] });
@@ -39,4 +39,17 @@ test('cells of a table have looks of their own, which stay with them, also in Po
   d.addLine('s1', 't', 'rows', 2); assert.equal(look(3, 2).fill, '#fff2cc'); d.addLine('s1', 't', 'rows', 0); assert.equal(look(1, 0).font, d.read().theme.body); d.removeLine('s1', 't', 'cols', 1); assert.equal(look(2, 1).fill, '#fff2cc'); assert.equal(look(2, 0).fill, 'lt2');
   d.styleCells('s1', 't', [0, 0, 9, 9], { fill: undefined, color: undefined, b: undefined, i: undefined, size: undefined, font: undefined, align: undefined, v: undefined }); assert.equal(at().styles, undefined); d.undoer.undo(); assert.equal(look(0, 0).font, 'Georgia');
   assert.equal(cleanItem({ ...table, styles: { '0:0': { fill: 'red', size: 'x', b: 2 }, '9:9': { b: 1 }, '1:1': 5 } } as never)!.kind === 'table' && (cleanItem({ ...table, styles: { '0:0': { fill: 'red' }, '9:9': { b: 1 } } } as never) as TableItem).styles, undefined);
+});
+
+test('ready-made looks of tables: readable in every theme, and the same after PowerPoint', async () => {
+  for (const theme of THEMES) for (const skin of SKINS) for (const tint of ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'dk1'] as const) for (const more of [{ head: 1 }, { head: 1, last: 1, side: 1 }, { flat: 1 }] as const) {
+    const i = cleanItem({ x: 0, y: 0, ...table, ...more, skin, tint } as never) as TableItem, s = {}; assert.equal(i.skin, skin === 'bands' ? undefined : skin);
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) { const l = cellLook(i, r, c, s, theme), under = l.fill ? hexOf(l.fill, theme) : groundOf(s, theme), got = contrast(hexOf(l.color, theme), under), best = Math.max(contrast(theme.colors.dk1, under), contrast(theme.colors.lt1, under)); assert.ok(got >= Math.min(4.5, best) - 0.01, `${theme.id} ${skin} ${tint} ${r}:${c} ${got}`); }
+  }
+  const all = SKINS.map((skin, n) => ({ ...table, id: `t${n}`, ...(skin === 'bands' ? {} : { skin }), ...(['none', 'bands'].includes(skin) ? {} : { tint: (['a2', 'a3', 'a4', 'dk1', 'a6'] as const)[n]! }), head: 1, ...(n % 2 ? { last: 1, side: 1 } : { flat: 1 }) }));
+  const p = show(all, { bg: 'lt2' }), { presentation, warnings } = await importPptx(await exportPptx(p, { asset: async () => null }), 'x.pptx'); assert.deepEqual(warnings, []); assert.deepEqual(presentation.slides[0]!.items.map(bare), p.slides[0]!.items.map(bare));
+  // Lines: around and in a grid, under the heading and above the sum, nowhere without a look.
+  const g = (skin: 'grid' | 'lines' | 'none', r: number) => lineAbove({ ...(all[0] as unknown as TableItem), skin, last: 1 }, r, {}, THEMES[0]!)?.w; assert.deepEqual([0, 1, 2, 3, 4].map((r) => g('grid', r)), [1, 2, 1, 2, 1]); assert.deepEqual([0, 1, 2, 3, 4].map((r) => g('lines', r)), [2, 1, undefined, 1, 2]); assert.equal(g('none', 1), undefined);
+  // The styles of PowerPoint are known by their numbers, each once.
+  const ids = SKINS.flatMap((skin) => (['dk1', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6'] as const).map((tint) => skinId({ skin: skin === 'bands' ? undefined : skin, tint }))); assert.equal(new Set(ids).size, 36); assert.deepEqual(skinOf('{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}'), { skin: 'soft' }); assert.deepEqual(skinOf(''), { skin: 'none' }); assert.equal(skinOf('{00000000-0000-0000-0000-000000000000}'), null);
 });

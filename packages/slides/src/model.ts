@@ -2,6 +2,7 @@
  * The Baobab presentation: a plain description used for versions, templates and file conversion. The live, shared form is in deck.ts.
  * Places and sizes are in units of 1/96 inch, so a wide slide is 1280 by 720. Text sizes are in points.
  */
+import { SKINS, skinCell, type Skin } from './skins.ts';
 import { DIAGRAMS, type DiagramForm } from './diagram.ts';
 import { cleanLook, type ChartLook } from '@baobab/sheets/look';
 import { cleanGrid, type ChartGrid } from '@baobab/sheets/gridchart';
@@ -47,7 +48,7 @@ export interface Media { asset: string; sound?: 1; /** Starts by itself. */ auto
 export type Join = [r1: number, c1: number, r2: number, c2: number];
 /** What one cell of a table has by itself. What is not said comes from the theme. `fill: 'none'` lets the slide show through. */
 export interface CellStyle { fill?: Color | 'none'; color?: Color; b?: 0 | 1; i?: 1; u?: 1; s?: 1; size?: number; font?: string; align?: Exclude<Align, 'left'>; v?: 'top' | 'bottom' }
-export interface TableItem extends Box { /** By row and column, such as "0:2". */ styles?: Record<string, CellStyle>; kind: 'table'; cols: number[]; rows: { h: number; cells: string[] }[]; joins?: Join[]; head?: 1; size?: number }
+export interface TableItem extends Box { /** By row and column, such as "0:2". */ styles?: Record<string, CellStyle>; kind: 'table'; cols: number[]; rows: { h: number; cells: string[] }[]; joins?: Join[]; head?: 1; size?: number; /** The ready-made look, and its colour. */ skin?: Exclude<Skin, 'bands'>; tint?: Slot; /** The last row adds up. */ last?: 1; /** The first column stands out. */ side?: 1; /** Rows are not shaded by turns. */ flat?: 1 }
 export interface ChartItem extends Box, ChartLook { kind: 'chart'; chart: ChartKind; title: string; grid: ChartGrid }
 /** A diagram that draws itself from a list: see diagram.ts. Points are lines, and a tab sets one under the line before it. */
 export interface DiagramItem extends Box { kind: 'diagram'; form: DiagramForm; words: string; tint?: Color; /** Each point in the next colour of the theme. */ mixed?: 1; /** Light boxes with a coloured edge. */ soft?: 1 }
@@ -161,15 +162,10 @@ export function slideName(s: Slide): string {
 }
 /** How the cells of a table look: the heading in the first colour of the theme, every second row lightly filled. */
 export interface CellLook { fill?: Color; color: Color; b: boolean; i: boolean; u: boolean; s: boolean; size: number; font: string; align: Align; v: 'top' | 'middle' | 'bottom' }
-export function cellLook(i: Pick<TableItem, 'head' | 'styles' | 'size'>, r: number, c: number, s: Pick<Slide, 'bg' | 'blend'>, t: Theme): CellLook {
-  const x = i.styles?.[`${r}:${c}`] ?? {}, u = usualCell(i, r, s, t), fill = x.fill === 'none' ? undefined : x.fill ?? u.fill;
+export function cellLook(i: Pick<TableItem, 'head' | 'styles' | 'size' | 'skin' | 'tint' | 'last' | 'side' | 'flat'> & { rows?: unknown[] }, r: number, c: number, s: Pick<Slide, 'bg' | 'blend'>, t: Theme): CellLook {
+  const x = i.styles?.[`${r}:${c}`] ?? {}, u = skinCell(i, r, c, s, t), fill = x.fill === 'none' ? undefined : x.fill ?? u.fill;
   // Words nobody gave a colour stay readable on every filling.
   return { ...(fill ? { fill } : {}), color: x.color ?? (x.fill ? inkOn(fill ? hexOf(fill, t) : groundOf(s, t), t) : u.color), b: x.b === undefined ? u.b : !!x.b, i: !!x.i, u: !!x.u, s: !!x.s, size: x.size ?? i.size ?? 16, font: x.font ?? t.body, align: x.align ?? 'left', v: x.v ?? 'middle' };
-}
-function usualCell(i: Pick<TableItem, 'head'>, r: number, s: Pick<Slide, 'bg' | 'blend'>, t: Theme): { fill?: Color; color: Color; b: boolean } {
-  if (i.head && r === 0) return { fill: 'a1', color: inkOn(t.colors.a1, t), b: true };
-  const shade: Color | undefined = (r - (i.head ? 1 : 0)) % 2 ? (t.bg === 'dk1' ? 'dk2' : 'lt2') : undefined, under = shade ? hexOf(shade, t) : groundOf(s, t);
-  return { ...(shade ? { fill: shade } : {}), color: inkOn(under, t), b: false };
 }
 export function itemWords(i: Item): string { return i.kind === 'shape' ? plain(i.text) : i.kind === 'table' ? i.rows.map((r) => r.cells.join(' ')).join('\n') : i.kind === 'diagram' ? i.words.replace(/^[\t ]+/gm, '') : i.kind === 'chart' ? [i.title, ...(i.grid[0] ?? []), ...i.grid.map((r) => r[0])].filter((x) => typeof x === 'string').join(' ') : ''; }
 
@@ -257,7 +253,7 @@ export function cleanItem(raw: unknown): Item | null {
     }
     case 'table': {
       const cols = (Array.isArray(r.cols) ? r.cols : []).slice(0, MAX_COLS).map((v) => num(v, 10, far, 100)), rows = (Array.isArray(r.rows) ? r.rows : []).slice(0, MAX_ROWS).map((v) => { const o = obj(v), cells = Array.isArray(o.cells) ? o.cells : []; return { h: num(o.h, 5, far, 40), cells: cols.map((_, i) => str(cells[i], 10_000)) }; });
-      return cols.length && rows.length ? tidy({ kind: 'table', ...box, cols, rows, joins: cleanJoins(r.joins, rows.length, cols.length), styles: cleanCells(r.styles, rows.length, cols.length), head: flag(r.head), size: typeof r.size === 'number' ? num(r.size, 4, 100, 16) : undefined }) as TableItem : null;
+      return cols.length && rows.length ? tidy({ kind: 'table', ...box, cols, rows, joins: cleanJoins(r.joins, rows.length, cols.length), styles: cleanCells(r.styles, rows.length, cols.length), head: flag(r.head), size: typeof r.size === 'number' ? num(r.size, 4, 100, 16) : undefined, skin: one(r.skin, SKINS.filter((k): k is Exclude<Skin, 'bands'> => k !== 'bands')), tint: one(r.tint, SLOTS), last: flag(r.last), side: flag(r.side), flat: flag(r.flat) }) as TableItem : null;
     }
     case 'chart': return tidy({ kind: 'chart', ...box, chart: one(r.chart, CHART_KINDS) ?? 'column', title: str(r.title, 300), ...cleanLook(r), grid: cleanGrid(r.grid) }) as ChartItem;
     case 'diagram': return tidy({ kind: 'diagram', ...box, rot: undefined, flipH: undefined, flipV: undefined, form: one(r.form, DIAGRAMS) ?? 'boxes', words: str(r.words, 10_000).replace(/[^\S\n\t ]/g, ' '), tint: cleanColor(r.tint), mixed: flag(r.mixed), soft: flag(r.soft) }) as DiagramItem;

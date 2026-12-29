@@ -1,15 +1,16 @@
 /** The list of files and folders: open, choose several, sort, move, share, download. */
 import { ArrowDown, ChevronRight, CloudOff, Copy, Files as Files2, Download, Ellipsis, ExternalLink, File as FileIcon, FileArchive, FileImage, FileMusic, FileSpreadsheet, FileText, FileVideo, Folder as FolderIcon, FolderInput, FolderPlus, FolderSymlink, HardDriveDownload, LayoutGrid, Link, List, ListChecks, NotebookText, SquareKanban, LogOut, Pencil, Presentation, RotateCcw, Star, Trash2, Upload, UserPlus, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, lazy, Suspense } from 'react';
 import { api, ApiError, messageOf, pathOf, type FileInfo, type Folder, type User, type View } from './api.ts';
 import { importFile, isOffice } from './actions.ts';
 import { contentOf, createFolder, keepHere, known, lookOf, patchFile, patchFolder, pickFiles, refreshFolders, removeFile, renameFile, renewKept, upload, type Listing } from './drive.ts';
-import { Share } from './editor/Share.tsx';
 import { size, t, when } from './i18n.ts';
 import { forget, keepInfo, local } from './local.ts';
 import { stopUpload, uploads } from './outbox.ts';
 import { go } from './router.ts';
 import { Button, Dialog, Field, IconButton, MenuItem, Popover, toast } from './ui/kit.tsx';
+/** Comes when it is opened, so that the first page stays light. */
+const Share = lazy(() => import('./editor/Share.tsx').then((m) => ({ default: m.Share })));
 
 export type Sort = 'updated' | 'name' | 'size';
 type Thing = { key: string; file: FileInfo; folder?: undefined } | { key: string; folder: Folder; file?: undefined };
@@ -167,7 +168,7 @@ export function Files({ user, view, at, label, empty, icon, listing }: { user: U
       <ul ref={list} className={grid ? 'files as-grid' : 'files'} aria-busy={!loaded}>{things.map(row)}</ul>
       {more && <Button onClick={() => load(files.length)}>{t('Show more')}</Button>}
 
-      {doing?.what === 'share' && <Share target={doing.thing.folder ? { folder: doing.thing.folder.id } : { file: doing.thing.file.id }} path={doing.thing.folder ? folderPath(doing.thing.folder.id) : pathOf(doing.thing.file)} title={doing.thing.folder?.name ?? doing.thing.file!.title} role={(doing.thing.folder ?? doing.thing.file)!.role} user={user} onClose={() => { setDoing(null); void load(); }} />}
+      {doing?.what === 'share' && <Suspense fallback={null}><Share target={doing.thing.folder ? { folder: doing.thing.folder.id } : { file: doing.thing.file.id }} path={doing.thing.folder ? folderPath(doing.thing.folder.id) : pathOf(doing.thing.file)} title={doing.thing.folder?.name ?? doing.thing.file!.title} role={(doing.thing.folder ?? doing.thing.file)!.role} user={user} onClose={() => { setDoing(null); void load(); }} /></Suspense>}
       {doing?.what === 'rename' && <NameDialog title={t('Rename')} value={doing.thing.folder?.name ?? doing.thing.file!.title} button={t('Rename')} onClose={() => setDoing(null)} onName={(name) => act(() => (doing.thing.folder ? patchFolder(doing.thing.folder.id, { name }) : renameFile(doing.thing.file, name)))} />}
       {doing?.what === 'folder' && <NameDialog title={t('New folder')} value="" button={t('Make folder')} onClose={() => setDoing(null)} onName={(name) => act(() => createFolder(name, at))} />}
       {doing?.what === 'move' && <MoveDialog things={doing.things} at={at} onClose={() => setDoing(null)} onMove={(into) => { setDoing(null); move(doing.things, into); }} />}
