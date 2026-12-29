@@ -16,7 +16,7 @@ import { deckText } from '@baobab/slides/text';
 import { api, ApiError, type FileInfo, type Role } from './api.ts';
 import { LocalCopy } from './copy.ts';
 import { docStore, keepInfo, local } from './local.ts';
-import { countPending, sendCreates } from './outbox.ts';
+import { countPending, outbox, picturesArrived, sendCreates } from './outbox.ts';
 import { bodyOf } from './body.ts';
 
 export type Phase = 'loading' | 'ready' | 'unavailable' | 'denied' | 'deleted';
@@ -29,7 +29,7 @@ export class DocSession {
   readonly file: string;
   state: SessionState = { phase: 'loading', connected: false, saved: true, kept: true, full: false, role: 'viewer', info: null, meta: cleanMeta({}) };
   private store: LocalCopy; private ws: WebSocket | null = null; private listeners = new Set<() => void>(); private timer = 0; private attempt = 0; private ended = false;
-  private stored = new Map<number, number>(); private marked = false; private listTimer = 0; private gotServer = false;
+  private stored = new Map<number, number>(); private marked = false; private listTimer = 0; private gotServer = false; /** The server has every change of the text. Pictures travel by themselves. */ private written = true; private deaf = 0; private pictures = () => {};
 
   constructor(file: string) {
     this.file = file;
@@ -37,7 +37,7 @@ export class DocSession {
     this.store = new LocalCopy(docStore(file), this.doc, () => this.set({ kept: this.store.kept, full: this.store.failed }));
     this.doc.on('update', (update: Uint8Array, origin: unknown) => {
       if (origin !== this && origin !== this.store) {
-        this.send((e) => { encoding.writeVarUint(e, 0); sync.writeUpdate(e, update); });
+        this.send((e) => { encoding.writeVarUint(e, 0); sync.writeUpdate(e, update); }); this.listen();
         if (!this.marked) { this.marked = true; void local().then((d) => d.put('unsent', { id: file })); }
       }
       if (origin !== this.store) { clearTimeout(this.listTimer); this.listTimer = window.setTimeout(() => void this.updateList(), 400); }
@@ -49,7 +49,7 @@ export class DocSession {
       if (origin !== this) this.send((e) => { encoding.writeVarUint(e, 1); encoding.writeVarUint8Array(e, awareness.encodeAwarenessUpdate(this.awareness, [...added, ...updated, ...removed])); });
     });
     addEventListener('online', this.wake);
-    addEventListener('offline', this.sleep);
+    addEventListener('offline', this.sleep); this.pictures = outbox.subscribe(() => this.checkSaved());
     void this.begin();
   }
 
@@ -66,7 +66,7 @@ export class DocSession {
     this.marked = !!(await d.get('unsent', this.file));
     const here = this.doc.store.clients.size > 0;
     if (known) this.set({ info: known, role: known.trashedAt ? 'viewer' : known.role });
-    if (here && known) this.set({ phase: 'ready', saved: !this.marked });
+    if (here && known) { this.written = !this.marked; this.set({ phase: 'ready', saved: this.written && picturesArrived(this.file) }); }
     this.connect();
   }
 
@@ -81,7 +81,7 @@ export class DocSession {
   }
 
   private wake = () => { this.attempt = 0; if (!this.ws) this.connect(); };
-  private sleep = () => { this.ws?.close(); };
+  private sleep = () => { this.lose(this.ws); };
 
   private async connect() {
     clearTimeout(this.timer);
@@ -104,23 +104,26 @@ export class DocSession {
     this.ws = ws;
     ws.onopen = () => {
       this.attempt = 0; this.stored.clear();
-      this.send((e) => { encoding.writeVarUint(e, 0); sync.writeSyncStep1(e, this.doc); });
+      this.send((e) => { encoding.writeVarUint(e, 0); sync.writeSyncStep1(e, this.doc); }); this.listen();
       if (this.awareness.getLocalState()) this.send((e) => { encoding.writeVarUint(e, 1); encoding.writeVarUint8Array(e, awareness.encodeAwarenessUpdate(this.awareness, [this.doc.clientID])); });
       this.set({ connected: true });
     };
-    ws.onmessage = (event) => this.receive(new Uint8Array(event.data as ArrayBuffer));
-    ws.onclose = ({ code }) => {
-      if (this.ws === ws) this.ws = null;
-      if (this.ended) return;
-      this.gotServer = false;
-      awareness.removeAwarenessStates(this.awareness, [...this.awareness.getStates().keys()].filter((c) => c !== this.doc.clientID), this);
-      this.set({ connected: false });
-      this.checkSaved();
-      if (code === 4404) { this.set({ phase: 'deleted' }); return; }
-      // Access changed: ask again at once, because it may only be a different role.
-      if (code === 4403) { void this.connect(); return; }
-      this.retry();
-    };
+    ws.onmessage = (event) => { clearTimeout(this.deaf); this.deaf = 0; this.receive(new Uint8Array(event.data as ArrayBuffer)); };
+    ws.onclose = ({ code }) => this.lose(ws, code);
+  }
+  /** A connection is over. When the network went away, the browser itself may take minutes to say so. */
+  private lose(ws: WebSocket | null, code = 0) {
+    if (!ws || this.ws !== ws) return;
+    this.ws = null; clearTimeout(this.deaf); this.deaf = 0; ws.onopen = ws.onmessage = ws.onclose = null; ws.close();
+    if (this.ended) return;
+    this.gotServer = false;
+    awareness.removeAwarenessStates(this.awareness, [...this.awareness.getStates().keys()].filter((c) => c !== this.doc.clientID), this);
+    this.set({ connected: false });
+    this.checkSaved();
+    if (code === 4404) { this.set({ phase: 'deleted' }); return; }
+    // Access changed: ask again at once, because it may only be a different role.
+    if (code === 4403) { void this.connect(); return; }
+    this.retry();
   }
   private retry() {
     clearTimeout(this.timer);
@@ -130,6 +133,12 @@ export class DocSession {
   private send(write: (e: encoding.Encoder) => void) {
     if (this.ws?.readyState !== 1) return;
     const e = encoding.createEncoder(); write(e); this.ws.send(encoding.toUint8Array(e) as Uint8Array<ArrayBuffer>);
+  }
+
+  /** The server answers what it is sent. After a long silence with nothing left to send, the connection only looks alive: a new one is made. */
+  private listen() {
+    const ws = this.ws; if (this.deaf || ws?.readyState !== 1 || this.state.role === 'viewer') return; const left = ws.bufferedAmount;
+    this.deaf = window.setTimeout(() => { this.deaf = 0; if (this.ws !== ws || (this.written && this.gotServer)) return; if (ws.bufferedAmount && ws.bufferedAmount < left) this.listen(); else this.lose(ws); }, navigator.onLine ? 25_000 : 4000);
   }
 
   private receive(data: Uint8Array) {
@@ -152,11 +161,12 @@ export class DocSession {
     // Without a connection, a document whose every change was confirmed earlier is still saved.
     if (!saved && !this.marked) saved = !this.gotServer;
     if (saved && this.marked) { this.marked = false; void local().then((d) => d.delete('unsent', this.file)).then(countPending); }
-    if (saved !== this.state.saved) this.set({ saved });
+    this.written = saved; const all = saved && picturesArrived(this.file);
+    if (all !== this.state.saved) this.set({ saved: all });
   }
   /** Resolves to true once the server has everything, or false after `ms`. */
-  whenSaved(ms: number): Promise<boolean> {
-    const done = () => this.state.saved && this.gotServer;
+  whenSaved(ms: number, pictures = true): Promise<boolean> {
+    const done = () => (pictures ? this.state.saved : this.written) && this.gotServer;
     if (done()) return Promise.resolve(true);
     return new Promise((resolve) => {
       const stop = this.subscribe(() => { if (done()) { clearTimeout(timer); stop(); resolve(true); } });
@@ -165,7 +175,7 @@ export class DocSession {
   }
 
   destroy() {
-    this.ended = true;
+    this.ended = true; this.pictures(); clearTimeout(this.deaf);
     clearTimeout(this.timer);
     if (this.listTimer) { clearTimeout(this.listTimer); void this.updateList(); }
     removeEventListener('online', this.wake); removeEventListener('offline', this.sleep);

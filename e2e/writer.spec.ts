@@ -635,3 +635,16 @@ test('the text stays under the mouse when the tools for a table come and go', as
   await register(page); await blank(page); for (let i = 0; i < 6; i++) { await page.keyboard.type(`Line ${i}`); await page.keyboard.press('Enter'); } await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: /^Table…?$/ }).click(); if (await page.getByRole('dialog').count()) await page.getByRole('dialog').getByRole('button', { name: 'Insert' }).click();
   const tools = page.locator('.toolbar .wide-button').filter({ hasText: 'Table' }), word = text(page).getByText('Line 2'), cell = text(page).locator('td, th').first(), y = async () => (await word.boundingBox())!.y; await cell.click(); await expect(tools).toBeVisible(); const at = await y(); await page.mouse.wheel(0, 60); await word.click(); await expect(tools).toHaveCount(0); const now = await y(); await cell.click(); await expect(tools).toBeVisible(); expect(Math.abs(await y() - now)).toBeLessThan(2); expect(at).toBeGreaterThan(0);
 });
+
+test('“Offline” is said at once when the network goes, even when the connection does not end by itself, and nothing is lost', async ({ page, context }) => {
+  // The server never answers the goodbye of the browser, as when a cable is pulled out.
+  await page.routeWebSocket(/\/live$/, (ws) => { const server = ws.connectToServer(); ws.onMessage((m) => server.send(m)); server.onMessage((m) => ws.send(m)); ws.onClose(() => { /* silence */ }); });
+  await register(page); await blank(page); await text(page).click(); await page.keyboard.type('Before'); await saved(page); await context.setOffline(true); await expect(page.locator('.saved')).toContainText('Offline', { timeout: 2000 });
+  await page.keyboard.type(' and after'); await expect(page.locator('.saved')).toContainText('Offline. Saved on this device'); await context.setOffline(false); await saved(page); await page.reload(); await expect(text(page)).toHaveText('Before and after');
+});
+test('a file is only saved when its pictures have arrived too', async ({ page }) => {
+  let go = () => {}; const held = new Promise<void>((done) => { go = done; }); await page.route(/\/assets\/[0-9a-f]+$/, async (r) => { if (r.request().method() === 'PUT') await held; await r.continue(); });
+  await register(page); await blank(page); await text(page).click(); await page.keyboard.type('Letter'); await saved(page); await page.getByRole('button', { name: 'Page setup' }).click(); const wait = page.waitForEvent('filechooser'); await page.locator('.page-setup').getByRole('button', { name: 'Logo or picture…' }).click();
+  await (await wait).setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+  await expect(page.locator('.page-head .edge img')).toBeVisible(); await page.waitForTimeout(2500); await expect(page.locator('.saved')).toContainText('Saving…'); go(); await saved(page);
+});

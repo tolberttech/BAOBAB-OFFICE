@@ -2,7 +2,7 @@
 import { imageType, isAssetId, mediaType, sha256Hex } from '@baobab/docs';
 import { request } from './api.ts';
 import { local } from './local.ts';
-import { countPending, sendAll } from './outbox.ts';
+import { countPending, sendPictures, travels } from './outbox.ts';
 
 const urls = new Map<string, string>();
 /** Set while someone looks at a file through a link: pictures then come from there, and nothing is kept on the device. */
@@ -12,14 +12,19 @@ export const visiting = (f: typeof visit) => { visit = f; };
 export async function keepAsset(file: string, bytes: Uint8Array): Promise<string> {
   const hash = await sha256Hex(bytes), d = await local();
   await d.put('blobs', { hash, blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: imageType(bytes) ?? mediaType(bytes) ?? '' }) });
-  await d.put('uploads', { key: `${file}/${hash}`, file, kind: 'asset', hash, name: '' });
-  void countPending(); void sendAll();
+  await queue(file, hash); void countPending();
   return hash;
+}
+/** It is noted as on its way before it can be sent, or the news of its arrival could come first. */
+async function queue(file: string, hash: string) {
+  travels(file, hash, true);
+  try { await (await local()).put('uploads', { key: `${file}/${hash}`, file, kind: 'asset', hash, name: '' }); } catch (e) { travels(file, hash, false); throw e; }
+  void sendPictures();
 }
 /** A picture pasted from another document is on this device already, but the server needs it for this file too. */
 export async function claimAsset(file: string, hash: string) {
   const d = await local();
-  if (isAssetId(hash) && (await d.get('blobs', hash))) { await d.put('uploads', { key: `${file}/${hash}`, file, kind: 'asset', hash, name: '' }); void sendAll(); }
+  if (isAssetId(hash) && (await d.get('blobs', hash))) await queue(file, hash);
 }
 export async function loadAsset(file: string, hash: string): Promise<Blob | null> {
   if (!isAssetId(hash)) return null;

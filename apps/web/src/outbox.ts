@@ -9,6 +9,11 @@ export const outbox = { subscribe: (f: () => void) => { listeners.add(f); return
 export async function countPending() { const n = await pendingCount().catch(() => 0); if (n !== pending) { pending = n; listeners.forEach((f) => f()); } }
 function report(text: string) { if (text !== problem) { problem = text; listeners.forEach((f) => f()); } }
 
+/** Pictures that have not reached the server, by file. A file is not saved, and no PDF of it is complete, before they have. */
+const travelling = new Map<string, Set<string>>();
+export const picturesArrived = (file: string) => !travelling.get(file)?.size;
+export function travels(file: string, hash: string, on: boolean) { const s = travelling.get(file) ?? new Set(), was = s.size; if (on) s.add(hash); else s.delete(hash); if (s.size) travelling.set(file, s); else travelling.delete(file); if (!was !== !s.size) listeners.forEach((f) => f()); }
+
 let creating: Promise<void> | null = null;
 export const sendCreates = (): Promise<void> => (creating ??= (async () => {
   const d = await local();
@@ -19,9 +24,17 @@ export const sendCreates = (): Promise<void> => (creating ??= (async () => {
   }
 })().finally(() => { creating = null; }));
 
-async function sendUploads() {
-  const d = await local();
-  for (const u of await d.getAll('uploads')) {
+let carrying: Promise<void> | null = null, more = false;
+/** One at a time. What is asked for meanwhile is done right after. */
+function sendUploads(): Promise<void> {
+  if (carrying) { more = true; return carrying; }
+  return (carrying = (async () => { do { more = false; await carry(); } while (more); })().finally(() => { carrying = null; }));
+}
+/** Pictures do not wait for a large document that is being saved. */
+export const sendPictures = () => sendCreates().then(sendUploads).catch(() => { /* the timer tries again */ }).then(countPending);
+async function carry() {
+  const d = await local(), list = await d.getAll('uploads'); for (const u of list) if (u.kind === 'asset') travels(u.file, u.hash, true);
+  for (const u of list) {
     if (u.kind === 'content') continue;
     const blob = (await d.get('blobs', u.hash))?.blob;
     try {
@@ -29,9 +42,9 @@ async function sendUploads() {
     } catch (error) {
       if (!(error instanceof ApiError) || error.offline || error.status === 429 || error.status === 401 || error.status >= 500) throw error;
       // Full storage can be solved, so the picture waits. A refusal cannot, so it would only be asked for ever.
-      if (error.code === 'storage_full') { report(error.message); return; }
+      if (error.code === 'storage_full') { report(error.message); for (const x of list) travels(x.file, x.hash, false); return; }
     }
-    await d.delete('uploads', u.key);
+    await d.delete('uploads', u.key); travels(u.file, u.hash, false);
     if (u.kind === 'original') await d.delete('blobs', u.hash);
   }
   report('');
@@ -41,7 +54,7 @@ async function sendDocuments() {
   for (const { id } of await (await local()).getAll('unsent')) {
     if (openSessions.has(id)) continue;
     const session = new DocSession(id);
-    await session.whenSaved(30_000);
+    await session.whenSaved(30_000, false);
     session.destroy();
   }
 }
