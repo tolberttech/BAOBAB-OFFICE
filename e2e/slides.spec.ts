@@ -12,7 +12,7 @@ async function register(page: Page, name = 'Ama Mensah') {
 async function person(browser: Browser, name: string) { const context = await browser.newContext(), page = await context.newPage(); page.on('pageerror', (e) => { throw e; }); return { context, page, email: await register(page, name) }; }
 const saved = (page: Page) => expect(page.locator('.saved')).toHaveText('Saved'), stage = (page: Page) => page.getByRole('listbox', { name: /^Things on the slide/ }), thumbs = (page: Page) => page.getByRole('listbox', { name: 'Slides' }), thing = (page: Page, name: string | RegExp) => stage(page).getByRole('option', { name });
 const panel = async (page: Page, name: string) => { await page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name }).click(); return page.getByRole('complementary'); };
-async function start(page: Page, name = 'Blank presentation') { await page.getByRole('button', { name }).click(); await expect(stage(page).getByRole('option').first()).toBeVisible(); }
+async function start(page: Page, name = 'Blank presentation') { await page.getByRole('button', { name, exact: true }).click(); await expect(stage(page).getByRole('option').first()).toBeVisible(); }
 /** Clicks into an empty place and writes at once, as a person does. */
 const write = async (page: Page, n: number, ...lines: string[]) => { await stage(page).getByRole('option').nth(n).click(); for (const [i, l] of lines.entries()) { if (i) await page.keyboard.press('Enter'); await page.keyboard.type(l); } await expect(page.getByRole('textbox', { name: 'Words' })).toContainText(lines.at(-1)!); await page.keyboard.press('Escape'); };
 /** The editor puts the caret back once, just after it opens. A person is never that quick. */

@@ -196,7 +196,7 @@ export class Calculator {
     if (f.kept !== undefined && this.unknown(f.ast)) return f.kept;
     const p = f.sheet.place(f.key); if (!p) return null;
     const v = attempt(() => this.evaluate(f.ast!, f.sheet, p));
-    if (!isGrid(v)) return typeof v === 'number' && !Number.isFinite(v) ? err('#NUM!') : v ?? 0;
+    if (!isGrid(v)) return typeof v === 'number' ? (Number.isFinite(v) ? v + 0 : err('#NUM!')) : v ?? 0; // + 0: there is no “minus nothing”.
     if (v.rows === 1 && v.cols === 1) return v.at(0, 0) ?? 0;
     if (v.rows * v.cols > 200_000) return err('#NUM!');
     if (!f.many) this.spreads(f);

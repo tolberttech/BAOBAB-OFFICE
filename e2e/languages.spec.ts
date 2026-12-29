@@ -36,7 +36,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
   await page.getByRole('button', { name: fr('Project proposal') }).click(); await expect(page.getByRole('textbox', { name: fr('Document text') })).toBeVisible(); await expect(page.locator('.saved')).toHaveText(fr('Saved')); await shot('writer');
   await everyPanel('writer');
   await page.goto('/'); await page.getByRole('button', { name: fr('Monthly budget') }).click(); await expect(page.getByRole('grid')).toBeVisible(); await expect(page.locator('.saved')).toHaveText(fr('Saved')); await shot('sheets'); await everyPanel('sheets');
-  await page.goto('/'); await page.getByRole('button', { name: fr('Lesson') }).click(); await expect(page.locator('.saved')).toHaveText(fr('Saved')); await shot('slides'); await everyPanel('slides');
+  await page.goto('/'); await page.getByRole('button', { name: fr('Lesson'), exact: true }).click(); await expect(page.locator('.saved')).toHaveText(fr('Saved')); await shot('slides'); await everyPanel('slides');
   await page.goto('/'); await page.getByRole('button', { name: fr('Customer feedback') }).click(); await expect(page.locator('.saved')).toHaveText(fr('Saved')); await shot('forms'); await everyPanel('forms');
   for (const path of ['files', 'trash', 'teams', 'calendar', 'settings', 'organisation']) { await page.goto(`/${path}`); await expect(page.getByRole('heading').first()).toBeVisible(); await page.waitForLoadState('networkidle').catch(() => {}); await shot(path); if (path !== 'trash') await everyPanel(path); }
   await context.close();

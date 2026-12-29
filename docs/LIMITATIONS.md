@@ -82,7 +82,8 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 ## PDF
 
 - A signature is a drawing on the page, not a digital certificate that proves who signed.
-- Text that is already in a PDF cannot be rewritten. There is no recognition of words in scans, and nothing is blacked out for good.
+- Text that is already in a PDF cannot be rewritten. There is no recognition of words in scans.
+- Blacking out makes a new file. Each page with black on it becomes a picture at 200 dots an inch, so it is larger and its lines are less sharp when printed big. “Black out everywhere” finds text, not words inside pictures or scans, nor names written in another way: look through the pages. Pages without black stay as they were, with what may be hidden in them, such as layers.
 - A PDF with a password can be read but not changed.
 - Letters outside Western European alphabets are put in as a sharp picture, because the built-in PDF font lacks them. They look and print right, but cannot be searched.
 - When pages from another PDF are added, its form fields are not.

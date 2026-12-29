@@ -197,7 +197,7 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
           {panes.map((p) => (
             <div key={p.id} className="pane" style={{ left: side + p.x, top: high + p.y, width: p.w, height: p.h }}>
               <div className="move" style={{ transform: `translate(${-p.x - p.dx}px, ${-p.y - p.dy}px)` }}>
-                <Cells book={book} s={s} version={book.version} id={p.id} low={p.dx || p.x ? fc : 0} r1={p.r1} r2={p.r2} c1={p.c1} c2={p.c2} />
+                <Cells book={book} s={s} version={book.version} id={p.id} low={p.dx ? fc : 0} r1={p.r1} r2={p.r2} c1={p.c1} c2={p.c2} />
                 {marks.filter((m) => meets(m.q, p)).map((m, i) => <div key={m.name ? `${m.name} ${rangeName(m.q)}` : i} className={m.dashed ? 'mark dashed' : 'mark'} style={{ ...box(s, m.q), '--c': m.color } as CSSProperties}>{m.name && <span>{m.name}</span>}</div>)}
                 {!typing && !single && meets(q, p) && <div className="chosen" style={box(s, q)} />}{!typing && qs.length > 1 && qs.slice(0, -1).filter((x) => meets(x, p)).map((x) => <div key={rangeName(x)} className="chosen" style={box(s, x)} />)}
                 {meets(activeBox, p) && <div className="active" style={box(s, activeBox)} />}
@@ -240,7 +240,7 @@ const lineCss = (b: string) => { const [kind, color] = b.split(' ') as [string, 
 const on = (fill: string) => { const n = parseInt(fill.slice(1), 16), l = (v: number) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * l(n >> 16) + 0.7152 * l((n >> 8) & 255) + 0.0722 * l(n & 255) > 0.18 ? undefined : '#ffffff'; };
 
 /** The cells of one pane. Drawn again only when the workbook changes or other cells come into view. */
-export const Cells = memo(function Cells({ book, s, id, low, r1, r2, c1, c2 }: { book: Book; s: SheetView; version: number; id: string; /** The first column that is not drawn by another pane. */ low: number; r1: number; r2: number; c1: number; c2: number }) {
+export const Cells = memo(function Cells({ book, s, id, low, r1, r2, c1, c2 }: { book: Book; s: SheetView; version: number; id: string; /** The first column whose text may reach into this pane: once it is scrolled, not what stands in the held columns. */ low: number; r1: number; r2: number; c1: number; c2: number }) {
   const rows: ReactNode[] = [], merges = s.merges.filter((m) => meets(m, { r1, r2, c1, c2 }));
   for (let r = r1; r <= r2; r++) {
     const top = s.tops[r]!, height = s.tops[r + 1]! - top; if (!height) continue;

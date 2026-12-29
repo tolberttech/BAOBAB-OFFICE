@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
-import { PDFDocument, PDFName, StandardFonts } from 'pdf-lib';
+import { decodePDFRawStream, PDFDocument, PDFName, PDFRawStream, PDFString, StandardFonts } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { flatten } from '../src/pdf/clean.ts';
 import { joinPdfs, LockedPdf, spot, takePages, writePdf, type Mark, type PageOf, type Work } from '../src/pdf/edit.ts';
 
 async function sample(names: string[], more?: (d: PDFDocument) => Promise<void> | void) { const d = await PDFDocument.create(), f = await d.embedFont(StandardFonts.Helvetica); for (const n of names) d.addPage([400, 600]).drawText(n, { x: 40, y: 540, font: f, size: 18 }); d.setTitle('Sample'); await more?.(d); return d.save(); }
@@ -52,4 +53,20 @@ test('PDFs and pictures are joined; a protected or damaged PDF is refused in pla
   const got = await read(await joinPdfs([{ type: 'pdf', bytes: await sample(['One', 'Two']) }, { type: 'picture', bytes: png() }, { type: 'pdf', bytes: await sample(['Three']) }])); assert.deepEqual(got.map((p) => p.text.join()), ['One', 'Two', '', 'Three']);
   await assert.rejects(joinPdfs([{ type: 'pdf', bytes: new TextEncoder().encode('not a pdf') }]), /damaged/);
   const locked = await sample(['x'], (d) => { d.context.trailerInfo.Encrypt = d.context.register(d.context.obj({ Filter: 'Standard', V: 1 })); }); await assert.rejects(joinPdfs([{ type: 'pdf', bytes: locked }]), LockedPdf);
+});
+
+/** Everything in a file, unpacked: what somebody finds who digs in it. */
+async function inside(bytes: Uint8Array) { const d = await PDFDocument.load(bytes); let all = Buffer.from(bytes).toString('latin1'); for (const [, o] of d.context.enumerateIndirectObjects()) all += `\n${o instanceof PDFRawStream ? `${o.dict.toString()} ${/JPX|DCT/.test(o.dict.toString()) ? '' : Buffer.from(decodePDFRawStream(o).decode()).toString('latin1')}` : o.toString()}`; return all; }
+const hex = (s: string) => Buffer.from(s, 'latin1').toString('hex').toUpperCase();
+
+test('a page that is taken out is gone from the file, with its fields', async () => {
+  const a = await sample(['One', 'Secret page', 'Three'], (d) => { const f = d.getForm(), x = f.createTextField('hidden'); x.setText('Secret answer'); x.addToPage(d.getPage(1), { x: 40, y: 400, width: 200, height: 20 }); f.createTextField('kept').addToPage(d.getPage(2), { x: 40, y: 400, width: 200, height: 20 }); }), [one, two, three] = pages(3) as [PageOf, PageOf, PageOf];
+  assert.ok((await inside(a)).includes(hex('Secret page'))); const out = await writePdf({ pages: [three, one], values: {} }, { sources: [a], pictures: new Map() }), all = await inside(out); assert.ok(two);
+  assert.ok(!all.includes(hex('Secret page')) && !/Secret/.test(all)); assert.ok(all.includes(hex('Three'))); assert.deepEqual((await PDFDocument.load(out)).getForm().getFields().map((f) => f.getName()), ['kept']); assert.deepEqual((await read(out)).map((p) => p.text.join()), ['Three', 'One']);
+});
+
+test('a page that becomes a picture keeps only the words it is given, in any script', async () => {
+  const a = await sample(['One', 'Secret page', 'Three'], (d) => { d.setAuthor('Secret Author'); d.catalog.set(PDFName.of('Outlines'), d.context.register(d.context.obj({ Type: 'Outlines', Title: PDFString.of('Secret bookmark') }))); d.catalog.set(PDFName.of('Metadata'), d.context.register(d.context.stream('Secret data'))); });
+  const long = String.fromCodePoint(...Array.from({ length: 300 }, (_, i) => 0x4e00 + i)), out = await flatten(a, new Map([[1, { picture: png(), w: 400, h: 600, words: [{ text: 'Ẹ káàárọ̀ ₦500', x: 40, y: 300, size: 12, width: 90, angle: 0 }, { text: long, x: 40, y: 200, size: 12, width: 300, angle: 0 }, { text: 'up', x: 50, y: 60, size: 10, width: 11, angle: 90 }] }]])), got = await read(out), all = await inside(out);
+  assert.deepEqual(got.map((p) => p.text), [['One'], ['Ẹ káàárọ̀ ₦500', long, 'up'], ['Three']]); assert.deepEqual(got[1]!.at[0]!.slice(4), [40, 300]); assert.ok(!/Secret/.test(all) && !all.includes(hex('Secret page')));
 });

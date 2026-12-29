@@ -1,4 +1,4 @@
-import { Building2, CalendarDays, Clock, CloudOff, FilePlus2, FileSpreadsheet, FolderOpen, ListChecks, LogOut, Menu, MessagesSquare, Presentation, Search, Settings as Gear, Star, Trash2, Upload, Users } from 'lucide-react';
+import { Building2, CalendarDays, ChevronDown, ChevronUp, Clock, CloudOff, FilePlus2, FileSpreadsheet, FolderOpen, ListChecks, LogOut, Menu, MessagesSquare, Presentation, Search, Settings as Gear, Star, Trash2, Upload, Users } from 'lucide-react';
 import { Soon } from './calendar/Soon.tsx';
 import { calendarStore } from './calendar/store.ts';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -28,7 +28,7 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
   const at = /^folder\/([0-9a-f-]{36})$/.exec(path)?.[1] ?? null, view = VIEWS.find((v) => v.id === (at ? 'mine' : path)) ?? VIEWS[0]!, listing = useFiles(view.id, at), { files, offline, load } = listing;
   const teams = teamStore(user), called = useSyncExternalStore(teams.subscribe, () => teams.unread);
   const pending = useSyncExternalStore(outbox.subscribe, outbox.pending), problem = useSyncExternalStore(outbox.subscribe, outbox.problem);
-  const [storage, setStorage] = useState<{ used: number; limit: number } | null>(null), [nav, setNav] = useState(false), [kinds, setKinds] = useState<Kinds>(() => (localStorage.getItem('baobab-templates') as Kinds | null) ?? 'all'), [over, setOver] = useState(false);
+  const [storage, setStorage] = useState<{ used: number; limit: number } | null>(null), [nav, setNav] = useState(false), [kinds, setKinds] = useState<Kinds>(() => (localStorage.getItem('baobab-templates') as Kinds | null) ?? 'all'), [over, setOver] = useState(false), [every, setEvery] = useState(false);
   useEffect(() => { workIn(at); return () => workIn(null); }, [at]);
   useEffect(() => { document.title = `${t(view.label)} · Baobab Office`; setNav(false); }, [view]);
   useEffect(() => { void load(); }, [pending, load]);
@@ -60,8 +60,8 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
           {problem && <p className="notice error">{problem}</p>}
           {view.id === 'recent' && <Soon store={calendarStore(user, teamStore(user))} teams={teamStore(user)} />}
           {view.id === 'recent' && (
-            <><div className="kinds" role="group" aria-label={t('What to start')}>{([['all', t('All')], ['document', t('Documents')], ['spreadsheet', t('Spreadsheets')], ['presentation', t('Presentations')], ['form', t('Forms')]] as [Kinds, string][]).map(([k, name]) => <button key={k} type="button" aria-pressed={kinds === k} onClick={() => { localStorage.setItem('baobab-templates', k); setKinds(k); }}>{name}</button>)}</div>
-            <section className="start" aria-label={t('Start something new')}>
+            <><div className="kinds" role="group" aria-label={t('What to start')}>{([['all', t('All')], ['document', t('Documents')], ['spreadsheet', t('Spreadsheets')], ['presentation', t('Presentations')], ['form', t('Forms')]] as [Kinds, string][]).map(([k, name]) => <button key={k} type="button" aria-pressed={kinds === k} onClick={() => { localStorage.setItem('baobab-templates', k); setKinds(k); }}>{name}</button>)}<button type="button" className="more" aria-expanded={every} onClick={() => setEvery(!every)}>{every ? t('Show fewer') : t('Show all templates')}{every ? <ChevronUp /> : <ChevronDown />}</button></div>
+            <section className={every ? 'start every' : 'start'} aria-label={t('Start something new')}>
               {only('document') && <button type="button" onClick={() => newDocument(user)}><span className="thumb blank"><FilePlus2 /></span><b>{t('Blank document')}</b></button>}
               <button type="button" onClick={() => importPicked(user)}><span className="thumb open"><Upload /></span><b>{t('Open an Office file')}</b></button>
               {only('spreadsheet') && <button type="button" onClick={() => newSpreadsheet(user)}><span className="thumb blank sheet"><FileSpreadsheet /></span><b>{t('Blank spreadsheet')}</b></button>}
@@ -69,7 +69,7 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
               {only('presentation') && SLIDE_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => { const c = THEMES.find((h) => h.id === x.theme)!.colors; return <button type="button" key={x.id} onClick={() => newPresentation(user, x.id)} title={t(x.about)}><span className="thumb deck" aria-hidden="true" style={{ '--d': c.dk2, '--a': c.a1, '--b': c.a3 } as React.CSSProperties}><i /><i /><i /></span><b>{t(x.name)}</b></button>; })}
               {only('form') && <button type="button" onClick={() => newForm(user)}><span className="thumb blank forms-blank"><ListChecks /></span><b>{t('Blank form')}</b></button>}
               {only('form') && FORM_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => <button type="button" key={x.id} onClick={() => newForm(user, x.id)} title={t(x.about)}><span className="thumb forms-thumb" data-color={x.color} aria-hidden="true"><i /><i /><i /><i /></span><b>{t(x.name)}</b></button>)}
-              {only('spreadsheet') && SHEET_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => <button type="button" key={x.id} onClick={() => newSpreadsheet(user, x.id)} title={t(x.about)}><span className="thumb table" aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <i key={i} />)}</span><b>{t(x.name)}</b></button>)}
+              {only('spreadsheet') && SHEET_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => <button type="button" key={x.id} onClick={() => newSpreadsheet(user, x.id)} title={t(x.about)}><span className={`thumb table s-${x.id}`} aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <i key={i} />)}</span><b>{t(x.name)}</b></button>)}
               {only('document') && TEMPLATES.map((x) => <button type="button" key={x.id} onClick={() => newDocument(user, x.id)} title={t(x.about)}><span className={`thumb t-${x.id}`} aria-hidden="true"><i /><i /><i /><i /><i /></span><b>{t(x.name)}</b></button>)}
             </section></>
           )}

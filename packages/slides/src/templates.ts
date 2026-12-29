@@ -43,5 +43,22 @@ export const SLIDE_TEMPLATES: SlideTemplate[] = [
     slide(t, 'titleOnly', { title: 'Programme', items: [table([['Time', 'What', 'Who'], ['09:00', 'Words of welcome', ''], ['09:30', '', ''], ['11:00', 'Break', ''], ['11:30', '', '']], 70, 170, 1140)] }),
     slide(t, 'section', { title: '[Next speaker]', subtitle: '[What they will talk about]' }),
     slide(t, 'quote', { title: 'Thank you for coming', subtitle: 'Next meeting: [date and place]' })]); } },
+  { id: 'defence', name: 'Thesis defence', about: 'Question, method, results and conclusion for a jury', theme: 'coast', make: () => { const t = T('coast'); return deck('Thesis defence', t, [
+    slide(t, 'title', { title: '[Title of the thesis]', subtitle: '[Your name] · [University] · [Date]', notes: 'Greet the jury, thank your supervisor, and say how long you will speak.' }),
+    slide(t, 'content', { title: 'Why this matters', body: ['What is already known', 'What nobody has answered yet', 'Who needs the answer'] }),
+    slide(t, 'quote', { title: '[Your question in one sentence]', subtitle: 'The question of this thesis' }),
+    slide(t, 'two', { title: 'How I worked', body: ['Where and when', 'Who took part, and how many'], body2: ['How the data was collected', 'How it was analysed'] }),
+    slide(t, 'titleOnly', { title: 'What I found', items: [chart('column', 'Main result (example numbers)', [[null, 'Group A', 'Group B'], ['Before', 42, 41], ['After', 68, 45]], [120, 160, 1040, 460])], notes: 'Say what the picture shows before you explain it.' }),
+    slide(t, 'content', { title: 'What it means', body: ['The answer to the question', 'How it fits with earlier work', 'What it does not show'] }),
+    slide(t, 'content', { title: 'Conclusion', body: ['In one sentence', 'What should be done with it', 'What to study next'] }),
+    slide(t, 'quote', { title: 'Thank you', subtitle: 'I am glad to answer your questions' })]); } },
+  { id: 'training', name: 'Training', about: 'A workshop: programme, steps, practice and rules', theme: 'savanna', make: () => { const t = T('savanna'); return deck('Training', t, [
+    slide(t, 'title', { title: '[Name of the training]', subtitle: '[Trainer] · [Date and place]' }),
+    slide(t, 'titleOnly', { title: 'Today', items: [table([['Time', 'What', 'How'], ['09:00', 'Getting to know each other', 'In pairs'], ['09:30', '[First topic]', 'Talk'], ['11:00', 'Break', ''], ['11:15', '[Second topic]', 'Practice'], ['12:30', 'Questions and next steps', 'Together']], 70, 170, 1140)] }),
+    slide(t, 'content', { title: 'After today you can', body: ['[Something people will do differently at work]', '[A second thing]', '[A third thing]'] }),
+    slide(t, 'section', { title: '[First topic]', subtitle: 'About 45 minutes' }),
+    slide(t, 'two', { title: 'Do and do not', body: ['Do: …', 'Do: …'], body2: ['Do not: …', 'Do not: …'] }),
+    slide(t, 'content', { title: 'Now you', body: ['Make groups of three', 'Take the example on the sheet', 'Ten minutes, then one of you tells us'], notes: 'Walk around. Help with questions, not with answers.' }),
+    slide(t, 'content', { title: 'What will you do on Monday?', body: ['Write down one thing', 'Tell it to your neighbour', 'Put the day in your calendar'] })]); } },
 ];
 export { layoutItems };

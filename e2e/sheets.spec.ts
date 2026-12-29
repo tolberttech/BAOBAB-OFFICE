@@ -316,3 +316,12 @@ test('a timeline counts one month, several drawn over, or any two days', async (
   await line.getByLabel('To', { exact: true }).fill('2026-02-05'); await total('180'); await line.getByLabel('From', { exact: true }).fill(''); await expect(line).toContainText('up to 5 Feb 2026'); await expect(page.getByRole('region', { name: 'Only count' })).toContainText('up to 5 Feb 2026');
   await page.keyboard.press('Escape'); await saved(page); await page.reload(); await page.getByRole('tab', { name: 'Pivot table' }).click(); await expect(line).toContainText('up to 5 Feb 2026'); await line.getByRole('button', { name: 'Remove this timeline' }).click(); await expect(line).toHaveCount(0);
 });
+
+test('all templates at once, and a project plan that draws its own bars', async ({ page }) => {
+  await register(page); await page.getByRole('button', { name: 'Spreadsheets', exact: true }).click(); const more = page.getByRole('button', { name: 'Show all templates' }), plan = page.getByRole('button', { name: 'Project plan', exact: true });
+  await expect(plan).not.toBeInViewport(); await more.click(); await expect(page.getByRole('button', { name: 'Show fewer' })).toHaveAttribute('aria-expanded', 'true'); await expect(plan).toBeInViewport(); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/gallery.png` });
+  await plan.click(); await expect(cell(page, 'A1')).toBeVisible(); await enter(page, 'A5', 'Dig'); await enter(page, 'C5', '2026-03-04'); await enter(page, 'D5', '10'); await enter(page, 'E5', '100%');
+  const fill = (a: string) => cell(page, a).evaluate((e) => getComputedStyle(e).backgroundColor), green = 'rgb(159, 207, 179)'; await expect(cell(page, 'G4')).toHaveText('2 Mar'); await expect.poll(() => fill('G5')).toBe(green); expect(await fill('H5')).toBe(green); expect(await fill('I5')).not.toBe(green);
+  // Words under the title run on past the column that is held. Once the rest has moved away they end there.
+  const note = page.locator('.pane .words', { hasText: 'The bars draw themselves' }); await expect(note).toHaveCount(2); await page.locator('.grid').evaluate((e) => { e.scrollLeft = 400; }); await expect(note).toHaveCount(1);
+});

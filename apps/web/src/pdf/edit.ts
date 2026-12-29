@@ -3,6 +3,7 @@
  * A mark stands at a point of the page in the page's own measure (points, upwards), turned by `angle`. Inside, it is drawn from its top left corner,
  * downwards, so the screen and the finished file use the same numbers.
  */
+import { forget } from './clean.ts';
 import { BlendMode, degrees, LineCapStyle, PDFDocument, PDFHexString, PDFName, PDFString, rgb, StandardFonts, type PDFFont, type PDFPage } from 'pdf-lib';
 
 interface Place { id: string; x: number; y: number; angle: number; w: number; h: number }
@@ -11,6 +12,8 @@ export type Mark = Place & (
   /** Lines drawn by hand: each is x, y, x, y … */
   | { kind: 'ink'; lines: number[][]; width: number; color: string }
   | { kind: 'light'; color: string }
+  /** Black, with nothing left behind it. Not drawn here: see black.ts. */
+  | { kind: 'black' }
   | { kind: 'picture'; asset: string }
   | { kind: 'note'; text: string; by: string });
 /** A page: the `n`th of one of the sources, turned by `turn` more than the page itself says. */
@@ -59,12 +62,13 @@ export async function writePdf(work: Work, { sources, pictures, words }: Means):
     used.add(key);
   }
   const same = final.length === first.length && final.every((p, n) => p === first[n]);
-  if (!same) { for (let n = first.length - 1; n >= 0; n--) doc.removePage(n); for (const p of final) doc.addPage(p); }
+  if (!same) { for (let n = first.length - 1; n >= 0; n--) doc.removePage(n); for (const p of final) doc.addPage(p); await forget(doc, first.filter((p) => !final.includes(p))); }
   const drawn = new Map<string, Awaited<ReturnType<PDFDocument['embedPng']>>>();
   const picture = async (id: string, bytes: Uint8Array) => { if (!drawn.has(id)) drawn.set(id, isPng(bytes) ? await doc.embedPng(bytes) : await doc.embedJpg(bytes)); return drawn.get(id)!; };
   for (const [n, p] of work.pages.entries()) {
     const page = final[n]!; if (p.turn) page.setRotation(degrees((((page.getRotation().angle + p.turn) % 360) + 360) % 360));
     for (const m of p.marks) {
+      if (m.kind === 'black') continue;
       const at = { x: m.x, y: m.y, rotate: degrees(m.angle) }, [x, y] = spot(m, 0, m.h), box = { x, y, width: m.w, height: m.h, rotate: degrees(m.angle) };
       if (m.kind === 'ink') for (const l of m.lines) page.drawSvgPath(linePath(l), { ...at, borderColor: paint(m.color), borderWidth: m.width, borderLineCap: LineCapStyle.Round });
       else if (m.kind === 'light') page.drawSvgPath(`M0 0H${m.w}V${m.h}H0Z`, { ...at, color: paint(m.color), opacity: 0.45, blendMode: BlendMode.Multiply });
