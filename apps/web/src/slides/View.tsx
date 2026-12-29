@@ -2,7 +2,8 @@
 import './look.css';
 import { ImagePlus } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
-import { backOf, behind, cellLook, chartOf, decoration, DIMMED, GROWN, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, partsOf, shapePath, SLOTS, stepsOf, usual, type Blend, type ChartItem, type Color, type DiagramItem, type Item, type Moment, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
+import { backOf, behind, cellLook, chartOf, decoration, DIMMED, GROWN, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, partsOf, shapePath, SLOTS, stepsOf, usual, type Art, type Blend, type ChartItem, type Color, type DiagramItem, type Item, type Moment, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
+import { BentWords } from './Bent.tsx';
 import { assetUrl } from '../assets.ts';
 import { FALLBACK } from '../fonts.ts';
 import { locale, t } from '../i18n.ts';
@@ -30,12 +31,16 @@ export const fits = new Map<string, number>();
 
 // ---- Words -------------------------------------------------------------------------------------------------------------
 
+/** Words that change colour, or have an outline or a glow. `base` is the colour they begin with. */
+export const artStyle = (art: Art | undefined, base?: Color): CSSProperties => (!art ? {} : { ...(art.to && base ? { backgroundImage: `linear-gradient(${(art.dir ?? 0) + 90}deg, ${css(base)}, ${css(art.to)})`, backgroundClip: 'text', WebkitTextFillColor: 'transparent', caretColor: css(base) } : {}), ...(art.edge ? { WebkitTextStroke: `${art.edgeW ?? 1}px ${css(art.edge)}` } : {}), ...(art.glow ? { filter: `drop-shadow(0 0 ${(art.glowR ?? 8) / 3}px ${css(art.glow)}) drop-shadow(0 0 ${(art.glowR ?? 8) / 2}px color-mix(in srgb, ${css(art.glow)} 55%, transparent))` } : {}) });
+/** Counts how often new fonts arrived, because words are then measured again. */
+export function useFonts(): number { const [fonts, setFonts] = useState(0); useEffect(() => { const f = () => setFonts((n) => n + 1); document.fonts.addEventListener('loadingdone', f); return () => document.fonts.removeEventListener('loadingdone', f); }, []); return fonts; }
 export function wordsStyle(i: ShapeItem, slide: Pick<Slide, 'bg' | 'blend'>, theme: Theme): CSSProperties {
   const at = [0, 1, 2, 3, 4].map((l) => usual(i, l, slide, theme)), one = at[0]!;
-  return { ...Object.fromEntries(at.flatMap((u, l) => [[`--s${l}`, `${u.size}pt`], [`--b${l}`, `${u.before}pt`]])), color: css(one.color), fontFamily: family(one.font), fontWeight: one.b ? 700 : 400 } as CSSProperties;
+  return { ...Object.fromEntries(at.flatMap((u, l) => [[`--s${l}`, `${u.size}pt`], [`--b${l}`, `${u.before}pt`]])), color: css(one.color), fontFamily: family(one.font), fontWeight: one.b ? 700 : 400, ...artStyle(i.art, one.color) } as CSSProperties;
 }
 export const paraStyle = (p: Omit<Para, 'runs'>): CSSProperties => { const l = p.level ?? 0, list = !!p.list; return { textAlign: p.align, lineHeight: p.line ? p.line * LINE : undefined, fontSize: l ? `calc(var(--s${l}) * var(--fit, 1))` : undefined, marginTop: p.before !== undefined ? `${p.before}pt` : `var(--b${l})`, marginBottom: p.after ? `${p.after}pt` : undefined, paddingInlineStart: l * INDENT + (list ? HANG : 0) || undefined, '--in': `${l * INDENT}px` } as CSSProperties; };
-export const lookStyle = (r: Pick<Run, 'color' | 'size' | 'font'>): CSSProperties => ({ color: r.color && css(r.color), fontSize: r.size ? `calc(${r.size}pt * var(--fit, 1))` : undefined, fontFamily: r.font && family(r.font) });
+export const lookStyle = (r: Pick<Run, 'color' | 'size' | 'font'>): CSSProperties => ({ color: r.color && css(r.color), WebkitTextFillColor: r.color && css(r.color), fontSize: r.size ? `calc(${r.size}pt * var(--fit, 1))` : undefined, fontFamily: r.font && family(r.font) });
 const RunView = ({ r, live }: { r: Run; live?: boolean }) => {
   const style: CSSProperties = { ...lookStyle(r), fontWeight: r.b ? 700 : undefined, fontStyle: r.i ? 'italic' : undefined, textDecoration: [r.u && 'underline', r.s && 'line-through'].filter(Boolean).join(' ') || undefined };
   return r.link ? (live ? <a style={style} href={r.link} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>{r.text}</a> : <span className="link" style={style}>{r.text}</span>) : <span style={style}>{r.text}</span>;
@@ -46,8 +51,7 @@ export function Words({ i, slide, theme, live, state }: { i: ShapeItem; slide: S
 }
 /** Makes the words of a place smaller when there are too many of them, as PowerPoint does. */
 export function useFit(ref: React.RefObject<HTMLElement | null>, i: ShapeItem, slide: Pick<Slide, 'id' | 'bg' | 'blend'>, theme: Theme) {
-  const [fonts, setFonts] = useState(0);
-  useEffect(() => { const f = () => setFonts((n) => n + 1); document.fonts.addEventListener('loadingdone', f); return () => document.fonts.removeEventListener('loadingdone', f); }, []);
+  const fonts = useFonts();
   useLayoutEffect(() => {
     const el = ref.current; if (!el) return; const key = `${slide.id}:${i.id}`, room = i.h - 2 * (i.pad?.[1] ?? 5), set = (f: number) => { if (f === 1) el.style.removeProperty('--fit'); else el.style.setProperty('--fit', String(f)); };
     set(1); if (!i.role || el.offsetHeight <= room + 1) { fits.delete(key); return; }
@@ -83,7 +87,7 @@ function ShapeView({ i, slide, theme, live, hide, hints, state }: { i: ShapeItem
   const [px, py] = i.pad ?? [10, 5], drawn = !!i.fill || (!!i.line && i.lineW !== 0), id = useId(), hint = hints && !hide && i.role && isEmptyText(i.text);
   return <>
     {drawn && <svg className="shape" width={i.w} height={i.h} aria-hidden="true" style={{ filter: cast(i), transform: i.flipH || i.flipV ? `scale(${i.flipH ? -1 : 1}, ${i.flipV ? -1 : 1})` : undefined }}>{i.fill && i.blend && <Gradient id={id} i={i} />}<path d={shapePath(i)} fill={i.fill && i.blend ? `url(#${CSS.escape(id)})` : css(i.fill)} fillOpacity={i.clear ? 1 - i.clear / 100 : undefined} stroke={css(i.line)} strokeWidth={i.line ? i.lineW ?? 1 : undefined} strokeDasharray={i.dash && `${(i.lineW ?? 1) * 4} ${(i.lineW ?? 1) * 3}`} strokeLinejoin="round" /></svg>}
-    <div className="text" data-v={i.v ?? (i.role ? 'top' : 'middle')} data-hint={hint ? t(HINTS[i.role!]) : undefined} style={{ padding: `${py}px ${px}px`, filter: drawn ? undefined : cast(i), visibility: hide ? 'hidden' : undefined }}>{hint ? <div className="deck-words ghost" style={{ ...wordsStyle(i, slide, theme), textAlign: i.text[0]?.align }}><p data-level={0}>{t(HINTS[i.role!])}</p></div> : <Words i={i} slide={slide} theme={theme} live={live} state={state} />}</div>
+    <div className="text" data-bent={!!i.art?.bend && !hide && !hint || undefined} data-v={i.v ?? (i.role ? 'top' : 'middle')} data-hint={hint ? t(HINTS[i.role!]) : undefined} style={{ padding: `${py}px ${px}px`, filter: drawn ? undefined : cast(i), visibility: hide ? 'hidden' : undefined }}>{hint ? <div className="deck-words ghost" style={{ ...wordsStyle(i, slide, theme), textAlign: i.text[0]?.align }}><p data-level={0}>{t(HINTS[i.role!])}</p></div> : i.art?.bend && !hide ? <BentWords i={i} slide={slide} theme={theme} /> : <Words i={i} slide={slide} theme={theme} live={live} state={state} />}</div>
   </>;
 }
 export const boxStyle = (i: Item): CSSProperties => ({ left: i.x, top: i.y, width: i.w, height: i.h, transform: i.rot ? `rotate(${i.rot}deg)` : undefined });

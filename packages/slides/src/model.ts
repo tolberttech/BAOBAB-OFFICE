@@ -8,6 +8,7 @@ import { cleanGrid, type ChartGrid } from '@baobab/sheets/gridchart';
 export { cleanGrid, type ChartGrid };
 import { cleanActing, STILL, type Acting } from './acts.ts';
 import { settle, SIDES, type Axes, type Side } from './lines.ts';
+import { BENDS, type Art } from './art.ts';
 import { cleanFont, isAssetId, safeLink } from '@baobab/docs';
 
 export type Slot = 'dk1' | 'lt1' | 'dk2' | 'lt2' | 'a1' | 'a2' | 'a3' | 'a4' | 'a5' | 'a6';
@@ -35,7 +36,7 @@ export interface Blend { to: Color; dir: number }
 /** `far` is how far the shadow falls, `dir` where to, in degrees as seen on the slide, `clear` how much shows through. */
 export interface Shadow { blur: number; far: number; dir: number; color: Color; clear: number }
 export const SHADOWS = { soft: { blur: 14, far: 4, dir: 90, color: '#000000', clear: 65 }, far: { blur: 26, far: 14, dir: 90, color: '#000000', clear: 68 }, hard: { blur: 0, far: 8, dir: 45, color: '#000000', clear: 70 } } as const satisfies Record<string, Shadow>;
-export interface Words { text: Para[]; v?: 'top' | 'middle' | 'bottom'; /** The usual look of the words, where a run says nothing else. */ size?: number; color?: Color; font?: string; /** 0 takes away the boldness a theme gives. */ bold?: 0 | 1 }
+export interface Words { text: Para[]; v?: 'top' | 'middle' | 'bottom'; /** The usual look of the words, where a run says nothing else. */ size?: number; color?: Color; font?: string; /** 0 takes away the boldness a theme gives. */ bold?: 0 | 1; /** Decorative lettering. */ art?: Art }
 export interface ShapeItem extends Box, Words { kind: 'shape'; shape: ShapeName; /** An outline drawn by hand, on a grid of 10000 by 10000. */ path?: string; fill?: Color; blend?: Blend; shadow?: Shadow; /** How much shows through, 0 to 100. */ clear?: number; line?: Color; lineW?: number; dash?: 1; /** The space inside the edges. */ pad?: [number, number]; /** Writes the number of the slide or the day by itself, or is the line of words at the bottom. */ auto?: 'number' | 'date' | 'footer' }
 export interface Hold { id: string; side: Side }
 export interface LineItem extends Box { kind: 'line'; line: Color; lineW: number; dash?: 1; start?: 1; end?: 1; /** Corners or a curve instead of a straight line. */ bend?: 'elbow' | 'curve'; axes?: Axes; /** The things it hangs on. */ from?: Hold; to?: Hold }
@@ -178,6 +179,10 @@ const tidy = <T extends object>(o: T): T => { for (const k of Object.keys(o) as 
 const flag = (v: unknown) => (v ? 1 as const : undefined);
 
 const cleanBlend = (v: unknown): Blend | undefined => { const o = obj(v), to = cleanColor(o.to); return to && { to, dir: ((Math.round(num(o.dir, -3600, 3600, 0)) % 360) + 360) % 360 }; };
+const cleanArt = (v: unknown): Art | undefined => {
+  const o = obj(v), to = cleanColor(o.to), edge = cleanColor(o.edge), glow = cleanColor(o.glow), bend = one(o.bend, BENDS);
+  return to || edge || glow || bend ? { ...(to ? { to, dir: ((Math.round(num(o.dir, -3600, 3600, 0)) % 360) + 360) % 360 } : {}), ...(edge ? { edge, edgeW: num(o.edgeW, 0.25, 20, 1) } : {}), ...(glow ? { glow, glowR: num(o.glowR, 1, 60, 8) } : {}), ...(bend ? { bend } : {}) } : undefined;
+};
 const cleanShadow = (v: unknown): Shadow | undefined => (v && typeof v === 'object' ? (({ blur, far, dir, color, clear }: Raw) => ({ blur: num(blur, 0, 200, 10), far: num(far, 0, 200, 4), dir: ((num(dir, -3600, 3600, 90) % 360) + 360) % 360, color: cleanColor(color) ?? '#000000', clear: num(clear, 0, 100, 65) }))(obj(v)) : undefined);
 /** Joined cells that fit the table and do not run into each other. */
 const cleanJoins = (v: unknown, rows: number, cols: number): Join[] | undefined => {
@@ -230,7 +235,7 @@ export function cleanItem(raw: unknown): Item | null {
   switch (r.kind) {
     case 'shape': {
       const pad = Array.isArray(r.pad) ? [num(r.pad[0], 0, 500, 10), num(r.pad[1], 0, 500, 5)] as [number, number] : undefined;
-      return tidy({ kind: 'shape', ...box, shape: one(r.shape, SHAPES) ?? 'rect', path: cleanPath(r.path), fill: cleanColor(r.fill), blend: r.fill ? cleanBlend(r.blend) : undefined, shadow: cleanShadow(r.shadow), clear: num(r.clear, 0, 100, 0) || undefined, line: cleanColor(r.line), lineW, dash: flag(r.dash), pad, text: cleanText(r.text), v: one(r.v, ['top', 'middle', 'bottom'] as const), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, color: cleanColor(r.color), font: cleanFont(r.font) ?? undefined, bold: r.bold === 0 || r.bold === 1 ? r.bold : undefined, auto: one(r.auto, ['number', 'date', 'footer'] as const) }) as ShapeItem;
+      return tidy({ kind: 'shape', ...box, shape: one(r.shape, SHAPES) ?? 'rect', path: cleanPath(r.path), fill: cleanColor(r.fill), blend: r.fill ? cleanBlend(r.blend) : undefined, shadow: cleanShadow(r.shadow), clear: num(r.clear, 0, 100, 0) || undefined, line: cleanColor(r.line), lineW, dash: flag(r.dash), pad, text: cleanText(r.text), v: one(r.v, ['top', 'middle', 'bottom'] as const), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, color: cleanColor(r.color), font: cleanFont(r.font) ?? undefined, bold: r.bold === 0 || r.bold === 1 ? r.bold : undefined, art: cleanArt(r.art), auto: one(r.auto, ['number', 'date', 'footer'] as const) }) as ShapeItem;
     }
     case 'line': return tidy({ kind: 'line', ...box, line: cleanColor(r.line) ?? 'dk1', lineW: lineW || 2, dash: flag(r.dash), start: flag(r.start), end: flag(r.end), bend: one(r.bend, ['elbow', 'curve'] as const), axes: r.bend ? one(r.axes, ['hh', 'vv', 'hv', 'vh'] as const) : undefined, from: cleanHold(r.from), to: cleanHold(r.to) }) as LineItem;
     case 'picture': {

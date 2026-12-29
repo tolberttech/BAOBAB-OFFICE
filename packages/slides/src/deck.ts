@@ -213,7 +213,7 @@ export class Deck {
   removeLayout(l: OwnLayout): boolean { if (this.read().slides.some((s) => s.layout === l)) return false; this.run(() => this.slides.delete(masterId(l))); return true; }
   /** Gives a layout its usual places back, also on the slides that followed it. */
   resetMaster(k: MasterPage) {
-    const p = this.read(), m = masterOf(p, k); if (!m || isOwn(k)) return; const plain = plainMaster(k, p.size, p.theme, k === 'all' ? undefined : p.masters), grounds = backed(p, k), keys = ['x', 'y', 'w', 'h', 'rot', 'size', 'color', 'font', 'bold', 'v', 'fill', 'blend', 'clear', 'line', 'lineW', 'dash', 'pad', 'shadow'];
+    const p = this.read(), m = masterOf(p, k); if (!m || isOwn(k)) return; const plain = plainMaster(k, p.size, p.theme, k === 'all' ? undefined : p.masters), grounds = backed(p, k), keys = ['x', 'y', 'w', 'h', 'rot', 'size', 'color', 'font', 'bold', 'v', 'fill', 'blend', 'clear', 'line', 'lineW', 'dash', 'pad', 'shadow', 'art'];
     const more = m.items.flatMap((i) => { const to = plain.items.find((x) => x.role && x.role === i.role) as unknown as Record<string, unknown> | undefined; return to ? following(p, k, i, Object.fromEntries(keys.map((x) => [x, to[x]]))) : []; });
     this.run(() => { for (const x of more) this.change(x.slide, { [x.id]: x.part }); this.put(grounds.filter((id) => id !== m.id), { bg: plain.bg, blend: plain.blend }); this.slides.delete(m.id); });
   }

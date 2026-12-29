@@ -8,3 +8,4 @@ export * from './deck.ts';
 export * from './chart.ts';
 export * from './diagram.ts';
 export * from './worddiagram.ts';
+export * from './art.ts';

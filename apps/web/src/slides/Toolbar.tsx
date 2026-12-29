@@ -1,8 +1,8 @@
 import './look.css';
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, BringToFront, ChartColumn, ChevronDown, Crop, Film, FlipHorizontal2, FlipVertical2, FoldVertical, Image, IndentDecrease, IndentIncrease, Italic, Layers, LayoutTemplate, Link, Mic, List, ListOrdered, MoveRight, Network, PaintBucket, PenLine, Plus, Redo2, SendToBack, Shapes, Slash, Strikethrough, Table, Trash2, Type, Underline, Undo2, UnfoldVertical, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, CornerDownRight, Spline, Workflow } from 'lucide-react';
+import { Sparkles, AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, BringToFront, ChartColumn, ChevronDown, Crop, Film, FlipHorizontal2, FlipVertical2, FoldVertical, Image, IndentDecrease, IndentIncrease, Italic, Layers, LayoutTemplate, Link, Mic, List, ListOrdered, MoveRight, Network, PaintBucket, PenLine, Plus, Redo2, SendToBack, Shapes, Slash, Strikethrough, Table, Trash2, Type, Underline, Undo2, UnfoldVertical, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, CornerDownRight, Spline, Workflow } from 'lucide-react';
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { safeLink } from '@baobab/docs';
-import { CHART_KINDS, hexOf, joinAt, layoutsOf, newSlide, outline, SHAPES, SLOTS, type ChartItem, type Color, type Layout, type LineItem, type ShapeItem, type ShapeName, type Theme } from '@baobab/slides';
+import { CHART_KINDS, groundOf, hexOf, joinAt, layoutsOf, newSlide, outline, SHAPES, SLOTS, type ChartItem, type Color, type Layout, type LineItem, type ShapeItem, type ShapeName, type Theme } from '@baobab/slides';
 import { COLORS } from '../editor/Toolbar.tsx';
 import { FONTS } from '../fonts.ts';
 import { t } from '../i18n.ts';
@@ -12,6 +12,7 @@ import { examples } from '../sheets/GridEdit.tsx';
 import { Button, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 import type { SlideDesk } from './desk.ts';
 import { addDiagram, DiagramPick } from './Diagram.tsx';
+import { Looks } from './Lettering.tsx';
 import type { Line } from './place.ts';
 import { Thumb } from './View.tsx';
 
@@ -45,6 +46,7 @@ export function Toolbar({ desk, onPicture, onMedia, onRecord, onLink, onDiagram 
       </span>
       <span className="group">
         {plain(t('Text box'), <Type />, () => desk.addText(), none)}
+        <Popover label={t('Decorative lettering')} disabled={none} button={<Sparkles />}>{(close) => <Looks theme={theme} back={desk.s ? groundOf(desk.s, theme) : '#ffffff'} onPick={(l) => { close(); if (l) desk.add([{ kind: 'shape', shape: 'rect', ...desk.place(720, 110), text: [{ runs: [{ text: t('Your words') }], align: 'center' }], v: 'middle', size: 60, bold: 1, color: l.color, ...(Object.keys(l.art).length ? { art: l.art } : {}), ...(l.shadow ? { shadow: l.shadow } : {}) } as Omit<ShapeItem, 'id'>]); }} />}</Popover>
         <Popover label={t('Shape')} disabled={none} button={<Shapes />}>{(close) => <div className="shapes">{SHAPES.map((s) => <button type="button" key={s} aria-label={t(SHAPE_NAMES[s])} title={t(SHAPE_NAMES[s])} onClick={() => { close(); shape(s); }}><svg viewBox="-3 -3 38 38" width="32" height="32"><path d={outline(s, 32, s.startsWith('arrow') || s === 'pentagonArrow' ? 26 : 32)} /></svg></button>)}</div>}</Popover>
         <Popover menu label={t('Line')} disabled={none} button={<Slash />}>{() => <><MenuItem icon={<Slash />} onClick={() => addLine({})}>{t('Line')}</MenuItem><MenuItem icon={<MoveRight />} onClick={() => addLine({ end: 1 })}>{t('Arrow')}</MenuItem><MenuItem icon={<MoveRight />} onClick={() => addLine({ start: 1, end: 1 })}>{t('Arrow both ways')}</MenuItem><MenuItem icon={<CornerDownRight />} onClick={() => addLine({ ...desk.place(320, 160), bend: 'elbow', end: 1 })}>{t('Arrow with corners')}</MenuItem><MenuItem icon={<Spline />} onClick={() => addLine({ ...desk.place(320, 160), bend: 'curve', end: 1 })}>{t('Curved arrow')}</MenuItem><hr />
           <MenuItem icon={<Workflow />} disabled={!desk.pair} onClick={() => desk.connect()}>{t('Connect the two chosen things')}</MenuItem>{!desk.pair && <p className="hint menu-hint">{t('To connect two things, choose both with Shift first.')}</p>}</>}</Popover>

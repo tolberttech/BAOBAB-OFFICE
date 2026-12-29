@@ -10,6 +10,7 @@ import { keyOf, type SlideDesk } from './desk.ts';
 import { DiagramEdit, FromList } from './Diagram.tsx';
 import { EverySlide } from './Masters.tsx';
 import { pageName } from './names.ts';
+import { LetteringPart } from './Lettering.tsx';
 import { MediaPanel } from './Media.tsx';
 import { Colors, Layouts, SHAPE_NAMES } from './Toolbar.tsx';
 import { family, nameOf } from './View.tsx';
@@ -73,6 +74,7 @@ export function FormatPanel({ desk, onReplace, onPoster }: { desk: SlideDesk; on
     {i.kind === 'picture' && i.media && <MediaPanel key={`${i.id}${i.media.asset}`} i={i} file={desk.file} editable={desk.editable} name={nameOf(i)} set={set} onPoster={(b) => onPoster(i.id, b)} />}
     {i.kind === 'picture' && i.asset && <Button icon={<RefreshCw />} onClick={() => onReplace(i.id)}>{t('Another picture')}</Button>}
     {i.kind === 'shape' && <section><label className="field">{t('Shape')}<select value={i.path ? 'own' : i.shape} onChange={(e) => set({ shape: e.target.value, path: undefined })}>{i.path && <option value="own">{t('Drawn by hand')}</option>}{Object.entries(SHAPE_NAMES).map(([k, n]) => <option key={k} value={k}>{t(n)}</option>)}</select></label>{i.fill && <label className="field">{t('See-through: {n}%', { n: i.clear ?? 0 })}<input type="range" min={0} max={95} step={5} value={i.clear ?? 0} onChange={(e) => set({ clear: Number(e.target.value) || undefined })} /></label>}{i.fill && <Blending theme={desk.deck.read().theme} base={i.fill} blend={i.blend} onChange={(blend) => set({ blend })} />}</section>}
+    {i.kind === 'shape' && !isEmptyText(i.text) && <LetteringPart desk={desk} i={i} back={underOf(i, s, desk.deck.read().theme)} set={set} />}
     {i.kind === 'line' && <LineSection desk={desk} i={i} set={set} />}
     {(i.kind === 'shape' || (i.kind === 'picture' && i.asset)) && <section><label className="field">{t('Shadow')}<select value={shadeOf(i.shadow)} onChange={(e) => set({ shadow: SHADOWS[e.target.value as keyof typeof SHADOWS] })}><option value="">{t('None')}</option><option value="soft">{t('Soft')}</option><option value="far">{t('Floating')}</option><option value="hard">{t('Sharp')}</option>{shadeOf(i.shadow) === 'own' && <option value="own">{t('As in the file')}</option>}</select></label></section>}
     <section><h3>{t('Place and size')}</h3><div className="four"><Num label={t('Left')} value={i.x} onChange={(x) => set({ x })} /><Num label={t('Top')} value={i.y} onChange={(y) => set({ y })} />{i.kind !== 'table' && <><Num label={t('Width')} min={1} value={i.w} onChange={(w) => set({ w })} /><Num label={t('Height')} min={0} value={i.h} onChange={(h) => set({ h })} /></>}{i.kind !== 'table' && i.kind !== 'chart' && i.kind !== 'diagram' && <Num label={t('Turned (degrees)')} value={i.rot ?? 0} onChange={(rot) => set({ rot: ((rot % 360) + 360) % 360 || undefined })} />}</div></section>
@@ -80,7 +82,7 @@ export function FormatPanel({ desk, onReplace, onPoster }: { desk: SlideDesk; on
   </>;
 }
 /** Says so when words are hard to read on their colour. */
-function Contrast({ desk }: { desk: SlideDesk }) { const now = desk.look(), i = desk.one, s = desk.s; if (!now || !s || i?.kind !== 'shape') return null; const { theme } = desk.deck.read(), c = contrast(hexOf(now.color, theme), underOf(i, s, theme)); return c >= (now.size >= 24 || (now.b && now.size >= 18.5) ? 3 : 4.5) ? null : <p className="notice error">{t('These words are hard to read on this colour. Choose a darker or lighter one.')}</p>; }
+function Contrast({ desk }: { desk: SlideDesk }) { const now = desk.look(), i = desk.one, s = desk.s; if (!now || !s || i?.kind !== 'shape') return null; const { theme } = desk.deck.read(), back = underOf(i, s, theme), of = (x: Color) => contrast(hexOf(x, theme), back), c = Math.max(Math.min(of(now.color), i.art?.to ? of(i.art.to) : 21), i.art?.edge && (i.art.edgeW ?? 1) >= 1 ? of(i.art.edge) : 0); return c >= (now.size >= 24 || (now.b && now.size >= 18.5) ? 3 : 4.5) ? null : <p className="notice error">{t('These words are hard to read on this colour. Choose a darker or lighter one.')}</p>; }
 
 
 const COMES: Record<Enter, string> = { appear: 'Appear', fade: 'Fade in', fly: 'Fly in', zoom: 'Grow', wipe: 'Wipe' }, STANDS: Record<Stress, string> = { pulse: 'Beat like a heart', spin: 'Turn around', shake: 'Shake', grow: 'Become larger', dim: 'Step back, pale' }, GOES: Record<Enter, string> = { appear: 'Disappear', fade: 'Fade out', fly: 'Fly out', zoom: 'Shrink away', wipe: 'Wipe away' }, GONE: Record<Way, string> = { line: 'Straight', bow: 'In a bow', circle: 'Round in a circle', free: 'The way I draw' }, HOW_GONE: Record<Way, string> = { line: 'Goes straight', bow: 'Goes in a bow', circle: 'Goes round in a circle', free: 'Goes its drawn way' };

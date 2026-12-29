@@ -1,4 +1,5 @@
 /** Reads PowerPoint files. What Baobab cannot keep is left out and named, never dropped in silence. */
+import { bendFrom, type Art } from '../art.ts';
 import { ends, holds, lineOf, sidePoint, SIDES } from '../lines.ts';
 import { strFromU8, unzipSync } from 'fflate';
 import { imageType, mediaType, safeLink, sha256Hex } from '@baobab/docs';
@@ -59,7 +60,7 @@ type Move = (b: Box) => Box;
 /** A page of the file: a slide, a layout or a master, with what its names and links mean. */
 interface Page { path: string; root: El; links: Link[]; map: Record<string, string>; scheme: Record<string, string>; fonts: { head: string; body: string }; own: boolean }
 interface Paint { hex: string; slot?: Slot; clear: number; blend?: { to: Paint; dir: number } }
-interface TextLook { size?: number; b?: boolean; i?: boolean; u?: boolean; s?: boolean; caps?: boolean; color?: Paint; font?: string; align?: Align; list?: 'bullet' | 'number' | 'none'; line?: number; linePt?: number; before?: number; beforePct?: number; after?: number }
+interface TextLook { art?: Art; shadow?: Shadow; size?: number; b?: boolean; i?: boolean; u?: boolean; s?: boolean; caps?: boolean; color?: Paint; font?: string; align?: Align; list?: 'bullet' | 'number' | 'none'; line?: number; linePt?: number; before?: number; beforePct?: number; after?: number }
 
 const NAMES: Record<string, ShapeName> = { ...Object.fromEntries(Object.entries(PRESETS).map(([k, v]) => [v, k as ShapeName])), flowChartProcess: 'rect', flowChartTerminator: 'round', flowChartAlternateProcess: 'round', flowChartConnector: 'ellipse', flowChartDecision: 'diamond', flowChartInputOutput: 'parallelogram', flowChartPreparation: 'hexagon', mathPlus: 'plus', snipRoundRect: 'round' };
 const CLOSE: Record<string, ShapeName> = { round1Rect: 'round', round2SameRect: 'round', round2DiagRect: 'round', snip1Rect: 'rect', snip2SameRect: 'rect', snip2DiagRect: 'rect', plaque: 'round', wedgeRoundRectCallout: 'speech', wedgeEllipseCallout: 'speech', star4: 'star', star6: 'star', star8: 'star', octagon: 'hexagon', heptagon: 'hexagon', pentagon: 'hexagon', trapezoid: 'parallelogram', stripedRightArrow: 'arrowRight', notchedRightArrow: 'arrowRight', frame: 'rect', bevel: 'rect', foldedCorner: 'rect' };
@@ -322,7 +323,9 @@ class Reader {
     if (!e) return {};
     const r = e.name === 'rPr' || e.name === 'endParaRPr' || e.name === 'defRPr' ? e : child(e, 'defRPr'), a = r?.attrs ?? {}, out: TextLook = {}, said = (v: string | undefined) => (v === undefined ? undefined : on(v)), face = child(r, 'latin')?.attrs.typeface, c = r && this.fill(r, p);
     const put = <K extends keyof TextLook>(k: K, v: TextLook[K] | undefined) => { if (v !== undefined) out[k] = v; };
-    put('size', a.sz ? Number(a.sz) / 100 : undefined); put('b', said(a.b)); put('i', said(a.i)); put('u', a.u ? a.u !== 'none' : undefined); put('s', a.strike ? a.strike !== 'noStrike' : undefined); put('caps', a.cap ? a.cap === 'all' : undefined); put('color', c ?? undefined); put('font', face ? (face.startsWith('+mj') ? p.fonts.head : face.startsWith('+mn') ? p.fonts.body : face) : undefined);
+    put('size', a.sz ? Number(a.sz) / 100 : undefined); put('b', said(a.b)); put('i', said(a.i)); put('u', a.u ? a.u !== 'none' : undefined); put('s', a.strike ? a.strike !== 'noStrike' : undefined); put('caps', a.cap ? a.cap === 'all' : undefined); put('color', c ? { ...c, blend: undefined } : undefined);
+    const ln = child(r, 'ln'), edge = ln && this.fill(ln, p), list = child(r, 'effectLst')?.children.filter((x) => x.name !== '#text') ?? [], glow = list.find((x) => x.name === 'glow'), shine = this.paint(glow, p), fallen = list.find((x) => x.name === 'outerShdw') ? this.shadow({ ...r!, children: [{ ...child(r, 'effectLst')!, children: list.filter((x) => x.name === 'outerShdw') }] }, p).shadow : undefined; if (list.some((x) => !['glow', 'outerShdw'].includes(x.name))) this.warn('effects');
+    const art: Art = { ...(c?.blend ? { to: this.use(c.blend.to), dir: c.blend.dir } : {}), ...(edge ? { edge: this.use(edge), edgeW: near(px(ln!.attrs.w ?? '9525')) } : {}), ...(glow && shine ? { glow: this.use(shine), glowR: near(px(glow.attrs.rad)) } : {}) }; put('art', Object.keys(art).length ? art : undefined); put('shadow', fallen); put('font', face ? (face.startsWith('+mj') ? p.fonts.head : face.startsWith('+mn') ? p.fonts.body : face) : undefined);
     if (r === e) return out;
     put('align', ({ l: 'left', ctr: 'center', r: 'right', just: 'justify', dist: 'justify' } as Record<string, Align>)[e.attrs.algn ?? '']); put('list', child(e, 'buNone') ? 'none' : child(e, 'buAutoNum') ? 'number' : child(e, 'buChar') || child(e, 'buBlip') ? 'bullet' : undefined);
     const space = (n: string) => { const s = child(e, n), pt = child(s, 'spcPts'), pc = child(s, 'spcPct'); return { pt: pt && Number(pt.attrs.val) / 100, pc: pc && (Number(String(pc.attrs.val).replace('%', '000')) || 0) / 100_000 }; }, line = space('lnSpc'), before = space('spcBef'), after = space('spcAft');
@@ -348,6 +351,8 @@ class Reader {
     const slide: Pick<Slide, 'bg' | 'blend'> = {}, back = [p, o.layout, o.master].map((x) => x && this.back(x)).find(Boolean); if (back) { const b = this.both(back); slide.bg = b.color; if (b.blend) slide.blend = b.blend; }
     const first = read.find((x) => x.runs.length) ?? read[0]; if (!first) return;
     const main = first.runs[0]?.look ?? first.para, own = (l: TextLook) => near((l.size ?? 18) * shrunk), plainLook = usual(item, first.lvl, slide, this.theme);
+    const form = child(bodies.find((b) => child(b, 'prstTxWarp')), 'prstTxWarp'), warp = form?.attrs.prst, from = /^val (-?\d+)$/.exec(find(form, 'gd')?.attrs.fmla ?? '')?.[1], bend = bendFrom(warp, from === undefined ? undefined : Number(from)); if (warp && !bend && !/^text(NoShape|Plain)$/.test(warp)) this.warn('effects');
+    if (main.art || bend) item.art = { ...main.art, ...(bend ? { bend } : {}) }; if (main.shadow && !item.fill && !item.shadow) item.shadow = main.shadow; if (read.some((x) => x.runs.some((r) => r.look.art && JSON.stringify(r.look.art) !== JSON.stringify(main.art)))) this.warn('effects');
     if (Math.round(own(main)) !== plainLook.size) item.size = near(own(main) / (usual({ size: 100 }, first.lvl, slide, this.theme).size / 100));
     if (main.color && main.color.hex !== hexOf(plainLook.color, this.theme)) item.color = this.use(main.color); if (main.font && main.font !== plainLook.font) item.font = main.font;
     if (read.every((x) => x.runs.every((r) => r.look.b)) && main.b && !plainLook.b) item.bold = 1; else if (plainLook.b && read.every((x) => x.runs.every((r) => !r.look.b)) && read.some((x) => x.runs.length)) item.bold = 0;

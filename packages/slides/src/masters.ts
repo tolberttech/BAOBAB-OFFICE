@@ -58,7 +58,7 @@ export function behind(show: Show, slide: Slide): Item[] {
 }
 
 /** The parts of a place that slides take over from their layout. */
-export const FOLLOWS = ['x', 'y', 'w', 'h', 'rot', 'size', 'color', 'font', 'bold', 'v', 'fill', 'blend', 'clear', 'line', 'lineW', 'dash', 'shape', 'pad', 'shadow'] as const;
+export const FOLLOWS = ['x', 'y', 'w', 'h', 'rot', 'size', 'color', 'font', 'bold', 'v', 'fill', 'blend', 'clear', 'line', 'lineW', 'dash', 'shape', 'pad', 'shadow', 'art'] as const;
 const same = (a: unknown, b: unknown) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 0.6 : a === b || JSON.stringify(a) === JSON.stringify(b));
 /** What changes on the slides when a place on a master page does. Slides that were changed by hand keep their own way. */
 export function following(p: Presentation, page: MasterPage, was: Item, part: Record<string, unknown>): { slide: string; id: string; part: Record<string, unknown> }[] {
