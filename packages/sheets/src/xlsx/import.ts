@@ -2,6 +2,7 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { imageType, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
+import { runsFrom, type PartLook } from '../runs.ts';
 import { readShape } from './shapes.ts';
 import { lookIn } from '@baobab/docs/picturexml';
 import '../arrays.ts';
@@ -21,6 +22,7 @@ function beside(f: string): string {
   let depth = 0; const calls: boolean[] = [];
   return t.map((x, i) => { if (x.s === '(') { calls.push(t[i - 1]?.k === 'call' || t[i - 1]?.s === '@'); if (calls.at(-1)) depth++; } else if (x.s === ')' && calls.pop()) depth--; return !depth && (x.k === 'cols' || x.k === 'rows' || (x.k === 'table' && !/@|#(?:this row|totals|headers)/i.test(x.s)) || (x.k === 'a1' && t[i + 1]?.s === ':')) && t[i - 1]?.s !== ':' && t[i - 1]?.s !== '@' ? `@${x.s}` : x.s; }).join('');
 }
+interface Said { text: string; parts?: { text: string; look: PartLook | null }[] }
 const WARNINGS = {
   functions: 'Some formulas use functions Baobab Sheets does not have yet. The results saved in the file are shown, and they do not change.',
   formulas: 'Some formulas use tables, other files or places Baobab Sheets does not know. Their last results were kept as plain values.',
@@ -30,7 +32,6 @@ const WARNINGS = {
   shapes: 'Shapes and text boxes keep their words, form and colours, but some lost a shadow, a turn or words in several styles.',
   pivot: 'Pivot tables became plain cells.',
   tables: 'A table without a heading row became plain cells.',
-  rich: 'Cells with several styles of text now have one style.',
   validation: 'Some rules about what may be typed were left out.',
   conditional: 'Some conditional formats were left out.',
   filter: 'Some filter conditions were left out. The rows they hid are still hidden.',
@@ -68,7 +69,7 @@ const resolve = (base: string, target: string) => { if (target.startsWith('/')) 
 const unescape = (s: string) => s.replace(/_x([0-9A-Fa-f]{4})_/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)));
 
 class Reader {
-  private files: Record<string, Uint8Array>; private warnings = new Set<Code>(); private theme: string[] = []; private shared: string[] = []; private looks: Style[] = []; private diffs: Style[] = []; private base1904 = false; private names: string[] = []; private digit = 7;
+  private files: Record<string, Uint8Array>; private warnings = new Set<Code>(); private theme: string[] = []; private shared: Said[] = []; private looks: Style[] = []; private diffs: Style[] = []; private base1904 = false; private names: string[] = []; private digit = 7;
   constructor(files: Record<string, Uint8Array>) { this.files = files; }
   private warn(c: Code) { this.warnings.add(c); }
   private part(path: string): El | undefined { const f = this.files[path] ?? this.files[Object.keys(this.files).find((k) => k.toLowerCase() === path.toLowerCase()) ?? '']; return f && parseXml(strFromU8(f)); }
@@ -153,7 +154,11 @@ class Reader {
   private readShared(path: string | undefined) {
     for (const si of all(path ? this.part(path) : undefined, 'si')) this.shared.push(this.rich(si));
   }
-  private rich(si: El): string { const runs = all(si, 'r'); if (runs.length > 1) this.warn('rich'); return unescape(runs.length ? runs.map((r) => { const t = child(r, 't'); return t ? textOf(t) : ''; }).join('') : (() => { const t = child(si, 't'); return t ? textOf(t) : ''; })()); }
+  /** A text, and its parts when it has several looks. */
+  private rich(si: El): Said {
+    const runs = all(si, 'r'); if (!runs.length) { const t = child(si, 't'); return { text: t ? unescape(textOf(t)) : '' }; }
+    const parts = runs.map((r) => { const t = child(r, 't'), f = child(r, 'rPr'), up = val(f, 'vertAlign'); return { text: t ? unescape(textOf(t)) : '', look: f ? { ...this.font(f), ...(up === 'superscript' ? { up: 1 as const } : up === 'subscript' ? { up: -1 as const } : {}) } as PartLook : null }; }); return { text: parts.map((p) => p.text).join(''), parts };
+  }
 
   // ---- Formulas --------------------------------------------------------------------------------------------------------------
 
@@ -242,8 +247,8 @@ class Reader {
   private cell(c: El, p: { r: number; c: number }, shared: Map<string, { f: string; r: number; c: number }>, spread: Rect[]): Cell {
     const type = c.attrs.t ?? 'n', v = child(c, 'v'), text = v ? textOf(v) : '', look = this.looks[Number(c.attrs.s ?? 0)], out: Cell = {};
     if (look && Object.keys(look).length) out.s = look;
-    let value: Scalar | undefined;
-    if (type === 's') value = this.shared[Number(text)] ?? ''; else if (type === 'inlineStr') { const is = child(c, 'is'); value = is ? this.rich(is) : ''; } else if (type === 'str') value = unescape(text); else if (type === 'b') value = text === '1' || text === 'true'; else if (type === 'e') value = text; else if (type === 'd') { const t = Date.parse(text.endsWith('Z') ? text : `${text}Z`); if (!Number.isNaN(t)) value = t / 86_400_000 + 25_569; } else if (text !== '') { value = Number(text); if (!Number.isFinite(value)) value = undefined; else if (this.base1904 && isDateFormat(look?.nf)) value += 1462; }
+    let value: Scalar | undefined, said: Said | undefined;
+    if (type === 's') { said = this.shared[Number(text)]; value = said?.text ?? ''; } else if (type === 'inlineStr') { const is = child(c, 'is'); said = is ? this.rich(is) : undefined; value = said?.text ?? ''; } else if (type === 'str') value = unescape(text); else if (type === 'b') value = text === '1' || text === 'true'; else if (type === 'e') value = text; else if (type === 'd') { const t = Date.parse(text.endsWith('Z') ? text : `${text}Z`); if (!Number.isNaN(t)) value = t / 86_400_000 + 25_569; } else if (text !== '') { value = Number(text); if (!Number.isFinite(value)) value = undefined; else if (this.base1904 && isDateFormat(look?.nf)) value += 1462; }
     if (value === '') value = undefined;
     const f = child(c, 'f');
     if (f) {
@@ -253,7 +258,7 @@ class Reader {
       if (state === 'yes' || (state === 'function' && !many)) { out.f = kind === 'array' ? plainer(source) : beside(plainer(source)); const q = many && parseRange(f.attrs.ref!); if (q) spread.push(q); if (state === 'function') this.warn('functions'); if ((state === 'function' || /\bGETPIVOTDATA\(/i.test(source)) && value !== undefined) out.c = value; return out; }
       this.warn('formulas');
     }
-    if (type === 'e' && typeof value === 'string') { const code = ERROR_CODES.find((e) => e === value); if (code) out.f = code; else out.v = value; } else if (value !== undefined) out.v = value;
+    if (type === 'e' && typeof value === 'string') { const code = ERROR_CODES.find((e) => e === value); if (code) out.f = code; else out.v = value; } else if (value !== undefined) { out.v = value; const runs = said?.parts && runsFrom(said.parts, out.s ?? {}); if (runs) out.s = { ...out.s, runs }; }
     return out;
   }
 

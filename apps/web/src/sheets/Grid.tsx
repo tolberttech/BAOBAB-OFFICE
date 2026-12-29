@@ -5,11 +5,12 @@
 import './look.css';
 import { ExternalLink, ListFilter, Minus, Plus } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as Pointer, type ReactNode } from 'react';
-import { address, colName, inside, numberSigns, isError, linkAt, meets, rangeName, type Book, type Drawn, type Group, type Note, type Rect, type SheetView, type Spark, type Style } from '@baobab/sheets';
+import { partsOfText, address, colName, inside, numberSigns, isError, linkAt, meets, rangeName, type Book, type Drawn, type Group, type Note, type Rect, type SheetView, type Spark, type Style } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import type { Desk, Spot } from './desk.ts';
 import { showBehind } from './Pivot.tsx';
-import { family, fitCol, fontOf, LINE, PAD, widthOf } from './measure.ts';
+import { Parts } from './Parts.tsx';
+import { family, fitCol, fontOf, LINE, PAD, widthOf, wideText } from './measure.ts';
 
 /** The room a level of groups takes beside the headings. */
 const HEAD = 24, FOLD = 18;
@@ -285,7 +286,7 @@ function cell(book: Book, s: SheetView, r: number, c: number, m: Rect | undefine
     if (isError(v)) color = '#b3261e';
     const asFormula = formulas && book.isFormula(s, r, c); if (asFormula) { text = book.inputSaid(s, r, c); h = 'left'; color = st.color; }
     if (!st.wrap && !m) {
-      const need = widthOf(text, font) + PAD * 2 + (st.indent ?? 0) * 9;
+      const need = (st.runs ? wideText(text, st) : widthOf(text, font)) + PAD * 2 + (st.indent ?? 0) * 9;
       if (number && !asFormula && need > width + 2) {
         // A number is never cut off, because part of it would be a different number.
         if (!own.nf) for (let digits = 10; digits > 0; digits--) { const x = String(Number((v as number).toPrecision(digits))); if (widthOf(numberSigns(x), font) + PAD * 2 <= width && Math.abs(Number(x) - (v as number)) <= Math.abs(v as number) * 0.001) { text = numberSigns(x); break; } }
@@ -305,18 +306,19 @@ function cell(book: Book, s: SheetView, r: number, c: number, m: Rect | undefine
   return (
     <div key={s.cols[c]} {...(here ? { id: `cell-${r}-${c}` } : {})} role="gridcell" aria-colindex={c + 1} aria-label={`${address(r, c)}${text ? ` ${text.startsWith('#') && !why ? book.said(s, r, c).text : text}` : ''}${why ? `. ${why}` : book.isFormula(s, r, c) ? `, ${t('formula')}` : ''}${link ? `, ${t('link')}` : ''}${drawn?.spark ? `, ${t('small chart')}` : ''}${open ? `, ${t('has a comment')}` : ''}`} className="cell" style={css}>
       {drawn && <Drawing d={drawn} />}
-      {full && <span className="words" style={words}><span>{text}</span></span>}
+      {full && <span className="words" style={words}><span>{said(text, st)}</span></span>}
       {(st.bt || st.bl || st.br || st.bb) && <i style={{ ...(st.bt ? { borderTop: lineCss(st.bt) } : {}), ...(st.bl ? { borderLeft: lineCss(st.bl) } : {}), ...(st.br ? { borderRight: lineCss(st.br) } : {}), ...(st.bb ? { borderBottom: lineCss(st.bb) } : {}) }} />}
       {why && <b className="why" />}{open && <b className="noted" />}
     </div>
   );
 }
+const said = (text: string, st: Style): ReactNode => { const parts = st.runs ? partsOfText(st, text) : null; return parts ? <Parts parts={parts} base={st} /> : text; };
 /** For print: the grid keeps only what is in view, so paper gets a plain table of everything. */
 export function PrintSheet({ book, s }: { book: Book; s: SheetView }) {
   const cols = Array.from({ length: s.used.c + 1 }, (_, c) => c).filter((c) => s.lefts[c + 1]! > s.lefts[c]!), rows = Array.from({ length: Math.min(s.used.r + 1, 5000) }, (_, r) => r).filter((r) => s.tops[r + 1]! > s.tops[r]!);
   return <table className="print-sheet"><colgroup>{cols.map((c) => <col key={c} style={{ width: s.lefts[c + 1]! - s.lefts[c]! }} />)}</colgroup><tbody>{rows.map((r) => <tr key={r} style={{ height: s.tops[r + 1]! - s.tops[r]! }}>{cols.map((c) => {
     const m = book.mergeAt(s, r, c); if (m && (m.r1 !== r || m.c1 !== c)) return null;
     const st = book.seen(s, r, c), v = book.value(s, r, c), shown = book.said(s, r, c), drawn = book.drawnIn(s, r, c), fill = st.fill && on(st.fill);
-    return <td key={c} {...(m ? { colSpan: cols.filter((x) => x >= m.c1 && x <= m.c2).length, rowSpan: rows.filter((x) => x >= m.r1 && x <= m.r2).length } : {})} style={{ font: fontOf(st), color: shown.color ?? st.color ?? fill, background: st.fill, textAlign: st.h ?? (typeof v === 'number' ? 'right' : undefined), verticalAlign: st.v ?? 'bottom', whiteSpace: st.wrap ? 'pre-wrap' : 'pre', ...(st.bt ? { borderTop: lineCss(st.bt) } : {}), ...(st.bb ? { borderBottom: lineCss(st.bb) } : {}), ...(st.bl ? { borderLeft: lineCss(st.bl) } : {}), ...(st.br ? { borderRight: lineCss(st.br) } : {}) }}>{drawn ? <div className="drawn"><Drawing d={drawn} /><span>{shown.text}</span></div> : shown.text}</td>;
+    return <td key={c} {...(m ? { colSpan: cols.filter((x) => x >= m.c1 && x <= m.c2).length, rowSpan: rows.filter((x) => x >= m.r1 && x <= m.r2).length } : {})} style={{ font: fontOf(st), color: shown.color ?? st.color ?? fill, background: st.fill, textAlign: st.h ?? (typeof v === 'number' ? 'right' : undefined), verticalAlign: st.v ?? 'bottom', whiteSpace: st.wrap ? 'pre-wrap' : 'pre', ...(st.bt ? { borderTop: lineCss(st.bt) } : {}), ...(st.bb ? { borderBottom: lineCss(st.bb) } : {}), ...(st.bl ? { borderLeft: lineCss(st.bl) } : {}), ...(st.br ? { borderRight: lineCss(st.br) } : {}) }}>{drawn ? <div className="drawn"><Drawing d={drawn} /><span>{said(shown.text, st)}</span></div> : said(shown.text, st)}</td>;
   })}</tr>)}</tbody></table>;
 }

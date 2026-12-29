@@ -5,6 +5,7 @@
  * columns as lists of permanent ids, and its cells under "row:column" ids, so that people who changed the same sheet without a
  * connection do not push each other's work into the wrong cells.
  */
+import { movedRuns, without, type Runs } from './runs.ts';
 import { isAssetId, pictureAttrs, type PictureLook } from '@baobab/docs';
 import * as Y from 'yjs';
 import { Calculator, isFormula, SheetData, type Raw, type StoredFormula } from './calc.ts';
@@ -474,9 +475,10 @@ export class Book {
       }
     });
   }
-  type(s: SheetView, r: number, c: number, text: string) {
-    const { raw, nf } = this.read(s, r, c, text), st = this.style(s, r, c);
-    const e: Edit = { r, c, raw, ...(nf ? { style: { ...st, nf } } : text.startsWith('=') && !st.nf && isFormula(raw ?? undefined) ? this.guess(s, raw as StoredFormula, st) : {}) };
+  /** `runs` are the parts of the text that look different, when the person saw to them. */
+  type(s: SheetView, r: number, c: number, text: string, own?: { runs: Runs | undefined; text: string }) {
+    const { raw, nf } = this.read(s, r, c, text), old = this.style(s, r, c), was = s.raw.get(s.key(r, c)), runs = typeof raw !== 'string' ? undefined : own ? movedRuns({ ...old, runs: own.runs }, own.text, raw) : typeof was === 'string' ? movedRuns(old, was, raw) : undefined, { runs: _r, ...rest } = old, st: Style = runs ? { ...rest, runs } : rest;
+    const e: Edit = { r, c, raw, ...(nf ? { style: { ...st, nf } } : JSON.stringify(runs) !== JSON.stringify(old.runs) ? { style: st } : text.startsWith('=') && !st.nf && isFormula(raw ?? undefined) ? this.guess(s, raw as StoredFormula, st) : {}) };
     this.change(() => { this.edit(s, [e], true); if (!isFormula(raw ?? undefined) || !this.tables.length) return; this.flush(); const t = this.tableAt(s, r, c); if (t) this.edit(s, wholeColumn(this, t, r, c, e)); });
   }
   /** A formula that only adds up money or dates looks like what it adds up. */
@@ -489,7 +491,7 @@ export class Book {
   /** Changes part of the look of a selection. A key set to undefined is removed. Whole rows and columns keep the look for cells filled later. */
   format(s: SheetView, q: Rect, part: Partial<Record<keyof Style, Style[keyof Style] | undefined>>) {
     this.allow(s, q);
-    const merge = (old: Style): Style => cleanStyle({ ...old, ...part }), allRows = q.r1 === 0 && q.r2 === s.rows.length - 1, allCols = q.c1 === 0 && q.c2 === s.cols.length - 1;
+    const merge = (old: Style): Style => cleanStyle({ ...old, ...(old.runs ? { runs: without(old.runs, Object.keys(part)) } : {}), ...part }), allRows = q.r1 === 0 && q.r2 === s.rows.length - 1, allCols = q.c1 === 0 && q.c2 === s.cols.length - 1;
     const look = map<string>(s.y, 'look');
     this.change(() => {
       if (allRows || allCols) {

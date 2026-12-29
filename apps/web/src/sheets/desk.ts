@@ -4,7 +4,7 @@
  */
 import './signs.ts';
 import {
-  tidyText, validName, type Tidy,  address, cleanScalar, cleanStyle, colName, FormulaSyntax, inside, parseRange, placesIn, quoteSheet, rangeName, readCsv, rect, SheetError, writeTsv,
+  lookAt, lookRuns, movedRuns, PART_KEYS, partsOfText, type Runs, tidyText, validName, type Tidy,  address, cleanScalar, cleanStyle, colName, FormulaSyntax, inside, parseRange, placesIn, quoteSheet, rangeName, readCsv, rect, SheetError, writeTsv,
   type Book, type Edit, type Rect, type Scalar, type SheetView, type Style,
   addRow, dataOf, inputOut, valueText, type Group,
 } from '@baobab/sheets';
@@ -14,7 +14,9 @@ export interface Spot { r: number; c: number }
 /** The active cell, and the two opposite corners of the selection. */
 export interface Sel extends Spot { a: Spot; e: Spot }
 export interface Typing {
-  sheet: string; r: number; c: number; text: string; caret: number;
+  sheet: string; r: number; c: number; text: string; caret: number; /** The end of the chosen letters, when there are some. */ end?: number;
+  /** The parts of the text that look different. */
+  runs?: Runs;
   /** Started by typing over the cell, so arrow keys finish instead of moving in the text. */
   quick: boolean; where: 'cell' | 'bar'; error: string | null; /** The entry a rule only warns about. The same again is kept. */ sure?: string;
   /** The address last put in by pointing at cells; pointing again replaces it. */
@@ -220,11 +222,24 @@ export class Desk {
     const s = this.s; if (!s || !this.editable || this.typing) return;
     if (this.book.locked(s, this.sel.r, this.sel.c)) { this.run(() => this.book.allow(s)); return; }
     const { r, c } = this.sel, value = text ?? this.book.inputSaid(s, r, c);
-    this.typing = { sheet: s.id, r, c, text: value, caret: value.length, quick: text !== undefined, where, error: null, pick: null };
+    this.typing = { sheet: s.id, r, c, text: value, caret: value.length, quick: text !== undefined, where, error: null, pick: null, ...(text === undefined && this.runsOf(s, r, c, value) ? { runs: this.runsOf(s, r, c, value) } : {}) };
     this.caret++; this.reveal++; this.tell();
   }
-  write(text: string, caret = text.length, where = this.typing?.where ?? 'cell') { if (!this.typing) return; this.typing = { ...this.typing, text, caret, where, error: null, pick: null }; this.tell(); }
-  moveCaret(caret: number) { const y = this.typing; if (y && caret !== y.caret) { this.typing = { ...y, caret, pick: y.pick && caret === y.pick.to ? y.pick : null }; this.tell(); } }
+  write(text: string, caret = text.length, where = this.typing?.where ?? 'cell') { if (!this.typing) return; this.typing = { ...this.typing, runs: movedRuns({ ...this.under, runs: this.typing.runs }, this.typing.text, text), text, caret, end: undefined, where, error: null, pick: null }; this.tell(); }
+  /** The look of the cell somebody types in, without that of its parts. */
+  private get under(): Style { const y = this.typing, s = y && this.book.sheet(y.sheet); if (!y || !s) return {}; const { runs: _r, ...st } = this.book.style(s, y.r, y.c); return st; }
+  private runsOf(s: SheetView, r: number, c: number, text: string): Runs | undefined { const st = this.book.style(s, r, c); return st.runs && this.book.typed(s, r, c) === text ? movedRuns(st, text, text) : undefined; }
+  /** The letters chosen while typing words, whose look can be changed by itself. */
+  get letters(): { from: number; to: number; look: Style & { up?: 1 | -1 } } | null { const y = this.typing; return y && y.end !== undefined && y.end > y.caret && !y.text.startsWith('=') && y.end - y.caret <= y.text.length ? { from: y.caret, to: y.end, look: lookAt({ ...this.under, runs: y.runs }, y.text, y.caret, y.end) } : null; }
+  /** What is being typed, cut into the parts that look different. */
+  get typedParts() { const y = this.typing; return y?.runs ? partsOfText({ runs: y.runs }, y.text) : null; }
+  private formatLetters(part: Record<string, unknown>): boolean {
+    const l = this.letters, y = this.typing; if (!l || !y || !Object.keys(part).every((k) => (PART_KEYS as readonly string[]).includes(k))) return false;
+    this.typing = { ...y, quick: false, runs: lookRuns({ ...this.under, runs: y.runs }, y.text, l.from, l.to, part) }; this.caret++; this.tell(); return true;
+  }
+  /** Above or below the line. That is only for letters, not for whole cells. */
+  raise(up: 1 | -1) { if (!this.formatLetters({ up: this.letters?.look.up === up ? undefined : up })) this.say(t('Open the cell with a double click, choose the letters, and try again.')); }
+  moveCaret(caret: number, end = caret) { const y = this.typing; if (y && (caret !== y.caret || end !== (y.end ?? y.caret))) { this.typing = { ...y, caret, end: end > caret ? end : undefined, pick: y.pick && caret === y.pick.to ? y.pick : null }; this.tell(); } }
   settle() { if (this.typing?.quick) { this.typing = { ...this.typing, quick: false }; this.tell(); } }
   cancel() { const y = this.typing; if (!y) return; this.typing = null; if (this.sheetId !== y.sheet) this.show(y.sheet); this.tell(); }
   /** Stores what was typed. When it cannot be read, the text box stays open and says why. */
@@ -234,11 +249,12 @@ export class Desk {
     try {
       const { q } = this;
       if (fill && this.sheetId === y.sheet && inside(q, y.r, y.c)) this.typeAll(s, apart(this.qs), y, text);
+      else if (y.text === before && JSON.stringify(y.runs) !== JSON.stringify(this.runsOf(s, y.r, y.c, y.text))) this.book.type(s, y.r, y.c, text, { runs: y.runs, text: y.text });
       else if (y.text !== before) {
         const list = text && !text.startsWith('=') ? this.book.listAt(s, y.r, y.c) : null, match = list?.find((x) => x.toLowerCase() === text.trim().toLowerCase()), rule = this.book.entryAt(s, y.r, y.c);
         const no = list && match === undefined ? { message: rule?.message ? rule.message : t('Choose one of: {list}', { list: list.slice(0, 12).join(', ') + (list.length > 12 ? ', …' : '') }), soft: !!rule?.soft } : this.book.refuses(s, y.r, y.c, text);
         if (no && !(no.soft && y.sure === y.text)) { this.typing = { ...y, quick: false, error: no.soft ? `${t(no.message)} ${t('Press Enter again to keep it.')}` : t(no.message), pick: null, ...(no.soft ? { sure: y.text } : {}) }; this.caret++; this.tell(); return false; }
-        this.book.type(s, y.r, y.c, match ?? text);
+        this.book.type(s, y.r, y.c, match ?? text, { runs: y.runs, text: y.text });
       }
     } catch (e) {
       if (!(e instanceof SheetError || e instanceof FormulaSyntax)) throw e;
@@ -290,7 +306,7 @@ export class Desk {
 
   // ---- Changing the chosen cells ---------------------------------------------------------------------------------------------------
 
-  format(part: Partial<Record<keyof Style, Style[keyof Style] | undefined>>) { this.each((q) => this.book.format(this.s!, q, part)); }
+  format(part: Partial<Record<keyof Style, Style[keyof Style] | undefined>>) { if (this.formatLetters(part)) return; this.each((q) => this.book.format(this.s!, q, part)); }
   /** The same in every chosen area, or in none when one of them is locked. */
   each(work: (q: Rect) => void): boolean { const s = this.s!, { qs } = this; return this.run(() => { if (qs.length > 1) for (const q of qs) this.book.allow(s, q); this.book.change(() => { for (const q of qs) work(q); }); }); }
   eachLine(axis: 'rows' | 'cols', work: (from: number, to: number) => void): boolean { const list = this.lines(axis).reverse(); return this.run(() => this.book.change(() => { for (const [a, b] of list) work(a, b); })); }
@@ -298,7 +314,7 @@ export class Desk {
     const s = this.s!;
     this.each((q) => {
       if (what !== 'look') this.book.clear(s, q);
-      if (what !== 'content') this.book.format(s, q, { b: undefined, i: undefined, u: undefined, s: undefined, font: undefined, size: undefined, color: undefined, fill: undefined, h: undefined, v: undefined, wrap: undefined, indent: undefined, nf: undefined, bt: undefined, br: undefined, bb: undefined, bl: undefined });
+      if (what !== 'content') this.book.format(s, q, { b: undefined, i: undefined, u: undefined, s: undefined, font: undefined, size: undefined, color: undefined, fill: undefined, h: undefined, v: undefined, wrap: undefined, indent: undefined, nf: undefined, bt: undefined, br: undefined, bb: undefined, bl: undefined, runs: undefined });
     });
   }
   /** Alt+= : adds up the numbers above, or to the left, or the chosen block. */
@@ -392,7 +408,7 @@ export class Desk {
       for (const c of across) {
         const from = this.book.filledFrom(s, r, c), what = flat || (from && !inside(q, from.r, from.c)) ? cleanScalar(this.book.value(s, r, c)) ?? null : this.book.typed(s, r, c), st = this.book.style(s, r, c), v = this.book.value(s, r, c), shown = this.book.said(s, r, c).text;
         line.push(what === null && !Object.keys(st).length ? null : { ...(what !== null && typeof what === 'object' ? { f: what.f, ...(cleanScalar(v) !== undefined ? { c: v as Scalar } : {}) } : what !== null ? { v: what } : {}), ...(Object.keys(st).length ? { s: st } : {}) }); words.push(shown);
-        html += `<td style="${st.b ? 'font-weight:bold;' : ''}${st.i ? 'font-style:italic;' : ''}${st.color ? `color:${st.color};` : ''}${st.fill ? `background:${st.fill};` : ''}${st.h ? `text-align:${st.h};` : ''}">${esc(shown)}</td>`;
+        html += `<td style="${st.b ? 'font-weight:bold;' : ''}${st.i ? 'font-style:italic;' : ''}${st.color ? `color:${st.color};` : ''}${st.fill ? `background:${st.fill};` : ''}${st.h ? `text-align:${st.h};` : ''}">${partsOfText(st, shown)?.map(({ text: x, look: l }) => `<span style="${l.b !== undefined ? `font-weight:${l.b ? 'bold' : 'normal'};` : ''}${l.i !== undefined ? `font-style:${l.i ? 'italic' : 'normal'};` : ''}${l.u || l.s ? `text-decoration:${l.u ? 'underline ' : ''}${l.s ? 'line-through' : ''};` : ''}${l.color ? `color:${l.color};` : ''}${l.size ? `font-size:${l.size}pt;` : ''}${l.up ? `vertical-align:${l.up > 0 ? 'super' : 'sub'};` : ''}">${esc(x)}</span>`).join('') ?? esc(shown)}</td>`;
       }
       html += '</tr>'; cells.push(line); text.push(words);
     }

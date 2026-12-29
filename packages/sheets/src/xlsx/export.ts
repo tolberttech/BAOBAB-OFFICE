@@ -1,6 +1,7 @@
 /** Writes Excel files, with the results of formulas, so that programs which do not calculate can show them too. */
 import { strToU8, zipSync } from 'fflate';
 import { imageType } from '@baobab/docs';
+import { partsOfText, type PartLook } from '../runs.ts';
 import { shapeXml } from './shapes.ts';
 import { lookOut } from '@baobab/docs/picturexml';
 import { type Book, type Group, type SheetView } from '../book.ts';
@@ -30,7 +31,7 @@ class Looks {
   private border(s: Style) { const side = (n: string, v?: string) => { if (!v) return `<${n}/>`; const [kind, c] = v.split(' ') as [string, string]; return `<${n} style="${kind}"><color rgb="FF${c.slice(1).toUpperCase()}"/></${n}>`; }; return `<border>${side('left', s.bl)}${side('right', s.br)}${side('top', s.bt)}${side('bottom', s.bb)}<diagonal/></border>`; }
   /** `open` is for cells that may be filled in on a locked sheet. */
   id(raw: Style | undefined, open = false): number {
-    const s = cleanStyle(raw), k = styleText(s) + (open ? '!' : ''); if (k === '{}') return 0;
+    const { runs: _r, ...s } = cleanStyle(raw), k = styleText(s) + (open ? '!' : ''); if (k === '{}') return 0;
     const before = this.ids.get(k); if (before !== undefined) return before;
     const font = this.place(this.fonts, this.font(s, true)), fill = s.fill ? this.place(this.fills, `<fill><patternFill patternType="solid"><fgColor rgb="FF${s.fill.slice(1).toUpperCase()}"/><bgColor indexed="64"/></patternFill></fill>`) : 0, border = this.place(this.borders, this.border(s)), nf = s.nf ? 164 + this.place(this.formats, s.nf) : 0;
     const align = s.h || s.v || s.wrap || s.indent ? `<alignment${s.h ? ` horizontal="${s.h}"` : s.indent ? ' horizontal="left"' : ''}${s.v && s.v !== 'bottom' ? ` vertical="${s.v === 'middle' ? 'center' : 'top'}"` : ''}${s.wrap ? ' wrapText="1"' : ''}${s.indent ? ` indent="${s.indent}"` : ''}/>` : '';
@@ -71,8 +72,8 @@ const ARRAY_META = `${HEAD}<metadata xmlns="${NS}" xmlns:xda="http://schemas.mic
 /** `values` writes what is seen instead of the formulas, for programs that lack some of the functions. `results: false` leaves out what formulas work out to, so that the program opening the file has to calculate. */
 export function exportXlsx(book: Book, { results = true, values = false, assets }: { results?: boolean; values?: boolean; /** The bytes of the pictures, by the name of each. */ assets?: Map<string, Uint8Array> } = {}): Uint8Array {
   const w = book.toWorkbook(results), known = new Map<string, 'name' | 'table'>([...Object.keys(w.names).map((n) => [n.toUpperCase(), 'name'] as const), ...book.tables.map((t) => [t.name.toUpperCase(), 'table'] as const)]), looks = new Looks(), files: Record<string, Uint8Array> = {}, types: string[] = [], put = (path: string, xml: string, type?: string) => { files[path] = strToU8(xml); if (type) types.push(`<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.${type}+xml"/>`); };
-  const strings = new Map<string, number>(); let uses = 0, charts = 0, arrays = false, tabled = 0;
-  const str = (s: string) => { uses++; let i = strings.get(s); if (i === undefined) strings.set(s, i = strings.size); return i; };
+  const strings = new Map<string, number>(), bodies: string[] = []; let uses = 0, charts = 0, arrays = false, tabled = 0;
+  const str = (s: string, st: Style = {}) => { uses++; const parts = partsOfText(st, s), body = parts ? parts.map((p) => partXml(p, st)).join('') : `<t xml:space="preserve">${cellText(s)}</t>`; let i = strings.get(body); if (i === undefined) { strings.set(body, i = strings.size); bodies.push(body); } return i; };
   const media = new Map<string, string>(), mediaOf = (id: string) => { let path = media.get(id); const bytes = assets?.get(id), type = bytes && imageType(bytes); if (path === undefined && bytes && type) { media.set(id, path = `media/image${media.size + 1}.${type.slice(6)}`); files[`xl/${path}`] = bytes; } return path; };
   w.sheets.forEach((s, n) => {
     const pictures = (s.pictures ?? []).flatMap((p) => { const path = mediaOf(p.asset); return path ? [{ p, path }] : []; }), shapes = s.shapes ?? [], drawn = s.charts.length + pictures.length + shapes.length > 0;
@@ -107,7 +108,7 @@ export function exportXlsx(book: Book, { results = true, values = false, assets 
   put('xl/_rels/workbook.xml.rels', rels([...w.sheets.map((_, i) => ['worksheet', `worksheets/sheet${i + 1}.xml`] as [string, string]), ['styles', 'styles.xml'], ['sharedStrings', 'sharedStrings.xml'], ...(arrays ? [['sheetMetadata', 'metadata.xml'] as [string, string]] : [])]));
   if (arrays) put('xl/metadata.xml', ARRAY_META, 'spreadsheetml.sheetMetadata');
   put('xl/styles.xml', looks.xml(), 'spreadsheetml.styles');
-  put('xl/sharedStrings.xml', `${HEAD}<sst xmlns="${NS}" count="${uses}" uniqueCount="${strings.size}">${[...strings.keys()].map((s) => `<si><t xml:space="preserve">${cellText(s)}</t></si>`).join('')}</sst>`, 'spreadsheetml.sharedStrings');
+  put('xl/sharedStrings.xml', `${HEAD}<sst xmlns="${NS}" count="${uses}" uniqueCount="${strings.size}">${bodies.map((b) => `<si>${b}</si>`).join('')}</sst>`, 'spreadsheetml.sharedStrings');
   files['docProps/core.xml'] = strToU8(`${HEAD}<cp:coreProperties xmlns:cp="${PKG}/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${esc(w.meta.title)}</dc:title></cp:coreProperties>`);
   files['_rels/.rels'] = strToU8(`${HEAD}<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="${PKG}/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`);
   files['[Content_Types].xml'] = strToU8(`${HEAD}<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/><Default Extension="xml" ContentType="application/xml"/>${[...new Set([...media.values()].map((x) => x.split('.').pop()!))].map((x) => `<Default Extension="${x}" ContentType="image/${x}"/>`).join('')}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${types.join('')}</Types>`);
@@ -116,7 +117,7 @@ export function exportXlsx(book: Book, { results = true, values = false, assets 
 const rels = (list: [string, string][] | string[][]) => `${HEAD}<Relationships xmlns="${PKG}/relationships">${list.map(([type, target], i) => `<Relationship Id="rId${i + 1}" Type="${REL}/${type}" Target="${target}"/>`).join('')}</Relationships>`;
 const fixed = (q: Rect) => { const p = (r: number, c: number) => `$${colName(c)}$${r + 1}`; return q.r1 === q.r2 && q.c1 === q.c2 ? p(q.r1, q.c1) : `${p(q.r1, q.c1)}:${p(q.r2, q.c2)}`; };
 
-function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => number, drawing: string, own: Map<string, string>, known: Map<string, 'name' | 'table'>, active: boolean, sparks: SparkLine[]): string {
+function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string, st?: Style) => number, drawing: string, own: Map<string, string>, known: Map<string, 'name' | 'table'>, active: boolean, sparks: SparkLine[]): string {
   const rows = new Map<number, string[]>(); let right = 0;
   // Cells that may be filled in on a locked sheet say so themselves, also the empty ones.
   const open = (r: number, c: number) => !!view.protect?.some((q) => inside(q, r, c)), whole = (c: number) => !!view.protect?.some((q) => q.c1 <= c && q.c2 >= c && q.r1 === 0 && q.r2 >= s.rows - 1); let left = 50_000;
@@ -131,7 +132,7 @@ function sheetXml(s: Sheet, view: SheetView, looks: Looks, str: (s: string) => n
       const [t, val] = v === undefined ? ['', ''] : plain ?? (bad ? [' t="e"', (ERROR_CODES as string[]).includes(v as string) ? v as string : '#VALUE!'] : [' t="str"', cellText(v as string)]);
       const q = own.get(a);
       x = `<c r="${a}"${st}${t}${q ? ' cm="1"' : ''}><f${q ? ` t="array" ref="${q}"` : ''}>${esc(excelFormula(operators(cell.f, known)))}</f>${v === undefined ? '' : `<v>${val}</v>`}</c>`;
-    } else if (cell.v !== undefined) { const plain = value(cell.v); x = plain ? `<c r="${a}"${st}${plain[0]}><v>${plain[1]}</v></c>` : `<c r="${a}"${st} t="s"><v>${str(cell.v as string)}</v></c>`; } else x = `<c r="${a}"${st}/>`;
+    } else if (cell.v !== undefined) { const plain = value(cell.v); x = plain ? `<c r="${a}"${st}${plain[0]}><v>${plain[1]}</v></c>` : `<c r="${a}"${st} t="s"><v>${str(cell.v as string, cell.s)}</v></c>`; } else x = `<c r="${a}"${st}/>`;
     const row = rows.get(r); if (row) row.push(x); else rows.set(r, [x]);
   }
   // Excel notes a folded group on the row after it.
@@ -194,6 +195,8 @@ function ruleXml(r: Rule, n: number, looks: Looks): string {
   }
 }
 
+/** A part of a text with its whole look, as Excel wants it. */
+const partXml = ({ text, look: l }: { text: string; look: PartLook }, st: Style) => { const on = (k: 'b' | 'i' | 'u' | 's') => l[k] ?? st[k], c = l.color ?? st.color; return `<r><rPr>${on('b') ? '<b/>' : ''}${on('i') ? '<i/>' : ''}${on('s') ? '<strike/>' : ''}${on('u') ? '<u/>' : ''}${l.up ? `<vertAlign val="${l.up > 0 ? 'superscript' : 'subscript'}"/>` : ''}<sz val="${l.size ?? st.size ?? 11}"/>${c ? `<color rgb="FF${c.slice(1).toUpperCase()}"/>` : ''}<rFont val="${esc(l.font ?? st.font ?? 'Calibri')}"/><family val="2"/></rPr><t xml:space="preserve">${cellText(text)}</t></r>`; };
 /** Puts something over the cells, tied to those under its corners. */
 function placed(c: { x: number; y: number; w: number; h: number }, view: SheetView, inner: string): string {
   const at = (edges: Float64Array, x: number) => { let i = 0; while (i < edges.length - 2 && edges[i + 1]! <= x) i++; return [i, Math.round((x - edges[i]!) * 9525)] as const; }, [col, dx] = at(view.lefts, c.x), [row, dy] = at(view.tops, c.y), [col2, dx2] = at(view.lefts, c.x + c.w), [row2, dy2] = at(view.tops, c.y + c.h);

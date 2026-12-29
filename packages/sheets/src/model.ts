@@ -1,5 +1,6 @@
 /** The Baobab workbook: a plain description by position, used for versions, templates and file conversion. The live, shared form is in book.ts. */
 
+import { cleanRuns, type Runs } from './runs.ts';
 import type { Texts } from './texts.ts';
 export type Scalar = number | string | boolean;
 export type HAlign = 'left' | 'center' | 'right';
@@ -15,6 +16,8 @@ export interface Style {
   nf?: string;
   /** Borders as "kind #rrggbb". */
   bt?: string; br?: string; bb?: string; bl?: string;
+  /** Parts of the text that look different. */
+  runs?: Runs;
 }
 
 /** `f` is a formula as people type it, without "=". `c` is the result another program stored, kept when Baobab cannot work the formula out itself. */
@@ -131,6 +134,7 @@ export function cleanStyle(raw: unknown): Style {
   put('h', (['left', 'center', 'right'] as const).find((x) => x === o.h)); put('v', (['top', 'middle', 'bottom'] as const).find((x) => x === o.v));
   put('indent', size(o.indent, 0, 15)); put('nf', typeof o.nf === 'string' && o.nf !== 'General' && o.nf.slice(0, 255));
   for (const k of ['bt', 'br', 'bb', 'bl'] as const) put(k, border(o[k]));
+  if (o.runs) put('runs', cleanRuns(o.runs));
   return out;
 }
 /** The same look always gives the same text, whatever order its parts were set in. */
