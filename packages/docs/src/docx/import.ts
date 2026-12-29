@@ -311,6 +311,7 @@ class Importer {
     out.pageSize = Math.abs(Math.min(w, h) - 612) < Math.abs(Math.min(w, h) - 595) ? 'Letter' : 'A4';
     const mm = (v: string | undefined, d: number) => { const p = points(v); return p === undefined ? d : Math.round(Math.abs(p) * 0.352778 * 10) / 10; };
     out.marginTop = mm(mar?.top, 25.4); out.marginBottom = mm(mar?.bottom, 25.4); out.marginLeft = mm(mar?.left, 25.4); out.marginRight = mm(mar?.right, 25.4);
+    const line = child(child(s, 'pgBorders'), 'top') ?? child(child(s, 'pgBorders'), 'left'), kind = line?.attrs.val ?? 'none'; if (this.meta.pageBorder === 'none' && !/^(none|nil)$/.test(kind)) { this.meta.pageBorder = /dot/i.test(kind) ? 'dotted' : /dash/i.test(kind) ? 'dashed' : /double|triple|thinThick|thickThin/i.test(kind) ? 'double' : Number(line!.attrs.sz) >= 18 ? 'thick' : 'single'; this.meta.pageBorderColor = hex(line!.attrs.color) ?? '#000000'; }
     // Unlike the words themselves, these are not taken from the part before.
     out.firstOwn = !!on(child(s, 'titlePg')); out.evenOwn = !!on(child(this.related('settings'), 'evenAndOddHeaders')); const from = child(s, 'pgNumType')?.attrs.start; out.pageFrom = from !== undefined && Number.isFinite(Number(from)) ? Number(from) : null;
     for (const [kind, which, words] of [['header', 'default', 'header'], ['header', 'first', 'firstHeader'], ['header', 'even', 'evenHeader'], ['footer', 'default', 'footer'], ['footer', 'first', 'firstFooter'], ['footer', 'even', 'evenFooter']] as const) {
@@ -333,6 +334,11 @@ class Importer {
     return partOf(out);
   }
 
+  /** The word behind the pages, which Word keeps in the headers. */
+  private watermark(e: El): boolean {
+    const shape = findAll(e, 'shape').find((s) => find(s, 'textpath')), text = find(shape, 'textpath')?.attrs.string?.replace(/\s+/g, ' ').trim(); if (!text || !shape) return /watermark/i.test(find(e, 'shape')?.attrs.id ?? '') && !find(e, 'imagedata');
+    const c = (shape.attrs.fillcolor ?? '').split(' ')[0]!, m = this.meta; m.watermark = text.slice(0, 60); m.watermarkFlat = !/rotation:\s*-?(?!0[;p]|360)\d/.test(shape.attrs.style ?? ''); m.watermarkColor = hex(c.replace('#', '')) ?? ({ silver: '#c0c0c0', gray: '#808080', red: '#ff0000', blue: '#0000ff', black: '#000000', green: '#008000', yellow: '#ffff00' } as Record<string, string>)[c] ?? '#c0c0c0'; return true;
+  }
   private edgeSeen = false;
   /** The words of a header or footer by their place in the line. The look of the first words becomes that of all. */
   private edge(xml: El, kind: 'header' | 'footer', part: string): Zones {
@@ -354,7 +360,7 @@ class Importer {
         for (const c of e.children) switch (c.name) {
           case 'r': visit(c, child(c, 'rPr')); break;
           case 'AlternateContent': { const c0 = child(c, 'Choice') ?? c; if (find(c0, 'blip') || !find(c, 'imagedata')) visit(c0); else visit(child(c, 'Fallback') ?? c0); break; }
-          case 'drawing': case 'pict': { const to = picture(c); if (to !== undefined && !line[to ?? at]!.includes('{logo}')) line[to ?? at] += '{logo}'; break; }
+          case 'drawing': case 'pict': { if (this.watermark(c)) break; const to = picture(c); if (to !== undefined && !line[to ?? at]!.includes('{logo}')) line[to ?? at] += '{logo}'; break; }
           case 'p': case 'pPr': case 'rPr': case 'del': break;
           case 'fldSimple': { const name = named(c.attrs.instr ?? ''); if (name) put(name, child(find(c, 'r'), 'rPr')); else visit(c); break; }
           case 'fldChar': { const type = c.attrs.fldCharType, f = fields.at(-1); if (type === 'begin') fields.push({ instr: '', showing: false }); else if (f && type === 'separate') { f.showing = true; f.name = named(f.instr); } else if (f && type === 'end') { fields.pop(); const name = f.name ?? named(f.instr); if (name) put(name, rPr); } break; }
@@ -404,12 +410,14 @@ class Importer {
   // ---- Body --------------------------------------------------------------------------------------------------------
 
   private blocks(elements: El[], part: string): Node[] {
-    const flat: Block[] = [];
+    const flat: Block[] = []; let cap: { letter: string; lines: number } | null = null;
     const visit = (list: El[]) => {
       for (const [i, e] of list.entries()) {
         // The editor writes the title of a table of contents itself.
         if (e.name === 'p' && val(child(e, 'pPr'), 'pStyle') === 'TOCHeading' && list[i + 1]?.name === 'sdt') continue;
-        if (e.name === 'p') flat.push(...this.paragraph(e, part));
+        // A large first letter stands in a frame of its own; here it belongs to the paragraph behind it.
+        const frame = e.name === 'p' ? child(child(e, 'pPr'), 'framePr') : undefined; if (/^(drop|margin)$/.test(frame?.attrs.dropCap ?? '')) { const letter = findAll(e, 't').map(textOf).join('').trim(); if (letter && letter.length < 9) { cap = { letter, lines: Math.min(5, Math.max(2, Number(frame!.attrs.lines) || 3)) }; continue; } }
+        if (e.name === 'p') { const made = this.paragraph(e, part), to = cap && made.find((b) => b.node.type === 'paragraph'); if (cap && to) { const next = to.node.content?.[0], joined = next?.type === 'text'; to.node.attrs = { ...to.node.attrs, drop: cap.lines }; to.node.content = [{ type: 'text', text: cap.letter + (joined ? next.text! : ''), ...(joined && next.marks ? { marks: next.marks } : {}) }, ...(to.node.content ?? []).slice(joined ? 1 : 0)]; cap = null; } flat.push(...made); }
         else if (e.name === 'tbl') flat.push({ node: this.table(e, part) });
         else if (e.name === 'sdt') {
           const gallery = find(child(e, 'sdtPr'), 'docPartGallery')?.attrs.val;

@@ -18,7 +18,7 @@ export function drawEdge(into: HTMLElement, words: string, logo: Logo | null, ma
 }
 /** What stands at the edges of a page. */
 interface Edges { head: Zones; foot: Zones; number: number }
-interface Gap { pos: number; kind: 'block' | 'line' | 'row'; before: Edges; after: Edges; /** Height of the text on the page that ends, its margin below, and the margin above on the next, in pixels. */ room: number; foot: number; head: number; logo: Logo | null }
+interface Gap { pos: number; kind: 'block' | 'line' | 'row'; before: Edges; after: Edges; /** Height of the text on the page that ends, its margin below, and the margin above on the next, in pixels. */ room: number; foot: number; head: number; logo: Logo | null; /** The height of the page that begins, and its paper. */ sheet: number; paper: string }
 /** `starts` are the places where the pages after the first begin, `notes` how far down each footnote stands. */
 export interface PageInfo { count: number; starts: number[]; notes: { top: number; first: boolean }[]; last: Edges; first: Edges }
 
@@ -38,7 +38,7 @@ function draw(g: Gap): HTMLElement {
   const box = document.createElement('div'), all = document.createElement('div'), part = (name: string, height: number, words?: Zones) => {
     const d = document.createElement('div'); d.className = name; d.style.height = `${height}px`; if (words?.some(Boolean)) { const line = document.createElement('div'); line.className = 'edge'; for (const s of words) { const x = document.createElement('span'); drawEdge(x, s, g.logo, height); line.append(x); } d.append(line); } all.append(d);
   };
-  box.className = 'page-gap'; box.contentEditable = 'false'; box.setAttribute('aria-hidden', 'true'); part('gap-foot', g.foot, g.before.foot); part('gap-band', BAND); part('gap-head', g.head, g.after.head); box.append(all); box.dataset.room = String(g.room); box.dataset.edge = String(g.foot + BAND + g.head);
+  box.className = 'page-gap'; box.contentEditable = 'false'; box.setAttribute('aria-hidden', 'true'); part('gap-foot', g.foot, g.before.foot); part('gap-band', BAND); part('gap-head', g.head, g.after.head); (all.lastElementChild as HTMLElement).dataset.paper = g.paper; box.append(all); box.style.setProperty('--sheet', `${g.sheet}px`); box.dataset.room = String(g.room); box.dataset.edge = String(g.foot + BAND + g.head);
   if (g.kind !== 'row') return box; const tr = document.createElement('tr'), td = document.createElement('td'); tr.className = 'page-row'; tr.contentEditable = 'false'; td.colSpan = 1000; td.append(box); tr.append(td); return tr;
 }
 
@@ -80,7 +80,7 @@ function plan(view: EditorView, { parts, meta, date, logo }: Look): { gaps: Gap[
   const edges = (): Edges => { const p = parts[part]!.settings, number = page - 1 + from, own = page === opened + 1 && p.firstOwn, even = !own && p.evenOwn && number % 2 === 0; const said = (z: Zones) => z.map((s) => edgeWords(s, { page: String(number), title: meta.title, date })) as Zones; return { head: said(zonesOf(own ? p.firstHeader : even ? p.evenHeader : p.header)), foot: said(footZones(own ? p.firstFooter : even ? p.evenFooter : p.footer, own && !p.firstNumber ? 'none' : even ? otherSide(p.pageNumbers) : p.pageNumbers, p.pageTotal)), number }; };
   const first = edges(); let now = first, size = sizes(parts[0]!.settings);
   const fits = (bottom: number) => { const n = marks.filter((m) => m >= start && m < bottom).length; return bottom - start + (n ? n * NOTE + LINE : 0) <= size.room + 0.5; };
-  const turn = (pos: number, kind: Gap['kind'], at: number, fresh = false) => { for (let n = noteOn.length; n < marks.length && marks[n]! < at; n++) noteOn.push(page); const old = size, before = now; if (fresh) opened = page; page++; now = edges(); size = sizes(parts[part]!.settings); gaps.push({ pos, kind, before, after: now, room: old.room, foot: old.foot, head: size.head, logo }); start = at; };
+  const turn = (pos: number, kind: Gap['kind'], at: number, fresh = false) => { for (let n = noteOn.length; n < marks.length && marks[n]! < at; n++) noteOn.push(page); const old = size, before = now; if (fresh) opened = page; page++; now = edges(); size = sizes(parts[part]!.settings); gaps.push({ pos, kind, before, after: now, room: old.room, foot: old.foot, head: size.head, logo, sheet: size.head + size.room + size.foot, paper: paperOf(parts[part]!.settings).join('x') }); start = at; };
   const over = (i: number) => { let j = i; while (j > 0 && stays(units[j - 1]!, units[j]!) && units[j - 1]!.top - units[j - 1]!.margin > start + 1) j--; const u = units[j]!; turn(u.outer, u.row ? 'row' : 'block', u.top - u.margin); };
   units.forEach((u, i) => {
     const name = u.node.type.name; if (name === 'pageBreak') { turn(u.pos + u.node.nodeSize, 'block', u.bottom); return; }

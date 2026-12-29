@@ -1,11 +1,11 @@
 /** Baobab document → DOCX. Runs in the browser (so exporting works offline) and on the server. */
 import {
-  SimpleField, AlignmentType, Bookmark, BorderStyle, CommentRangeEnd, CommentRangeStart, CommentReference, Document, ExternalHyperlink, Footer, FootnoteReferenceRun, Header, HeadingLevel, ImageRun, ImportedXmlComponent, InternalHyperlink,
-  LeaderType, LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, PageReference, Paragraph, RelativeHorizontalPosition, SectionType, ShadingType, Tab, Table, TableAnchorType, TableCell, TableLayoutType, TableOfContents, TableRow, TabStopType, TextRun,
+  SimpleField, AlignmentType, Bookmark, BorderStyle, CommentRangeEnd, CommentRangeStart, CommentReference, Document, ExternalHyperlink, DropCapType, Footer, FootnoteReferenceRun, FrameAnchorType, FrameWrap, Header, HeadingLevel, ImageRun, ImportedXmlComponent, InternalHyperlink,
+  LeaderType, LevelFormat, LineRuleType, Packer, PageBorderDisplay, PageBorderOffsetFrom, PageBorderZOrder, PageBreak, PageNumber, PageOrientation, PageReference, Paragraph, RelativeHorizontalPosition, SectionType, ShadingType, Tab, Table, TableAnchorType, TableCell, TableLayoutType, TableOfContents, TableRow, TabStopType, TextRun,
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { AFTER_NUMBER, CAPTION, staysWith, cleanLabel, counterOf, isPlaceId, placesIn, showsOf, shownIn, BOX_STYLE, chartWords, cleanBox, logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
+import { dropOf, FIRST_LETTER, watermarkSize, AFTER_NUMBER, CAPTION, staysWith, cleanLabel, counterOf, isPlaceId, placesIn, showsOf, shownIn, BOX_STYLE, chartWords, cleanBox, logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
@@ -217,7 +217,16 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
   const blocks = async (nodes: Node[] | undefined, around: Around): Promise<(Paragraph | Table | TableOfContents)[]> => {
     const out: (Paragraph | Table | TableOfContents)[] = [];
     for (const n of nodes ?? []) switch (n.type) {
-      case 'paragraph': out.push(new Paragraph({ ...paragraphOptions(n, around), children: await named(n, around) })); break;
+      case 'paragraph': {
+        // Word keeps a large first letter in a frame of its own before the paragraph.
+        const lines = dropOf(n), first = n.content?.[0], letter = lines && !around.list && first?.type === 'text' && !first.marks?.some((m) => /^(insertion|deletion|comment|link)$/.test(m.type)) ? FIRST_LETTER.exec(first.text!)?.[0] : undefined;
+        if (letter) {
+          const size = (parseFloat(String(first!.marks?.find((m) => m.type === 'textStyle')?.attrs?.fontSize ?? '')) || meta.fontSize), step = size * 1.22 * (typeof n.attrs?.lineHeight === 'number' ? n.attrs.lineHeight : PARAGRAPH.line), big = Math.round(((lines! - 1) * step + size * 0.64) / 0.64), rest = first!.text!.slice(letter.length);
+          out.push(new Paragraph({ keepNext: true, frame: { type: 'absolute', position: { x: 0, y: 0 }, dropCap: DropCapType.DROP, lines: lines!, wrap: FrameWrap.AROUND, space: { horizontal: 80, vertical: 0 }, anchor: { horizontal: FrameAnchorType.TEXT, vertical: FrameAnchorType.TEXT } }, spacing: { before: 0, after: 0, line: twips(lines! * step), lineRule: LineRuleType.EXACT }, children: [new TextRun({ ...runOptions(first!, around), size: `${big}pt`, text: printable(letter) })] }));
+          const left: Node = { ...n, content: [...(rest ? [{ ...first!, text: rest }] : []), ...n.content!.slice(1)] }; out.push(new Paragraph({ ...paragraphOptions(n, around), children: await inline(left.content, around) })); break;
+        }
+        out.push(new Paragraph({ ...paragraphOptions(n, around), children: await named(n, around) })); break;
+      }
       case 'heading': out.push(new Paragraph({ ...paragraphOptions(n, around), heading: LEVELS[(Number(n.attrs?.level) || 1) - 1], children: await named(n, around) })); break;
       case 'blockquote': out.push(...await blocks(n.content, { ...around, quote: true })); break;
       case 'codeBlock':
@@ -320,15 +329,21 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
   const logo = (margin: number): ParagraphChild[] => { if (!logoData || !logoKind) return meta.logo ? [] : [new TextRun({ ...look, text: LOGO })]; const [w, h] = imageSize(logoData) ?? [100, 100], high = (logoHeight(meta.logoHeight, margin) / 25.4) * 96; return [new ImageRun({ type: logoKind, data: logoData, transformation: { width: Math.round((high * w) / h), height: Math.round(high) }, altText: { name: 'Logo', title: '', description: '' } })]; };
   /** With a picture in it, a header begins as high as the picture needs. */
   const away = (p: PartSettings, foot: boolean) => { const margin = foot ? p.marginBottom : p.marginTop, usual = Math.min(12.5, margin / 2); return mm(logoData && EDGE_KEYS.some((k) => /footer/i.test(k) === foot && p[k].includes(LOGO)) ? Math.min(usual, (margin - logoHeight(meta.logoHeight, margin)) / 2) : usual); };
-  const edge = (p: PartSettings, zones: Zones, side: 'top' | 'bottom') => {
+  const edge = (p: PartSettings, zones: Zones, side: 'top' | 'bottom', before: ParagraphChild[] = []) => {
     const runs = (s: string) => edgePieces(s).flatMap((x): ParagraphChild | ParagraphChild[] => ('text' in x ? new TextRun({ ...look, text: printable(x.text) }) : x.field === 'logo' ? logo(side === 'top' ? p.marginTop : p.marginBottom) : x.field === 'page' ? new TextRun({ ...look, children: [PageNumber.CURRENT] }) : x.field === 'pages' ? new TextRun({ ...look, children: [PageNumber.TOTAL_PAGES] }) : new SimpleField(x.field === 'title' ? 'TITLE' : 'DATE \\@ "d MMMM yyyy"', { ...look, text: x.field === 'title' ? printable(meta.title) : today })));
     const last = zones.findLastIndex(Boolean), width = twips(((paperOf(p)[0] - p.marginLeft - p.marginRight) / 25.4) * 72), some = last >= 0;
-    return new Paragraph({ spacing: { after: 0 }, ...(last > 0 ? { tabStops: [{ type: TabStopType.CENTER, position: Math.round(width / 2) }, { type: TabStopType.RIGHT, position: Math.round(width) }] } : {}), ...(meta.edgeLine && some ? { border: { [side === 'top' ? 'bottom' : 'top']: { style: BorderStyle.SINGLE, size: 4, space: 4, color: 'A0AEC0' } } } : {}), children: zones.slice(0, last + 1).flatMap((z, i) => [...(i ? [new TextRun({ ...look, children: [new Tab()] })] : []), ...runs(z)]) });
+    return new Paragraph({ spacing: { after: 0 }, ...(last > 0 ? { tabStops: [{ type: TabStopType.CENTER, position: Math.round(width / 2) }, { type: TabStopType.RIGHT, position: Math.round(width) }] } : {}), ...(meta.edgeLine && some ? { border: { [side === 'top' ? 'bottom' : 'top']: { style: BorderStyle.SINGLE, size: 4, space: 4, color: 'A0AEC0' } } } : {}), children: [...before, ...zones.slice(0, last + 1).flatMap((z, i) => [...(i ? [new TextRun({ ...look, children: [new Tab()] })] : []), ...runs(z)])] });
   };
   // Word repeats the last part's header where a part has none, so an empty one is written.
   const even: boolean = parts.some((p) => p.settings.evenOwn), any = (...keys: (keyof PartSettings)[]) => parts.some((p) => keys.some((k) => p.settings[k])), firsts = any('firstOwn');
-  const heads = any('header', 'firstHeader', 'evenHeader') || firsts || even, feet = heads || any('footer', 'firstFooter', 'evenFooter') || parts.some((p) => p.settings.pageNumbers !== 'none');
-  const top = (p: PartSettings, words: string) => new Header({ children: [edge(p, zonesOf(words), 'top')] }), bottom = (p: PartSettings, words: string, where: PartSettings['pageNumbers']) => new Footer({ children: [edge(p, footZones(words, where, p.pageTotal), 'bottom')] });
+  const heads = !!meta.watermark.trim() || any('header', 'firstHeader', 'evenHeader') || firsts || even, feet = heads || any('footer', 'firstFooter', 'evenFooter') || parts.some((p) => p.settings.pageNumbers !== 'none');
+  /** A watermark as Word writes it itself: big letters drawn behind the text, held by the header. */
+  let marks = 0; const markOf = (p: PartSettings): ParagraphChild[] => {
+    const text = meta.watermark.trim(); if (!text) return []; const [w, h] = paperOf(p), s = watermarkSize(text, w - p.marginLeft - p.marginRight, h - p.marginTop - p.marginBottom, meta.watermarkFlat), pt = (v: number) => `${Math.round((v / 25.4) * 720) / 10}pt`, id = 2050 + ++marks;
+    return [ImportedXmlComponent.fromXmlString(`<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:pict><v:shapetype xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800" path="m@7,l@8,m@5,21600l@6,21600e"><v:formulas><v:f eqn="sum #0 0 10800"/><v:f eqn="prod #0 2 1"/><v:f eqn="sum 21600 0 @1"/><v:f eqn="sum 0 0 @2"/><v:f eqn="sum 21600 0 @3"/><v:f eqn="if @0 @3 0"/><v:f eqn="if @0 21600 @1"/><v:f eqn="if @0 0 @2"/><v:f eqn="if @0 @4 21600"/></v:formulas><v:path textpathok="t" o:connecttype="custom" o:connectlocs="@9,0;@10,10800;@11,21600;@12,10800" o:connectangles="270,180,90,0"/><v:textpath on="t" fitshape="t"/></v:shapetype><v:shape xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" id="PowerPlusWaterMarkObject${id}" o:spid="_x0000_s${id}" type="#_x0000_t136" style="position:absolute;margin-left:0;margin-top:0;width:${pt(s.w)};height:${pt(s.h)};${meta.watermarkFlat ? '' : 'rotation:315;'}z-index:-251658752;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin" o:allowincell="f" fillcolor="${meta.watermarkColor}" stroked="f"><v:fill opacity=".5"/><v:textpath style="font-family:&#34;Calibri&#34;;font-size:1pt" string="${quoted(text)}"/></v:shape></w:pict></w:r>`) as unknown as ParagraphChild];
+  };
+  const frame = meta.pageBorder === 'none' ? null : { style: { single: BorderStyle.SINGLE, thick: BorderStyle.SINGLE, double: BorderStyle.DOUBLE, dashed: BorderStyle.DASHED, dotted: BorderStyle.DOTTED }[meta.pageBorder], size: { single: 8, thick: 24, double: 6, dashed: 12, dotted: 16 }[meta.pageBorder], space: 24, color: bare(meta.pageBorderColor)! };
+  const top = (p: PartSettings, words: string) => new Header({ children: [edge(p, zonesOf(words), 'top', markOf(p))] }), bottom = (p: PartSettings, words: string, where: PartSettings['pageNumbers']) => new Footer({ children: [edge(p, footZones(words, where, p.pageTotal), 'bottom')] });
   for (const { settings: p, here, content } of parts) {
     const children = await blocks(content, { depth: 0, width: textWidth(p) }), [shortSide, longSide] = PAGE_MM[p.pageSize]; if (children.at(-1) instanceof Table) children.push(new Paragraph({}));
     sections.push({
@@ -336,6 +351,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         // The library swaps width and height itself for landscape pages.
         size: { width: mm(shortSide), height: mm(longSide), orientation: p.landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
         margin: { top: mm(p.marginTop), right: mm(p.marginRight), bottom: mm(p.marginBottom), left: mm(p.marginLeft), header: away(p, false), footer: away(p, true) },
+        ...(frame ? { borders: { pageBorders: { display: PageBorderDisplay.ALL_PAGES, offsetFrom: PageBorderOffsetFrom.PAGE, zOrder: PageBorderZOrder.FRONT }, pageBorderTop: frame, pageBorderLeft: frame, pageBorderBottom: frame, pageBorderRight: frame } } : {}),
         ...(p.pageFrom !== null ? { pageNumbers: { start: p.pageFrom } } : {}),
       }, ...(p.firstOwn ? { titlePage: true } : {}), ...(p.columns > 1 ? { column: { count: p.columns, space: 720, equalWidth: true } } : {}) },
       ...(heads ? { headers: { default: top(p, p.header), ...(firsts ? { first: top(p, p.firstOwn ? p.firstHeader : p.header) } : {}), ...(even ? { even: top(p, p.evenOwn ? p.evenHeader : p.header) } : {}) } } : {}),

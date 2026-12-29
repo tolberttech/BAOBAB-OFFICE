@@ -7,7 +7,7 @@ import { TextAlign } from '@tiptap/extension-text-align';
 import { TextStyleKit } from '@tiptap/extension-text-style';
 import { Plugin, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
-import { cleanLabel, isPlaceId, EDGES, outline, plainText, ROWS, safeLink, signed, type Node as DocNode } from '@baobab/docs';
+import { cleanLabel, dropOf, isPlaceId, EDGES, outline, plainText, ROWS, safeLink, signed, type Node as DocNode } from '@baobab/docs';
 import { t } from '../i18n.ts';
 import { Deletion, Insertion, Restyled } from './changes.ts';
 import { colorNumber } from './color.ts';
@@ -59,7 +59,7 @@ const ParagraphFormat = Extension.create({
       ...length('indent', 'margin-left'), ...length('firstLine', 'text-indent'), ...length('spaceBefore', 'margin-top'), ...length('spaceAfter', 'margin-bottom'),
       lineHeight: { default: null, parseHTML: (e) => { const n = Number(e.style.lineHeight); return n > 0 ? n : null; }, renderHTML: (a) => (typeof a.lineHeight === 'number' ? { style: `line-height: ${a.lineHeight}; --line: ${a.lineHeight}` } : {}) },
       ...waiting('reshaped'), ...waiting('parted'), ...waiting('joins'),
-    } }, { types: ['heading'], attributes: { /** The name by which references know this heading. */ ref: { default: null, keepOnSplit: false, parseHTML: (e: HTMLElement) => { const id = e.getAttribute('data-place'); return isPlaceId(id) ? id : null; }, renderHTML: (a: Record<string, unknown>) => (a.ref ? { 'data-place': a.ref } : {}) } } }];
+    } }, { types: ['paragraph'], attributes: { /** How many lines high the first letter is. */ drop: { default: null, keepOnSplit: false, parseHTML: (e: HTMLElement) => dropOf({ type: 'paragraph', attrs: { drop: Number(e.getAttribute('data-drop')) } }), renderHTML: (a: Record<string, unknown>) => (a.drop ? { 'data-drop': a.drop } : {}) } } }, { types: ['heading'], attributes: { /** The name by which references know this heading. */ ref: { default: null, keepOnSplit: false, parseHTML: (e: HTMLElement) => { const id = e.getAttribute('data-place'); return isPlaceId(id) ? id : null; }, renderHTML: (a: Record<string, unknown>) => (a.ref ? { 'data-place': a.ref } : {}) } } }];
   },
   addCommands() {
     return {

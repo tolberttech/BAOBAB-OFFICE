@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import { PDFDocument } from 'pdf-lib';
@@ -533,4 +533,15 @@ test('captions count by themselves, references follow them, and a list of figure
   await body.locator('.cross-ref').nth(1).dblclick(); await page.keyboard.press('Home'); await page.keyboard.type('Clean '); await expect(body.locator('.cross-ref').nth(1)).toHaveText('Clean Water');
   await saved(page); await page.reload(); await expect(body.locator('.cross-ref')).toHaveText(['Figure 2', 'Clean Water', '1']);
   await page.getByRole('button', { name: 'Download' }).click(); const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /Word/ }).click()]); const got = (await importDocx(new Uint8Array(await readFile(await d.path())), 'x.docx')).doc; expect(plainText(got)).toBe('Clean Water\nFigure 1: A well\nFigure 2: Two pumps\nSee Figure 2 in Clean Water on page …');
+});
+
+test('a word behind every page, a border around it and a large first letter: on screen, on paper and in Word', async ({ page }) => {
+  await register(page); await blank(page); await page.keyboard.type(`Once ${'upon a time there was a village by a wide river. '.repeat(14)}`); await page.getByRole('button', { name: 'Line and paragraph spacing' }).click(); await page.getByRole('menuitem', { name: 'Large first letter: 3 lines' }).click(); const first = text(page).locator('p').first(); await expect(first).toHaveAttribute('data-drop', '3');
+  await page.keyboard.press('Enter'); await expect(text(page).locator('p').nth(1)).not.toHaveAttribute('data-drop'); await page.keyboard.press('Control+Enter'); await page.keyboard.type('Second page');
+  await page.getByRole('button', { name: 'Page setup' }).click(); await page.getByText('Watermark and border').click(); await page.getByLabel('Word behind the text').fill('DRAFT'); await page.getByLabel('Border around the page').selectOption('double');
+  const sheet = page.locator('.paper.sheet'), drawn = (sel: string) => page.locator(sel).first().evaluate((e) => getComputedStyle(e, '::before').backgroundImage); await expect(sheet).toHaveCount(1); expect(await drawn('.paper.sheet')).toContain('DRAFT'); await expect(page.locator('.gap-head')).toHaveCount(1); expect(await drawn('.gap-head')).toContain('DRAFT'); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/sheet.png` });
+  // It lies over the page and must not catch the mouse.
+  await text(page).getByText('Second page').click(); await page.keyboard.press('End'); await page.keyboard.type('!'); await expect(text(page)).toContainText('Second page!');
+  await saved(page); const paper = Buffer.from(await page.pdf({ preferCSSPageSize: true, printBackground: true })); if (process.env.SHOTS) await writeFile(`${process.env.SHOTS}/sheet.pdf`, paper);
+  await page.getByRole('button', { name: 'Download' }).click(); const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /Word/ }).click()]); const got = await importDocx(new Uint8Array(await readFile(await d.path())), 'x.docx'); expect(got.meta).toMatchObject({ watermark: 'DRAFT', pageBorder: 'double' }); expect(got.doc.content![0]!.attrs).toMatchObject({ drop: 3 });
 });
