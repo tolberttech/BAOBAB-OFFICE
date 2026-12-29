@@ -50,7 +50,7 @@ export const Pages = Extension.create({
   } }, props: { decorations(s) { return this.getState(s); } } })],
 });
 
-interface Unit { pos: number; /** Where a gap goes that puts this on a new page. */ outer: number; node: PmNode; el: HTMLElement; top: number; bottom: number; margin: number; row: boolean }
+interface Unit { pos: number; /** Where a gap goes that puts this on a new page. */ outer: number; node: PmNode; el: HTMLElement; top: number; bottom: number; margin: number; row: boolean; whole: boolean }
 const HEAD = 'heading';
 const shape = (u: Unit) => { let counts = false, picture = false; if (u.node.type.name === 'paragraph') u.node.forEach((c) => { if (c.type.name === 'counter') counts = true; else if (c.type.name === 'image' || c.type.name === 'chart') picture = true; }); return { counts, picture }; };
 /** A heading goes with what follows, a picture with its caption, and a caption with its table. */
@@ -58,11 +58,13 @@ const stays = (a: Unit, b: Unit) => a.node.type.name === HEAD || (shape(b).count
 
 /** Everything that can stand at the top of a page, from top to bottom: paragraphs also inside lists and quotes, rows of tables, pictures. */
 function unitsOf(view: EditorView, y: (e: HTMLElement) => { top: number; bottom: number }): Unit[] {
-  const out: Unit[] = [], add = (node: PmNode, pos: number, outer: number, row = false) => { const el = view.nodeDOM(pos); if (el instanceof HTMLElement) out.push({ pos, outer, node, el, ...y(el), margin: row ? 0 : parseFloat(getComputedStyle(el).marginTop) || 0, row }); };
+  const out: Unit[] = [], add = (node: PmNode, pos: number, outer: number, row = false, whole = false) => { const el = view.nodeDOM(pos); if (el instanceof HTMLElement) out.push({ pos, outer, node, el, ...y(el), margin: row ? 0 : parseFloat(getComputedStyle(el).marginTop) || 0, row, whole }); };
   const visit = (node: PmNode, pos: number, outer: number) => {
     if (node.type.name === 'table') { let until = 0; node.forEach((r, off, i) => { const at = pos + 1 + off, held = i < until; r.forEach((c) => { until = Math.max(until, i + (Number(c.attrs.rowspan) || 1)); }); if (held && out.length) { const el = view.nodeDOM(at); if (el instanceof HTMLElement) out.at(-1)!.bottom = y(el).bottom; } else add(r, at, i ? at : outer, i > 0); }); return; }
     // A box stays in one piece, unless it is nearly as high as a page.
     if (node.type.name === 'textBox') { const el = view.nodeDOM(pos); if (el instanceof HTMLElement && el.offsetHeight < 600) { add(node, pos, outer); return; } }
+    // A box of lines or colour around a paragraph is not cut in two either.
+    if ((node.attrs.frame || node.attrs.fill) && node.isTextblock) { const el = view.nodeDOM(pos); if (el instanceof HTMLElement && el.offsetHeight < 600) { add(node, pos, outer, false, true); return; } }
     if (node.isTextblock || node.isAtom || !node.childCount) add(node, pos, outer); else node.forEach((c, off, i) => visit(c, pos + 1 + off, i ? pos + 1 + off : outer));
   };
   view.state.doc.forEach((n, pos) => visit(n, pos, pos)); return out;
@@ -86,7 +88,7 @@ function plan(view: EditorView, { parts, meta, date, logo }: Look): { gaps: Gap[
     const name = u.node.type.name; if (name === 'pageBreak') { turn(u.pos + u.node.nodeSize, 'block', u.bottom); return; }
     if (name === 'sectionBreak') { part = Math.min(part + 1, parts.length - 1); if (!parts[part]!.here) turn(u.pos + u.node.nodeSize, 'block', u.bottom, true); return; }
     if (fits(u.bottom)) return; const atTop = () => u.top - u.margin <= start + 1;
-    if (!u.node.isTextblock || !u.node.content.size) { if (!atTop()) over(i); return; }
+    if (!u.node.isTextblock || !u.node.content.size || u.whole) { if (!atTop()) over(i); return; }
     // A paragraph goes on across the pages, but no line of it stands alone.
     const lines = linesOf(u.el, down); let from0 = 0;
     for (let guard = 0; guard < 500; guard++) {

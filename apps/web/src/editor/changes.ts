@@ -201,7 +201,7 @@ function words(state: EditorState, tr: Transaction, me: Author, now: Date): Tran
 }
 
 /** What is different between two forms of a paragraph. */
-const FORMS: Record<string, string> = { textAlign: 'Alignment', indent: 'Indent', firstLine: 'First line', spaceBefore: 'Space before', spaceAfter: 'Space after', lineHeight: 'Line spacing' }, ALIGNED: Record<string, string> = { center: 'Centre', right: 'Align right', justify: 'Justify' };
+const FORMS: Record<string, string> = { textAlign: 'Alignment', indent: 'Indent', indentRight: 'Right indent', firstLine: 'First line', spaceBefore: 'Space before', spaceAfter: 'Space after', lineHeight: 'Line spacing', frame: 'Borders', fill: 'Shading', stops: 'Tab stops' }, ALIGNED: Record<string, string> = { center: 'Centre', right: 'Align right', justify: 'Justify' };
 function shapeChange(before: Shape, now: Shape): { name: string; off: boolean }[] {
   const out: { name: string; off: boolean }[] = [], a = before.attrs, b = now.attrs;
   if (before.type !== now.type || a.level !== b.level) out.push({ name: b.level ? `Heading ${b.level}` : 'Normal text', off: false });

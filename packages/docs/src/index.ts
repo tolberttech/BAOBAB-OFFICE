@@ -4,6 +4,7 @@ import { equationText } from './math.ts';
 export * from './textbox.ts';
 export * from './captions.ts';
 export * from './sheet.ts';
+export * from './frame.ts';
 import { PAGE_BORDERS, type PageBorder } from './sheet.ts';
 import { cleanLabel, shownIn } from './captions.ts';
 export * from './math.ts';

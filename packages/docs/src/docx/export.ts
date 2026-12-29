@@ -5,7 +5,7 @@ import {
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { isDiagram, dropOf, FIRST_LETTER, watermarkSize, AFTER_NUMBER, CAPTION, staysWith, cleanLabel, counterOf, isPlaceId, placesIn, showsOf, shownIn, BOX_STYLE, chartWords, cleanBox, logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
+import { cleanFill, FRAME_GAP, frameOf, stopsOf, isDiagram, dropOf, FIRST_LETTER, watermarkSize, AFTER_NUMBER, CAPTION, staysWith, cleanLabel, counterOf, isPlaceId, placesIn, showsOf, shownIn, BOX_STYLE, chartWords, cleanBox, logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
@@ -208,9 +208,12 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       ...(typeof a.spaceBefore === 'number' ? { before: twips(a.spaceBefore) } : {}), ...(typeof a.spaceAfter === 'number' ? { after: twips(a.spaceAfter) } : {}),
       ...(typeof a.lineHeight === 'number' ? { line: Math.round(a.lineHeight * 240), lineRule: LineRuleType.AUTO } : {}),
     };
+    const lines = frameOf(a.frame), fill = cleanFill(a.fill), stops = stopsOf(a.stops), side = (s: string, space: number) => (lines!.sides.includes(s) ? { style: { solid: BorderStyle.SINGLE, dashed: BorderStyle.DASHED, dotted: BorderStyle.DOTTED, double: BorderStyle.DOUBLE }[lines!.style], size: Math.round(lines!.width * 8), color: lines!.color.slice(1).toUpperCase(), space } : undefined);
     return {
+      ...(lines ? { border: { top: side('t', FRAME_GAP.v), bottom: side('b', FRAME_GAP.v), left: side('l', FRAME_GAP.h), right: side('r', FRAME_GAP.h) } as NonNullable<IParagraphOptions['border']> } : {}), ...(fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: fill.slice(1).toUpperCase() } } : {}),
+      ...(stops.length ? { tabStops: stops.map((s) => ({ position: twips(s.at), type: { l: TabStopType.LEFT, c: TabStopType.CENTER, r: TabStopType.RIGHT, d: TabStopType.DECIMAL }[s.kind], ...(s.leader ? { leader: { '.': LeaderType.DOT, '-': LeaderType.HYPHEN, _: LeaderType.UNDERSCORE }[s.leader] } : {}) })) } : {}),
       ...(ALIGN[a.textAlign] ? { alignment: ALIGN[a.textAlign] } : {}), ...(Object.keys(spacing).length ? { spacing } : {}),
-      ...(around.list ? { numbering: around.list } : around.depth || indent || first ? { indent: { left: twips(indent + around.depth * 18), ...(first < 0 ? { hanging: twips(-first) } : first ? { firstLine: twips(first) } : {}) } } : {}),
+      ...(around.list ? { numbering: around.list } : around.depth || indent || first || a.indentRight > 0 ? { indent: { left: twips(indent + around.depth * 18), ...(a.indentRight > 0 ? { right: twips(a.indentRight) } : {}), ...(first < 0 ? { hanging: twips(-first) } : first ? { firstLine: twips(first) } : {}) } } : {}),
       ...(counterOf(n) ? { style: 'Caption' } : around.quote ? { style: 'Quote' } : {}), ...(held.has(n) ? { keepNext: true } : {}),
     };
   };

@@ -1,3 +1,4 @@
+import { ParagraphLook } from './paragraph.ts';
 import { Extension, Mark, mergeAttributes, Node, type AnyExtension, type Editor } from '@tiptap/core';
 import { Highlight } from '@tiptap/extension-highlight';
 import { Subscript } from '@tiptap/extension-subscript';
@@ -25,7 +26,7 @@ import { numberOf, pageAt, pagesOf } from './pages.ts';
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
     baobab: {
-      setParagraphFormat: (attrs: Record<string, number | null>) => ReturnType;
+      setParagraphFormat: (attrs: Record<string, string | number | null>) => ReturnType;
       changeIndent: (by: number) => ReturnType;
       insertPageBreak: () => ReturnType;
       insertContents: () => ReturnType;
@@ -56,7 +57,8 @@ const ParagraphFormat = Extension.create({
   addGlobalAttributes() {
     const length = (name: string, css: string) => ({ [name]: { default: null, parseHTML: (e: HTMLElement) => pt(e.style.getPropertyValue(css)), renderHTML: (a: Record<string, unknown>) => (typeof a[name] === 'number' ? { style: `${css}: ${a[name]}pt` } : {}) } });
     return [{ types: ['paragraph', 'heading'], attributes: {
-      ...length('indent', 'margin-left'), ...length('firstLine', 'text-indent'), ...length('spaceBefore', 'margin-top'), ...length('spaceAfter', 'margin-bottom'),
+      // Lines at the side pull the margin outwards; the indent itself is written next to it.
+      indent: { default: null, parseHTML: (e: HTMLElement) => (e.hasAttribute('data-in') ? Number(e.getAttribute('data-in')) || null : pt(e.style.marginLeft)), renderHTML: (a: Record<string, unknown>) => (typeof a.indent === 'number' ? { 'data-in': a.indent, style: `margin-left: ${a.indent}pt` } : a.frame ? { 'data-in': 0 } : {}) }, indentRight: { default: null, parseHTML: (e: HTMLElement) => (e.hasAttribute('data-right') ? Number(e.getAttribute('data-right')) || null : pt(e.style.marginRight)), renderHTML: (a: Record<string, unknown>) => (typeof a.indentRight === 'number' ? { 'data-right': a.indentRight, style: `margin-right: ${a.indentRight}pt` } : a.frame ? { 'data-right': 0 } : {}) }, ...length('firstLine', 'text-indent'), ...length('spaceBefore', 'margin-top'), ...length('spaceAfter', 'margin-bottom'),
       lineHeight: { default: null, parseHTML: (e) => { const n = Number(e.style.lineHeight); return n > 0 ? n : null; }, renderHTML: (a) => (typeof a.lineHeight === 'number' ? { style: `line-height: ${a.lineHeight}; --line: ${a.lineHeight}` } : {}) },
       ...waiting('reshaped'), ...waiting('parted'), ...waiting('joins'),
     } }, { types: ['paragraph'], attributes: { /** How many lines high the first letter is. */ drop: { default: null, keepOnSplit: false, parseHTML: (e: HTMLElement) => dropOf({ type: 'paragraph', attrs: { drop: Number(e.getAttribute('data-drop')) } }), renderHTML: (a: Record<string, unknown>) => (a.drop ? { 'data-drop': a.drop } : {}) } } }, { types: ['heading'], attributes: { /** The name by which references know this heading. */ ref: { default: null, keepOnSplit: false, parseHTML: (e: HTMLElement) => { const id = e.getAttribute('data-place'); return isPlaceId(id) ? id : null; }, renderHTML: (a: Record<string, unknown>) => (a.ref ? { 'data-place': a.ref } : {}) } } }];
@@ -204,5 +206,5 @@ export const documentExtensions = (picture: Partial<PictureOptions> = {}): AnyEx
   Table.extend({ addAttributes() { return { ...this.parent?.(), borders: { default: true, parseHTML: (e: HTMLElement) => e.getAttribute('data-borders') !== 'none', renderHTML: (a: Record<string, unknown>) => (a.borders === false ? { 'data-borders': 'none', class: 'no-borders' } : {}) } }; } }).configure({ resizable: true, cellMinWidth: 40 }),
   TableRow.extend({ addAttributes() { return { ...this.parent?.(), ...waitingRow('added'), ...waitingRow('gone') }; } }),
   TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }), TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }),
-  WordKeys, ParagraphFormat, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Chart, TextBox, Counter, CrossRef, Entry, SectionBreak, Find,
+  WordKeys, ParagraphFormat, ParagraphLook, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Chart, TextBox, Counter, CrossRef, Entry, SectionBreak, Find,
 ];

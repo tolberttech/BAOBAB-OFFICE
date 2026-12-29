@@ -4,6 +4,7 @@
  * Whatever cannot be represented is reported in `warnings`, so the person can decide before relying on the result.
  * The caller keeps the original file, so nothing is ever truly lost.
  */
+import { cleanStops, frameText } from '../frame.ts';
 import { unzipSync, strFromU8 } from 'fflate';
 import { cleanLabel, newPlaceId, type Shows, BOX_STYLE, chartWords, plainText, walk, cleanBox, type BoxAttrs, numberPlace, otherSide, type Zones, zonesText, shapeKey, shapeOf, sign, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
@@ -36,7 +37,6 @@ const WARNINGS = {
   noteStyle: 'Formatting inside footnotes was removed.',
   numbering: 'Custom list numbering was simplified.',
   headingNumbers: 'Automatic heading numbers were left out.',
-  tabs: 'Custom tab stops were replaced by standard ones.',
   headerFooter: 'Headers and footers keep their words, one picture and one look for all of them, but not tables, drawings and further pictures.',
   form: 'Some form fields became plain text.',
   embedded: 'Embedded files were left out.',
@@ -44,11 +44,12 @@ const WARNINGS = {
 type WarningCode = keyof typeof WARNINGS;
 
 interface RunProps { bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; color?: string | null; size?: number; font?: string; highlight?: string | null; background?: string | null; script?: 'sub' | 'super' | null; caps?: boolean; hidden?: boolean }
-interface ParaProps { align?: string; before?: number; after?: number; line?: number; indent?: number; firstLine?: number; numId?: string; level?: number; outline?: number; shade?: string }
+interface ParaProps { align?: string; before?: number; after?: number; line?: number; indent?: number; indentRight?: number; firstLine?: number; numId?: string; level?: number; outline?: number; fill?: string | null; frame?: string | null; stops?: Record<number, string | null> }
 interface Style { name: string; basedOn?: string; run: RunProps; para: ParaProps; borders?: El }
 interface Level { ordered: boolean; type: string | null; start: number; simple: boolean }
 
 const HIGHLIGHT: Record<string, string> = { yellow: '#ffff00', green: '#00ff00', cyan: '#00ffff', magenta: '#ff00ff', blue: '#0000ff', red: '#ff0000', darkBlue: '#000080', darkCyan: '#008080', darkGreen: '#008000', darkMagenta: '#800080', darkRed: '#800000', darkYellow: '#808000', darkGray: '#808080', lightGray: '#c0c0c0', black: '#000000', white: '#ffffff' };
+const QUOTE = /^(intense )?quote$/i, CODE = /^(code|source code|html preformatted)$/i;
 const LIST_TYPES: Record<string, string | null> = { decimal: null, decimalZero: null, lowerLetter: 'a', upperLetter: 'A', lowerRoman: 'i', upperRoman: 'I' };
 
 const on = (e: El | undefined): boolean | undefined => e && !['0', 'false', 'off', 'none'].includes(e.attrs.val ?? '1');
@@ -98,7 +99,7 @@ export async function importDocx(bytes: Uint8Array, fileName = 'document.docx', 
 }
 
 /** What a paragraph turned into, before list items are gathered into lists. */
-interface Block { node: Node; list?: { numId: string; level: number }; /** The end of this paragraph is new, or goes. */ border?: { parted?: string; joins?: string } }
+interface Block { node: Node; /** Belongs into a quotation, or is a line of code. */ inside?: 'quote' | 'code'; list?: { numId: string; level: number }; /** The end of this paragraph is new, or goes. */ border?: { parted?: string; joins?: string } }
 const authorOf = (e: El) => { const date = new Date(e.attrs.date ?? ''); return { author: (e.attrs.author ?? '').slice(0, 100) || 'Unknown', authorId: null, at: Number.isNaN(date.getTime()) ? '' : date.toISOString() }; };
 
 /** Fields that number a caption or refer to a place. */
@@ -399,13 +400,17 @@ class Importer {
   private paraProps(p: El | undefined): ParaProps {
     if (!p) return {};
     const sp = child(p, 'spacing')?.attrs, ind = child(p, 'ind')?.attrs, num = child(p, 'numPr'), jc = val(p, 'jc'), out = val(p, 'outlineLvl');
-    if (child(p, 'tabs') && all(child(p, 'tabs'), 'tab').some((t) => t.attrs.val !== 'clear')) this.warn('tabs');
+    const shade = child(p, 'shd')?.attrs, edges = child(p, 'pBdr'), tabs = all(child(p, 'tabs'), 'tab');
+    // One kind of line goes around a paragraph: that of the first side that has one.
+    const lined = edges && (['top', 'bottom', 'left', 'right'] as const).map((s) => ({ s, e: (child(edges, s) ?? (s === 'left' ? child(edges, 'start') : s === 'right' ? child(edges, 'end') : undefined))?.attrs })).filter(({ e }) => e && !/^(nil|none)$/.test(e.val ?? 'none')), one = lined?.[0]?.e;
     const hanging = points(ind?.hanging);
     return defined<ParaProps>({
       align: jc && ({ center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify', left: 'left', start: 'left' } as Record<string, string>)[jc],
       before: points(sp?.before), after: points(sp?.after),
       line: sp?.line && (sp.lineRule ?? 'auto') === 'auto' ? Math.round((Number(sp.line) / 240) * 100) / 100 : undefined,
-      indent: points(ind?.left ?? ind?.start), firstLine: hanging !== undefined ? -hanging : points(ind?.firstLine),
+      indent: points(ind?.left ?? ind?.start), indentRight: points(ind?.right ?? ind?.end), firstLine: hanging !== undefined ? -hanging : points(ind?.firstLine),
+      fill: shade && (hex(shade.fill) ?? null), frame: edges && (one ? frameText({ sides: lined!.map((x) => x.s[0]).join(''), style: /doub|thin|thick.*Gap|triple/.test(one.val!) ? 'double' : /^dotted/.test(one.val!) ? 'dotted' : /dash|dot/i.test(one.val!) ? 'dashed' : 'solid', width: (Number(one.sz) || 4) / 8, color: hex(one.color) ?? '#000000' }) : null),
+      stops: tabs.length ? Object.fromEntries(tabs.map((t) => [points(t.attrs.pos) ?? 0, t.attrs.val === 'clear' ? null : `${({ center: 'c', right: 'r', end: 'r', decimal: 'd', left: 'l', start: 'l' } as Record<string, string>)[t.attrs.val ?? ''] ?? ''}${({ dot: '.', middleDot: '.', hyphen: '-', underscore: '_', heavy: '_' } as Record<string, string>)[t.attrs.leader ?? ''] ?? ''}`])) : undefined,
       numId: val(num, 'numId'), level: num && Number(val(num, 'ilvl') ?? 0), outline: out ? Number(out) : undefined,
     });
   }
@@ -445,8 +450,13 @@ class Importer {
   private gatherLists(flat: Block[]): Node[] {
     const out: Node[] = [];
     const stack: { node: Node; numId: string; level: number }[] = [];
-    for (const { node, list } of flat) {
-      if (!list) { stack.length = 0; out.push(node); continue; }
+    for (const [i, { node, list, inside }] of flat.entries()) {
+      if (!list) {
+        stack.length = 0; const goesOn = inside && flat[i - 1]?.inside === inside ? out.at(-1) : undefined, text = (node.content ?? []).map((c) => c.text ?? '').join('');
+        if (inside === 'code') { if (goesOn) goesOn.content = [{ type: 'text', text: `${goesOn.content?.[0]?.text ?? ''}\n${text}` }]; else out.push({ type: 'codeBlock', ...(text ? { content: [{ type: 'text', text }] } : {}) }); }
+        else if (inside) { if (goesOn) goesOn.content!.push(node); else out.push({ type: 'blockquote', content: [node] }); }
+        else out.push(node); continue;
+      }
       const { numId, level } = list;
       const def = this.nums.get(numId)?.get(level) ?? { ordered: false, type: null, start: 1, simple: true };
       while (stack.length && (stack.at(-1)!.level > level || (stack.at(-1)!.level === level && stack.at(-1)!.numId !== numId))) stack.pop();
@@ -473,14 +483,18 @@ class Importer {
     if (!level && props.outline !== undefined && props.outline < 6) level = props.outline + 1;
     const heading = HEADINGS[level - 1], usual = { before: heading?.before ?? 0, after: heading?.after ?? PARAGRAPH.after, line: PARAGRAPH.line };
     const inList = !!props.numId && props.numId !== '0' && !level, before = props.before ?? 0, after = props.after ?? 0, line = props.line ?? 1;
+    // What a style says about tabs adds up; what a quotation looks like, the editor knows by itself.
+    const stops = Object.entries(Object.assign({}, this.base.para.stops, ...style.chain.map((s) => s.para.stops), this.paraProps(pPr).stops) as Record<string, string | null>).map(([at, s]) => (s ? `${at}${s}` : '')).join(' '), quote = !level && !inList && style.chain.some((s) => QUOTE.test(s.name)), own = quote ? this.paraProps(pPr) : props;
     const attrs: Record<string, unknown> = defined({
+      frame: own.frame ?? undefined, fill: own.fill && own.fill !== '#ffffff' ? own.fill : undefined, stops: cleanStops(stops) ?? undefined,
       ...(level ? { level } : {}),
       textAlign: props.align && props.align !== 'left' ? props.align : undefined,
       spaceBefore: before !== usual.before ? before : undefined, spaceAfter: after !== usual.after ? after : undefined, lineHeight: line !== usual.line ? line : undefined,
       // List indentation comes from the list itself.
-      indent: !inList && props.indent ? props.indent : undefined, firstLine: !inList && props.firstLine ? props.firstLine : undefined,
+      indent: !inList && props.indent ? props.indent : undefined, indentRight: !inList && (props.indentRight ?? 0) > 0 ? props.indentRight : undefined, firstLine: !inList && props.firstLine ? props.firstLine : undefined,
     });
-    return { props, level, inList, attrs };
+    if (quote) for (const k of ['indent', 'indentRight', 'firstLine'] as const) { if (own[k]) attrs[k] = own[k]; else delete attrs[k]; }
+    return { quote, code: !level && !inList && style.chain.some((s) => CODE.test(s.name)), props, level, inList, attrs };
   }
 
   private paragraph(p: El, part: string): Block[] {
@@ -488,7 +502,7 @@ class Importer {
     // Baobab gives numbered captions their look by itself.
     if (pPr && this.resolved(val(pPr, 'pStyle')).chain.some((s) => /^caption$/i.test(s.name)) && (findAll(p, 'instrText').some((e) => /^\s*SEQ\b/.test(textOf(e))) || findAll(p, 'fldSimple').some((e) => /^\s*SEQ\b/.test(e.attrs.instr ?? '')))) pPr = { ...pPr, children: pPr.children.filter((c) => c.name !== 'pStyle') };
     const style = this.resolved(val(pPr, 'pStyle') ?? this.defaultStyle);
-    const { props, level, inList, attrs } = this.form(pPr), change = child(pPr, 'pPrChange'), mark = child(pPr, 'rPr');
+    const { quote, code, props, level, inList, attrs } = this.form(pPr), change = child(pPr, 'pPrChange'), mark = child(pPr, 'rPr');
     if (change) { const was = this.form(child(change, 'pPr')), before = shapeOf(was.level ? 'heading' : 'paragraph', was.attrs); if (shapeKey(before) !== shapeKey(shapeOf(level ? 'heading' : 'paragraph', attrs))) attrs.reshaped = sign(authorOf(change), before); }
 
     const inline: Node[] = [], extra: Block[] = [], boxes: Node[] = [];
@@ -505,10 +519,15 @@ class Importer {
 
     if (props.numId && props.numId !== '0' && level) this.warn('headingNumbers');
     if (inList && this.nums.get(props.numId!)?.get(props.level ?? 0)?.simple === false) this.warn('numbering');
+    // An empty paragraph with a line below it is a line across the page.
+    if (!inline.length && !level && !inList && /^b /.test(String(attrs.frame ?? '')) && !attrs.fill) return [{ node: { type: 'horizontalRule' } }];
+    // What a quotation looks like is not said again for its words.
+    if (quote) { const { bold, italic, color } = style.run; for (const n of inline) if (n.marks) { const left = n.marks.flatMap((m) => { if ((italic && m.type === 'italic') || (bold && m.type === 'bold')) return []; if (m.type !== 'textStyle' || !color || m.attrs?.color !== color) return [m]; const { color: _, ...rest } = m.attrs; return Object.keys(rest).length ? [{ ...m, attrs: rest }] : []; }); if (left.length) n.marks = left; else delete n.marks; } }
+    const lineOfCode = code && !attrs.reshaped && inline.every((n) => n.type === 'text' && !n.marks?.some((m) => ['insertion', 'deletion', 'comment', 'restyled'].includes(m.type)));
     // A page break splits the paragraph it sits in.
     const groups: Node[][] = [[]];
     for (const n of merge(inline)) if (n.type === 'pageBreak') groups.push([]); else groups.at(-1)!.push(n);
-    const make = (content: Node[]): Block => ({
+    const make = (content: Node[]): Block => ({ ...(quote ? { inside: 'quote' as const } : lineOfCode ? { inside: 'code' as const } : {}),
       node: { type: level ? 'heading' : 'paragraph', ...(Object.keys(attrs).length ? { attrs } : {}), ...(content.length ? { content } : {}) },
       ...(inList ? { list: { numId: props.numId!, level: props.level ?? 0 } } : {}),
     });

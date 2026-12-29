@@ -1,4 +1,5 @@
 /** Changed formatting that waits to be accepted. The mark `restyled` keeps, as JSON, what the words looked like before. */
+import { cleanFill, cleanFrame, cleanStops } from './frame.ts';
 import type { Mark, Node } from './index.ts';
 
 export const STYLE_MARKS = ['bold', 'italic', 'underline', 'strike', 'subscript', 'superscript', 'code', 'textStyle', 'highlight'];
@@ -28,13 +29,14 @@ export const EDGES = ['reshaped', 'parted', 'joins'] as const;
 export const ROWS = ['added', 'gone'] as const;
 export interface Signed { author: string; authorId: string | null; at: string }
 export interface Shape { type: 'paragraph' | 'heading'; attrs: Record<string, string | number> }
-const LENGTHS = ['indent', 'firstLine', 'spaceBefore', 'spaceAfter', 'lineHeight'];
-/** The form of a paragraph: heading or not, alignment and distances. Nothing else gets through. */
+const LENGTHS = ['indent', 'indentRight', 'firstLine', 'spaceBefore', 'spaceAfter', 'lineHeight'];
+/** The form of a paragraph: heading or not, alignment, distances, lines around it, colour and tab stops. Nothing else gets through. */
 export function shapeOf(type: unknown, attrs: Record<string, any> | null | undefined): Shape {
   const heading = type === 'heading', a = attrs ?? {}, out: Shape['attrs'] = {};
   if (heading) { const l = Math.round(Number(a.level)); out.level = l >= 1 && l <= 6 ? l : 1; }
   if (['center', 'right', 'justify'].includes(a.textAlign)) out.textAlign = a.textAlign;
   for (const k of LENGTHS) if (typeof a[k] === 'number' && Number.isFinite(a[k]) && Math.abs(a[k]) <= 2000) out[k] = a[k];
+  const frame = cleanFrame(a.frame), fill = cleanFill(a.fill), stops = cleanStops(a.stops); if (frame) out.frame = frame; if (fill) out.fill = fill; if (stops) out.stops = stops;
   return { type: heading ? 'heading' : 'paragraph', attrs: out };
 }
 export const shapeKey = (s: Shape): string => JSON.stringify(s);

@@ -14,6 +14,7 @@ import { assetBytes, assetUrl, claimAsset, keepAsset, loadAsset, preparePicture 
 import { createDocument } from './documents.ts';
 import { Changes, type View } from './editor/Changes.tsx';
 import { changesOf, TrackChanges } from './editor/changes.ts';
+import { Ruler } from './editor/Ruler.tsx';
 import { chartIn, diagramIn, chartOut, diagramOut } from './documents.ts';
 import { documentExtensions } from './editor/extensions.ts';
 import { showFields } from './editor/fields.ts';
@@ -75,6 +76,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
   useEffect(() => printParts(editor), [editor]);
   const breaks = useDocument(editor, () => breaksIn(editor.state.doc)), at = useEditorState({ editor, selector: ({ editor: e }) => partAt(e.state.doc, e.state.selection.from) });
   const mark = useLogo(file, meta.logo), logo = useMemo(() => (meta.logo ? { src: mark?.src ?? null, height: meta.logoHeight } : null), [mark, meta.logo, meta.logoHeight]);
+  const [ruler, setRuler] = useState(() => { try { return localStorage.getItem('baobab-ruler') !== 'off'; } catch { return true; } });
   const [paged, setPaged] = useState(() => { try { return localStorage.getItem('baobab-pages') !== 'off'; } catch { return true; } }), [pages, setPages] = useState<PageInfo | null>(null), look = useRef(lookOf(meta, breaks, todayWords(), logo)), shown = useRef<ReturnType<typeof showPages> | null>(null); look.current = lookOf(meta, breaks, todayWords(), logo);
   useEffect(() => { if (!paged) return; const p = shown.current = showPages(editor, () => look.current, setPages); return () => { shown.current = null; p.end(); }; }, [editor, paged]);
   useEffect(() => { shown.current?.refresh(); }, [meta, breaks, zoom, view, logo]);
@@ -165,6 +167,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       <ImportNotes file={file} />
       <div className="desk">
         <div className="scroll">
+          {ruler && editable && !locked && writer && editor && <Ruler editor={editor} onMore={() => editor.emit('measures', {})} />}
           {find && <FindBar editor={editor} editable={editable} onClose={() => { setFind(false); editor.commands.focus(); }} />}
           <article className={`paper show-${view}${meta.watermark.trim() || meta.pageBorder !== 'none' ? ' sheet' : ''}`} style={{ zoom }} onDoubleClick={(e) => { const edge = (e.target as Element).closest('.gap-head, .gap-foot, .page-head, .page-foot'); if (!edge || !writer) return; setPanel('page'); const box = /head/.test(edge.className) ? 'header' : 'footer'; setTimeout(() => document.querySelector<HTMLInputElement>(`.panel-side [name="${box}"]`)?.focus(), 60); }}>
             <div className="page-head"><EdgeLine zones={pages?.first.head ?? topOf(breaks[0]?.part ?? meta, meta.title)} logo={logo} margin={(breaks[0]?.part ?? meta).marginTop} /></div>
@@ -192,7 +195,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
           <IconButton label={t('Page setup')} active={panel === 'page'} onClick={() => toggle('page')}><Settings2 /></IconButton>
         </nav>
       </div>
-      <Status editor={editor} zoom={zoom} onZoom={setZoom} pages={pages} paged={paged} onPaged={(on) => { setPaged(on); try { localStorage.setItem('baobab-pages', on ? 'on' : 'off'); } catch { /* It lasts until the page is closed. */ } }} />
+      <Status editor={editor} zoom={zoom} onZoom={setZoom} pages={pages} ruler={editable && !locked && writer ? ruler : null} onRuler={(on) => { setRuler(on); try { localStorage.setItem('baobab-ruler', on ? 'on' : 'off'); } catch { /* It lasts until the page is closed. */ } }} paged={paged} onPaged={(on) => { setPaged(on); try { localStorage.setItem('baobab-pages', on ? 'on' : 'off'); } catch { /* It lasts until the page is closed. */ } }} />
     </div>
   );
 }
@@ -293,10 +296,11 @@ function PageSpot({ now, all, onGo }: { now: number; all: number; onGo: (n: numb
   return <form className="page-spot" onSubmit={(e) => { e.preventDefault(); const n = Number(new FormData(e.currentTarget).get('page')); setAsking(false); if (n) onGo(n); }}><label>{t('Go to page')} <input name="page" inputMode="numeric" autoFocus defaultValue={now} onFocus={(e) => e.currentTarget.select()} onBlur={() => setAsking(false)} onKeyDown={(e) => { if (e.key === 'Escape') setAsking(false); }} /></label></form>;
 }
 
-function Status({ editor, zoom, onZoom, pages, paged, onPaged }: { editor: Editor; zoom: number; onZoom: (z: number) => void; pages: PageInfo | null; paged: boolean; onPaged: (on: boolean) => void }) {
+function Status({ ruler, onRuler, editor, zoom, onZoom, pages, paged, onPaged }: { ruler: boolean | null; onRuler: (on: boolean) => void; editor: Editor; zoom: number; onZoom: (z: number) => void; pages: PageInfo | null; paged: boolean; onPaged: (on: boolean) => void }) {
   const page = useEditorState({ editor, selector: ({ editor: e }) => (pages ? pageAt(pages, e.state.selection.head) : 0) });
   const { words, letters } = useDocument(editor, (doc) => { const s = plainText(doc); return { words: s.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/gu)?.length ?? 0, letters: [...s.replace(/\n/g, '')].length }; });
   return <footer className="status">{pages && page > 0 && <PageSpot now={numberOf(pages, page)} all={pages.count} onGo={(n) => goToPage(editor, pages, n - pages.first.number + 1)} />}<span>{words === 1 ? t('1 word') : t('{n} words', { n: words.toLocaleString(locale) })}</span><span>{t('{n} characters', { n: letters.toLocaleString(locale) })}</span><span className="space" />
+    {ruler !== null && <label className="pages-choice ruler-choice"><input type="checkbox" checked={ruler} onChange={(e) => onRuler(e.target.checked)} />{t('Ruler')}</label>}
     <label className="pages-choice">{t('View')} <select value={paged ? 'pages' : 'sheet'} onChange={(e) => onPaged(e.target.value === 'pages')}><option value="pages">{t('Pages')}</option><option value="sheet">{t('One long sheet')}</option></select></label>
     <label>{t('Zoom')} <select value={zoom} onChange={(e) => onZoom(Number(e.target.value))}>{[0.5, 0.75, 0.9, 1, 1.25, 1.5, 2].map((z) => <option key={z} value={z}>{Math.round(z * 100)}%</option>)}</select></label></footer>;
 }

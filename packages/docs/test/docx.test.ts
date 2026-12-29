@@ -116,7 +116,7 @@ test('reads a file built on a Microsoft Word template', async () => {
   assert.equal(table.content![2]!.content!.length, 2);
   assert.equal(byType(doc, 'image')[0]!.attrs!.width, 96);
   assert.ok(findText(doc, 'Naïve façade — “quotes”, العربية, Ɛʋɛ, 你好'));
-  assert.deepEqual(warnings.filter((w) => w.code !== 'tabs'), []);
+  assert.deepEqual(warnings, []);
 });
 
 test('reads a file written by LibreOffice', async () => {
