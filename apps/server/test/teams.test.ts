@@ -79,6 +79,17 @@ test('only a signed-in page of this site can listen', async (t) => {
   const a = await listen(t, s.base, ama); let code = 0; a.ws.on('close', (c) => { code = c; }); a.ws.send('not json'); await until(() => code === 4400);
 });
 
+test('a secret poll names nobody, gives its result at the end, and stays ended', async (t) => {
+  const s = await start(t), ama = await s.person(), kofi = await s.person(), esi = await s.person(), chat = (await make(ama, 'group', [kofi.email, esi.email])).json.id as string, at = `/api/chats/${chat}/messages`, id = randomUUID(), k = await listen(t, s.base, kofi), a = await listen(t, s.base, ama);
+  const vote = (p: Person, ...choices: number[]) => p.call('PUT', `${at}/${id}/vote`, { choices }), end = (closed: boolean) => ama.call('PUT', `${at}/${id}/poll`, { closed }), open = { choices: ['Yes', 'No'], many: false, closed: false, secret: true, votes: [[], []] };
+  assert.deepEqual((await say(ama, chat, 'Shall we move?', { poll: { choices: ['Yes', 'No'], secret: true } }, id)).json.poll, { ...open, people: 0, mine: [] });
+  assert.deepEqual((await vote(kofi, 1)).json.poll, { ...open, people: 1, mine: [1] }); await vote(esi, 0); await until(() => a.of('message').at(-1)?.message.poll?.people === 2);
+  // Whoever chose is told on all their devices; the others only learn that somebody did.
+  assert.ok(k.of('message').some((e) => e.message.poll?.mine?.[0] === 1)); assert.ok(a.of('message').every((e) => !('mine' in (e.message.poll ?? {})) && !('counts' in (e.message.poll ?? {})))); assert.ok(k.of('message').every((e) => !e.message.poll?.mine || e.message.poll.mine[0] !== 0));
+  for (const path of [at, '/api/chats?since=0', `/api/chats/search?q=move`]) { const text = JSON.stringify((await ama.call('GET', path)).json), all = JSON.parse(text), m = (Array.isArray(all) ? all : all.messages).find((x: Message) => x.id === id) as Message; assert.deepEqual(m.poll, { ...open, people: 2, mine: [] }, path); }
+  assert.deepEqual((await kofi.call('GET', at)).json.messages.find((m: Message) => m.id === id).poll.mine, [1]);
+  assert.deepEqual((await end(true)).json.poll, { ...open, closed: true, people: 2, counts: [1, 1], mine: [] }); assert.equal((await end(false)).status, 409); assert.equal((await vote(ama, 0)).status, 409);
+});
 test('polls count each person once and keep their choices; pinned messages stay in reach', async (t) => {
   const s = await start(t), ama = await s.person(), kofi = await s.person(), esi = await s.person(), chat = (await make(ama, 'group', [kofi.email])).json.id as string, at = `/api/chats/${chat}/messages`, k = await listen(t, s.base, kofi), id = randomUUID();
   assert.equal((await say(ama, chat, 'When?', { poll: { choices: ['Monday'] } })).status, 400); assert.equal((await say(ama, chat, '', { poll: { choices: ['a', 'b'] } })).status, 400);

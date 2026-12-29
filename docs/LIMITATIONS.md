@@ -140,7 +140,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - A shared screen comes without its sound. No recording, no subtitles, no blurred background, and no guests without an account.
 - Calls were tested in Chromium with an artificial camera and microphone, on one computer. They have not been tested between real networks, in Firefox or in Safari.
 - A call rings only while Baobab is open. When the server starts again, calls end and must be started anew.
-- Polls show who chose what: there are no secret ones. Messages planned for later go out within about five seconds of their time, while the server runs; up to 100 can wait for each person. Planning needs a connection.
+- In a secret poll nobody in the chat sees who chose what, but whoever runs the server could read it in the database. With very few people the result alone can say it, for example when all chose the same. Messages planned for later go out within about five seconds of their time, while the server runs; up to 100 can wait for each person. Planning needs a connection.
 - See Notices below for what arrives while Baobab is closed.
 - A file sent in a chat opens for its people while the message exists. This holds for files of the person who sends it. A file of someone else opens only for people who may already see it.
 - People who are added to a chat can read everything written before. The app says so when they are added.

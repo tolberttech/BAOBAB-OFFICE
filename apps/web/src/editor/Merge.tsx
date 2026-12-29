@@ -51,7 +51,7 @@ export function Merge({ editor, file, user, content, list, onList, person, onPer
       <section><h3>{t('2. Put fields in the text')}</h3>
         {list ? <div className="chips">{list.columns.map((c) => <button type="button" key={c} onMouseDown={(e) => e.preventDefault()} onClick={() => insert(c)}>{c}</button>)}</div>
           : <form className="row" onSubmit={(e) => { e.preventDefault(); if (own.trim()) { insert(own.trim()); setOwn(''); } }}><input aria-label={t('Name of a field')} placeholder={t('First name')} value={own} maxLength={100} onChange={(e) => setOwn(e.target.value)} /><Button type="submit">{t('Add field')}</Button></form>}
-        <Button icon={<Split />} onClick={() => editor.emit('choice', { pos: null })}>{t('If … then … otherwise')}</Button>
+        <Button icon={<Split />} disabled={busy} onClick={() => editor.emit('choice', { pos: null })}>{t('If … then … otherwise')}</Button>
         {unknown.length > 0 && <p className="notice">{t('Not in the list, so left empty: {names}', { names: unknown.join(', ') })}</p>}</section>
       {list && <section><h3>{t('3. Look and finish')}</h3>
         <label className="check"><input type="checkbox" checked={!!now} disabled={!people.length} onChange={(e) => onPerson(e.target.checked ? 0 : null)} />{t('Show the text for one person')}</label>

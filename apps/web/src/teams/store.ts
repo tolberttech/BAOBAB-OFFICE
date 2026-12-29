@@ -16,12 +16,12 @@ export interface ChatEvent { did: 'made' | 'added' | 'removed' | 'left' | 'renam
 /** One device in a call. */
 export interface InCall { id: string; user: string; name: string; mic: boolean; cam: boolean; screen: boolean; hand: boolean; low: boolean }
 export interface Call { id: string; chat: string; at: string; by: string; video: boolean; people: InCall[]; were: string[] }
-export interface Poll { choices: string[]; many: boolean; closed: boolean; votes: string[][] }
+export interface Poll { choices: string[]; many: boolean; closed: boolean; votes: string[][]; /** Nobody is named: `people` have chosen, `counts` come when it has ended, `mine` is what this person chose. */ secret?: boolean; people?: number; counts?: number[]; mine?: number[] }
 export interface Message { id: string; chat: string; n: number; rev: number; by: string | null; name: string | null; body: string; event: ChatEvent | null; replyTo: string | null; mentions: string[]; everyone: boolean; at: string; edited: boolean; deleted: boolean; files: SentFile[]; reactions: { emoji: string; by: string[] }[]; poll?: Poll | null; pinned?: boolean; /** Only on this device: not sent yet, or refused. */ waiting?: true; problem?: string }
 export interface Chat { id: string; kind: 'direct' | 'group' | 'channel'; team: string | null; name: string; about: string; closed: boolean; main: boolean; createdBy: string | null; people: Someone[] | null; reads: Record<string, number>; readTo: number; unread: number; mentioned: number; muted: boolean; pinned: boolean; blocked: boolean; self: boolean; last: { n: number; name: string | null; by: string | null; body: string; files: number; event: ChatEvent | null; at: string } | null; at: string; /** From which number on the messages here have no gaps. */ from?: number }
 export interface Team { id: string; name: string; about: string; people: (Someone & { role: 'owner' | 'member' })[] }
 /** A message on its way. */
-export interface Out { id: string; chat: string; at: string; body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; name: string; kind: Kind; role: 'viewer' | 'editor' }[]; poll?: { choices: string[]; many: boolean }; problem?: string }
+export interface Out { id: string; chat: string; at: string; body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; name: string; kind: Kind; role: 'viewer' | 'editor' }[]; poll?: { choices: string[]; many: boolean; secret?: boolean }; problem?: string }
 export interface Status { state: 'free' | 'busy' | 'quiet' | 'away'; words: string; until: string | null }
 /** A message that is sent later. */
 export interface Plan { id: string; chat: string; at: string; body: string; replyTo: string | null; mentions: string[]; everyone: boolean; files: { id: string; role: 'viewer' | 'editor' }[]; problem: string | null }
@@ -115,7 +115,7 @@ export class TeamStore {
     this.outs = this.outs.filter((o) => o.id !== m.id); this.typing.get(m.chat)?.delete(m.by ?? '');
     // A message from before the ones that are here would leave a gap.
     const list = this.said.get(m.chat), had = list?.find((x) => x.id === m.id), fits = c.from !== undefined && (m.replyTo && c.kind === 'channel' && list ? list.some((x) => x.id === m.replyTo) : m.n >= c.from);
-    if (had && had.rev > m.rev) return; if (fits) { if (list) this.said.set(m.chat, [...list.filter((x) => x.id !== m.id), m].sort((a, b) => a.n - b.n)); void local().then((d) => d.put('messages', m)).catch(() => {}); }
+    if (had && had.rev > m.rev) return; /* What others are told does not say what this person chose. */ if (m.poll?.secret && !m.poll.mine) m = { ...m, poll: { ...m.poll, mine: had?.poll?.mine ?? [] } }; if (fits) { if (list) this.said.set(m.chat, [...list.filter((x) => x.id !== m.id), m].sort((a, b) => a.n - b.n)); void local().then((d) => d.put('messages', m)).catch(() => {}); }
     if (live) {
       const last = c.last, fresh = m.n > (last?.n ?? 0) && !m.deleted, mine = m.by === this.me.id, part: Partial<Chat> = {}; if (fresh || last?.n === m.n) part.last = m.deleted ? { ...last!, body: t('This message was deleted'), files: 0 } : { n: m.n, name: m.name, by: m.by, body: m.body.slice(0, 200), files: m.files.length, event: m.event, at: m.at };
       if (fresh && !mine && !m.event && m.n > c.readTo) { const called = m.everyone || m.mentions.includes(this.me.id) || !!list?.some((x) => x.id === m.replyTo && x.by === this.me.id); part.unread = c.unread + 1; if (called) part.mentioned = c.mentioned + 1; this.put(c.id, part); this.look(); if (!this.quiet && !this.watching(c.id) && (!c.muted || called)) this.onNews(m, c); return; }
