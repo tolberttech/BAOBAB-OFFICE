@@ -2,9 +2,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Session } from './accounts.ts';
-import type { Calendars } from './calendar.ts';
+import type { Calendars, EventInfo } from './calendar.ts';
 import { notFound } from './errors.ts';
 import type { Hub } from './hub.ts';
+import type { Notices } from './notices.ts';
 import type { Limiter } from './limits.ts';
 
 export const COLORS = ['green', 'blue', 'gold', 'red', 'purple', 'teal', 'brown', 'pink'] as const;
@@ -16,9 +17,11 @@ const parts = {
   changes: z.record(stamp, change.nullable()).refine((c) => Object.keys(c).length <= 2000, 'This event has too many changed days.'), remind: z.array(z.number().int().min(-1440).max(40_320)).max(3), busy: z.boolean(), chat: id.nullable(),
 }, whole = z.object(parts), guests = z.array(person).max(200);
 
-export function calendarRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) => Promise<Session>; limiter: Limiter; calendars: Calendars; hub: Hub }) {
-  const { me, limiter, calendars, hub } = o, at = (r: FastifyRequest, key: string) => { const p = id.safeParse((r.params as Record<string, string>)[key]); if (!p.success) throw notFound(); return p.data; };
+export function calendarRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) => Promise<Session>; limiter: Limiter; calendars: Calendars; hub: Hub; notices: Notices }) {
+  const { me, limiter, calendars, hub, notices } = o, at = (r: FastifyRequest, key: string) => { const p = id.safeParse((r.params as Record<string, string>)[key]); if (!p.success) throw notFound(); return p.data; };
   const tell = async (calendar: string, event?: string, also: string[] = []) => hub.tell([...await calendars.audience(calendar, event), ...also], { t: 'calendar' }), write = (user: string) => limiter.hit(`calendar:${user}`, 600, 600);
+
+  const invite = (user: { id: string; name: string }, e: EventInfo, had: string[]) => notices.invited(e.guests.map((g) => g.id).filter((g) => g !== user.id && !had.includes(g)), user.name, e);
 
   app.get('/api/calendars', async (r) => calendars.overview((await me(r)).user.id));
   app.get('/api/calendars/:id/events', async (r) => calendars.events((await me(r)).user.id, at(r, 'id'), z.object({ since: z.coerce.number().int().min(0).default(0) }).parse(r.query).since));
@@ -31,10 +34,10 @@ export function calendarRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest
   app.put('/api/calendars/:id/feed', async (r) => { const { user } = await me(r); limiter.hit(`share:${user.id}`, 60, 3600); return { token: await calendars.feed(user.id, at(r, 'id'), z.object({ on: z.boolean() }).parse(r.body).on) }; });
   app.post('/api/calendars/:id/import', { bodyLimit: 8 * 1024 * 1024 }, async (r) => { const { user } = await me(r), b = z.object({ events: z.array(whole.extend({ id })).min(1).max(500) }).parse(r.body); limiter.hit(`import:${user.id}`, 60, 3600); const n = await calendars.import(user.id, at(r, 'id'), b.events); await tell(at(r, 'id')); return { n }; });
 
-  app.put('/api/calendars/:id/events/:event', async (r) => { const { user } = await me(r), b = whole.extend({ guests: guests.default([]) }).parse(r.body); write(user.id); if (b.guests.length) limiter.hit(`invite:${user.id}`, 200, 3600); const { guests: people, ...f } = b, e = await calendars.put(user.id, at(r, 'id'), at(r, 'event'), f, people); await tell(at(r, 'id'), e.id); return e; });
+  app.put('/api/calendars/:id/events/:event', async (r) => { const { user } = await me(r), b = whole.extend({ guests: guests.default([]) }).parse(r.body); write(user.id); if (b.guests.length) limiter.hit(`invite:${user.id}`, 200, 3600); const { guests: people, ...f } = b, had = await calendars.guests(at(r, 'event')), e = await calendars.put(user.id, at(r, 'id'), at(r, 'event'), f, people); await tell(at(r, 'id'), e.id); invite(user, e, had); return e; });
   app.patch('/api/events/:event', async (r) => {
     const { user } = await me(r), b = z.object({ ...parts, guests, calendar: id }).partial().parse(r.body), event = at(r, 'event'); write(user.id); if (b.guests?.length) limiter.hit(`invite:${user.id}`, 200, 3600);
-    const was = await calendars.guests(event), done = await calendars.edit(user.id, event, b); await tell(done.event.calendar!, event, was); if (done.before !== done.event.calendar) await tell(done.before); return done.event;
+    const was = await calendars.guests(event), done = await calendars.edit(user.id, event, b); await tell(done.event.calendar!, event, was); if (done.before !== done.event.calendar) await tell(done.before); invite(user, done.event, was); return done.event;
   });
   app.delete('/api/events/:event', async (r) => { const { user } = await me(r); write(user.id); hub.tell(await calendars.delete(user.id, at(r, 'event')), { t: 'calendar' }); return { ok: true }; });
   app.post('/api/events/:event/answer', async (r) => { const { user } = await me(r), event = at(r, 'event'); write(user.id); await tell(await calendars.answer(user.id, event, z.object({ answer: z.enum(['yes', 'no', 'maybe', 'none']) }).parse(r.body).answer), event); return { ok: true }; });

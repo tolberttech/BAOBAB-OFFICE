@@ -1,8 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { HOSTS, type PushOptions } from './notices.ts';
 
 export interface Config {
+  /** Whose addresses for notices to closed browsers are accepted, and how often to look for reminders. */
+  push: PushOptions;
   production: boolean; host: string; port: number; dataDir: string; databaseUrl: string | null;
   /** The address people type, when a proxy changes the Host header. */
   publicUrl: string | null;
@@ -25,6 +28,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     soffice: env.SOFFICE_PATH || ['/usr/bin/soffice', '/Applications/LibreOffice.app/Contents/MacOS/soffice', 'C:\\Program Files\\LibreOffice\\program\\soffice.exe'].find((p) => existsSync(p)) || null,
     scanner: env.CLAMAV || null,
     relay: { servers: (env.ICE_SERVERS || '').split(/[\s,]+/).filter((s) => /^(stuns?|turns?):[^\s/@]+$/.test(s)).slice(0, 8), secret: env.TURN_SECRET || null, only: flag(env.TURN_ONLY, false) },
+    push: { hosts: [...HOSTS, ...(env.PUSH_HOSTS || '').split(/[\s,]+/).filter(Boolean)] },
     logLevel: env.LOG_LEVEL || 'info',
   };
 }

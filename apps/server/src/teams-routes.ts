@@ -7,6 +7,7 @@ import type { Calls } from './calls.ts';
 import type { Files } from './files.ts';
 import type { Hub } from './hub.ts';
 import type { Limiter } from './limits.ts';
+import type { Notices } from './notices.ts';
 import type { Live } from './live.ts';
 import type { Message, Teams } from './teams.ts';
 
@@ -15,8 +16,8 @@ const said = z.object({ body: z.string().max(8000, 'A message can have 8000 lett
 /** One picture sign, also those made of several parts, such as flags and skin tones. */
 const emoji = z.string().max(32).regex(/^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3)[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\u{E0020}-\u{E007F}]*$/u, 'Choose a picture sign.');
 
-export function teamsRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) => Promise<Session>; limiter: Limiter; teams: Teams; hub: Hub; live: Live; files: Files; calls: Calls }) {
-  const { me, limiter, teams, hub, live, files, calls } = o, at = (r: FastifyRequest, key: string) => { const p = id.safeParse((r.params as Record<string, string>)[key]); if (!p.success) throw notFound('This chat does not exist, or you are not in it.'); return p.data; };
+export function teamsRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) => Promise<Session>; limiter: Limiter; teams: Teams; hub: Hub; live: Live; files: Files; calls: Calls; notices: Notices }) {
+  const { me, limiter, teams, hub, live, files, calls, notices } = o, at = (r: FastifyRequest, key: string) => { const p = id.safeParse((r.params as Record<string, string>)[key]); if (!p.success) throw notFound('This chat does not exist, or you are not in it.'); return p.data; };
   const tell = async (chat: string, event: object, also: string[] = []) => hub.tell([...await teams.people(chat), ...also], event), tellMessage = async (m: Message, pins = false) => { await tell(m.chat, { t: 'message', message: m, ...(pins || m.deleted ? { pins: true } : {}) }); return m; };
   /** Those who can no longer see a file through a chat lose their open connection to it at once. */
   const close = async (list: string[], user?: string) => { for (const f of list) await live.kick(f, user); await calls.check(); };
@@ -45,7 +46,7 @@ export function teamsRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) =
   app.get('/api/chats/:id/messages', async (r) => teams.messages((await me(r)).user.id, at(r, 'id'), z.object({ before: z.coerce.number().optional() }).parse(r.query).before ?? null));
   app.put('/api/chats/:id/messages/:message', async (r) => {
     const { user } = await me(r), b = said.extend({ replyTo: id.nullable().default(null), files: z.array(z.object({ id, role: z.enum(['viewer', 'editor']).default('viewer') })).max(20).default([]), poll: z.object({ choices: z.array(z.string().trim().min(1, 'A choice is empty.').max(200, 'A choice can have 200 letters.')).min(2, 'A poll needs two choices.').max(12, 'A poll can have 12 choices.'), many: z.boolean().default(false) }).nullish() }).refine((x) => x.body.trim() || (x.files.length && !x.poll), 'Write something first.').parse(r.body); limiter.hit(`say:${user.id}`, 120, 60);
-    const m = await teams.post(user.id, at(r, 'id'), at(r, 'message'), b); for (const f of b.files) await live.flush(f.id).catch(() => {}); return tellMessage(m);
+    const m = await teams.post(user.id, at(r, 'id'), at(r, 'message'), b); for (const f of b.files) await live.flush(f.id).catch(() => {}); notices.message(m); return tellMessage(m);
   });
   app.patch('/api/chats/:id/messages/:message', async (r) => { const { user } = await me(r); return tellMessage(await teams.edit(user.id, at(r, 'id'), at(r, 'message'), said.parse(r.body))); });
   app.delete('/api/chats/:id/messages/:message', async (r) => { const { user } = await me(r), done = await teams.remove(user.id, at(r, 'id'), at(r, 'message')); await close(done.files); return tellMessage(done.message); });

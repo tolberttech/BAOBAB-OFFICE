@@ -1,0 +1,30 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+
+async function signedIn(page: Page, name: string) { const email = `${name.toLowerCase()}-${crypto.randomUUID().slice(0, 8)}@example.org`; await page.goto('/'); await page.getByRole('button', { name: 'Create an account' }).click(); await page.getByLabel('Your name').fill(name); await page.getByLabel('Email').fill(email); await page.getByLabel('Password').fill('a long password 1'); await page.getByRole('button', { name: 'Create account' }).click(); await expect(page.getByRole('button', { name: 'New document' })).toBeVisible(); return email; }
+/** Chromium for tests has no service of its maker, so the browser is made to believe that it has one. Sealing and sending are tested in apps/server/test/notices.test.ts. */
+async function withService(context: BrowserContext) {
+  await context.addInitScript(() => {
+    let is = sessionStorage.getItem('asked') ? 'granted' : 'default'; Object.defineProperty(Notification, 'permission', { get: () => is }); Notification.requestPermission = async () => { is = 'granted'; sessionStorage.setItem('asked', '1'); return 'granted'; };
+    const KEY = 'test-push', put = (x: unknown) => { if (x) sessionStorage.setItem(KEY, JSON.stringify(x)); else sessionStorage.removeItem(KEY); }, b = (x: ArrayBuffer) => [...new Uint8Array(x)], u = (x: number[]) => new Uint8Array(x).buffer;
+    type Kept = { endpoint: string; key: number[]; raw: number[]; auth: number[] }; const here = () => { const k = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Kept | null; return k && { endpoint: k.endpoint, options: { applicationServerKey: u(k.key) }, getKey: (n: string) => u(n === 'auth' ? k.auth : k.raw), unsubscribe: async () => { put(null); return true; } }; }; const make = async (o: PushSubscriptionOptionsInit) => { const k = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']), raw = await crypto.subtle.exportKey('raw', k.publicKey), auth = crypto.getRandomValues(new Uint8Array(16)).buffer; put({ endpoint: `https://fcm.googleapis.com/fcm/send/${crypto.randomUUID()}`, key: b((o.applicationServerKey as Uint8Array<ArrayBuffer>).buffer), raw: b(raw), auth: b(auth) }); return here(); };
+    Object.assign(PushManager.prototype, { subscribe: make, getSubscription: async () => here() });
+  });
+}
+
+test('notices are turned on, chosen, kept after loading again, and turned off', async ({ browser }) => {
+  const context = await browser.newContext(); await withService(context); const page = await context.newPage(); await signedIn(page, 'Ama'); await page.goto('/settings'); const part = page.locator('#notices'); await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.goto('/teams'); await page.getByRole('button', { name: 'Notices' }).click(); await expect(page.getByText('Off. This device can tell you')).toBeVisible(); await page.goto('/settings');
+  await part.getByRole('button', { name: 'Turn on' }).click(); await expect(part.getByText('told also when Baobab is closed')).toBeVisible(); await part.getByLabel('Calls').uncheck(); await part.getByLabel('Quiet hours').check(); await part.getByLabel('From').fill('21:30'); await part.getByLabel('From').blur(); await part.getByLabel('Show names and words').uncheck();
+  const kept = () => page.evaluate(async () => ((await (await fetch('/api/me/notices')).json()) as { wants: unknown }).wants); await expect.poll(kept).toEqual({ messages: true, calls: false, events: true, forms: true, shares: true, words: false, quiet: { from: '21:30', to: '06:00' } });
+  await page.reload(); await part.screenshot({ path: test.info().outputPath('notices.png') }); await expect(part.getByText('told also when Baobab is closed')).toBeVisible(); await expect(part.getByLabel('Calls')).not.toBeChecked(); await expect(part.getByLabel('From')).toHaveValue('21:30'); await part.getByRole('button', { name: 'Turn off' }).click(); await expect.poll(kept).toBeNull();
+});
+test('the closed app shows what the server sends, in the time of the device', async ({ browser }) => {
+  const context = await browser.newContext({ timezoneId: 'Africa/Nairobi', locale: 'en-GB' }); const page = await context.newPage(); await signedIn(page, 'Ama'); await page.evaluate(() => navigator.serviceWorker.ready); await page.reload();
+  const cdp = await context.newCDPSession(page), id = await new Promise<string>((f) => { cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => { const r = e.registrations.find((x) => !x.isDeleted); if (r) f(r.registrationId); }); void cdp.send('ServiceWorker.enable'); }), origin = new URL(page.url()).origin;
+  const push = (o: object) => cdp.send('ServiceWorker.deliverPushMessage', { origin, registrationId: id, data: JSON.stringify(o) }), worker = context.serviceWorkers()[0]!;
+  // Chromium for tests refuses notices, so what would be shown is written down.
+  await worker.evaluate(() => { const g = globalThis as unknown as { registration: { showNotification: unknown }; shown: object[] }; g.shown = []; g.registration.showNotification = async (title: string, o: { body: string; tag: string; data: { path: string } }) => { g.shown = [...g.shown.filter((n) => (n as { tag: string }).tag !== o.tag), { title, body: o.body, tag: o.tag, path: o.data.path }]; }; }); const shown = () => worker.evaluate(() => (globalThis as unknown as { shown: { title: string; body: string; tag: string; path: string }[] }).shown);
+  await push({ title: 'In view', body: '', path: '/', tag: 'x' }); await page.waitForTimeout(300); expect(await shown(), 'while Baobab is in view, the page tells').toEqual([]); await page.goto('about:blank');
+  await push({ title: 'Choir', body: 'St Peter', path: '/calendar/x', tag: 'a', at: Date.UTC(2027, 0, 5, 9) }); await expect.poll(shown).toEqual([{ title: 'Choir', body: 'St Peter, 12:00', tag: 'a', path: '/calendar/x' }]);
+  await push({ title: 'Kofi', body: 'One', path: '/teams/x', tag: 'b' }); await push({ title: 'Kofi', body: 'Changed', path: '/teams/x', tag: 'b' }); await expect.poll(async () => (await shown()).filter((n) => n.tag === 'b').map((n) => n.body)).toEqual(['Changed']);
+});

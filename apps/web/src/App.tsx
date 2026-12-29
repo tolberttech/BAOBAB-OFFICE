@@ -11,6 +11,7 @@ import { Home } from './Home.tsx';
 import { t } from './i18n.ts';
 import { pendingCount, useOwner, wipe } from './local.ts';
 import { sendAll, startOutbox } from './outbox.ts';
+import { checkNotices, forget } from './notices.ts';
 import { go, usePath } from './router.ts';
 import { badge, tell, tellCall, tellNews } from './teams/notify.ts';
 import { endTeams, teamStore, type TeamStore } from './teams/store.ts';
@@ -49,7 +50,7 @@ function Office({ path }: { path: string }) {
     api<{ user: User }>('GET', '/me').then((r) => setUser(r.user)).catch((e) => { if (!(e instanceof ApiError) || !e.offline) setUser(null); }).finally(() => setChecked(true));
   }, [setUser]);
   const id = user?.id, name = user?.name;
-  useEffect(() => { if (!id) { endCalendar(); endTeams(); return; } const store = teamStore({ id, name: name ?? '' }); store.onNews = (m, c) => tellNews(store, m, c); store.onAnswered = (file, title) => { if (document.visibilityState !== 'visible' || !document.hasFocus()) tell(t('New answers'), { body: title, tag: file, data: { path: `/q/${file}` } }); }; store.onRing = (call, c) => tellCall(store, call, c); calendarStore({ id, name: name ?? '' }, store).onRemind = ({ id: tag, what: w }) => { if (document.visibilityState !== 'visible' || !document.hasFocus()) tell(w.title || t('Event'), { body: [w.allDay ? '' : clock(localTime(w.from, here)), w.place].filter(Boolean).join(', '), tag, icon: '/icon.svg', data: { path: `/calendar/${w.event.id}` } }); }; let last = -1; return store.subscribe(() => { if (store.unread !== last) badge(last = store.unread); }); }, [id, name]);
+  useEffect(() => { if (!id) { endCalendar(); endTeams(); return; } void checkNotices(); const store = teamStore({ id, name: name ?? '' }); store.onNews = (m, c) => tellNews(store, m, c); store.onAnswered = (file, title) => { if (document.visibilityState !== 'visible' || !document.hasFocus()) tell('forms', t('New answers'), { body: title, tag: file, data: { path: `/q/${file}` } }, t('New answers to a form')); }; store.onRing = (call, c) => tellCall(store, call, c); calendarStore({ id, name: name ?? '' }, store).onRemind = ({ id: tag, what: w }) => { if (document.visibilityState !== 'visible' || !document.hasFocus()) tell('events', w.title || t('Event'), { body: [w.allDay ? '' : clock(localTime(w.from, here)), w.place].filter(Boolean).join(', '), tag, data: { path: `/calendar/${w.event.id}` } }, t('A reminder')); }; let last = -1; return store.subscribe(() => { if (store.unread !== last) badge(last = store.unread); }); }, [id, name]);
   useEffect(() => { if (id) { startOutbox(); void sendAll(); /* Work kept here should outlast a full disk. The browser decides. */ void navigator.storage?.persist?.().catch(() => {}); } }, [id]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } };
@@ -58,7 +59,7 @@ function Office({ path }: { path: string }) {
   }, []);
 
   const leave = async () => {
-    await api('POST', '/logout').catch(() => {});
+    await forget().catch(() => {}); await api('POST', '/logout').catch(() => {});
     setUser(null);
     endCalendar(); endTeams(); await wipe();
     go('/');

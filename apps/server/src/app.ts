@@ -26,6 +26,8 @@ import { Forms } from './forms.ts';
 import { answersBook, answersXlsx, formsRoutes } from './forms-routes.ts';
 import { Hub } from './hub.ts';
 import { CLOSE, Live } from './live.ts';
+import { isZone } from '@baobab/calendar';
+import { Notices } from './notices.ts';
 import { PdfMaker } from './pdf.ts';
 import { SheetWorker } from './sheets.ts';
 import { Teams } from './teams.ts';
@@ -50,7 +52,7 @@ const SECURITY = {
 };
 
 export async function createApp(config: Config, db: Db) {
-  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), calendars = new Calendars(db, teams, config.secretKey), forms = new Forms(db, files, live, config.secretKey), hub = new Hub();
+  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), calendars = new Calendars(db, teams, config.secretKey), forms = new Forms(db, files, live, config.secretKey), hub = new Hub(), notices = new Notices(db, hub, config.secretKey, config.publicUrl?.startsWith('https:') ? config.publicUrl : 'https://baobab-office.invalid', config.push, (e) => app.log.error(e));
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 1024 * 1024, logger: config.logLevel === 'silent' ? false : { level: config.logLevel, redact: ['req.headers.cookie', 'req.headers.authorization'] }, forceCloseConnections: true });
   const COOKIE = config.production ? '__Host-baobab' : 'baobab';
   await app.register(cookie);
@@ -132,6 +134,11 @@ export async function createApp(config: Config, db: Db) {
   app.post('/api/me/mfa/off', async (r) => { const { user } = await me(r); await accounts.stopMfa(user, z.object({ password: anyPassword, code }).parse(r.body), client(r)); return { ok: true }; });
   app.get('/api/me/sessions', async (r) => { const s = await me(r); return { current: s.id, sessions: await accounts.sessions(s.user.id) }; });
   app.delete('/api/me/sessions/:id', async (r) => { const s = await me(r); await accounts.endSession(s.user.id, id.parse((r.params as { id: string }).id)); return { ok: true }; });
+  const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), wants = z.object({ messages: z.boolean(), calls: z.boolean(), events: z.boolean(), forms: z.boolean(), shares: z.boolean(), words: z.boolean(), quiet: z.object({ from: time, to: time }).nullable() });
+  app.get('/api/me/notices', async (r) => ({ key: notices.sender.key, wants: await notices.device((await me(r)).id) }));
+  app.put('/api/me/notices', async (r) => { const s = await me(r), b = z.object({ endpoint: z.url().max(1000), seal: z.string().max(100), auth: z.string().max(40), zone: z.string().max(60).refine(isZone, 'This time zone is not known.'), wants }).parse(r.body); limiter.hit(`notices:${s.user.id}`, 100, 3600); await notices.set(s.user.id, s.id, b); return { ok: true }; });
+  app.delete('/api/me/notices', async (r) => { await notices.drop((await me(r)).id); return { ok: true }; });
+  app.post('/api/me/notices/test', async (r) => { const s = await me(r); limiter.hit(`notices-test:${s.user.id}`, 20, 3600); return { sent: await notices.test(s.id) }; });
   app.get('/api/me/activity', async (r) => accounts.activity((await me(r)).user.id));
 
   const docx = async (file: string, doc: Y.Doc, author: string, pdf = false) => exportDocx(readDocument(doc), { asset: async (h) => (await files.asset(file, h))?.data ?? null, author, pdf });
@@ -203,7 +210,8 @@ export async function createApp(config: Config, db: Db) {
     // The new person should see the name and text as they are now.
     await files.access(user.id, file, 'owner');
     await live.flush(file);
-    await live.kick(file, await files.share(user.id, file, b.email, b.role));
+    const had = (await files.people(user.id, file)).map((p) => p.id), other = await files.share(user.id, file, b.email, b.role), { title, kind } = await files.access(user.id, file, 'owner'); await live.kick(file, other);
+    if (!had.includes(other)) notices.shared(other, user.name, title, `/${{ document: 'd', spreadsheet: 's', presentation: 'p', form: 'q', file: 'f' }[kind]}/${file}`);
     return files.people(user.id, file);
   });
   app.delete('/api/files/:id/people/:user', async (r) => {
@@ -272,7 +280,7 @@ export async function createApp(config: Config, db: Db) {
   app.get('/api/folders/:id/people', async (r) => drive.folderPeople((await me(r)).user.id, folderId(r)));
   app.post('/api/folders/:id/people', async (r) => {
     const { user } = await me(r), folder = folderId(r), b = z.object({ email, role: z.enum(['viewer', 'editor']) }).parse(r.body); limiter.hit(`share:${user.id}`, 100, 3600);
-    const other = await drive.shareFolder(user.id, folder, b.email, b.role); for (const f of await drive.filesIn(folder)) await live.kick(f, other); return drive.folderPeople(user.id, folder);
+    const had = (await drive.folderPeople(user.id, folder)).map((p) => p.id), other = await drive.shareFolder(user.id, folder, b.email, b.role); for (const f of await drive.filesIn(folder)) await live.kick(f, other); if (!had.includes(other)) notices.shared(other, user.name, (await drive.folder(user.id, folder, 'owner')).name, `/folder/${folder}`); return drive.folderPeople(user.id, folder);
   });
   app.delete('/api/folders/:id/people/:user', async (r) => { const { user } = await me(r), folder = folderId(r), other = id.parse((r.params as { user: string }).user); await drive.unshareFolder(user.id, folder, other); for (const f of await drive.filesIn(folder)) await live.kick(f, other); return { ok: true }; });
 
@@ -311,10 +319,10 @@ export async function createApp(config: Config, db: Db) {
     const made = await office({ id: f.id, kind: f.kind }, await live.current(f.id), 'Baobab Office', format === 'pdf'); return format === 'pdf' ? download(reply, `${f.title}.pdf`, TYPES.pdf, await pdf.make(made.data, made.type)) : download(reply, `${f.title}.${made.type}`, TYPES[made.type], made.data);
   });
 
-  const calls = new Calls(hub, teams, config.relay, async (m) => hub.tell(await teams.people(m.chat), { t: 'message', message: m }));
-  calendarRoutes(app, { me, limiter, calendars, hub });
-  formsRoutes(app, { me, maybe: async (r) => accounts.session(r.cookies[COOKIE]), limiter, forms, hub, live, sheets, download });
-  teamsRoutes(app, { me, limiter, teams, hub, live, files, calls });
+  const calls = new Calls(hub, teams, config.relay, async (m) => hub.tell(await teams.people(m.chat), { t: 'message', message: m }), (c) => notices.call(c));
+  calendarRoutes(app, { me, limiter, calendars, hub, notices });
+  formsRoutes(app, { me, maybe: async (r) => accounts.session(r.cookies[COOKIE]), limiter, forms, hub, live, sheets, notices, download });
+  teamsRoutes(app, { me, limiter, teams, hub, live, files, calls, notices });
 
   // ---- Live editing ------------------------------------------------------------------------------------------------
 
@@ -327,7 +335,7 @@ export async function createApp(config: Config, db: Db) {
       if (!request.headers.origin || !sameSite(request)) return refuse('403 Forbidden');
       const token = app.parseCookie(request.headers.cookie ?? '')[COOKIE], session = await accounts.session(token);
       if (!session) return refuse('401 Unauthorized');
-      if (teamsLive) return hub.connect(request, socket, head, session.user.id, async () => !!await accounts.session(token));
+      if (teamsLive) return hub.connect(request, socket, head, session.user.id, session.id, async () => !!await accounts.session(token));
       const user = session.user.id, file = match![1]!, access = await files.access(user, file, 'viewer').catch(() => null);
       if (!access) return refuse('403 Forbidden'); if (access.kind === 'file') return refuse('404 Not Found');
       // A file in the trash can be read, not changed.
@@ -346,8 +354,8 @@ export async function createApp(config: Config, db: Db) {
     if (r.method === 'GET' && !r.url.startsWith('/api/') && !/\.\w+$/.test(r.url.split('?')[0]!) && existsSync(WEB)) return reply.header('Cache-Control', 'no-cache').sendFile('index.html');
     return reply.status(404).send({ error: 'not_found', message: 'There is nothing at this address.' });
   });
-  app.addHook('preClose', async () => { await live.close(); hub.close(); limiter.close(); });
-  return { app, accounts, files, live, drive, teams };
+  app.addHook('preClose', async () => { await live.close(); await notices.close(); hub.close(); limiter.close(); });
+  return { app, accounts, files, live, drive, teams, notices };
 }
 
 const safeName = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/^\.+/, '').replace(/\s+/g, ' ').trim().slice(0, 150) || 'Untitled';

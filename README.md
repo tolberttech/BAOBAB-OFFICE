@@ -24,6 +24,7 @@ What works today:
 - Calls for up to 8 people, with voice, camera, screen sharing and a hand to put up. A call can go into a corner while you work on. "Only voices" saves data.
 - Calendar: day, work week, week, month and list. Events in words ("Lunch tomorrow 12:30"), moved and made longer with the mouse, repeating in many ways, with single days changed or left out. Guests who answer, shared calendars, a calendar for a team, reminders, a call in Teams from an event, a second time zone, search, and files to and from Google Calendar, Outlook and Apple Calendar (.ics). Works offline.
 - Forms: eight kinds of question, parts, different ways on by answer, pictures, tests with marks, templates, questions pasted from text, two people making one form at once. Answers by an address or a code to scan, without an account and also without a connection; or only from accounts, once each, with or without names. Results together, one by one and as a table, filtered with a click, and to Sheets, Excel and CSV. The form on paper as Word or PDF.
+- Notices also while Baobab is closed: messages, calls, reminders, invitations, shared files and form answers. Each device chooses what, with quiet hours, and without words on a locked screen if wanted.
 - Version history: automatic and named versions, preview and restore.
 - Search inside files, light and dark theme, phone to desktop, installable as a web app.
 

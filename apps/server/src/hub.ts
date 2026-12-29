@@ -5,7 +5,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { CLOSE } from './live.ts';
 
 /** One open page. */
-export interface Peer { socket: WebSocket; user: string; alive: boolean; check: () => Promise<boolean>; heard: number; count: number }
+export interface Peer { socket: WebSocket; user: string; /** Where this person is signed in. */ session: string; /** Whether the page is in view. */ looking: boolean; alive: boolean; check: () => Promise<boolean>; heard: number; count: number }
 export class Hub {
   private people = new Map<string, Set<Peer>>(); private leaving = new Map<string, NodeJS.Timeout>();
   private server = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
@@ -14,18 +14,20 @@ export class Hub {
   onSaid: (peer: Peer, said: Record<string, unknown>) => void = () => {}; onGone: (peer: Peer) => void = () => {}; onHere: (user: string, on: boolean) => void = () => {};
 
   here(user: string) { return this.people.has(user) || this.leaving.has(user); }
+  /** Whether somebody looks at Baobab on this device now. */
+  looking(session: string) { for (const all of this.people.values()) for (const p of all) if (p.session === session && p.looking) return true; return false; }
   tell(users: Iterable<string>, event: object) { const text = JSON.stringify(event); for (const u of new Set(users)) for (const p of this.people.get(u) ?? []) if (p.socket.readyState === 1) p.socket.send(text); }
 
   say(peer: Peer, event: object) { if (peer.socket.readyState === 1) peer.socket.send(JSON.stringify(event)); }
 
-  connect(request: IncomingMessage, socket: Duplex, head: Buffer, user: string, check: () => Promise<boolean>) {
+  connect(request: IncomingMessage, socket: Duplex, head: Buffer, user: string, session: string, check: () => Promise<boolean>) {
     this.server.handleUpgrade(request, socket, head, (ws) => {
-      const peer: Peer = { socket: ws, user, alive: true, check, heard: 0, count: 0 }, all = this.people.get(user) ?? new Set<Peer>(), before = this.here(user);
+      const peer: Peer = { socket: ws, user, session, looking: false, alive: true, check, heard: 0, count: 0 }, all = this.people.get(user) ?? new Set<Peer>(), before = this.here(user);
       all.add(peer); this.people.set(user, all); clearTimeout(this.leaving.get(user)); this.leaving.delete(user); if (!before) this.onHere(user, true);
       ws.on('pong', () => { peer.alive = true; }); ws.on('error', () => ws.terminate());
       ws.on('message', (data: Buffer) => {
         const now = Date.now(); if (now - peer.heard > 10_000) { peer.heard = now; peer.count = 0; } if (++peer.count > 300) return ws.close(CLOSE.damaged);
-        try { const said: unknown = JSON.parse(String(data)); if (said && typeof said === 'object') this.onSaid(peer, said as Record<string, unknown>); } catch { ws.close(CLOSE.damaged); }
+        try { const said: unknown = JSON.parse(String(data)); if (said && typeof said === 'object') if ((said as { t?: unknown }).t === 'look') peer.looking = (said as { on?: unknown }).on === true; else this.onSaid(peer, said as Record<string, unknown>); } catch { ws.close(CLOSE.damaged); }
       });
       ws.on('close', () => {
         this.onGone(peer);

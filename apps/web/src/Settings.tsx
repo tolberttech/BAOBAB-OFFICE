@@ -3,6 +3,7 @@ import qrcode from 'qrcode-generator';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, messageOf, request, type User } from './api.ts';
 import { t, when } from './i18n.ts';
+import { NoticeSettings } from './Notices.tsx';
 import { go } from './router.ts';
 import { applyTheme, theme, type Theme } from './theme.ts';
 import { Button, Dialog, download, Field, IconButton, toast } from './ui/kit.tsx';
@@ -31,6 +32,7 @@ export function Settings({ user, onUser, onSignOut, onDeleted }: { user: User; o
         <form onSubmit={(e) => { const { name } = values(e); void act(async () => onUser((await api<{ user: User }>('PATCH', '/me', { name })).user), t('Saved.')); }}><Field label={t('Name')} name="name" defaultValue={user.name} required maxLength={100} hint={user.email} /><Button type="submit" disabled={busy}>{t('Save name')}</Button></form>
         <fieldset className="choices"><legend>{t('Appearance')}</legend>{([['system', 'Same as this device'], ['light', 'Light'], ['dark', 'Dark']] as const).map(([id, label]) => <label key={id}><input type="radio" name="look" checked={look === id} onChange={() => { applyTheme(id); setLook(id); }} />{t(label)}</label>)}</fieldset>
       </section>
+      <NoticeSettings />
       <section><h2>{t('Two-step sign-in')}</h2><p>{user.mfa ? t('On. Signing in needs your password and a code from your phone.') : t('Off. Turn it on so that a stolen password is not enough to get in.')}</p><Button look={user.mfa ? 'plain' : 'primary'} onClick={() => setMfa(user.mfa ? 'off' : 'on')}>{user.mfa ? t('Turn off') : t('Turn on')}</Button></section>
       <section><h2>{t('Password')}</h2>
         <form onSubmit={(e) => { const form = e.currentTarget, v = values(e); void act(() => api('POST', '/me/password', { password: v.password, next: v.next, code: v.code }), t('Password changed. Other devices were signed out.')).then((ok) => { if (ok) form.reset(); }); }}>

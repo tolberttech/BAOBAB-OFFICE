@@ -12,7 +12,7 @@ The order is that of the brief. A phase is done when its software works, is docu
 | 5 | Grandpa AI across the apps | Needs an API key and allowance |
 | 6 | Drive and PDF | **Done.** S3 storage is put off until the size asks for it: see [Architecture](ARCHITECTURE.md). |
 | 7 | Offline and sync | **Done for Writer, Sheets and Slides.** Each new app adds its own. |
-| 8 | Collaboration and Teams | **Done for up to 8 people in a call.** Remaining: larger meetings, which need a media server; notices while the app is closed. |
+| 8 | Collaboration and Teams | **Done for up to 8 people in a call.** Remaining: larger meetings, which need a media server. |
 | 9 | Mail, Calendar, Forms | **Calendar and Forms done.** Mail needs an email provider. |
 | 10 | Desktop apps | Needs signing certificates |
 | 11 | Organisations, roles, single sign-on, retention, languages, billing | |

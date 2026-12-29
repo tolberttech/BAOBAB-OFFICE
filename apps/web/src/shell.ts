@@ -8,7 +8,7 @@ export const appHere = () => !can || started || !!navigator.serviceWorker.contro
 export async function keepApp() {
   if (!can || started) return; started = true; const first = !navigator.serviceWorker.controller; let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!first && !reloading) { reloading = true; location.reload(); } });
-  navigator.serviceWorker.addEventListener('message', (e) => { const path = (e.data as { go?: unknown } | null)?.go; if (typeof path === 'string' && /^\/(teams|calendar|q\/)/.test(path)) go(path); });
+  navigator.serviceWorker.addEventListener('message', (e) => { const path = (e.data as { go?: unknown } | null)?.go; if (typeof path === 'string' && /^\/(teams|calendar|settings|[dspqf]\/|folder\/)/.test(path)) go(path); });
   const r = await navigator.serviceWorker.register('/sw.js'), offer = (w: ServiceWorker | null) => { if (w && navigator.serviceWorker.controller) toast(t('A new version of Baobab Office is ready.'), { stay: true, action: { label: t('Update now'), run: () => w.postMessage('update') } }); };
   offer(r.waiting); r.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); }); }); await navigator.serviceWorker.ready;
 }

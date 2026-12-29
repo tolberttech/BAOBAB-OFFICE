@@ -44,13 +44,15 @@ export class TeamStore {
 
   private async begin() {
     try { const d = await local(), [chats, outs, meta] = await Promise.all([d.getAll('chats'), d.getAll('sends'), d.get('meta', 'teams')]); this.chats = chats; this.outs = outs.sort((a, b) => a.at.localeCompare(b.at)); const m = meta?.value as { rev: number; teams: Team[] } | undefined; if (m) { this.rev = m.rev; this.teams = m.teams; } } catch { /* without storage it works with the server alone */ }
-    if (this.ended) return; this.loaded = true; this.tell(); whenSending('teams', this.sendOuts); addEventListener('online', this.wake); addEventListener('offline', this.lost); this.watch = window.setInterval(() => { if (this.ws && Date.now() - this.heard > 75_000) this.lost(); }, 15_000); document.addEventListener('visibilitychange', this.look); addEventListener('focus', this.look); this.connect();
+    if (this.ended) return; this.loaded = true; this.tell(); whenSending('teams', this.sendOuts); addEventListener('online', this.wake); addEventListener('offline', this.lost); for (const n of ['focus', 'blur']) addEventListener(n, this.inView); document.addEventListener('visibilitychange', this.inView); this.watch = window.setInterval(() => { if (this.ws && Date.now() - this.heard > 75_000) this.lost(); }, 15_000); document.addEventListener('visibilitychange', this.look); addEventListener('focus', this.look); this.connect();
   }
-  stop() { this.line.stop(); this.ended = true; clearTimeout(this.timer); clearTimeout(this.soon); this.ws?.close(); whenSending('teams', null); removeEventListener('online', this.wake); removeEventListener('offline', this.lost); clearInterval(this.watch); document.removeEventListener('visibilitychange', this.look); removeEventListener('focus', this.look); }
+  stop() { this.line.stop(); this.ended = true; clearTimeout(this.timer); clearTimeout(this.soon); this.ws?.close(); whenSending('teams', null); removeEventListener('online', this.wake); removeEventListener('offline', this.lost); for (const n of ['focus', 'blur']) removeEventListener(n, this.inView); document.removeEventListener('visibilitychange', this.inView); clearInterval(this.watch); document.removeEventListener('visibilitychange', this.look); removeEventListener('focus', this.look); }
   private heard = 0; private watch = 0;
   /** The connection is gone. A browser alone can take minutes to notice. */
   private lost = () => { const ws = this.ws; if (!ws) return; ws.onclose = null; ws.onmessage = null; ws.close(); this.gone(); };
   private gone() { this.ws = null; if (this.ended) return; if (this.online) { this.online = false; this.here.clear(); this.tell(); } clearTimeout(this.timer); this.timer = window.setTimeout(() => this.connect(), Math.min(30_000, 1000 * 2 ** this.attempt++) * (0.5 + Math.random() / 2)); }
+  /** While somebody looks at this device, it needs no notices from the server. */
+  private inView = () => this.speak({ t: 'look', on: document.visibilityState === 'visible' && document.hasFocus() });
   private wake = () => { this.attempt = 0; if (!this.ws) this.connect(); };
   private connect() {
     clearTimeout(this.timer); if (this.ended || this.ws) return; const ws = new WebSocket(`${location.origin.replace('http', 'ws')}/api/live`); this.ws = ws; this.heard = Date.now();
@@ -67,7 +69,7 @@ export class TeamStore {
   /** Open forms that want to know when their answers or settings change. */
   forms = new Set<(file: string, changed: boolean) => void>();
   private hear(e: { t: string } & Record<string, any>) {
-    if (e.t === 'ready') { this.attempt = 0; void this.refresh().then(() => { this.online = true; this.tell(); this.line.back(); void sendAll(); }).catch(() => this.ws?.close()); this.onCalendar(); }
+    if (e.t === 'ready') { this.attempt = 0; this.inView(); void this.refresh().then(() => { this.online = true; this.tell(); this.line.back(); void sendAll(); }).catch(() => this.ws?.close()); this.onCalendar(); }
     else if (e.t === 'calendar') this.onCalendar();
     else if (e.t === 'form') { for (const f of this.forms) f(e.file, !!e.changed); }
     else if (e.t === 'answered') this.onAnswered(e.file, e.title);

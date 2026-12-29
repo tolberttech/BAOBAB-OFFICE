@@ -86,7 +86,7 @@ Not built: Mail, Grandpa AI, desktop apps, organisations, billing. They do not a
 ## Calendar
 
 - Guests need a Baobab account. No invitation goes out by email, and answers do not go back to Outlook or Google.
-- Reminders come while Baobab is open, also behind other windows. Nothing arrives while it is closed: that needs a push service. For that the calendar of a phone can read Baobab's through its secret address, but it cannot write.
+- Reminders and invitations also reach a device on which Baobab is closed, once notices are turned on there. The calendar of a phone can read Baobab's through its secret address, but it cannot write.
 - How often other programs read the address is up to them: Google Calendar may take many hours. The address must be reachable from the internet.
 - An answer to an invitation is for all days of a repeating event. Reminders are the same for everyone who has the event.
 - One cannot see when others are free, unless they share their calendar. There is no search for a time that suits all, and no rooms to book.
@@ -104,9 +104,18 @@ Not built: Mail, Grandpa AI, desktop apps, organisations, billing. They do not a
 - With marks shown after sending, the right answers can be passed on, or the test taken again unless it is once each.
 - Two people typing in the same title at the same moment: the later letter wins for the whole title. Different questions, and different parts of one question, never disturb each other.
 - Tables in Sheets are a copy of the moment. They do not grow with new answers.
-- No emails about new answers. Notices come while Baobab is open.
+- No emails about new answers. Notices about them come at most every quarter of an hour for each form.
 - 300 questions, 200 choices, 50,000 answers or 100 MB of answers in a form. Answers do not count towards the storage shown to a person.
 - Answers waiting on a device are in that browser only. Deleting its data deletes them.
+
+## Notices while Baobab is closed
+
+- Sealing and sending were tested against the example in the standard and against a stand-in for the services of Google, Mozilla, Apple and Microsoft, **not yet with the real services and real phones**.
+- The browser must be allowed to run in the background. On a computer some browsers must be open; on an iPhone or iPad Baobab must first be added to the home screen (iOS 16.4 or newer).
+- The server needs an https address and a way out to the internet.
+- Words made by the server, such as "is calling", are English.
+- A call rings once as a notice, not like a telephone. A notice stays when the message was read on another device after more than four seconds.
+- If `SECRET_KEY` is changed, each device registers again when Baobab is next opened there.
 
 ## Teams
 
@@ -116,7 +125,7 @@ Not built: Mail, Grandpa AI, desktop apps, organisations, billing. They do not a
 - Calls were tested in Chromium with an artificial camera and microphone, on one computer. They have not been tested between real networks, in Firefox or in Safari.
 - A call rings only while Baobab is open. When the server starts again, calls end and must be started anew.
 - No messages planned for later. Polls show who chose what: there are no secret ones.
-- News arrives while Baobab is open, also behind other windows. Nothing arrives while it is closed: that needs a push service.
+- See Notices below for what arrives while Baobab is closed.
 - A file sent in a chat opens for its people while the message exists. This holds for files of the person who sends it. A file of someone else opens only for people who may already see it.
 - People who are added to a chat can read everything written before. The app says so when they are added.
 - Messages are not end-to-end encrypted: whoever runs the server can read them.

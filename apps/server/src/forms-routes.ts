@@ -8,6 +8,7 @@ import { z } from 'zod';
 import type { Session } from './accounts.ts';
 import { notFound } from './errors.ts';
 import type { Forms } from './forms.ts';
+import type { Notices } from './notices.ts';
 import type { Hub } from './hub.ts';
 import type { Limiter } from './limits.ts';
 import type { Live } from './live.ts';
@@ -18,8 +19,8 @@ const settings = z.object({ open: z.boolean(), signed: z.boolean(), once: z.bool
 export async function answersBook(forms: Forms, live: Live, file: string, zone = 0) { const f = readForm(await live.current(file)), { asked, answers } = await forms.all(file); return { title: f.meta.title, count: answers.length, rows: answerTable(f, withOld(f, asked), answers, zone) }; }
 export async function answersXlsx(sheets: SheetWorker, title: string, rows: Parameters<typeof answerBook>[1]) { const doc = new Y.Doc(); fillDoc(doc, answerBook(title, rows)); return sheets.write(doc, 'xlsx'); }
 
-export function formsRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) => Promise<Session>; maybe: (r: FastifyRequest) => Promise<Session | null>; limiter: Limiter; forms: Forms; hub: Hub; live: Live; sheets: SheetWorker; download: (reply: FastifyReply, name: string, type: string, data: Uint8Array) => FastifyReply }) {
-  const { me, maybe, limiter, forms, hub, live, sheets, download } = o, at = (r: FastifyRequest, key = 'id') => { const p = id.safeParse((r.params as Record<string, string>)[key]); if (!p.success) throw notFound(); return p.data; }, tell = async (file: string, more: object = {}) => hub.tell(await forms.readers(file), { t: 'form', file, ...more }), token = (r: FastifyRequest) => (r.params as { token: string }).token.slice(0, 100);
+export function formsRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) => Promise<Session>; maybe: (r: FastifyRequest) => Promise<Session | null>; limiter: Limiter; forms: Forms; hub: Hub; live: Live; sheets: SheetWorker; notices: Notices; download: (reply: FastifyReply, name: string, type: string, data: Uint8Array) => FastifyReply }) {
+  const { me, maybe, limiter, forms, hub, live, sheets, notices, download } = o, at = (r: FastifyRequest, key = 'id') => { const p = id.safeParse((r.params as Record<string, string>)[key]); if (!p.success) throw notFound(); return p.data; }, tell = async (file: string, more: object = {}) => hub.tell(await forms.readers(file), { t: 'form', file, ...more }), token = (r: FastifyRequest) => (r.params as { token: string }).token.slice(0, 100);
   app.get('/api/files/:id/form', async (r) => ({ form: await forms.settings((await me(r)).user.id, at(r)) }));
   app.put('/api/files/:id/form', async (r) => { const { user } = await me(r), b = settings.parse(r.body); limiter.hit(`form:${user.id}`, 300, 3600); await live.flush(at(r)).catch(() => {}); const form = await forms.set(user.id, at(r), b as Parameters<Forms['set']>[2]); await tell(at(r)); return { form }; });
   app.get('/api/files/:id/answers', async (r) => forms.answers((await me(r)).user.id, at(r), z.object({ since: z.coerce.number().int().min(0).default(0) }).parse(r.query).since));
@@ -35,6 +36,6 @@ export function formsRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) =
   app.get('/api/answer/:token/pictures/:hash', async (r, reply) => { limiter.hit(`answer-look:${r.ip}`, 3000, 600); const a = await forms.picture(token(r), (r.params as { hash: string }).hash); return reply.header('Content-Type', a.type).header('Cache-Control', 'private, max-age=86400').send(a.data); });
   app.post('/api/answer/:token', { bodyLimit: 512 * 1024 }, async (r) => {
     limiter.hit(`answer:${r.ip}`, 1000, 3600); const b = z.object({ id, seconds: z.number().int().min(0).max(1e7).nullable().default(null), data: z.record(z.string().max(16), z.unknown()) }).parse(r.body), { file, title, owner, notify, fresh, ...say } = await forms.send(token(r), (await maybe(r))?.user ?? null, b);
-    if (fresh) hub.tell(await forms.readers(file), { t: 'form', file }); if (fresh && notify) hub.tell([owner], { t: 'answered', file, title }); return say;
+    if (fresh) hub.tell(await forms.readers(file), { t: 'form', file }); if (fresh && notify) { hub.tell([owner], { t: 'answered', file, title }); notices.answered(owner, file, title); } return say;
   });
 }

@@ -29,7 +29,7 @@ kbd { font: 12px system-ui; color: var(--soft); border: 1px solid var(--line); b
 .icon-button:hover:not(:disabled), .popover-button:hover, .popover-button[aria-expanded=true] { background: var(--hover); }
 .icon-button[aria-pressed=true], .popover-button.on { background: var(--on); color: var(--on-ink); }
 .star[aria-pressed=true] { background: none; color: #d99a00; } .star[aria-pressed=true] svg { fill: currentColor; }
-input:not([type=radio], [type=color]), select, textarea { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 7px; min-height: 36px; padding: 6px 10px; max-width: 100%; }
+input:not([type=radio], [type=checkbox], [type=color]), select, textarea { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 7px; min-height: 36px; padding: 6px 10px; max-width: 100%; }
 .field { display: grid; gap: 4px; font-weight: 550; } .field input, .field select, .field textarea { width: 100%; font-weight: 400; } .field small { font-weight: 400; } .field small.error { color: var(--red); }
 .panel { position: fixed; z-index: 50; min-width: 200px; max-width: calc(100vw - 16px); overflow: auto; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 6px; }
 .menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 5px 10px; border: 0; border-radius: 6px; background: none; text-align: start; } .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--hover); } .menu button span { flex: 1; } .menu .no-icon { flex: 0 0 4px; } .menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 0; }
@@ -396,3 +396,8 @@ math { font-family: 'STIX Two Math', 'Cambria Math', math; } .equation { display
 @media (max-width: 620px) { .forms-bars li > * { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; } .forms-bars i { grid-row: 2; grid-column: 1 / -1; height: 10px; } }
 .forms-app h3, .forms-page h3 { margin: 0; }
 @media (max-width: 700px) { .forms-app .bar .button { font-size: 0; gap: 0; padding: 6px 10px; } .forms-bar { gap: 0; padding: 5px 4px; } .forms-bar .kinds { flex-wrap: nowrap; } .forms-bar .kinds button { padding-inline: 10px; white-space: nowrap; } .forms-bar .button { font-size: 0; gap: 0; padding: 6px 8px; } .forms-tools .space { display: none; } }
+
+/* Notices */
+.notice-line { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; padding: 4px; max-width: 300px; } .notice-line > .hint { margin: 0; } .notice-line > .button { grid-column: 2; justify-self: start; }
+.notice-kinds { display: grid; gap: 8px; } .notice-hours { display: flex; gap: 12px; padding-inline-start: 29px; } .settings section > .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.notice-kinds .forms-switch { padding: 0; align-items: center; } .notice-kinds .forms-switch:has(small) { align-items: start; } .notice-kinds .forms-switch > input { margin: 0; min-height: 0; } .notice-kinds .forms-switch:has(small) > input { margin-top: 2px; }

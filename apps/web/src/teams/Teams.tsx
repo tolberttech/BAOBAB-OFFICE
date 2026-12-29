@@ -6,7 +6,9 @@ import { KindIcon } from '../Files.tsx';
 import { t, when } from '../i18n.ts';
 import { go } from '../router.ts';
 import { Button, Dialog, Field, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
-import { askNotify, mayNotify, newsSeen } from './notify.ts';
+import { NoticeLine } from '../Notices.tsx';
+import { useNotices } from '../notices.ts';
+import { newsSeen } from './notify.ts';
 import { Face, Offline, PickPeople } from './parts.tsx';
 import { Pinned } from './Poll.tsx';
 import { lastWords, teamStore, type Chat, type Message, type Someone, type Team, type TeamStore } from './store.ts';
@@ -18,14 +20,14 @@ const oops = (e: unknown) => toast(messageOf(e), { error: true });
 const linkTo = (path: string) => (e: React.MouseEvent) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go(path); } };
 
 export default function Teams({ user, path }: { user: User; path: string }) {
-  const store = teamStore(user); useSyncExternalStore(store.subscribe, store.snapshot);
+  const store = teamStore(user), { state } = useNotices(), told = state === 'on' || state === 'open'; useSyncExternalStore(store.subscribe, store.snapshot);
   const at = path.replace(/^\/teams\/?/, ''), chat = store.chat(at), [ask, setAsk] = useState<Ask | null>(null), [panel, setPanel] = useState<'people' | 'files' | null>(null), [q, setQ] = useState(''), [aim, setAim] = useState<string | null>(null), aimed = useCallback(() => setAim(null), []);
   useEffect(() => { document.title = `${chat ? store.nameOf(chat) : t('Teams')} · Baobab Office`; }, [chat, store]);
   useEffect(() => { setPanel(null); newsSeen(); }, [at]);
   const jump = async (m: Message) => { setQ(''); go(`/teams/${m.chat}`); try { await store.reach(m.chat, m.replyTo && store.chat(m.chat)?.kind === 'channel' ? 0 : m.n); } catch (e) { oops(e); } setAim(m.id); };
   return (
     <div className="writer teams" data-open={!!at || undefined}>
-      <header className="bar"><IconButton label={t('Home')} onClick={() => go('/')}><ArrowLeft /></IconButton><h1>{t('Teams')}</h1><span className="space" /><label className="bar-search"><Search /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('Search messages')} placeholder={t('Search messages')} /></label><Popover label={t('Notices')} align="right" button={mayNotify() ? <Bell /> : <BellOff />}>{(close) => <div className="notices"><b>{t('Notices on this device')}</b><p>{mayNotify() ? t('On. You are told about new messages while Baobab is open, also behind other windows. To stop, change it in the settings of your browser.') : t('Baobab can tell you about new messages while it is open, also behind other windows.')}</p>{!mayNotify() && <Button look="primary" onClick={() => void askNotify().then((ok) => { close(); toast(ok ? t('You will be told about new messages.') : t('The browser does not allow notices. You can change that in its settings.')); })}>{t('Turn on')}</Button>}</div>}</Popover></header>
+      <header className="bar"><IconButton label={t('Home')} onClick={() => go('/')}><ArrowLeft /></IconButton><h1>{t('Teams')}</h1><span className="space" /><label className="bar-search"><Search /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('Search messages')} placeholder={t('Search messages')} /></label><Popover label={t('Notices')} align="right" button={told ? <Bell /> : <BellOff />}>{() => <NoticeLine />}</Popover></header>
       <Offline store={store} />
       <div className="desk">
         <Lists store={store} at={at} onAsk={setAsk} />

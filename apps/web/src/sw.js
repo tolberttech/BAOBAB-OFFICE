@@ -19,7 +19,14 @@ self.addEventListener('fetch', (event) => {
     return answer;
   })));
 });
-// Touching a notice of a new message opens its chat.
+// A notice from the server, sealed for this browser. While somebody looks at Baobab the page itself tells.
+self.addEventListener('push', (event) => {
+  let n; try { n = event.data.json(); } catch { n = { title: 'Baobab Office', body: '', path: '/' }; }
+  const time = n.at ? new Date(n.at).toLocaleString([], n.day ? { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' }) : '';
+  event.waitUntil(self.clients.matchAll({ type: 'window' }).then((all) => (all.some((c) => c.visibilityState === 'visible' && c.focused) ? undefined
+    : self.registration.showNotification(n.title, { body: [n.body, time].filter(Boolean).join(n.day ? '\n' : ', '), tag: n.tag, icon: '/icon-192.png', badge: '/badge.png', requireInteraction: !!n.call, ...(n.call ? { vibrate: [400, 200, 400, 200, 400] } : {}), data: { path: n.path } }))));
+});
+// Touching a notice opens what it is about.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close(); const path = event.notification.data?.path ?? '/teams';
   event.waitUntil(self.clients.matchAll({ type: 'window' }).then((all) => { const page = all[0]; if (page) { page.postMessage({ go: path }); return page.focus(); } return self.clients.openWindow(path); }));

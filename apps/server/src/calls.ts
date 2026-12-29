@@ -13,8 +13,8 @@ export interface Relay { servers: string[]; secret: string | null; only: boolean
 
 const text = (v: unknown, most: number) => typeof v === 'string' && v.length > 0 && v.length <= most;
 export class Calls {
-  private going = new Map<string, Going>(); private hub: Hub; private teams: Teams; private relay: Relay; private ended: (m: Message) => unknown; private entering = new Map<string, Promise<unknown>>();
-  constructor(hub: Hub, teams: Teams, relay: Relay, ended: (m: Message) => unknown) { this.hub = hub; this.teams = teams; this.relay = relay; this.ended = ended; hub.onGone = (peer) => this.lost(peer); }
+  private going = new Map<string, Going>(); private hub: Hub; private teams: Teams; private relay: Relay; private ended: (m: Message) => unknown; private rings: (c: Call) => unknown; private entering = new Map<string, Promise<unknown>>();
+  constructor(hub: Hub, teams: Teams, relay: Relay, ended: (m: Message) => unknown, rings: (c: Call) => unknown) { this.hub = hub; this.teams = teams; this.relay = relay; this.ended = ended; this.rings = rings; hub.onGone = (peer) => this.lost(peer); }
 
   private show(c: Going): Call { return { id: c.id, chat: c.chat, at: new Date(c.at).toISOString(), by: c.by, video: c.video, people: c.people.map(({ peer: _, timer: _t, ...p }) => p), were: [...c.were] }; }
   of(chats: Iterable<string>): Call[] { return [...chats].flatMap((c) => { const g = this.going.get(c); return g ? [this.show(g)] : []; }); }
@@ -46,10 +46,10 @@ export class Calls {
     if (c && c.people.length - c.people.filter((p) => p.user === peer.user).length >= MOST) return this.hub.say(peer, { t: 'call-refused', chat, message: `A call can have ${MOST} people, and this one is full.` });
     if (old && old[0] !== c) this.drop(...old);
     const me: Member = { id: randomUUID(), user: peer.user, name: why.name, mic: s.mic === true, cam: s.cam === true, screen: false, hand: false, low: s.low === true, peer };
-    if (!c) { c = { id: randomUUID(), chat, at: Date.now(), by: peer.user, video: s.cam === true, people: [], were: new Set() }; this.going.set(chat, c); }
+    const first = !c; if (!c) { c = { id: randomUUID(), chat, at: Date.now(), by: peer.user, video: s.cam === true, people: [], were: new Set() }; this.going.set(chat, c); }
     // Someone who answers on another device moves there.
     for (const p of c.people.filter((x) => x.user === peer.user)) { clearTimeout(p.timer); if (p.peer) this.hub.say(p.peer, { t: 'call-moved', chat }); c.people = c.people.filter((x) => x !== p); }
-    c.people.push(me); c.were.add(peer.user); this.hub.say(peer, { t: 'joined', chat, me: me.id, call: this.show(c), ice: this.ice(peer.user) }); await this.tell(chat);
+    c.people.push(me); c.were.add(peer.user); this.hub.say(peer, { t: 'joined', chat, me: me.id, call: this.show(c), ice: this.ice(peer.user) }); await this.tell(chat); if (first) this.rings(this.show(c));
   }
   private lost(peer: Peer) { const found = this.find(peer); if (!found) return; const [c, me] = found; me.peer = null; me.timer = setTimeout(() => { if (!me.peer) this.drop(c, me); }, this.relay.grace ?? 12_000).unref(); }
   private drop(c: Going, me: Member) {
