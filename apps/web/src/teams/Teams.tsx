@@ -1,6 +1,6 @@
 /** Baobab Teams: chats, teams and their channels. */
 import './look.css';
-import { ArrowLeft, AtSign, Ban, Bell, BellOff, ChevronDown, Ellipsis, Files as FilesIcon, Hash, ListChecks, Lock, LogOut, MessageSquarePlus, NotebookPen, Pencil, Phone, Pin, PinOff, Plus, Search, Settings2, Trash2, UserPlus, Users, Video, X } from 'lucide-react';
+import { ArrowLeft, AtSign, Ban, Bell, BellOff, ChevronDown, Ellipsis, Files as FilesIcon, Hash, Link, ListChecks, Lock, LogOut, MessageSquarePlus, NotebookPen, Pencil, Phone, Pin, PinOff, Plus, Search, Settings2, Trash2, UserPlus, Users, Video, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, messageOf, pathOf, type Kind, type User } from '../api.ts';
 import { KindIcon } from '../Files.tsx';
@@ -77,10 +77,11 @@ const Welcome = ({ store, onAsk }: { store: TeamStore; onAsk: (a: Ask) => void }
 
 // ---- Above a chat, and beside it -----------------------------------------------------------------------------------------------
 
+const Guests = lazy(() => import('./Guests.tsx'));
 function TalkBar({ store, chat: c, panel, onPanel, onAsk }: { store: TeamStore; chat: Chat; panel: string | null; onPanel: (p: 'people' | 'files' | 'tasks' | null) => void; onAsk: (a: Ask) => void }) {
-  const people = store.peopleOf(c.id), other = c.kind === 'direct' && !c.self ? people.find((p) => p.id !== store.me.id) : undefined, here = people.filter((p) => p.id !== store.me.id && store.here.has(p.id)).length, team = store.team(c.team), owner = !!team?.people.some((p) => p.id === store.me.id && p.role === 'owner'), change = (part: Parameters<TeamStore['change']>[1]) => void store.change(c.id, part).catch(oops), name = store.nameOf(c);
+  const people = store.peopleOf(c.id), other = c.kind === 'direct' && !c.self ? people.find((p) => p.id !== store.me.id) : undefined, here = people.filter((p) => p.id !== store.me.id && store.here.has(p.id)).length, team = store.team(c.team), owner = !!team?.people.some((p) => p.id === store.me.id && p.role === 'owner'), change = (part: Parameters<TeamStore['change']>[1]) => void store.change(c.id, part).catch(oops), name = store.nameOf(c), [guests, setGuests] = useState(false);
   return (
-    <header className="talk-bar"><IconButton label={t('All chats')} className="only-small" onClick={() => go('/teams')}><ArrowLeft /></IconButton>
+    <header className="talk-bar">{guests && <Suspense fallback={null}><Guests store={store} chat={c.id} onClose={() => setGuests(false)} /></Suspense>}<IconButton label={t('All chats')} className="only-small" onClick={() => go('/teams')}><ArrowLeft /></IconButton>
       <div><h2>{team ? <><span>{team.name}</span> {c.closed ? <Lock aria-label={t('Closed channel')} /> : <Hash aria-hidden="true" />}{name}</> : name}</h2><small>{c.about || (c.self ? t('Only you') : other ? statusText(store.statusOf(other.id), store.here.has(other.id), store.doing(other.id)) : c.kind === 'direct' ? '' : here ? t('{n} people, {m} online', { n: people.length, m: here }) : t('{n} people', { n: people.length }))}</small></div>
       {!c.self && !c.blocked && !store.calls.has(c.id) && <><IconButton label={t('Call')} onClick={() => void store.line.start(c.id, false)}><Phone /></IconButton><IconButton label={t('Call with camera')} onClick={() => void store.line.start(c.id, true)}><Video /></IconButton></>}
       {c.kind !== 'direct' && <IconButton label={t('People')} active={panel === 'people'} onClick={() => onPanel(panel === 'people' ? null : 'people')}><Users /></IconButton>}<IconButton label={t('Files')} active={panel === 'files'} onClick={() => onPanel(panel === 'files' ? null : 'files')}><FilesIcon /></IconButton><IconButton label={t('Tasks')} active={panel === 'tasks'} onClick={() => onPanel(panel === 'tasks' ? null : 'tasks')}><ListChecks /></IconButton>
@@ -89,6 +90,7 @@ function TalkBar({ store, chat: c, panel, onPanel, onAsk }: { store: TeamStore; 
         {!c.self && <MenuItem icon={c.muted ? <Bell /> : <BellOff />} onClick={() => change({ muted: !c.muted })}>{c.muted ? t('Tell me about new messages') : t('Mute')}</MenuItem>}
         {(c.kind === 'group' || (c.kind === 'channel' && !c.main && (owner || c.createdBy === store.me.id))) && <MenuItem icon={<Pencil />} onClick={() => onAsk({ is: 'rename', chat: c })}>{t('Name and subject')}</MenuItem>}
         {(c.kind === 'group' || c.closed) && <MenuItem icon={<UserPlus />} onClick={() => onAsk({ is: 'people', chat: c })}>{t('Add people')}</MenuItem>}
+        {!c.self && !c.blocked && <MenuItem icon={<Link />} onClick={() => setGuests(true)}>{t('Guests in calls…')}</MenuItem>}
         {(c.kind === 'group' || c.closed) && <MenuItem icon={<LogOut />} onClick={() => onAsk({ is: 'sure', title: t('Leave {name}?', { name }), text: people.length === 1 ? t('You are the last person here. The messages are deleted.') : t('You no longer see its messages, or files that were sent here.'), yes: t('Leave'), run: () => store.run('DELETE', `/chats/${c.id}/people/${store.me.id}`).then(() => go('/teams')) })}>{t('Leave')}</MenuItem>}
         {other && <MenuItem icon={<Ban />} onClick={() => (c.blocked ? change({ blocked: false }) : onAsk({ is: 'sure', title: t('Block {name}?', { name }), text: t('They can no longer write to you or add you to groups. They are not told.'), yes: t('Block'), run: () => store.change(c.id, { blocked: true }) }))}>{c.blocked ? t('Unblock') : t('Block')}</MenuItem>}
         {c.kind === 'channel' && !c.main && owner && <MenuItem icon={<Trash2 />} onClick={() => onAsk({ is: 'sure', title: t('Delete the channel {name}?', { name }), text: t('All its messages are deleted for everyone. The files themselves stay with their owners.'), yes: t('Delete'), run: () => store.run('DELETE', `/chats/${c.id}`).then(() => go('/teams')) })}>{t('Delete the channel')}</MenuItem>}</>}</Popover>
@@ -97,7 +99,8 @@ function TalkBar({ store, chat: c, panel, onPanel, onAsk }: { store: TeamStore; 
 }
 /** A call in this chat that one can join. */
 function Going({ store, chat }: { store: TeamStore; chat: Chat }) {
-  const call = store.calls.get(chat.id); if (!call || store.line.chat === chat.id) return null; const names = call.people.map((p) => p.name.split(' ')[0]).join(', ');
+  const call = store.calls.get(chat.id), waiting = store.waiting.get(chat.id); if (store.line.chat === chat.id) return null;
+  if (!call) return waiting ? <p className="notice call-going" role="status"><UserPlus /><span><b>{t('{name} asks to come in.', { name: waiting.map((g) => t('{name} (guest)', { name: g.name })).join(', ') })}</b> {t('Begin the call to let them in.')}</span><Button look="primary" onClick={() => void store.line.start(chat.id, false)}>{t('Call')}</Button><Button icon={<Video />} onClick={() => void store.line.start(chat.id, true)}>{t('With camera')}</Button></p> : null; const names = call.people.map((p) => p.name.split(' ')[0]).join(', ');
   return <p className="notice call-going"><Phone /><span><b>{t('A call is going on')}</b> {names}{call.people.some((p) => p.rec) && <> · {t('This call is recorded')}</>}</span><Button look="primary" onClick={() => void store.line.start(chat.id, false)}>{t('Join')}</Button><Button icon={<Video />} onClick={() => void store.line.start(chat.id, true)}>{t('With camera')}</Button></p>;
 }
 function People({ store, chat: c, onAsk }: { store: TeamStore; chat: Chat; onAsk: (a: Ask) => void }) {

@@ -28,6 +28,7 @@ import { Limiter } from './limits.ts';
 import { calendarRoutes } from './calendar-routes.ts';
 import { Calendars } from './calendar.ts';
 import { Calls } from './calls.ts';
+import { Guests } from './guests.ts';
 import { Flows } from './flows.ts';
 import { Follow } from './follow.ts';
 import { Forms } from './forms.ts';
@@ -360,7 +361,8 @@ export async function createApp(config: Config, db: Db) {
   const seek = setInterval(() => words.poke(), 600_000).unref(); app.addHook('onReady', async () => words.poke()); app.addHook('preClose', async () => { clearInterval(seek); await words.close(); });
   const reread = () => void follow.sweep(async (c) => hub.tell(await calendars.audience(c), { t: 'calendar' })).catch((e) => app.log.error(e)), rereading = setInterval(reread, 300_000).unref(); app.addHook('onReady', async () => reread()); app.addHook('preClose', async () => { clearInterval(rereading); await follow.close(); });
   formsRoutes(app, { me, maybe: async (r) => accounts.session(r.cookies[COOKIE]), limiter, forms, flows, hub, live, sheets, notices, download });
-  teamsRoutes(app, { me, limiter, teams, hub, live, files, calls, notices, statuses: new Statuses(db), planned, calendars });
+  const guests = new Guests(db, config.secretKey, teams);
+  teamsRoutes(app, { me, maybe: async (r) => accounts.session(r.cookies[COOKIE]), guests, limiter, teams, hub, live, files, calls, notices, statuses: new Statuses(db), planned, calendars });
 
   // ---- Live editing ------------------------------------------------------------------------------------------------
 
@@ -369,6 +371,8 @@ export async function createApp(config: Config, db: Db) {
     socket.on('error', () => socket.destroy());
     try {
       const teamsLive = new URL(request.url ?? '', 'http://x').pathname === '/api/live', match = /^\/api\/files\/([0-9a-f-]{36})\/live$/.exec(new URL(request.url ?? '', 'http://x').pathname);
+      const door = /^\/api\/meet\/([\w-]{20,100})\/live$/.exec(new URL(request.url ?? '', 'http://x').pathname);
+      if (door) { if (!request.headers.origin || !sameSite(request)) return refuse('403 Forbidden'); try { limiter.hit(`meet:${door[1]}`, 300, 3600); } catch { return refuse('429 Too Many Requests'); } const at = await guests.open(door[1]!).catch(() => null); if (!at) return refuse('404 Not Found'); return hub.connectGuest(request, socket, head, at.chat); }
       if (!teamsLive && (!match || !id.safeParse(match[1]).success)) return refuse('404 Not Found');
       if (!request.headers.origin || !sameSite(request)) return refuse('403 Forbidden');
       const token = app.parseCookie(request.headers.cookie ?? '')[COOKIE], session = await accounts.session(token);

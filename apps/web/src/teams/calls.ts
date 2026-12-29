@@ -15,17 +15,21 @@ import { go } from '../router.ts';
 interface Said { sdp?: RTCSessionDescriptionInit; ice?: RTCIceCandidateInit | null; again?: boolean }
 export interface Link { id: string; pc: RTCPeerConnection; offers: boolean; sound: HTMLAudioElement; camera: MediaStream; screen: MediaStream; state: 'connecting' | 'on' | 'lost'; since: number; early: RTCIceCandidateInit[]; busy: Promise<unknown>; speaking: boolean; /** When something was last heard. Short pauses do not count as silence. */ loud: number; ready: boolean }
 type Ice = { servers: RTCIceServer[]; only: boolean };
+/** What a call needs to know about the place it is made from. */
+export type CallHome = Pick<TeamStore, 'me' | 'calls' | 'online' | 'quiet' | 'onRing' | 'chat' | 'nameOf' | 'speak' | 'subscribe' | 'snapshot'> & { waiting?: Map<string, { id: string; name: string }[]> };
+/** Everywhere a guest is named, one sees that it is one: anybody can type any name. */
+export const withGuests = (c: Call): Call => (c.people.some((p) => p.guest) ? { ...c, people: c.people.map((p) => (p.guest ? { ...p, name: t('{name} (guest)', { name: p.name }) } : p)) } : c);
 const RING = 40_000, remember = (key: string) => localStorage.getItem(`baobab-call-${key}`) ?? undefined;
 
 export class Calls {
-  readonly store: TeamStore; private listeners = new Set<() => void>(); version = 0;
+  readonly store: CallHome; /** In the browser of somebody without an account. */ readonly guest: boolean; /** What a guest at the door waits for. */ waits: '' | 'call' | 'door' = ''; private listeners = new Set<() => void>(); version = 0;
   /** The chat whose call this device is in. */
   chat: string | null = null; me: string | null = null; state: 'none' | 'joining' | 'in' = 'none'; big = true; links = new Map<string, Link>();
   mic = true; cam = false; hand = false; low = remember('low') === '1'; /** What stands behind the person instead of the room. */ behind = (remember('back') ?? '') as Backdrop | ''; private raw: MediaStream | null = null; private dressed: Dressed | null = null; /** The own camera and screen, as others see them. */ camera: MediaStream | null = null; screen: MediaStream | null = null; private voice: MediaStreamTrack | null = null;
   /** `asked` until everyone was told, then `on`. */ rec: 'no' | 'asked' | 'on' = 'no'; private tape: Promise<Recording> | null = null; private warned = '';
   /** Calls that ring here. */
   ringing: string[] = []; private heard = new Set<string>(); private ice: Ice = { servers: [], only: false }; private timers = new Map<string, number>(); private poll = 0; private alone = 0; private quiet: (() => void) | null = null; private awake: WakeLockSentinel | null = null; private turn = 0;
-  constructor(store: TeamStore) { this.store = store; addEventListener('pagehide', this.away); addEventListener('online', this.renew); document.addEventListener('visibilitychange', this.stayAwake); }
+  constructor(store: CallHome, guest = false) { this.store = store; this.guest = guest; addEventListener('pagehide', this.away); addEventListener('online', this.renew); document.addEventListener('visibilitychange', this.stayAwake); }
   stop() { this.leave(); for (const x of this.timers.values()) clearTimeout(x); this.ringing = []; this.ring(); removeEventListener('pagehide', this.away); removeEventListener('online', this.renew); document.removeEventListener('visibilitychange', this.stayAwake); this.listeners.clear(); }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   snapshot = () => this.version;
@@ -34,11 +38,14 @@ export class Calls {
   get call(): Call | undefined { return this.chat ? this.store.calls.get(this.chat) : undefined; }
   get others(): InCall[] { return this.call?.people.filter((p) => p.id !== this.me) ?? []; }
 
+  /** Guests come to this call, or wait for it: then it goes on also when one is alone for a while, unlike a call between two. */
+  get open(): boolean { return !!this.chat && (!!this.store.waiting?.has(this.chat) || !!this.call?.were.some((w) => w.startsWith('guest-'))); }
+
   // ---- Coming and going -------------------------------------------------------------------------------------------------------
 
   async start(chat: string, camera: boolean) {
     if (this.chat === chat) { this.big = true; this.tell(); return; } if (typeof RTCPeerConnection === 'undefined') { toast(t('This browser cannot make calls.'), { error: true }); return; } if (!this.store.online && !navigator.onLine) { toast(t('Calls work when you are online.'), { error: true }); return; }
-    if (this.state !== 'none') this.leave(); const turn = ++this.turn; this.hush(chat); this.chat = chat; this.state = 'joining'; this.asked = false; this.big = true; this.mic = true; this.cam = false; this.hand = false; this.tell();
+    if (this.state !== 'none') this.leave(); const turn = ++this.turn; this.hush(chat); this.chat = chat; this.state = 'joining'; this.asked = false; this.waits = ''; this.big = true; this.mic = true; this.cam = false; this.hand = false; this.tell();
     const voice = await this.ask({ audio: this.voiceWish() }).catch((e) => { this.explain(e, 'mic'); return null; }), picture = camera && turn === this.turn ? await this.ask({ video: this.cameraWish() }).catch((e) => { this.explain(e, 'cam'); return null; }) : null;
     // The person may have pressed Leave while the browser was asking.
     if (turn !== this.turn) { for (const s of [voice, picture]) s?.getTracks().forEach((x) => x.stop()); return; }
@@ -61,8 +68,10 @@ export class Calls {
   // ---- What the server says -----------------------------------------------------------------------------------------------------
 
   hear(e: { t: string } & Record<string, any>) {
-    if (e.t === 'joined') { if (e.chat !== this.chat) { this.store.speak({ t: 'leave' }); return; } const again = this.me === e.me; this.me = e.me; this.ice = e.ice; this.state = 'in'; this.store.calls.set(e.chat, e.call); if (!again) { for (const l of [...this.links.values()]) this.cut(l); for (const p of (e.call as Call).people) if (p.id !== this.me) this.link(p.id, true); } else this.say(); this.poll ||= window.setInterval(this.listen, 200); this.stayAwake(); this.changed(e.chat); }
+    if (e.t === 'joined') { if (e.chat !== this.chat) { this.store.speak({ t: 'leave' }); return; } const again = this.me === e.me; this.me = e.me; this.ice = e.ice; this.state = 'in'; this.waits = ''; this.store.calls.set(e.chat, withGuests(e.call)); if (!again) { for (const l of [...this.links.values()]) this.cut(l); for (const p of (e.call as Call).people) if (p.id !== this.me) this.link(p.id, true); } else this.say(); this.poll ||= window.setInterval(this.listen, 200); this.stayAwake(); this.changed(e.chat); }
     else if (e.t === 'signal') { if (e.chat === this.chat && this.me) this.answer(e.from, e.data as Said); }
+    else if (e.t === 'waiting') { /* Also after a break that was too long: the place in the call is gone, and one waits again. */ for (const l of [...this.links.values()]) this.cut(l); if (this.state === 'none') return; this.me = null; this.state = 'joining'; this.waits = e.going ? 'door' : 'call'; this.tell(); }
+    else if (e.t === 'full') toast(t('This call is full. Somebody has to leave before the guest can come in.'), { error: true });
     else if (e.t === 'call-refused') { if (e.chat === this.chat) { toast(e.message, { error: true }); this.end(); } }
     else if (e.t === 'call-moved') { if (e.chat === this.chat) { this.end(); toast(t('You are now in this call on another device.')); } }
     else if (e.t === 'declined') { const c = this.store.chat(e.chat); if (e.chat === this.chat && c?.kind === 'direct' && !this.others.length) { toast(t('{name} cannot talk now.', { name: this.store.nameOf(c) })); this.leave(); } }
@@ -73,11 +82,11 @@ export class Calls {
   changed(chat: string) {
     const c = this.store.calls.get(chat), room = this.store.chat(chat);
     if (chat === this.chat && this.state === 'in') {
-      if (!c?.people.some((p) => p.id === this.me)) { if (this.store.online) this.end(); }
-      else { for (const l of [...this.links.values()]) if (!c.people.some((p) => p.id === l.id)) this.cut(l); void this.tune(); this.taped(c); clearTimeout(this.alone); this.alone = 0; if (c.people.length === 1 && room?.kind === 'direct' && !this.heard.has(`met ${c.id}`)) this.alone = window.setTimeout(() => { toast(t('Nobody answered.')); this.leave(); }, Math.max(1000, RING + 5000 - (Date.now() - +new Date(c.at)))); if (c.people.length > 1) this.heard.add(`met ${c.id}`); else if (room?.kind === 'direct' && this.heard.has(`met ${c.id}`)) { toast(t('The call has ended.')); this.leave(); } }
+      if (!c?.people.some((p) => p.id === this.me)) { if (this.store.online) { if (this.guest) toast(t('The call has ended.')); this.end(); } }
+      else { for (const l of [...this.links.values()]) if (!c.people.some((p) => p.id === l.id)) this.cut(l); void this.tune(); this.taped(c); clearTimeout(this.alone); this.alone = 0; if (c.people.length === 1 && room?.kind === 'direct' && !this.heard.has(`met ${c.id}`)) this.alone = window.setTimeout(() => { if (this.open) return; toast(t('Nobody answered.')); this.leave(); }, Math.max(1000, RING + 5000 - (Date.now() - +new Date(c.at)))); if (c.people.length > 1) this.heard.add(`met ${c.id}`); else if (room?.kind === 'direct' && !this.open && this.heard.has(`met ${c.id}`)) { toast(t('The call has ended.')); this.leave(); } }
     }
     const mine = !!c?.people.some((p) => p.user === this.store.me.id), left = c ? RING - (Date.now() - +new Date(c.at)) : 0;
-    if (c && !mine && !c.were.includes(this.store.me.id) && !this.heard.has(c.id) && !this.refused.includes(c.id) && left > 0 && room && room.kind !== 'channel' && !this.store.quiet && !room.muted && !room.blocked) { this.heard.add(c.id); this.ringing = [...this.ringing.filter((x) => x !== chat), chat]; this.timers.set(chat, window.setTimeout(() => this.hush(chat), left)); this.store.onRing(c, room); }
+    if (c && !mine && !this.guest && !c.were.includes(this.store.me.id) && !this.heard.has(c.id) && !this.refused.includes(c.id) && left > 0 && room && room.kind !== 'channel' && !this.store.quiet && !room.muted && !room.blocked) { this.heard.add(c.id); this.ringing = [...this.ringing.filter((x) => x !== chat), chat]; this.timers.set(chat, window.setTimeout(() => this.hush(chat), left)); this.store.onRing(c, room); }
     else if (!c || mine) this.hush(chat); this.ring(); this.tell();
   }
   /** Somebody asked not to be disturbed: what rings now stops. */
@@ -87,7 +96,7 @@ export class Calls {
   private get refused(): string[] { return (remember('refused') ?? '').split(' ').filter(Boolean); }
   decline(chat: string) { const id = this.store.calls.get(chat)?.id; if (id) localStorage.setItem('baobab-call-refused', [...this.refused.slice(-9), id].join(' ')); this.hush(chat); if (this.store.chat(chat)?.kind === 'direct') this.store.speak({ t: 'decline', chat }); }
   /** Rings for those who are called, more quietly for the one who calls, and not in the middle of another call. */
-  private ring() { const kind = this.state === 'none' && this.ringing.length ? 'in' : this.state === 'in' && this.store.chat(this.chat!)?.kind === 'direct' && this.call?.people.length === 1 ? 'out' : null; if (!kind) { this.quiet?.(); this.quiet = null; } else this.quiet ??= tone(kind); }
+  private ring() { const kind = this.state === 'none' && this.ringing.length ? 'in' : this.state === 'in' && this.store.chat(this.chat!)?.kind === 'direct' && this.call?.people.length === 1 && !this.open ? 'out' : null; if (!kind) { this.quiet?.(); this.quiet = null; } else this.quiet ??= tone(kind); }
 
   // ---- Connections -----------------------------------------------------------------------------------------------------------------
 

@@ -47,6 +47,18 @@ File ids are UUIDs made by the client, so a request can be repeated safely. `→
 | `PUT /files/:id/original?name=`, `GET /files/:id/original` | The file it was imported from. 50 MB. |
 | `GET /files/:id/export?format=&sheet=` | → viewer. Documents: docx, pdf. Spreadsheets: xlsx, pdf, or csv for one `sheet` id. Presentations: pptx, pdf. PDF 60 an hour. |
 
+## Guests in calls
+
+| Request | Notes |
+| --- | --- |
+| `GET /chats/:id/guests` | The link of this chat, or null: `{ link: { token, expires, by } }`. For everyone in the chat. |
+| `PUT /chats/:id/guests` | `{ days }`, 1 to 30. Makes the link, or lets it work so many days from now. |
+| `DELETE /chats/:id/guests` | Turns it off and sends away who waits. Who was let in stays. |
+| `GET /meet/:token` | Without an account: `{ by, going, chat }`. `chat` only for somebody who is in the chat. |
+| `WS /meet/:token/live` | `{ t: "knock", name, key, mic, cam }` asks to come in; `key` is a secret of the page, and with it and `was` it gets its place back after a break. The server says `waiting` with `going`, then `joined` or `call-refused`. After that `signal`, `state` and `leave` work as for everyone. |
+
+People in the chat hear `{ t: "waiting", chat, guests }` over `/live`. Those in the call answer with `{ t: "admit", id }` or `{ t: "refuse", id }`, which also takes a guest out again.
+
 ## Uploads
 
 A `file` holds uploaded bytes. They are sent in parts, so that a broken connection costs one part.

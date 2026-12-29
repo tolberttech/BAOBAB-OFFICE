@@ -13,4 +13,4 @@ export async function keepApp() {
   offer(r.waiting); r.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); }); }); const now = await navigator.serviceWorker.ready; if (!navigator.serviceWorker.controller) now.active?.postMessage('claim');
 }
 /** Somebody who only opens a link does not download the whole app for it: that can cost real money. */
-export function startApp() { const visitor = /^\/[lr]\//.test(location.pathname) && !localStorage.getItem('baobab-user'); if (can && (!visitor || navigator.serviceWorker.controller)) void keepApp().catch(() => { /* private windows may refuse; everything except opening the app offline still works */ }); }
+export function startApp() { const visitor = /^\/[lrc]\//.test(location.pathname) && !localStorage.getItem('baobab-user'); if (can && (!visitor || navigator.serviceWorker.controller)) void keepApp().catch(() => { /* private windows may refuse; everything except opening the app offline still works */ }); }

@@ -34,6 +34,7 @@ const Forms = lazy(() => import('./forms/Forms.tsx'));
 const Notes = lazy(() => import('./notes/Notes.tsx'));
 const Planner = lazy(() => import('./plans/Planner.tsx')), MyTasks = lazy(() => import('./plans/Mine.tsx'));
 const Answer = lazy(() => import('./forms/Answer.tsx'));
+const Meet = lazy(() => import('./teams/Meet.tsx'));
 const Visit = lazy(() => import('./Visit.tsx'));
 const Org = lazy(() => import('./org/Org.tsx'));
 const Join = lazy(() => import('./org/Org.tsx').then((m) => ({ default: m.Join })));
@@ -41,7 +42,7 @@ const Speaker = lazy(() => import('./slides/Show.tsx').then((m) => ({ default: m
 const remembered = (): User | null => { try { return JSON.parse(localStorage.getItem('baobab-user') ?? 'null'); } catch { return null; } };
 
 /** People with a link need no account, and nothing of theirs is loaded or kept. */
-export function App() { const path = usePath(), link = /^\/l\/([\w-]{20,100})(\/.*)?$/.exec(path), form = /^\/r\/([\w-]{20,100})$/.exec(path)?.[1]; return form ? <><Suspense fallback={<div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>}><Answer key={form} token={form} /></Suspense><Toasts /></> : link ? <><Suspense fallback={<div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>}><Visit key={link[1]} token={link[1]!} at={link[2] ?? ''} /></Suspense><Toasts /></> : <Office path={path} />; }
+export function App() { const path = usePath(), link = /^\/l\/([\w-]{20,100})(\/.*)?$/.exec(path), form = /^\/r\/([\w-]{20,100})$/.exec(path)?.[1], meet = /^\/c\/([\w-]{20,100})$/.exec(path)?.[1]; return meet ? <><Suspense fallback={<div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>}><Meet key={meet} token={meet} /></Suspense><Toasts /></> : form ? <><Suspense fallback={<div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>}><Answer key={form} token={form} /></Suspense><Toasts /></> : link ? <><Suspense fallback={<div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>}><Visit key={link[1]} token={link[1]!} at={link[2] ?? ''} /></Suspense><Toasts /></> : <Office path={path} />; }
 
 /** Calls are heard everywhere in the app. Their screen is loaded with the first one. */
 function CallHere({ store }: { store: TeamStore }) { const line = store.line, busy = useSyncExternalStore(line.subscribe, () => line.state !== 'none' || line.ringing.length > 0), large = useSyncExternalStore(line.subscribe, () => line.state !== 'none' && line.big);
