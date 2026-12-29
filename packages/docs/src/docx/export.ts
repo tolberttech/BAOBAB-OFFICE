@@ -1,11 +1,11 @@
 /** Baobab document → DOCX. Runs in the browser (so exporting works offline) and on the server. */
 import {
   SimpleField, AlignmentType, Bookmark, BorderStyle, CommentRangeEnd, CommentRangeStart, CommentReference, Document, ExternalHyperlink, Footer, FootnoteReferenceRun, Header, HeadingLevel, ImageRun, ImportedXmlComponent, InternalHyperlink,
-  LeaderType, LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, PageReference, Paragraph, SectionType, ShadingType, Tab, Table, TableCell, TableLayoutType, TableOfContents, TableRow, TabStopType, TextRun,
+  LeaderType, LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, PageReference, Paragraph, RelativeHorizontalPosition, SectionType, ShadingType, Tab, Table, TableAnchorType, TableCell, TableLayoutType, TableOfContents, TableRow, TabStopType, TextRun,
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { chartWords, logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
+import { BOX_STYLE, chartWords, cleanBox, logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
@@ -231,8 +231,20 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         break;
       }
       case 'table': out.push(await table(n, around)); break;
+      case 'textBox': out.push(await textBox(n, around)); break;
     }
     return out;
+  };
+
+  /** A box is a table of one cell in Word. Unlike a drawn text box it grows with its words in every program, and text runs past it just the same. */
+  const textBox = async (n: Node, around: Around): Promise<Table> => {
+    const a = cleanBox(n.attrs), full = a.side === 'full', width = full ? around.width : (around.width * a.width) / 100, size = Math.round(width * 15), children = await blocks(n.content, { depth: 0, width: Math.max(20, width - 24) }), edge = a.line ? { style: BorderStyle.SINGLE, size: 8, color: bare(a.line)! } : { style: BorderStyle.NONE, size: 0, color: 'auto' };
+    if (!(children.at(-1) instanceof Paragraph)) children.push(new Paragraph({}));
+    return new Table({
+      style: BOX_STYLE, columnWidths: [size], layout: TableLayoutType.FIXED, width: { size, type: WidthType.DXA }, borders: { top: edge, bottom: edge, left: edge, right: edge }, margins: { top: 100, bottom: 60, left: 160, right: 160 },
+      float: { horizontalAnchor: TableAnchorType.TEXT, verticalAnchor: TableAnchorType.TEXT, relativeHorizontalPosition: a.side === 'right' ? RelativeHorizontalPosition.RIGHT : RelativeHorizontalPosition.LEFT, absoluteVerticalPosition: 1, topFromText: 0, bottomFromText: 160, leftFromText: a.side === 'right' ? 220 : 0, rightFromText: a.side === 'left' ? 220 : 0 },
+      rows: [new TableRow({ cantSplit: true, children: [new TableCell({ children: children as (Paragraph | Table)[], width: { size, type: WidthType.DXA }, ...(a.fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: bare(a.fill)! } } : {}) })] })],
+    });
   };
 
   const table = async (t: Node, around: Around): Promise<Table> => {

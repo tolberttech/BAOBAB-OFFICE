@@ -5,7 +5,7 @@
  * The caller keeps the original file, so nothing is ever truly lost.
  */
 import { unzipSync, strFromU8 } from 'fflate';
-import { chartWords, numberPlace, otherSide, type Zones, zonesText, shapeKey, shapeOf, sign, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
+import { BOX_STYLE, chartWords, plainText, walk, cleanBox, type BoxAttrs, numberPlace, otherSide, type Zones, zonesText, shapeKey, shapeOf, sign, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
 import { readOmml } from './omml.ts';
 import { mathSource } from '../math.ts';
@@ -25,7 +25,7 @@ const LIMIT_BYTES = 200 * 1024 * 1024, LIMIT_ENTRIES = 5000;
 
 const WARNINGS = {
   tracked: 'Tracked changes to single cells and columns of tables were accepted. Other changes are still marked.',
-  textbox: 'Text boxes were moved into the body text.',
+  textbox: 'Text boxes stand at the side of the text or across it, not exactly where they were.',
   chart: 'Some charts and diagrams could not be brought in.',
   chartStyle: 'Charts keep their numbers and kind, but not their colours and fonts.',
   picture: 'Some pictures use a format browsers cannot show (such as EMF or WMF) and were left out.',
@@ -181,7 +181,7 @@ class Importer {
   private loadTheme() {
     const scheme = find(this.related('theme'), 'fontScheme');
     const latin = (which: string) => child(child(scheme, which), 'latin')?.attrs.typeface ?? '';
-    this.theme = { major: latin('majorFont'), minor: latin('minorFont') };
+    this.theme = { major: latin('majorFont'), minor: latin('minorFont') }; for (const c of find(this.related('theme'), 'clrScheme')?.children ?? []) { const v = child(c, 'srgbClr')?.attrs.val ?? child(c, 'sysClr')?.attrs.lastClr; if (v) this.theme[c.name] = v; }
   }
 
   private loadStyles() {
@@ -263,12 +263,16 @@ class Importer {
     made.forEach((m, i) => this.ends.set(m.s, { type: 'sectionBreak', attrs: { part: m.settings, here: (made[i + 1] ?? last)?.here ?? false } }));
   }
   private ends = new Map<El, Node>();
+  /** How wide the text is, in pixels. */
+  private room = 602;
+  /** A box of this width, whose left edge stands there. What is nearly as wide as the text goes across. */
+  private box(content: Node[], width: number, at: 'left' | 'right' | null, more: Partial<BoxAttrs>): Node { const part = (width / this.room) * 100, held = (n: Node): Node[] => (/^(paragraph|heading|bulletList|orderedList|blockquote|codeBlock|table|horizontalRule)$/.test(n.type) ? [n] : n.type === 'textBox' ? (n.content ?? []) : []), inner = content.flatMap(held); return { type: 'textBox', attrs: { ...cleanBox({ ...more, side: !at || !(part <= 85) ? 'full' : at, width: Math.max(15, part) }) }, content: inner.length ? inner : [{ type: 'paragraph' }] }; }
 
   private page(s: El, before: PartSettings): PartSettings {
     const cols = Number(child(s, 'cols')?.attrs.num ?? 1), out: PartSettings = { ...before, columns: cols }; if (cols > 3) this.warn('columns');
     const size = child(s, 'pgSz')?.attrs, mar = child(s, 'pgMar')?.attrs;
     const w = points(size?.w) ?? 595, h = points(size?.h) ?? 842;
-    out.landscape = w > h;
+    out.landscape = w > h; this.room = Math.max(100, (w - (points(mar?.left) ?? 72) - (points(mar?.right) ?? 72)) / 0.75);
     out.pageSize = Math.abs(Math.min(w, h) - 612) < Math.abs(Math.min(w, h) - 595) ? 'Letter' : 'A4';
     const mm = (v: string | undefined, d: number) => { const p = points(v); return p === undefined ? d : Math.round(Math.abs(p) * 0.352778 * 10) / 10; };
     out.marginTop = mm(mar?.top, 25.4); out.marginBottom = mm(mar?.bottom, 25.4); out.marginLeft = mm(mar?.left, 25.4); out.marginRight = mm(mar?.right, 25.4);
@@ -439,9 +443,9 @@ class Importer {
     const { props, level, inList, attrs } = this.form(pPr), change = child(pPr, 'pPrChange'), mark = child(pPr, 'rPr');
     if (change) { const was = this.form(child(change, 'pPr')), before = shapeOf(was.level ? 'heading' : 'paragraph', was.attrs); if (shapeKey(before) !== shapeKey(shapeOf(level ? 'heading' : 'paragraph', attrs))) attrs.reshaped = sign(authorOf(change), before); }
 
-    const inline: Node[] = [], extra: Block[] = [];
+    const inline: Node[] = [], extra: Block[] = [], boxes: Node[] = [];
     let toc = false;
-    const ctx = { part, style: style.run, heading: level, inline, extra, link: null as string | null, onToc: () => { toc = true; } };
+    const ctx = { part, style: style.run, heading: level, inline, extra, boxes, link: null as string | null, onToc: () => { toc = true; } };
     this.inlines(p.children, ctx);
     if (toc || (this.fields.some((f) => /^\s*TOC\b/.test(f.instr)) && this.fields.length)) return [{ node: { type: 'tableOfContents' } }];
 
@@ -463,7 +467,9 @@ class Importer {
     // Word notes at the end of a paragraph that it is new or goes; here the one behind it says so.
     const last = result.at(-1); if (last) for (const [k, name] of [['parted', 'ins'], ['joins', 'del']] as const) { const m = child(mark, name) ?? child(mark, name === 'ins' ? 'moveTo' : 'moveFrom'); if (m) (last.border ??= {})[k] = sign(authorOf(m)); }
     const end = this.ends.get(child(pPr, 'sectPr')!); if (end) { if (result.length === 1 && !inline.length && !extra.length) return [{ node: end }]; extra.push({ node: end }); }
-    return [...result, ...extra];
+    // A box stands before the paragraph it belongs to, so that the words run past it.
+    if (boxes.length && result.length === 1 && !inline.length) return [...boxes.map((node) => ({ node })), ...extra];
+    return [...boxes.map((node) => ({ node })), ...result, ...extra];
   }
 
   private changed(e: El, read: () => void) {
@@ -472,7 +478,7 @@ class Importer {
     this.changes = [...outer.filter((m) => m.type !== type), mark]; read(); this.changes = outer;
   }
 
-  private inlines(elements: El[], ctx: { part: string; style: RunProps; heading: number; inline: Node[]; extra: Block[]; link: string | null; onToc: () => void }) {
+  private inlines(elements: El[], ctx: { part: string; style: RunProps; heading: number; inline: Node[]; extra: Block[]; boxes: Node[]; link: string | null; onToc: () => void }) {
     for (const e of elements) switch (e.name) {
       case 'r': this.textRun(e, ctx); break;
       case 'hyperlink': {
@@ -585,10 +591,21 @@ class Importer {
     return marks;
   }
 
+  /** A colour of a drawing: written out, or one of the theme that is made lighter or darker. */
+  private paint(f: El | undefined): string | null {
+    const own = child(f, 'srgbClr'), named = child(f, 'schemeClr'), s = named?.attrs.val ?? '', base = hex(own?.attrs.val) ?? hex(this.theme[{ bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2' }[s] ?? s]); if (!base) return null;
+    const part = (name: string, usual: number) => { const v = Number(val(own ?? named, name)); return Number.isFinite(v) ? v / 100_000 : usual; }, mod = part('lumMod', 1), off = part('lumOff', 0);
+    return `#${[1, 3, 5].map((i) => Math.max(0, Math.min(255, Math.round(parseInt(base.slice(i, i + 2), 16) * mod + 255 * off))).toString(16).padStart(2, '0')).join('')}`;
+  }
   private drawing(d: El, ctx: Parameters<Importer['inlines']>[1]) {
-    for (const box of findAll(d, 'txbxContent')) {
-      this.warn('textbox');
-      for (const node of this.blocks(box.children, ctx.part)) ctx.extra.push({ node });
+    const found = findAll(d, 'txbxContent'); if (found.length) {
+      this.warn('textbox'); const across = Number(find(d, 'extent')?.attrs.cx) / 9525, spot = find(d, 'positionH'), css = find(d, 'shape')?.attrs.style ?? '', wide = across || Number(/(?:^|;)width:([\d.]+)pt/.exec(css)?.[1]) / 0.75 || this.room;
+      const far = child(spot, 'posOffset'), from = far ? Number(textOf(far)) / 9525 - (spot!.attrs.relativeFrom === 'page' ? 96 : 0) : (Number(/margin-left:(-?[\d.]+)pt/.exec(css)?.[1]) || 0) / 0.75, how = child(spot, 'align'), align = how ? textOf(how).trim() : /mso-position-horizontal:(\w+)/.exec(css)?.[1], side = find(d, 'wrapTopAndBottom') || align === 'center' ? null : align === 'right' || align === 'outside' || from + wide / 2 > this.room / 2 ? 'right' : 'left';
+      for (const text of found) {
+        const shape = findAll(d, 'wsp').find((s) => findAll(s, 'txbxContent').includes(text)), pr = child(shape, 'spPr'), paint = (e: El | undefined) => this.paint(child(e, 'solidFill'));
+        const content = this.blocks(text.children, ctx.part); if (!content.some((n) => plainText(n) || [...walk(n)].some((x) => x.type === 'image' || x.type === 'chart'))) continue;
+        ctx.boxes.push(this.box(content, found.length > 1 ? this.room : wide, found.length > 1 ? null : side, { fill: paint(pr), line: child(child(pr, 'ln'), 'noFill') ? null : paint(child(pr, 'ln')) ?? (pr ? null : '#4a5568') }));
+      }
     }
     const chart = find(d, 'chart'), link = chart && this.rels(ctx.part).get(chart.attrs.id ?? ''), made = link && !link.external ? this.charts.get(link.target) : undefined;
     if (made) { const box = find(d, 'extent')?.attrs, px = (v: string | undefined, usual: number) => Math.round(Math.max(60, Math.min(2000, Number(v) / 9525 || usual))); const alt = find(d, 'docPr')?.attrs.descr ?? ''; /* Those Baobab wrote lose nothing. */ if (!/^rIdChart\d+$/.test(chart!.attrs.id!)) this.warn('chartStyle'); if (child(d, 'anchor')) this.warn('floating'); ctx.inline.push({ type: 'chart', attrs: { data: made, width: px(box?.cx, 560), height: px(box?.cy, 320), alt: alt === chartWords(made) ? '' : alt.slice(0, 1000) } }); return; }
@@ -659,6 +676,11 @@ class Importer {
     // Rows that stop short are filled, because the editor needs every row to be the same width.
     rows.forEach((row, i) => { for (let c = ends[i]!; c < columns; c++) row.content!.push({ type: 'tableCell', content: [{ type: 'paragraph' }] }); });
     if (!rows.length) return { type: 'paragraph' };
+    // A single cell that stands freely, with the text running past it, is a box. So is every one that Baobab wrote.
+    const free = child(tblPr, 'tblpPr'), only = rows.length === 1 && rows[0]!.content?.length === 1 ? rows[0]!.content[0]! : null; if (only && (val(tblPr, 'tblStyle') === BOX_STYLE || free)) {
+      const top = [child(borders, 'top'), find(find(t, 'tcBorders'), 'top')].find((b) => b && !['nil', 'none'].includes(b.attrs.val ?? 'nil')), x = (points(free?.attrs.tblpX) ?? 0) / 0.75 - (free?.attrs.horzAnchor === 'page' ? 96 : 0), wide = grid[0] ?? this.room;
+      return this.box(only.content ?? [], wide, /right|outside/.test(free?.attrs.tblpXSpec ?? '') || x + wide / 2 > this.room / 2 ? 'right' : free ? 'left' : null, { fill: only.attrs?.background ?? null, line: top ? hex(top.attrs.color) ?? '#4a5568' : null });
+    }
     return { type: 'table', attrs: { borders: visible(borders) || cellBorders }, content: rows };
   }
 }

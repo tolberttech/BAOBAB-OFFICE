@@ -1,6 +1,7 @@
 /** The Baobab document model: shared by the editor, the server and the file converters. */
 
 import { equationText } from './math.ts';
+export * from './textbox.ts';
 export * from './math.ts';
 import { cleanEntry, entryText } from './entries.ts';
 export * from './entries.ts';
