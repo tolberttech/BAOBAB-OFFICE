@@ -101,6 +101,7 @@ Not built: Mail, Grandpa AI, desktop apps, billing. They do not appear in the ap
 - There are no rooms to book.
 - Taken from .ics files: titles, times, zones, rules, single changed days, places, notes, reminders. Not taken: guests, tasks, attachments and unusual rules, such as two dates in a month. What is left out is said before anything is kept.
 - .ics files were tested with files written like those of Outlook and Google, not yet with those programs themselves.
+- A followed calendar is read about every six hours and has no reminders. What an .ics file cannot bring over is left out there without a word. It was tested with a server of our own, not yet with Google, Outlook or a site of public holidays. Behind a network that lets the server out only through a proxy, following does not work.
 - Events typed in words are understood in English only.
 - When two people change the same part of one event, the later change stays.
 

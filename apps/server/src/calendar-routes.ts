@@ -5,6 +5,7 @@ import { isZone } from '@baobab/calendar';
 import type { Session } from './accounts.ts';
 import type { Calendars, EventInfo } from './calendar.ts';
 import { notFound } from './errors.ts';
+import type { Follow } from './follow.ts';
 import type { Hub } from './hub.ts';
 import type { Notices } from './notices.ts';
 import type { Limiter } from './limits.ts';
@@ -18,8 +19,8 @@ const parts = {
   changes: z.record(stamp, change.nullable()).refine((c) => Object.keys(c).length <= 2000, 'This event has too many changed days.'), remind: z.array(z.number().int().min(-1440).max(40_320)).max(3), busy: z.boolean(), chat: id.nullable(),
 }, whole = z.object(parts), guests = z.array(person).max(200);
 
-export function calendarRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) => Promise<Session>; limiter: Limiter; calendars: Calendars; hub: Hub; notices: Notices }) {
-  const { me, limiter, calendars, hub, notices } = o, at = (r: FastifyRequest, key: string) => { const p = id.safeParse((r.params as Record<string, string>)[key]); if (!p.success) throw notFound(); return p.data; };
+export function calendarRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) => Promise<Session>; limiter: Limiter; calendars: Calendars; follow: Follow; hub: Hub; notices: Notices }) {
+  const { me, limiter, calendars, follow, hub, notices } = o, at = (r: FastifyRequest, key: string) => { const p = id.safeParse((r.params as Record<string, string>)[key]); if (!p.success) throw notFound(); return p.data; };
   const tell = async (calendar: string, event?: string, also: string[] = []) => hub.tell([...await calendars.audience(calendar, event), ...also], { t: 'calendar' }), write = (user: string) => limiter.hit(`calendar:${user}`, 600, 600);
 
   const invite = (user: { id: string; name: string }, e: EventInfo, had: string[]) => notices.invited(e.guests.map((g) => g.id).filter((g) => g !== user.id && !had.includes(g)), user.name, e);
@@ -32,6 +33,10 @@ export function calendarRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest
   });
   app.get('/api/calendars/:id/events', async (r) => calendars.events((await me(r)).user.id, at(r, 'id'), z.object({ since: z.coerce.number().int().min(0).default(0) }).parse(r.query).since));
   app.put('/api/calendars/:id', async (r) => { const { user } = await me(r), b = z.object({ name: name.default(''), color, team: id.nullable().default(null) }).refine((x) => x.team || x.name, 'Give the calendar a name.').parse(r.body); write(user.id); await calendars.create(user.id, at(r, 'id'), b.name, b.color, b.team); await tell(at(r, 'id')); return { ok: true }; });
+  // Calendars that follow an address on the internet
+  app.post('/api/calendars/:id/follow', async (r) => { const { user } = await me(r), b = z.object({ address: z.string().trim().min(1, 'Enter the address of the calendar.').max(2000), name: name.default(''), color, zone: z.string().max(60).refine(isZone, 'This time zone is not known.') }).parse(r.body); limiter.hit(`follow:${user.id}`, 30, 3600); await follow.start(user.id, at(r, 'id'), b); hub.tell([user.id], { t: 'calendar' }); return { ok: true }; });
+  app.get('/api/calendars/:id/source', async (r) => ({ address: await follow.address((await me(r)).user.id, at(r, 'id')) }));
+  app.post('/api/calendars/:id/refresh', async (r) => { const { user } = await me(r); limiter.hit(`follow:${user.id}`, 30, 3600); await follow.address(user.id, at(r, 'id')); await follow.refresh(at(r, 'id')); await tell(at(r, 'id')); return { ok: true }; });
   app.patch('/api/calendars/:id', async (r) => { const { user } = await me(r), b = z.object({ name: name.min(1, 'Give the calendar a name.').optional(), color: color.optional(), hidden: z.boolean().optional() }).parse(r.body); write(user.id); await calendars.change(user.id, at(r, 'id'), b); if (b.name === undefined) hub.tell([user.id], { t: 'calendar' }); else await tell(at(r, 'id')); return { ok: true }; });
   app.delete('/api/calendars/:id', async (r) => { const { user } = await me(r), all = await calendars.audience(at(r, 'id')); await calendars.remove(user.id, at(r, 'id')); hub.tell(all, { t: 'calendar' }); return { ok: true }; });
   app.post('/api/calendars/:id/people', async (r) => { const { user } = await me(r), b = z.object({ person, role: z.enum(['viewer', 'editor']) }).parse(r.body); limiter.hit(`share:${user.id}`, 60, 3600); await calendars.share(user.id, at(r, 'id'), b.person, b.role); await tell(at(r, 'id')); return { ok: true }; });

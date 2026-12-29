@@ -72,6 +72,10 @@ TURN_ONLY=true      # optional: everything goes through the relay, so that peopl
 
 A call between two people with cameras uses about 1 GB an hour through a relay. Without these settings calls work mainly inside one network. This part was written from coturn's documentation and tested only up to the passwords; make one call between two networks before you rely on it.
 
+## Calendars from your own network
+
+People can follow calendars on the internet, so the server must be able to call web addresses itself. Addresses inside your own network are refused. If your school or office has a calendar there, set `CALENDARS_FROM_OWN_NETWORK=true`, and only when you trust everybody who has an account.
+
 ## Checking uploads for viruses
 
 Run [ClamAV](https://www.clamav.net) where only this server can reach it, for example with the image `clamav/clamav`, and set `CLAMAV=clamav:3310`. Set `StreamMaxLength` in its settings to at least `STORAGE_LIMIT_MB`: a file it cannot check is held back, not let through. While the scanner is away, uploads wait and are tried again.

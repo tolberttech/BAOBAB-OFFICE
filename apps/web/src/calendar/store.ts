@@ -8,7 +8,7 @@ import type { Someone, TeamStore } from '../teams/store.ts';
 import { toast } from '../ui/kit.tsx';
 
 export type Answer = 'none' | 'yes' | 'no' | 'maybe';
-export interface Calendar { id: string; name: string; color: string; role: 'viewer' | 'editor' | 'owner'; main: boolean; team: string | null; owner: Someone | null; hidden: boolean; rev: number; people: (Someone & { role: 'viewer' | 'editor' })[] | null; feed: boolean; /** Up to here its events are on this device. */ have?: number }
+export interface Calendar { id: string; name: string; color: string; role: 'viewer' | 'editor' | 'owner'; main: boolean; team: string | null; owner: Someone | null; hidden: boolean; rev: number; people: (Someone & { role: 'viewer' | 'editor' })[] | null; feed: boolean; /** Set for one that follows an address on the internet. */ source?: { at: string | null; trouble: string | null } | null; /** Up to here its events are on this device. */ have?: number }
 export interface Event extends Fields { id: string; calendar: string | null; by: Someone | null; updatedAt: string; guests: (Someone & { answer: Answer })[] }
 export type Part = Partial<Omit<Fields, 'changes'>> & { changes?: Record<string, Change | null>; guests?: string[]; calendar?: string };
 /** A change made here that the server does not have yet. */
@@ -75,9 +75,9 @@ export class CalendarStore {
   colorOf(e: Event): string { return this.calendar(e.calendar)?.color ?? 'purple'; }
   answerOf(e: Event): Answer | null { return e.guests.find((g) => g.id === this.me.id)?.answer ?? null; }
   /** Whether this person may change it. */
-  mayEdit(e: Event) { const c = this.calendar(e.calendar); return !!c && c.role !== 'viewer'; }
+  mayEdit(e: Event) { const c = this.calendar(e.calendar); return !!c && c.role !== 'viewer' && !c.source; }
   get main() { return this.calendars.find((c) => c.main); }
-  get writable() { return this.calendars.filter((c) => c.role !== 'viewer'); }
+  get writable() { return this.calendars.filter((c) => c.role !== 'viewer' && !c.source); }
   /** What a person has not answered yet, and has not passed. */
   get asked(): Event[] { return [...this.events.values()].filter((e) => this.answerOf(e) === 'none' && occurrences(e, Date.now(), Date.now() + 400 * 24 * HOUR, here).length > 0); }
   /** All that is visible between two moments. */

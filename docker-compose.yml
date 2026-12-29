@@ -19,6 +19,7 @@ services:
       ALLOW_REGISTRATION: "${ALLOW_REGISTRATION:-true}"
       # Host and port of a ClamAV server. Every uploaded file is then checked for viruses.
       CLAMAV: "${CLAMAV:-}"
+      CALENDARS_FROM_OWN_NETWORK: "${CALENDARS_FROM_OWN_NETWORK:-}"
       # Helpers for calls between different networks: see docs/DEPLOYMENT.md.
       ICE_SERVERS: "${ICE_SERVERS:-}"
       TURN_SECRET: "${TURN_SECRET:-}"

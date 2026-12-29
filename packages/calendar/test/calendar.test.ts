@@ -42,3 +42,7 @@ test('a series at another time keeps its changed days', () => {
   const e = event({ rule: { every: 'week', step: 1, days: [2, 6] }, changes: { '2027-01-12T09:00': null, '2027-01-16T09:00': { title: 'X' } } }), to = moved(e, 26 * 3_600_000); assert.deepEqual([to.start, to.end, to.rule!.days], ['2027-01-06T11:00', '2027-01-06T12:00', [3, 0]]);
   assert.deepEqual(rekey(e, { ...e, ...to }), { '2027-01-12T09:00': {}, '2027-01-16T09:00': {}, '2027-01-13T11:00': null, '2027-01-17T11:00': { title: 'X' } }); assert.deepEqual(rekey(e, e), {}); assert.deepEqual(rekey(e, { ...e, rule: { every: 'day', step: 1 } }), { '2027-01-12T09:00': {}, '2027-01-16T09:00': {} });
 });
+test('.ics: thousands of changed days are read in a moment', () => {
+  const day = (i: number) => new Date(1.77e12 + i * 864e5).toISOString().slice(0, 10).replaceAll('-', ''), one = (more: string) => `BEGIN:VEVENT\r\nUID:1\r\n${more}\r\nSUMMARY:Market\r\nEND:VEVENT\r\n`, n = 4000, began = performance.now();
+  const r = readIcs(`BEGIN:VCALENDAR\r\n${one(`DTSTART:${day(0)}T090000\r\nDTEND:${day(0)}T100000\r\nRRULE:FREQ=DAILY`)}${Array.from({ length: n }, (_, i) => one(`RECURRENCE-ID:${day(i)}T090000\r\nDTSTART:${day(i)}T110000\r\nDTEND:${day(i)}T120000`)).join('')}END:VCALENDAR\r\n`, 'Africa/Lagos'); assert.equal(Object.keys(r.events[0]!.changes).length, n); assert.ok(performance.now() - began < 5000);
+});

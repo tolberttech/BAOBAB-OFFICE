@@ -1,6 +1,6 @@
 /** Baobab Calendar. */
 import { addDays, localTime, next, wall, weekday, written } from '@baobab/calendar';
-import { ArrowLeft, CalendarPlus, ChevronLeft, ChevronRight, FileUp, Menu, Plus, Search, Settings2, Sparkles } from 'lucide-react';
+import { ArrowLeft, CalendarPlus, ChevronLeft, ChevronRight, FileUp, Menu, Plus, Rss, Search, Settings2, Sparkles, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { User } from '../api.ts';
 import { t } from '../i18n.ts';
@@ -11,7 +11,7 @@ import { teamStore } from '../teams/store.ts';
 import { Button, IconButton, Popover, toast } from '../ui/kit.tsx';
 import { AskWhich, apply, Card, dayTitle, done, Editor, removeDays, shifted, ZonePick, type Draft, type Which } from './Event.tsx';
 import { Hours, List, local, Month, Rows, type Acts } from './Grid.tsx';
-import { CalendarSettings, Import, NewCalendar } from './Manage.tsx';
+import { CalendarSettings, Import, NewCalendar, troubleOf } from './Manage.tsx';
 import { readQuick } from './quick.ts';
 import { blank, dayName, dayWords, ruleWords, say, timeWords } from './say.ts';
 import { calendarStore, here, today, type CalendarStore, type Shown } from './store.ts';
@@ -45,7 +45,7 @@ export default function Calendar({ user, path }: { user: User; path: string }) {
     <div className="desk">
       <nav className="cal-side" aria-label={t('Calendars')}><Button look="gold" icon={<Plus />} onClick={fresh}>{t('New event')}</Button><Quick onRead={(f) => { setSide(false); setAsk({ is: 'edit', draft: { fields: { ...blank(f.start, f.end, f.allDay, here), title: f.title, place: f.place, rule: f.rule }, calendar: main, guests: [] } }); }} /><Small day={day} first={first} store={store} onDay={(d) => { setDay(d); setSide(false); }} />
         <Asked store={store} onOpen={acts.open} />
-        <section><header><h2>{t('Calendars')}</h2><IconButton label={t('New calendar')} onClick={() => setAsk({ is: 'new' })}><CalendarPlus /></IconButton></header><ul>{store.calendars.map((c) => <li key={c.id} data-color={c.color}><label className="check"><input type="checkbox" checked={!c.hidden} onChange={(e) => void store.show(c, !e.target.checked)} /><span>{store.nameOf(c)}</span></label><IconButton label={t('Settings of {name}', { name: store.nameOf(c) })} onClick={() => setAsk({ is: 'settings', id: c.id })}><Settings2 /></IconButton></li>)}</ul></section></nav>{side && <button type="button" className="cal-shade" aria-label={t('Close')} onClick={() => setSide(false)} />}
+        <section><header><h2>{t('Calendars')}</h2><IconButton label={t('New calendar')} onClick={() => setAsk({ is: 'new' })}><CalendarPlus /></IconButton></header><ul>{store.calendars.map((c) => <li key={c.id} data-color={c.color}><label className="check"><input type="checkbox" checked={!c.hidden} onChange={(e) => void store.show(c, !e.target.checked)} /><span>{store.nameOf(c)}{c.source && (troubleOf(c) ? <TriangleAlert className="cal-from" role="img" aria-label={troubleOf(c)!} /> : <Rss className="cal-from" role="img" aria-label={t('Comes from another place')} />)}</span></label><IconButton label={t('Settings of {name}', { name: store.nameOf(c) })} onClick={() => setAsk({ is: 'settings', id: c.id })}><Settings2 /></IconButton></li>)}</ul></section></nav>{side && <button type="button" className="cal-shade" aria-label={t('Close')} onClick={() => setSide(false)} />}
       <main className="cal-main">{found ? <><div className="cal-bar-top"><h2>{found.length === 1 ? t('1 event found') : t('{n} events found', { n: found.length })}</h2><Button onClick={() => setQ('')}>{t('Close')}</Button></div><div className="cal-list" tabIndex={0} role="region" aria-label={t('Found')}><Rows store={store} acts={acts} all={found} empty={t('No event has these words.')} dates /></div></>
         : <><div className="cal-bar-top"><Button onClick={() => setDay(today())}>{t('Today')}</Button><IconButton label={t('Back')} onClick={() => step(-1)}><ChevronLeft /></IconButton><IconButton label={t('Forward')} onClick={() => step(1)}><ChevronRight /></IconButton><h2 aria-live="polite">{title}</h2><span className="space" /><div className="cal-views" role="group" aria-label={t('How to look at it')}>{VIEWS.filter(([v]) => !narrow || v !== 'work').map(([v, name]) => <button type="button" key={v} aria-pressed={view === v} onClick={() => look(v)}>{t(v === 'week' && narrow ? '3 days' : name)}</button>)}</div></div>
           {view === 'month' ? <Month store={store} day={day} first={first} small={narrow} acts={acts} /> : view === 'list' ? <List store={store} day={day} days={60} acts={acts} /> : <Hours store={store} days={days} second={second && second !== here && !narrow ? second : null} acts={acts} />}</>}

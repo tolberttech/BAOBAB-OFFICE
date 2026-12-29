@@ -1,5 +1,6 @@
 /** Calendars, events and invitations. Who may open a calendar is decided in one place: the function calendars_of in the database. */
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { join, type Span } from '@baobab/calendar/free';
 import { occurrences, wrong, type Change, type Fields } from '@baobab/calendar';
 import { writeIcs } from '@baobab/calendar/ics';
@@ -12,7 +13,7 @@ import type { Teams } from './teams.ts';
 
 export type CalendarRole = 'viewer' | 'editor' | 'owner';
 export type Answer = 'none' | 'yes' | 'no' | 'maybe';
-export interface CalendarInfo { id: string; name: string; color: string; role: CalendarRole; main: boolean; team: string | null; owner: { id: string; name: string } | null; hidden: boolean; rev: number; /** Only told to its owner. */ people: { id: string; name: string; role: 'viewer' | 'editor' }[] | null; feed: boolean }
+export interface CalendarInfo { id: string; name: string; color: string; role: CalendarRole; main: boolean; team: string | null; owner: { id: string; name: string } | null; hidden: boolean; rev: number; /** Only told to its owner. */ people: { id: string; name: string; role: 'viewer' | 'editor' }[] | null; feed: boolean; /** Set for one that follows an address on the internet: when it was last read, and what is wrong since. */ source: { at: string | null; trouble: string | null } | null }
 export interface EventInfo extends Fields { id: string; /** Empty for someone who was only invited. */ calendar: string | null; by: { id: string; name: string } | null; updatedAt: string; guests: { id: string; name: string; answer: Answer }[] }
 /** A change to some parts. Days of a repeating event are given one by one; an empty one is as the others again. */
 export type EventPart = Partial<Omit<Fields, 'changes'>> & { changes?: Record<string, Change | null>; guests?: string[]; calendar?: string };
@@ -30,8 +31,9 @@ export class Calendars {
 
   private async access(q: Queryable, user: string, calendar: string, need: CalendarRole = 'viewer'): Promise<Row> {
     const rows = await q.query('SELECT c.*, a.role FROM calendars_of($1) a JOIN calendars c ON c.id = a.id WHERE a.id = $2', [user, calendar]), order = ['viewer', 'editor', 'owner'], best = rows.sort((a, b) => order.indexOf(b.role) - order.indexOf(a.role))[0];
-    if (!best) throw gone(); if (order.indexOf(best.role) < order.indexOf(need)) throw forbidden(need === 'owner' ? 'Only the owner of this calendar can do that.' : 'You can look at this calendar, but not change it.'); return best;
+    if (!best) throw gone(); if (order.indexOf(best.role) < order.indexOf(need)) throw forbidden(need === 'owner' ? 'Only the owner of this calendar can do that.' : 'You can look at this calendar, but not change it.'); if (need === 'editor' && best.source) throw forbidden('This calendar comes from another place. Its events can only be changed there.'); return best;
   }
+  owned(user: string, calendar: string): Promise<Row> { return this.access(this.db, user, calendar, 'owner'); }
   /** Everyone who should hear about a change. */
   async audience(calendar: string, event?: string): Promise<string[]> { return (await this.db.query(`SELECT owner_id AS id FROM calendars WHERE id = $1 AND owner_id IS NOT NULL UNION SELECT t.user_id FROM calendars c JOIN team_members t ON t.team_id = c.team_id WHERE c.id = $1 UNION SELECT user_id FROM calendar_people WHERE calendar_id = $1${event ? ' UNION SELECT user_id FROM guests WHERE event_id = $2' : ''}`, event ? [calendar, event] : [calendar])).map((r) => r.id); }
 
@@ -40,12 +42,12 @@ export class Calendars {
   /** All calendars of a person, the first one made when it is first needed, and the events of others they were invited to. */
   async overview(user: string): Promise<{ calendars: CalendarInfo[]; invited: EventInfo[]; showsBusy: boolean }> {
     await this.db.query(`INSERT INTO calendars (id, owner_id, name, color, main) VALUES ($1, $2, '', 'green', true) ON CONFLICT DO NOTHING`, [randomUUID(), user]);
-    const rows = await this.db.query(`SELECT c.id, coalesce(t.name, c.name) AS name, coalesce(s.color, c.color) AS color, a.role, c.main, c.team_id, c.owner_id, u.name AS owner_name, coalesce(s.hidden, false) AS hidden, c.rev::float8 AS rev, c.feed_hash IS NOT NULL AS feed,
+    const rows = await this.db.query(`SELECT c.id, coalesce(t.name, c.name) AS name, coalesce(s.color, c.color) AS color, a.role, c.main, c.team_id, c.owner_id, u.name AS owner_name, coalesce(s.hidden, false) AS hidden, c.rev::float8 AS rev, c.feed_hash IS NOT NULL AS feed, c.source IS NOT NULL AS follows, c.source_read_at, c.source_trouble,
         CASE WHEN a.role = 'owner' THEN (SELECT json_agg(json_build_object('id', p.user_id, 'name', x.name, 'role', p.role) ORDER BY x.name) FROM calendar_people p JOIN users x ON x.id = p.user_id WHERE p.calendar_id = c.id) END AS people
       FROM (SELECT id, max(CASE role WHEN 'owner' THEN 3 WHEN 'editor' THEN 2 ELSE 1 END) AS best FROM calendars_of($1) GROUP BY id) b JOIN LATERAL (SELECT (ARRAY['viewer', 'editor', 'owner'])[b.best] AS role) a ON true JOIN calendars c ON c.id = b.id
       LEFT JOIN teams t ON t.id = c.team_id LEFT JOIN users u ON u.id = c.owner_id LEFT JOIN calendar_state s ON s.calendar_id = c.id AND s.user_id = $1 ORDER BY c.main AND c.owner_id = $1 DESC, c.owner_id = $1 DESC NULLS LAST, name`, [user]);
     const invited = await this.db.query(`${EVENT} WHERE e.id IN (SELECT event_id FROM guests WHERE user_id = $1) AND e.deleted_at IS NULL AND e.calendar_id NOT IN (SELECT id FROM calendars_of($1)) ORDER BY e.updated_at DESC LIMIT 2000`, [user]);
-    return { calendars: rows.map((r) => ({ id: r.id, name: r.name, color: r.color, role: r.role, main: r.main && r.owner_id === user, team: r.team_id, owner: r.owner_id ? { id: r.owner_id, name: r.owner_name } : null, hidden: r.hidden, rev: r.rev, people: r.role === 'owner' ? r.people ?? [] : null, feed: r.role === 'owner' && r.feed })), invited: invited.map((r) => event(r, false)), showsBusy: (await this.db.query('SELECT shows_busy FROM users WHERE id = $1', [user]))[0]?.shows_busy ?? false };
+    return { calendars: rows.map((r) => ({ id: r.id, name: r.name, color: r.color, role: r.role, main: r.main && r.owner_id === user, team: r.team_id, owner: r.owner_id ? { id: r.owner_id, name: r.owner_name } : null, hidden: r.hidden, rev: r.rev, people: r.role === 'owner' ? r.people ?? [] : null, feed: r.role === 'owner' && r.feed, source: r.follows ? { at: r.source_read_at && new Date(r.source_read_at).toISOString(), trouble: r.source_trouble } : null })), invited: invited.map((r) => event(r, false)), showsBusy: (await this.db.query('SELECT shows_busy FROM users WHERE id = $1', [user]))[0]?.shows_busy ?? false };
   }
   async events(user: string, calendar: string, since: number): Promise<{ rev: number; events: EventInfo[]; gone: string[] }> {
     const c = await this.access(this.db, user, calendar), rows = await this.db.query(`${EVENT} WHERE e.calendar_id = $1 AND e.rev > $2 AND e.rev <= $3 AND ($2 > 0 OR e.deleted_at IS NULL)`, [calendar, since, Number(c.rev)]), left = since ? await this.db.query('SELECT event_id AS id FROM events_left WHERE calendar_id = $1 AND rev > $2', [calendar, since]) : []; return { rev: Number(c.rev), events: rows.filter((r) => !r.deleted_at).map((r) => event(r)), gone: [...rows.filter((r) => r.deleted_at), ...left].map((r) => r.id) };
@@ -126,6 +128,16 @@ export class Calendars {
   }
   async answer(user: string, id: string, answer: Answer): Promise<string> {
     return this.db.tx(async (q) => { const [e] = await q.query('SELECT e.calendar_id FROM events e JOIN guests g ON g.event_id = e.id AND g.user_id = $2 WHERE e.id = $1 AND e.deleted_at IS NULL', [id, user]); if (!e) throw noEvent(); const rev = await this.step(q, e.calendar_id); await q.query('UPDATE guests SET answer = $3 WHERE event_id = $1 AND user_id = $2', [id, user, answer]); await q.query('UPDATE events SET rev = $2 WHERE id = $1', [id, rev]); return e.calendar_id; });
+  }
+  /** The events of a calendar that follows an address, as they are there now. Gives whether anything was different. */
+  async replace(calendar: string, all: (Fields & { id: string })[]): Promise<boolean> {
+    const next = new Map<string, Fields>(); for (const e of all) if (next.size < MOST) try { next.set(e.id, this.check(e)); } catch (x) { if (!(x instanceof UserError)) throw x; }
+    return this.db.tx(async (q) => {
+      const [c] = await q.query('SELECT owner_id FROM calendars WHERE id = $1 AND source IS NOT NULL FOR UPDATE', [calendar]); if (!c) return false; const had = new Map((await q.query('SELECT id, data FROM events WHERE calendar_id = $1 AND deleted_at IS NULL', [calendar])).map((r) => [r.id as string, r.data as Fields]));
+      const put = [...next].filter(([id, f]) => !isDeepStrictEqual(had.get(id), JSON.parse(JSON.stringify(f)))), gone = [...had.keys()].filter((id) => !next.has(id)); if (!put.length && !gone.length) return false; const rev = await this.step(q, calendar);
+      for (let i = 0; i < put.length; i += 500) await q.query('INSERT INTO events (id, calendar_id, data, rev, created_by) SELECT (x->>\'id\')::uuid, $1, x->\'data\', $2, $3 FROM jsonb_array_elements($4::jsonb) x ON CONFLICT (id) DO UPDATE SET data = excluded.data, rev = excluded.rev, updated_at = now(), deleted_at = NULL WHERE events.calendar_id = excluded.calendar_id', [calendar, rev, c.owner_id, JSON.stringify(put.slice(i, i + 500).map(([id, data]) => ({ id, data })))]);
+      if (gone.length) await q.query("UPDATE events SET deleted_at = now(), data = '{}', rev = $2 WHERE calendar_id = $1 AND id = ANY($3)", [calendar, rev, gone]); return true;
+    });
   }
   /** Many at once, from a file. Those that are there already are brought up to date. */
   async import(user: string, calendar: string, all: (Fields & { id: string })[]): Promise<number> {

@@ -15,7 +15,7 @@ export const PASSWORD = 'a long password 1';
 export async function start(t: TestContext, over: Partial<Config> = {}) {
   // TEST_DATABASE_URL runs the same tests against a PostgreSQL server. Each test uses new accounts, so they can share one database.
   const db = await openDb(process.env.TEST_DATABASE_URL ?? null, null);
-  const config: Config = { relay: { servers: [], secret: null, only: false, grace: 300 }, production: false, host: '127.0.0.1', port: 0, dataDir: '', databaseUrl: null, publicUrl: null, secretKey: randomBytes(32), allowRegistration: true, trustProxy: false, push: { hosts: ['http://127.0.0.1:47123'], delay: 0, tick: 3_600_000 }, storageLimit: 50 * 1024 * 1024, soffice: null, scanner: null, logLevel: 'silent', ...over };
+  const config: Config = { ownNetwork: false, relay: { servers: [], secret: null, only: false, grace: 300 }, production: false, host: '127.0.0.1', port: 0, dataDir: '', databaseUrl: null, publicUrl: null, secretKey: randomBytes(32), allowRegistration: true, trustProxy: false, push: { hosts: ['http://127.0.0.1:47123'], delay: 0, tick: 3_600_000 }, storageLimit: 50 * 1024 * 1024, soffice: null, scanner: null, logLevel: 'silent', ...over };
   const made = await createApp(config, db);
   await made.app.listen({ port: 0, host: '127.0.0.1' });
   const base = `http://127.0.0.1:${(made.app.server.address() as AddressInfo).port}`;

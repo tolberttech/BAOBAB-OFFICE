@@ -23,6 +23,7 @@ import { calendarRoutes } from './calendar-routes.ts';
 import { Calendars } from './calendar.ts';
 import { Calls } from './calls.ts';
 import { Flows } from './flows.ts';
+import { Follow } from './follow.ts';
 import { Forms } from './forms.ts';
 import { answersBook, answersXlsx, formsRoutes } from './forms-routes.ts';
 import { Hub } from './hub.ts';
@@ -55,7 +56,7 @@ const SECURITY = {
 };
 
 export async function createApp(config: Config, db: Db) {
-  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), calendars = new Calendars(db, teams, config.secretKey), forms = new Forms(db, files, live, config.secretKey), flows = new Flows(db, files, live, sheets), orgs = new Orgs(db, accounts, config.secretKey), hub = new Hub(), notices = new Notices(db, hub, config.secretKey, config.publicUrl?.startsWith('https:') ? config.publicUrl : 'https://baobab-office.invalid', config.push, (e) => app.log.error(e));
+  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), calendars = new Calendars(db, teams, config.secretKey), follow = new Follow(db, calendars, config.secretKey, config.ownNetwork), forms = new Forms(db, files, live, config.secretKey), flows = new Flows(db, files, live, sheets), orgs = new Orgs(db, accounts, config.secretKey), hub = new Hub(), notices = new Notices(db, hub, config.secretKey, config.publicUrl?.startsWith('https:') ? config.publicUrl : 'https://baobab-office.invalid', config.push, (e) => app.log.error(e));
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 1024 * 1024, logger: config.logLevel === 'silent' ? false : { level: config.logLevel, redact: ['req.headers.cookie', 'req.headers.authorization'] }, forceCloseConnections: true });
   const COOKIE = config.production ? '__Host-baobab' : 'baobab';
   await app.register(cookie);
@@ -328,7 +329,8 @@ export async function createApp(config: Config, db: Db) {
   orgRoutes(app, { me, limiter, orgs, accounts, client, setCookie, account: z.object({ email, name: text(100), password }), tidy: () => teams.tidy(), out: async (user) => { await live.kickUser(user); hub.kick(user); }, closed: async (list, gone) => { for (const f of list) await live.kick(f, undefined, gone ? CLOSE.gone : undefined); } });
   const sweep = async () => { const done = await orgs.sweep(); for (const f of done.files) await live.kick(f, undefined, CLOSE.gone); for (const c of done.chats) hub.tell(await teams.people(c), { t: 'chats' }); };
   const sweeping = setInterval(() => void sweep().catch((e) => app.log.error(e)), 3600_000).unref(); app.addHook('preClose', async () => { clearInterval(sweeping); clearInterval(bringing); await flows.close(); }); const bring = () => void flows.sweep().catch((e) => app.log.error(e)), bringing = setInterval(bring, 600_000).unref(); app.addHook('onReady', async () => bring());
-  calendarRoutes(app, { me, limiter, calendars, hub, notices });
+  calendarRoutes(app, { me, limiter, calendars, follow, hub, notices });
+  const reread = () => void follow.sweep(async (c) => hub.tell(await calendars.audience(c), { t: 'calendar' })).catch((e) => app.log.error(e)), rereading = setInterval(reread, 300_000).unref(); app.addHook('onReady', async () => reread()); app.addHook('preClose', async () => { clearInterval(rereading); await follow.close(); });
   formsRoutes(app, { me, maybe: async (r) => accounts.session(r.cookies[COOKIE]), limiter, forms, flows, hub, live, sheets, notices, download });
   teamsRoutes(app, { me, limiter, teams, hub, live, files, calls, notices });
 
@@ -363,7 +365,7 @@ export async function createApp(config: Config, db: Db) {
     return reply.status(404).send({ error: 'not_found', message: 'There is nothing at this address.' });
   });
   app.addHook('preClose', async () => { await live.close(); await notices.close(); hub.close(); limiter.close(); });
-  return { app, accounts, files, live, drive, teams, notices, orgs, flows, sweep, config };
+  return { app, accounts, files, live, drive, teams, notices, orgs, flows, follow, sweep, config };
 }
 
 const safeName = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/^\.+/, '').replace(/\s+/g, ' ').trim().slice(0, 150) || 'Untitled';

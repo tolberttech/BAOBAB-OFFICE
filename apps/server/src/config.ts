@@ -9,7 +9,7 @@ export interface Config {
   production: boolean; host: string; port: number; dataDir: string; databaseUrl: string | null;
   /** The address people type, when a proxy changes the Host header. */
   publicUrl: string | null;
-  secretKey: Buffer; allowRegistration: boolean; trustProxy: boolean; storageLimit: number; soffice: string | null; /** Host and port of a ClamAV scanner for uploaded files. */ scanner: string | null; logLevel: string;
+  secretKey: Buffer; allowRegistration: boolean; trustProxy: boolean; storageLimit: number; soffice: string | null; /** Host and port of a ClamAV scanner for uploaded files. */ scanner: string | null; logLevel: string; /** Whether people may follow calendars at addresses of the network this server stands in. */ ownNetwork: boolean;
   /** Helpers for calls between people behind home routers: addresses that begin with stun: or turn:, the secret shared with the relay, and whether everything goes through it, so that people in a call do not see each other's internet address. */
   relay: { servers: string[]; secret: string | null; only: boolean; /** How long a place in a call is kept for someone whose connection broke, in milliseconds. */ grace?: number };
 }
@@ -26,7 +26,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     allowRegistration: flag(env.ALLOW_REGISTRATION, true), trustProxy: flag(env.TRUST_PROXY, false),
     storageLimit: (Number(env.STORAGE_LIMIT_MB) || 1024) * 1024 * 1024,
     soffice: env.SOFFICE_PATH || ['/usr/bin/soffice', '/Applications/LibreOffice.app/Contents/MacOS/soffice', 'C:\\Program Files\\LibreOffice\\program\\soffice.exe'].find((p) => existsSync(p)) || null,
-    scanner: env.CLAMAV || null,
+    scanner: env.CLAMAV || null, ownNetwork: flag(env.CALENDARS_FROM_OWN_NETWORK, false),
     relay: { servers: (env.ICE_SERVERS || '').split(/[\s,]+/).filter((s) => /^(stuns?|turns?):[^\s/@]+$/.test(s)).slice(0, 8), secret: env.TURN_SECRET || null, only: flag(env.TURN_ONLY, false) },
     push: { hosts: [...HOSTS, ...(env.PUSH_HOSTS || '').split(/[\s,]+/).filter(Boolean)] },
     logLevel: env.LOG_LEVEL || 'info',
