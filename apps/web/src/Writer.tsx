@@ -205,7 +205,7 @@ const sayEdge = (z: Zones, title: string) => z.map((s) => edgeWords(s, { page: '
 const EdgeLine = ({ zones }: { zones: Zones }) => (zones.some(Boolean) ? <div className="edge">{zones.map((z, i) => <span key={i}>{z}</span>)}</div> : null);
 
 /** The page's size, margins and text style, and the same settings for printing. */
-function PaperStyle({ meta, breaks, resolved }: { meta: Meta; breaks: Break[]; resolved: string[] }) {
+export function PaperStyle({ meta, breaks, resolved }: { meta: Meta; breaks: Break[]; resolved: string[] }) {
   const css = useMemo(() => {
     const [paper, h] = paperOf(meta), parts = [...breaks.map((b, i) => ({ settings: b.part, here: i > 0 && breaks[i - 1]!.here })), { settings: partOf(meta), here: breaks.at(-1)?.here ?? false }], w = breaks.length ? Math.round(widest(parts.map((p) => p.settings)) + meta.marginLeft + meta.marginRight) : paper, quote = (s: string) => `"${s.replace(/[\\"<]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `).replace(/\s+/g, ' ')}"`;
     const font = `"${meta.font}", ${FALLBACK[meta.font] ?? 'sans-serif'}`;

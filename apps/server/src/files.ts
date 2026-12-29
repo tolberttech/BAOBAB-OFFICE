@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { cleanMeta, imageType, isAssetId, mediaType, plainText, sha256Hex, Y_BODY, Y_COMMENTS, Y_META, type Comment, type DocumentContent } from '@baobab/docs';
 import { Book, typedText, type Workbook } from '@baobab/sheets';
 import { planText, readPlan, type Plan } from '@baobab/plans';
+import { notebookText, readNotebook, type Notebook } from '@baobab/notes';
 import { formText, openForm, readForm, type FormContent } from '@baobab/forms';
 import { readDeck, type Presentation } from '@baobab/slides';
 import { deckText } from '@baobab/slides/text';
@@ -15,7 +16,7 @@ import { forbidden, notFound, UserError } from './errors.ts';
 
 export type Role = 'owner' | 'editor' | 'viewer';
 /** What is edited in Baobab. */
-export type Made = 'document' | 'spreadsheet' | 'presentation' | 'form' | 'plan';
+export type Made = 'document' | 'spreadsheet' | 'presentation' | 'form' | 'plan' | 'notebook';
 /** `file` is anything else: it is kept as it was uploaded. */
 export type Kind = Made | 'file';
 export interface FileInfo { /** The folder it is in, when this person can open that folder. */ folder: string | null; /** The bytes of an upload, and its name when it was uploaded. */ size: number | null; content: string | null; name: string | null; linked: boolean; id: string; kind: Kind; title: string; preview: string; /** The place where the words of a search stand. */ hit?: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null }
@@ -35,7 +36,7 @@ const info = (r: Row, me: string): FileInfo => ({
 });
 
 /** The whole content in plain form, as versions keep it. */
-export const readContent = (kind: Made, doc: Y.Doc): DocumentContent | Workbook | Presentation | FormContent | Plan => (kind === 'plan' ? readPlan(doc) : kind === 'form' ? readForm(doc) : kind === 'spreadsheet' ? new Book(doc, { still: true }).toWorkbook() : kind === 'presentation' ? readDeck(doc) : readDocument(doc));
+export const readContent = (kind: Made, doc: Y.Doc): DocumentContent | Workbook | Presentation | FormContent | Plan | Notebook => (kind === 'notebook' ? readNotebook(doc) : kind === 'plan' ? readPlan(doc) : kind === 'form' ? readForm(doc) : kind === 'spreadsheet' ? new Book(doc, { still: true }).toWorkbook() : kind === 'presentation' ? readDeck(doc) : readDocument(doc));
 /** The same for people with only a link: which answers of a quiz are right is not for them, nor what people said about a task. */
 export const readOpen = (kind: Made, doc: Y.Doc) => (kind === 'plan' ? ((p) => ({ ...p, tasks: p.tasks.map((t) => ({ ...t, comments: [], files: [] })) }))(readPlan(doc)) : kind === 'form' ? openForm(readForm(doc)) : readContent(kind, doc));
 export function readDocument(doc: Y.Doc): DocumentContent {
@@ -187,7 +188,7 @@ export class Files {
       if (r.state) Y.applyUpdate(doc, r.state, 'store');
       const state = Buffer.from(Y.encodeStateAsUpdate(doc));
       if (state.length > MAX_STATE) throw new UserError(413, 'too_large', 'This file has grown too large to save.');
-      const plan = r.kind === 'plan' ? readPlan(doc) : null, body = plan ? planText(plan).slice(0, 200_000) : r.kind === 'form' ? formText(readForm(doc)).slice(0, 200_000) : r.kind === 'spreadsheet' ? typedText(doc) : r.kind === 'presentation' ? deckText(doc) : plainText(readDocument(doc).doc).slice(0, 200_000), title = doc.getMap(Y_META).get('title');
+      const plan = r.kind === 'plan' ? readPlan(doc) : null, body = plan ? planText(plan).slice(0, 200_000) : r.kind === 'notebook' ? notebookText(readNotebook(doc)).slice(0, 200_000) : r.kind === 'form' ? formText(readForm(doc)).slice(0, 200_000) : r.kind === 'spreadsheet' ? typedText(doc) : r.kind === 'presentation' ? deckText(doc) : plainText(readDocument(doc).doc).slice(0, 200_000), title = doc.getMap(Y_META).get('title');
       await q.query('UPDATE files SET state = $2, title = coalesce($3, title), body = $4, updated_at = now(), updated_by = coalesce($5, updated_by) WHERE id = $1', [file, state, typeof title === 'string' && title.trim() ? clean(title.trim().slice(0, 200)) : null, clean(body), by]);
       const [last] = await q.query(`SELECT 1 FROM versions WHERE file_id = $1 AND created_at > now() - interval '${AUTO_VERSION_MINUTES} minutes' LIMIT 1`, [file]);
       if (!last) await this.addVersion(q, file, r.kind, doc, by, null); told = plan && await keepTasks(q, file, plan, by);

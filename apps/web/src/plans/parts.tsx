@@ -1,6 +1,6 @@
 /** What all views of a plan share: names, days in words, writing a new task, and moving things with a mouse, a finger or the keyboard. */
 import { CalendarDays, Check, ChevronsUp, ChevronUp, Circle, CircleCheck, Contrast, Minus, ArrowDown, Plus } from 'lucide-react';
-import { useRef, useState, type PointerEvent as Down, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { late, PRIORITIES, today, type Color, type LivePlan, type Plan, type Priority, type Repeat, type State, type Task } from '@baobab/plans';
 import { readQuick } from '../calendar/quick.ts';
 import { near, say } from '../calendar/say.ts';
@@ -43,18 +43,3 @@ export function NewTask({ onAdd, label, wide }: { onAdd: (x: Partial<Task> & { t
     <button type="submit" className="button primary" disabled={!read}>{t('Add')}</button>{read?.due && <small role="status">{t('Due: {day}', { day: shortDue(read.due) })}{read.repeat ? ` · ${repeatWords(read.repeat)}` : ''}</small>}</form>;
 }
 
-/**
- * Moving something by hand. A mouse begins after a few pixels, a finger after a short wait, so that scrolling still works.
- * `over` is told where the hand is; `drop` gets true when it was let go and false when it was given up.
- */
-export function drag(e: Down<HTMLElement>, o: { ghost?: HTMLElement | null; begin?: () => void; over: (x: number, y: number) => void; drop: (done: boolean, x: number, y: number) => void }) {
-  if (e.button !== 0 || (e.target as HTMLElement).closest('input, select, textarea, [data-still]')) return; const x0 = e.clientX, y0 = e.clientY, touch = e.pointerType !== 'mouse', id = e.pointerId; let on = false, ghost: HTMLElement | null = null, x = x0, y = y0, frame = 0; const box = o.ghost?.getBoundingClientRect();
-  const start = () => { on = true; o.begin?.(); if (o.ghost && box) { ghost = o.ghost.cloneNode(true) as HTMLElement; ghost.classList.add('plan-ghost'); ghost.setAttribute('aria-hidden', 'true'); Object.assign(ghost.style, { width: `${box.width}px`, height: `${box.height}px` }); document.body.append(ghost); } document.body.classList.add('plan-dragging'); if (touch) navigator.vibrate?.(15); follow(); frame = requestAnimationFrame(roll); };
-  const follow = () => { if (ghost && box) ghost.style.transform = `translate(${box.left + x - x0}px, ${box.top + y - y0}px) rotate(1.5deg)`; o.over(x, y); };
-  /** Near an edge the view goes on by itself. */
-  const roll = () => { for (let el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-roll]'); el; el = el.parentElement?.closest<HTMLElement>('[data-roll]')) { const r = el.getBoundingClientRect(), pull = (p: number, a: number, b: number) => (p < a + 44 ? -9 : p > b - 44 ? 9 : 0); if (el.dataset.roll !== 'x') el.scrollTop += pull(y, r.top, r.bottom); if (el.dataset.roll !== 'y') el.scrollLeft += pull(x, r.left, r.right); } o.over(x, y); frame = requestAnimationFrame(roll); };
-  const move = (m: PointerEvent) => { if (m.pointerId !== id) return; x = m.clientX; y = m.clientY; const far = Math.hypot(x - x0, y - y0); if (!on) { if (touch) { if (far > 9) end(false); } else if (far > 5) start(); } else follow(); };
-  const end = (done: boolean) => { clearTimeout(wait); cancelAnimationFrame(frame); ghost?.remove(); document.body.classList.remove('plan-dragging'); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel); removeEventListener('keydown', key, true); removeEventListener('touchmove', hold); if (on) { o.drop(done, x, y); /* The click that follows is not meant for what lies there. */ const stop = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault(); }; addEventListener('click', stop, { capture: true, once: true }); setTimeout(() => removeEventListener('click', stop, true), 60); } on = false; };
-  const up = (m: PointerEvent) => { if (m.pointerId === id) end(true); }, cancel = () => end(false), key = (k: KeyboardEvent) => { if (k.key === 'Escape' && on) { k.stopPropagation(); end(false); } }, hold = (m: TouchEvent) => { if (on) m.preventDefault(); }, wait = touch ? window.setTimeout(start, 380) : 0;
-  addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel); addEventListener('keydown', key, true); addEventListener('touchmove', hold, { passive: false });
-}

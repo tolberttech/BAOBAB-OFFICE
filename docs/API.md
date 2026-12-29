@@ -157,6 +157,8 @@ The live connection says `{ t: "form", file }` to everyone who may read the answ
 
 ## Tasks
 
+A notebook is a file of the kind `notebook`, edited live like the others; what it holds is in `packages/notes/src/model.ts`. `GET /files/:id/export?format=docx|pdf` gives all of it, and with `&page=<id>` one page.
+
 A plan is a file of the kind `plan`, edited live like the others. What it holds is in `packages/plans/src/model.ts`.
 
 | Request | Notes |

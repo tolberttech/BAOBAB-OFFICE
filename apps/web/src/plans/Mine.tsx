@@ -26,8 +26,10 @@ export async function inPlan(file: string, work: (p: LivePlan) => void): Promise
 }
 export function useMine(user: User) {
   const [list, setList] = useState<Mine[] | null>(null), [offline, setOffline] = useState(false);
-  const load = useCallback(async () => { try { const { tasks } = await api<{ tasks: Mine[] }>('GET', '/tasks'); setList(tasks); setOffline(false); await (await local()).put('meta', { key: KEY, value: tasks }); } catch (e) { if (e instanceof ApiError && e.offline) { setOffline(true); setList((was) => was ?? []); } } }, []);
+  const load = useCallback(async () => { try { const { tasks } = await api<{ tasks: Mine[] }>('GET', '/tasks'); setList(tasks); setOffline(false); } catch (e) { if (e instanceof ApiError && e.offline) { setOffline(true); const kept = await (await local()).get('meta', KEY); setList((was) => was ?? (kept?.value as Mine[] | undefined) ?? []); } } }, []);
   useEffect(() => { void local().then((d) => d.get('meta', KEY)).then((k) => { if (k) setList((was) => was ?? (k.value as Mine[])); }); void load(); const s = teamStore(user), hear = () => void load(); s.tasks.add(hear); addEventListener('online', hear); return () => { s.tasks.delete(hear); removeEventListener('online', hear); }; }, [load, user]);
+  // What was added or finished without a connection is still in the list after opening it again.
+  useEffect(() => { if (list) void local().then((d) => d.put('meta', { key: KEY, value: list.filter((x) => !fresh(x)) })); }, [list]);
   const finish = async (x: Mine, state: Task['state']) => { const show = (s: Task['state']) => setList((all) => all?.map((y) => (y.file === x.file && y.id === x.id ? { ...y, state: s, doneOn: s === 'done' ? today() : null } : y)) ?? null); show(state); try { await inPlan(x.file, (p) => p.change(x.id, { state })); if (navigator.onLine) await load(); } catch (e) { show(x.state); toast(messageOf(e), { error: true }); } };
   return { list, offline, load, setList, finish };
 }

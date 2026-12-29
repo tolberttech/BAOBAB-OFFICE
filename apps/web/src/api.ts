@@ -2,14 +2,14 @@ import { t } from './i18n.ts';
 
 export type Role = 'owner' | 'editor' | 'viewer';
 export interface User { id: string; email: string; name: string; mfa: boolean; createdAt: string; org?: { id: string; name: string; role: 'owner' | 'admin' | 'member'; /** The account was made for the organisation. */ managed: boolean } | null; /** What must be done before anything else. */ needs?: 'password' | 'mfa' | null }
-export type Made = 'document' | 'spreadsheet' | 'presentation' | 'form' | 'plan';
+export type Made = 'document' | 'spreadsheet' | 'presentation' | 'form' | 'plan' | 'notebook';
 /** `file` is anything that was uploaded and kept as it is. */
 export type Kind = Made | 'file';
 export interface Folder { id: string; name: string; parent: string | null; role: Role; owner: string; shared: boolean; linked: boolean; createdAt: string; updatedAt: string; trashedAt: string | null }
 export interface LinkInfo { token: string; password: boolean; expires: string | null; opened: number }
 export interface FileInfo { id: string; kind: Kind; title: string; preview: string; hit?: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null; folder?: string | null; size?: number | null; content?: string | null; name?: string | null; linked?: boolean }
 /** Where a file opens. */
-export const pathOf = (f: { id: string; kind: Kind }) => `/${{ document: 'd', spreadsheet: 's', presentation: 'p', form: 'q', plan: 't', file: 'f' }[f.kind]}/${f.id}`;
+export const pathOf = (f: { id: string; kind: Kind }) => `/${{ document: 'd', spreadsheet: 's', presentation: 'p', form: 'q', plan: 't', notebook: 'n', file: 'f' }[f.kind]}/${f.id}`;
 export type View = 'recent' | 'mine' | 'shared' | 'starred' | 'trash';
 export interface Person { id: string; name: string; email: string; role: Role; /** The shared folder that lets them in. */ via?: string | null }
 

@@ -2,7 +2,7 @@
 
 **Create. Collaborate. Accomplish.** An African-born productivity platform that keeps working when the internet does not.
 
-Version 0.1 contains **Home**, **Baobab Drive**, **Baobab Writer**, **Baobab Sheets**, **Baobab Slides**, **Baobab Teams** (chats, channels and calls), **Baobab Calendar**, **Baobab Forms** and **Baobab Planner**. The other apps in the plan are not built yet, and the product does not pretend otherwise: see the [roadmap](docs/ROADMAP.md) and [what is missing](docs/LIMITATIONS.md).
+Version 0.1 contains **Home**, **Baobab Drive**, **Baobab Writer**, **Baobab Sheets**, **Baobab Slides**, **Baobab Teams** (chats, channels and calls), **Baobab Calendar**, **Baobab Forms**, **Baobab Planner** and **Baobab Notes**. The other apps in the plan are not built yet, and the product does not pretend otherwise: see the [roadmap](docs/ROADMAP.md) and [what is missing](docs/LIMITATIONS.md).
 
 What works today:
 
@@ -27,6 +27,7 @@ What works today:
 - Finding a time when all guests are free, from the busy times that people allow their teams to see.
 - Forms: eight kinds of question, parts, different ways on by answer, pictures, tests with marks, templates, questions pasted from text, two people making one form at once. Answers by an address or a code to scan, without an account and also without a connection; or only from accounts, once each, with or without names. Results together, one by one and as a table, filtered with a click, and to Excel, CSV and Sheets, where a spreadsheet can take in new answers by itself while people sort it and calculate with it. The form on paper as Word or PDF.
 - Languages: English and French, also in the ready-made files and in what the server says. It follows the browser, or is chosen in Settings. The French still waits for a check by a native speaker.
+- Notes: notebooks with coloured sections, pages and pages below them, moved by mouse, finger or keyboard. Each page is written with the tools of Writer, by several people at once. Paragraphs can be marked (to do, important, question and others) and are gathered from all pages. Drawing by hand, links between pages, attached files, lined, squared or dotted paper, page and notebook templates, search, versions, to Word and PDF, also without a connection.
 - Planner: tasks as a board, a table, a month, a timeline or numbers, moved by mouse, finger or keyboard. People, days, repeating, priority, labels, steps, notes, files, comments, filters, tasks pasted from text, seven templates, to Excel and PDF. "My tasks" gathers what one person has to do from all plans, also without a connection.
 - Notices also while Baobab is closed: messages, calls, reminders, invitations, shared files, form answers, new tasks and each morning what is due. Each device chooses what, with quiet hours, and without words on a locked screen if wanted.
 - Version history: automatic and named versions, preview and restore.
@@ -64,7 +65,8 @@ npm run check      # types, tests, build, browser tests
 | `packages/plans` | What a plan is: tasks, lists, days, repeating, filters, templates, tasks from text, the table for Excel. |
 | `packages/forms` | What a form is, the way through it, checking and marking answers, results, tables, the paper version. The browser and the server use the same rules. |
 | `apps/server` | API, live editing, storage, PDF. `migrations/` holds the database. |
-| `apps/web` | The app people see: Home, Writer, Sheets, Slides, Teams, Calendar, Forms, Planner, organisations, settings, offline storage. |
+| `packages/notes` | What a notebook is: sections, pages, marks, templates, the notebook as one document for Word. |
+| `apps/web` | The app people see: Home, Writer, Sheets, Slides, Teams, Calendar, Forms, Planner, Notes, organisations, settings, offline storage. |
 | `e2e` | Browser tests that use the app as a person would. |
 
 Documents: [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [API](docs/API.md) · [Security](docs/SECURITY.md) · [Deployment](docs/DEPLOYMENT.md) · [Licensing](docs/LICENSING.md) · [Limitations](docs/LIMITATIONS.md)

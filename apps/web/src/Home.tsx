@@ -1,14 +1,15 @@
-import { Building2, CalendarDays, ChevronDown, ChevronUp, Clock, CloudOff, FilePlus2, FileSpreadsheet, FolderOpen, ListChecks, ListTodo, LogOut, Menu, MessagesSquare, Presentation, Search, Settings as Gear, SquareKanban, Star, Trash2, Upload, Users } from 'lucide-react';
+import { Building2, CalendarDays, ChevronDown, ChevronUp, Clock, CloudOff, FilePlus2, FileSpreadsheet, FolderOpen, ListChecks, ListTodo, NotebookText, LogOut, Menu, MessagesSquare, Presentation, Search, Settings as Gear, SquareKanban, Star, Trash2, Upload, Users } from 'lucide-react';
 import { Soon } from './calendar/Soon.tsx';
 import { calendarStore } from './calendar/store.ts';
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { TEMPLATES } from '@baobab/docs/templates';
 import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
 import { FORM_TEMPLATES } from '@baobab/forms/templates';
+import { NOTEBOOK_TEMPLATES } from '@baobab/notes/templates';
 import { PLAN_TEMPLATES } from '@baobab/plans/templates';
 import { THEMES } from '@baobab/slides';
 import { SLIDE_TEMPLATES } from '@baobab/slides/templates';
-import { importFile, importPicked, isOffice, newDocument, newForm, newPlan, newPresentation, newSpreadsheet, workIn } from './actions.ts';
+import { importFile, importPicked, isOffice, newDocument, newForm, newNotebook, newPlan, newPresentation, newSpreadsheet, workIn } from './actions.ts';
 import { api, messageOf, type User, type View } from './api.ts';
 import { droppedFiles, upload } from './drive.ts';
 import { Files, Uploads, useFiles } from './Files.tsx';
@@ -19,7 +20,7 @@ import { teamStore } from './teams/store.ts';
 import { Avatar, Button, IconButton, Logo, MenuItem, Popover, toast } from './ui/kit.tsx';
 
 const MineSoon = lazy(() => import('./plans/Mine.tsx').then((m) => ({ default: m.MineSoon })));
-type Kinds = 'plan' | 'all' | 'document' | 'spreadsheet' | 'presentation' | 'form';
+type Kinds = 'notebook' | 'plan' | 'all' | 'document' | 'spreadsheet' | 'presentation' | 'form';
 const VIEWS: { id: View; label: string; icon: ReactNode; empty: string }[] = [
   { id: 'recent', label: 'Recent', icon: <Clock />, empty: 'Files you make or open will appear here.' }, { id: 'mine', label: 'My files', icon: <FolderOpen />, empty: 'You have not made a file yet.' },
   { id: 'shared', label: 'Shared with me', icon: <Users />, empty: 'When someone shares a file with you, it appears here.' }, { id: 'starred', label: 'Starred', icon: <Star />, empty: 'Star a file to keep it close at hand.' },
@@ -46,7 +47,7 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
       onDrop={(e) => { e.preventDefault(); setOver(false); if (e.dataTransfer.types.includes('Files')) void drop(e.dataTransfer); }}>
       <nav className={nav ? 'side open' : 'side'} aria-label={t('Main')}>
         <Logo />
-        <div className="make"><Button look="gold" icon={<FilePlus2 />} onClick={() => newDocument(user)}>{t('New document')}</Button><Button look="green" icon={<FileSpreadsheet />} onClick={() => newSpreadsheet(user)}>{t('New spreadsheet')}</Button><Button look="blue" icon={<Presentation />} onClick={() => newPresentation(user)}>{t('New presentation')}</Button><Button look="purple" icon={<ListChecks />} onClick={() => newForm(user)}>{t('New form')}</Button><Button look="teal" icon={<SquareKanban />} onClick={() => newPlan(user)}>{t('New plan')}</Button></div>
+        <div className="make"><Button look="gold" icon={<FilePlus2 />} onClick={() => newDocument(user)}>{t('New document')}</Button><Button look="green" icon={<FileSpreadsheet />} onClick={() => newSpreadsheet(user)}>{t('New spreadsheet')}</Button><Button look="blue" icon={<Presentation />} onClick={() => newPresentation(user)}>{t('New presentation')}</Button><Button look="purple" icon={<ListChecks />} onClick={() => newForm(user)}>{t('New form')}</Button><Button look="teal" icon={<SquareKanban />} onClick={() => newPlan(user)}>{t('New plan')}</Button><Button look="rose" icon={<NotebookText />} onClick={() => newNotebook(user)}>{t('New notebook')}</Button></div>
         <ul>{VIEWS.map((v) => <li key={v.id}><a href={v.id === 'recent' ? '/' : `/${v.id}`} aria-current={v === view && !(at && listing.folder && listing.folder.role !== 'owner') ? 'page' : undefined} onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go(v.id === 'recent' ? '/' : `/${v.id}`); setNav(false); } }}>{v.icon}{t(v.label)}</a></li>)}<li className="apart"><a href="/teams" onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go('/teams'); } }}><MessagesSquare />{t('Teams')}{called > 0 && <span className="news-count" aria-label={t('{n} new', { n: called })}>{called > 99 ? '99+' : called}</span>}</a></li><li><a href="/calendar" onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go('/calendar'); } }}><CalendarDays />{t('Calendar')}</a></li><li><a href="/tasks" onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go('/tasks'); } }}><ListTodo />{t('My tasks')}</a></li>{user.org && <li><a href="/organisation" onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go('/organisation'); } }}><Building2 />{t('Organisation')}</a></li>}</ul>
         {storage && <div className="storage"><meter min={0} max={storage.limit} high={storage.limit * 0.9} value={storage.used} aria-label={t('Storage used')} /><small>{t('{used} of {limit} used', { used: size(storage.used), limit: size(storage.limit) })}</small></div>}
       </nav>
@@ -63,7 +64,7 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
           {view.id === 'recent' && <Soon store={calendarStore(user, teamStore(user))} teams={teamStore(user)} />}
           {view.id === 'recent' && files.some((f) => f.kind === 'plan') && <Suspense fallback={null}><MineSoon user={user} /></Suspense>}
           {view.id === 'recent' && (
-            <><div className="kinds" role="group" aria-label={t('What to start')}>{([['all', t('All')], ['document', t('Documents')], ['spreadsheet', t('Spreadsheets')], ['presentation', t('Presentations')], ['form', t('Forms')], ['plan', t('Plans')]] as [Kinds, string][]).map(([k, name]) => <button key={k} type="button" aria-pressed={kinds === k} onClick={() => { localStorage.setItem('baobab-templates', k); setKinds(k); }}>{name}</button>)}<button type="button" className="more" aria-expanded={every} onClick={() => setEvery(!every)}>{every ? t('Show fewer') : t('Show all templates')}{every ? <ChevronUp /> : <ChevronDown />}</button></div>
+            <><div className="kinds" role="group" aria-label={t('What to start')}>{([['all', t('All')], ['document', t('Documents')], ['spreadsheet', t('Spreadsheets')], ['presentation', t('Presentations')], ['form', t('Forms')], ['plan', t('Plans')], ['notebook', t('Notebooks')]] as [Kinds, string][]).map(([k, name]) => <button key={k} type="button" aria-pressed={kinds === k} onClick={() => { localStorage.setItem('baobab-templates', k); setKinds(k); }}>{name}</button>)}<button type="button" className="more" aria-expanded={every} onClick={() => setEvery(!every)}>{every ? t('Show fewer') : t('Show all templates')}{every ? <ChevronUp /> : <ChevronDown />}</button></div>
             <section className={every ? 'start every' : 'start'} aria-label={t('Start something new')}>
               {only('document') && <button type="button" onClick={() => newDocument(user)}><span className="thumb blank"><FilePlus2 /></span><b>{t('Blank document')}</b></button>}
               <button type="button" onClick={() => importPicked(user)}><span className="thumb open"><Upload /></span><b>{t('Open an Office file')}</b></button>
@@ -72,6 +73,7 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
               {only('presentation') && SLIDE_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => { const c = THEMES.find((h) => h.id === x.theme)!.colors; return <button type="button" key={x.id} onClick={() => newPresentation(user, x.id)} title={t(x.about)}><span className="thumb deck" aria-hidden="true" style={{ '--d': c.dk2, '--a': c.a1, '--b': c.a3 } as React.CSSProperties}><i /><i /><i /></span><b>{t(x.name)}</b></button>; })}
               {only('form') && <button type="button" onClick={() => newForm(user)}><span className="thumb blank forms-blank"><ListChecks /></span><b>{t('Blank form')}</b></button>}
               {only('form') && FORM_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => <button type="button" key={x.id} onClick={() => newForm(user, x.id)} title={t(x.about)}><span className="thumb forms-thumb" data-color={x.color} aria-hidden="true"><i /><i /><i /><i /></span><b>{t(x.name)}</b></button>)}
+              {only('notebook') && NOTEBOOK_TEMPLATES.map((x) => <button type="button" key={x.id} onClick={() => newNotebook(user, x.id)} title={t(x.about)}><span className="thumb note-thumb" data-color={x.color} aria-hidden="true"><i /><b /><b /><b /></span><b>{t(x.name)}</b></button>)}
               {only('plan') && <button type="button" onClick={() => newPlan(user)}><span className="thumb blank plan-blank"><SquareKanban /></span><b>{t('Blank plan')}</b></button>}
               {only('plan') && PLAN_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => <button type="button" key={x.id} onClick={() => newPlan(user, x.id)} title={t(x.about)}><span className="thumb plan-thumb" data-color={x.color} aria-hidden="true">{[3, 2, 1].map((n) => <i key={n}>{Array.from({ length: n }, (_, k) => <b key={k} />)}</i>)}</span><b>{t(x.name)}</b></button>)}
               {only('spreadsheet') && SHEET_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => <button type="button" key={x.id} onClick={() => newSpreadsheet(user, x.id)} title={t(x.about)}><span className={`thumb table s-${x.id}`} aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <i key={i} />)}</span><b>{t(x.name)}</b></button>)}

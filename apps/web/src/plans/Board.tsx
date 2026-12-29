@@ -4,8 +4,9 @@ import { useState } from 'react';
 import { PRIORITIES, type Priority, type State, type Task } from '@baobab/plans';
 import { messageOf } from '../api.ts';
 import { t } from '../i18n.ts';
+import { drag } from '../ui/drag.ts';
 import { Button, Dialog, Field, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
-import { drag, Due, Faces, Labels, listName, NewTask, Prio, STATE_ICONS, STATE_NAMES, Tick, type Desk } from './parts.tsx';
+import { Due, Faces, Labels, listName, NewTask, Prio, STATE_ICONS, STATE_NAMES, Tick, type Desk } from './parts.tsx';
 
 export type Group = 'list' | 'person' | 'state' | 'priority';
 interface Column { id: string; name: string; tasks: Task[]; /** What a new task here begins with. */ fresh: Partial<Task>; /** What moving here means. */ take: (id: string, from: string, before: string | null) => void }

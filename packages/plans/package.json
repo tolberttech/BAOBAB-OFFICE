@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./templates": "./src/templates.ts",
-    "./table": "./src/table.ts"
+    "./table": "./src/table.ts",
+    "./keys": "./src/keys.ts"
   },
   "dependencies": {
     "@baobab/sheets": "^0.1.0",

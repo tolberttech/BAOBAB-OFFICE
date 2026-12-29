@@ -1,19 +1,9 @@
 /** The live, shared plan. Tasks and lists are kept by id with a sorting key; people, labels, steps and comments are entries of their own, so that several people can change one task at the same time. */
 import * as Y from 'yjs';
+import { between, entries, map, order, spot, type Entry, type Map } from './keys.ts';
 import { cleanPlan, cleanTask, MAX_COMMENTS, MAX_LISTS, MAX_TASKS, newId, nextTime, today, type Color, type List, type Plan, type Step, type Task } from './model.ts';
 
 export const HERE = Symbol('changed here');
-type Map = Y.Map<any>; type Entry = [string, Map];
-/** A sorting key between two others, with a random end so that two people do not make the same one. */
-export function between(a: string | null, b: string | null): string { if (a !== null && b !== null && a >= b) b = null; let out = ''; for (let i = 0, open = b === null; ; i++) { const lo = a !== null && i < a.length ? a.charCodeAt(i) - 97 : 0, hi = open || b === null ? 26 : i < b.length ? b.charCodeAt(i) - 97 : 0, mid = (lo + hi) >> 1; if (mid > lo) return out + String.fromCharCode(97 + mid) + String.fromCharCode(98 + Math.floor(Math.random() * 25)); out += String.fromCharCode(97 + lo); if (hi > lo) open = true; } }
-const order = (all: Entry[]) => all.sort(([a, x], [b, y]) => { const p = String(x.get('k')), q = String(y.get('k')); return p < q ? -1 : p > q ? 1 : a < b ? -1 : 1; });
-const entries = (m: Map): Entry[] => [...m.entries()].filter((x): x is Entry => x[1] instanceof Y.Map);
-/** A key for what comes after place `i`. Two people can have made the same key at the same moment; those behind get new ones then. */
-function spot(list: Entry[], i: number): string {
-  i = Math.min(i, list.length - 1);
-  const key = (n: number): string | null => list[n]?.[1].get('k') ?? null, a = key(i); let end = i + 1; while (a !== null && end < list.length && key(end) === a) end++;
-  const b = key(end), k = between(a, b); let last = k; for (let n = i + 1; n < end; n++) { last = between(last, b); list[n]![1].set('k', last); } return k;
-}
 const PLAIN = ['list', 'title', 'note', 'start', 'due', 'priority', 'state', 'doneOn', 'repeat'] as const;
 /** A task as the entries of its map. */
 function parts(t: Task): Record<string, unknown> {
@@ -25,7 +15,6 @@ function task(id: string, m: Map): Task | null {
   for (const [k, v] of m.entries()) { const what = k.slice(0, 2), key = k.slice(2); if (what === 'p:') people.push({ id: key, name: v }); else if (what === 'l:') labels.push(key); else if (what === 'f:') files.push({ id: key, title: v }); else if (what === 's:') steps.push({ ...v, k: String(v?.k), id: key }); else if (what === 'c:') comments.push({ ...v, id: key }); else o[k] = v; }
   people.sort((a: any, b: any) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1)); steps.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.id < b.id ? -1 : 1)); return cleanTask({ ...o, people, labels, steps, comments, files });
 }
-const map = (o: Record<string, unknown>, k: string): Map => { const m: Map = new Y.Map(); m.set('k', k); for (const [p, v] of Object.entries(o)) m.set(p, v); return m; };
 
 /** Makes the shared plan say what `p` says: for a new plan, and to go back to a version. */
 export function fillPlan(doc: Y.Doc, p: Plan, origin: unknown = HERE) {

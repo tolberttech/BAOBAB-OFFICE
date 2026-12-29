@@ -126,6 +126,15 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - 300 questions, 200 choices, 50,000 answers or 100 MB of answers in a form. Answers do not count towards the storage shown to a person.
 - Answers waiting on a device are in that browser only. Deleting its data deletes them.
 
+## Notes
+
+- Text goes from top to bottom like in a document. It cannot be put anywhere on the page as in OneNote.
+- Drawings are made in a window and stand in the text as pictures. Handwriting is not turned into text.
+- No sound recordings, no comments on pages, and no password for a section.
+- Several people can write at once, but rights are given for the whole notebook, not for a section.
+- Notebooks of OneNote cannot be opened. A page can be pasted, or brought in through Word.
+- In Word and PDF the marks become signs before the text, and the lines or squares of the paper are left out.
+
 ## Planner
 
 - A task cannot wait for another one, and has no hours or costs.
@@ -176,6 +185,6 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - English and French. A test makes sure that no sentence is missing in French and a tour of the screens looks for English that is left, but **no native speaker has checked the French yet**; Settings says so.
 - In French, still English: the names of functions in Sheets and what they need, and the names of picture signs. Numbers can be written 1 234,56 or 1,234.56, but text that a formula makes, such as with TEXT or &, always has a point and English months.
 - A file is made in the language of the person who makes it, and is not translated afterwards.
-- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, Calendar, Forms, Planner, organisations, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
+- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, Calendar, Forms, Planner, Notes, organisations, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
 - One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.
 - No automatic backups or monitoring. [Deployment](DEPLOYMENT.md) gives a backup command that was tested.

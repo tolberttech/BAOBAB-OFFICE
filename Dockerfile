@@ -7,6 +7,7 @@ COPY packages/sheets/package.json packages/sheets/
 COPY packages/slides/package.json packages/slides/
 COPY packages/forms/package.json packages/forms/
 COPY packages/plans/package.json packages/plans/
+COPY packages/notes/package.json packages/notes/
 COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 RUN npm ci --no-audit --no-fund
@@ -28,6 +29,7 @@ COPY --from=build /app/packages/sheets packages/sheets
 COPY --from=build /app/packages/slides packages/slides
 COPY --from=build /app/packages/forms packages/forms
 COPY --from=build /app/packages/plans packages/plans
+COPY --from=build /app/packages/notes packages/notes
 COPY --from=build /app/apps/server apps/server
 COPY --from=build /app/apps/web/dist apps/web/dist
 RUN mkdir /data && chown baobab:baobab /data

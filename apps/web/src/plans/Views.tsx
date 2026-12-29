@@ -5,7 +5,8 @@ import { addDays, daysBetween, late, PRIORITIES, today, type Priority, type Stat
 import { dayName, say } from '../calendar/say.ts';
 import { language, locale, t } from '../i18n.ts';
 import { Button, IconButton } from '../ui/kit.tsx';
-import { drag, Due, Faces, Labels, listName, NewTask, Prio, shortDue, STATE_ICONS, STATE_NAMES, Tick, type Desk } from './parts.tsx';
+import { drag } from '../ui/drag.ts';
+import { Due, Faces, Labels, listName, NewTask, Prio, shortDue, STATE_ICONS, STATE_NAMES, Tick, type Desk } from './parts.tsx';
 
 // ---- A table ---------------------------------------------------------------------------------------------------------------------
 type Key = 'list' | 'title' | 'people' | 'start' | 'due' | 'priority' | 'state';

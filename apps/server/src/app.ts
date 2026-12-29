@@ -7,6 +7,8 @@ import { Readable } from 'node:stream';
 import { strToU8 } from 'fflate';
 import * as Y from 'yjs';
 import { readPlan } from '@baobab/plans';
+import { readNotebook } from '@baobab/notes';
+import { bookPaper, pagePaper } from '@baobab/notes/paper';
 import { planBook } from '@baobab/plans/table';
 import { fillDoc } from '@baobab/sheets';
 import { z } from 'zod';
@@ -51,7 +53,7 @@ const password = z.string().min(10, 'Use at least 10 characters for your passwor
 const anyPassword = z.string().min(1).max(200), code = z.string().max(40).optional();
 const id = z.uuid();
 
-const FORMATS: Record<FileInfo['kind'], string[]> = { file: [], document: ['docx', 'pdf'], spreadsheet: ['xlsx', 'csv', 'pdf'], presentation: ['pptx', 'pdf'], form: ['docx', 'pdf'], plan: ['xlsx', 'pdf'] };
+const FORMATS: Record<FileInfo['kind'], string[]> = { file: [], document: ['docx', 'pdf'], spreadsheet: ['xlsx', 'csv', 'pdf'], presentation: ['pptx', 'pdf'], form: ['docx', 'pdf'], plan: ['xlsx', 'pdf'], notebook: ['docx', 'pdf'] };
 const TYPES = { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', csv: 'text/csv; charset=utf-8', pdf: 'application/pdf' };
 /** What the browser may show itself. Never web pages or SVG pictures: they can hold programs. */
 const SHOWN: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac' };
@@ -157,10 +159,11 @@ export async function createApp(config: Config, db: Db) {
   const docx = async (file: string, doc: Y.Doc, author: string, pdf = false) => exportDocx(readDocument(doc), { asset: async (h) => (await files.asset(file, h))?.data ?? null, author, pdf });
   const picture = (file: string) => async (h: string) => (await files.asset(file, h))?.data ?? null;
   /** Any file in the form Microsoft Office reads, or with `pdf` in the form that makes the best PDF. */
-  const office = async (f: { id: string; kind: Made }, doc: Y.Doc, author: string, pdf = false): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array }> => {
+  const office = async (f: { id: string; kind: Made }, doc: Y.Doc, author: string, pdf = false, /** Only this page of a notebook. */ page?: string): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array }> => {
     if (f.kind === 'spreadsheet') return { type: 'xlsx', data: await sheets.write(doc, pdf ? 'pdf' : 'xlsx', { asset: picture(f.id) }) };
     if (f.kind === 'presentation') return { type: 'pptx', data: await exportPptx(readDeck(doc), { asset: async (h) => (await files.asset(f.id, h))?.data ?? null, author, still: pdf }) };
     if (f.kind === 'plan') { const d = new Y.Doc(); fillDoc(d, planBook(readPlan(doc))); return { type: 'xlsx', data: await sheets.write(d, pdf ? 'pdf' : 'xlsx') }; }
+    if (f.kind === 'notebook') { const n = readNotebook(doc), one = page && n.pages.find((p) => p.id === page); if (page && !one) throw new UserError(404, 'not_found', 'This page does not exist.'); return { type: 'docx', data: await exportDocx(one ? pagePaper(one) : bookPaper(n), { asset: picture(f.id), author, pdf }) }; }
     if (f.kind === 'form') return { type: 'docx', data: await exportDocx(formPaper(readForm(doc)), { asset: picture(f.id), author, pdf }) };
     return { type: 'docx', data: await docx(f.id, doc, author, pdf) };
   };
@@ -209,7 +212,7 @@ export async function createApp(config: Config, db: Db) {
     if (q.offset || q.q) return found; if (at) { const folder = await drive.folder(user.id, at, 'viewer'); return { ...found, folder, path: await drive.path(user.id, at), folders: await drive.list(user.id, 'mine', at) }; }
     return { ...found, folders: q.view === 'mine' && at === null ? await drive.list(user.id, 'mine') : q.view === 'shared' || q.view === 'trash' ? await drive.list(user.id, q.view) : [] };
   });
-  app.put('/api/files/:id', async (r) => { const { user } = await me(r); const b = z.object({ title: text(200), kind: z.enum(['document', 'spreadsheet', 'presentation', 'form', 'plan', 'file']).default('document'), folder: id.nullish() }).parse(r.body); return files.create(user.id, fileId(r), b.title, b.kind, b.folder ?? null); });
+  app.put('/api/files/:id', async (r) => { const { user } = await me(r); const b = z.object({ title: text(200), kind: z.enum(['document', 'spreadsheet', 'presentation', 'form', 'plan', 'notebook', 'file']).default('document'), folder: id.nullish() }).parse(r.body); return files.create(user.id, fileId(r), b.title, b.kind, b.folder ?? null); });
   app.get('/api/files/:id', async (r) => { const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'); await files.opened(user.id, f.id); return f; });
   app.patch('/api/files/:id', async (r) => {
     const { user } = await me(r), file = fileId(r), b = z.object({ starred: z.boolean().optional(), trashed: z.boolean().optional(), folder: id.nullable().optional(), title: text(200).optional() }).parse(r.body);
@@ -230,7 +233,7 @@ export async function createApp(config: Config, db: Db) {
     await files.access(user.id, file, 'owner');
     await live.flush(file);
     const had = (await files.people(user.id, file)).map((p) => p.id), other = await files.share(user.id, file, b.email, b.role), { title, kind } = await files.access(user.id, file, 'owner'); await live.kick(file, other);
-    if (!had.includes(other)) notices.shared(other, user.name, title, `/${{ document: 'd', spreadsheet: 's', presentation: 'p', form: 'q', plan: 't', file: 'f' }[kind]}/${file}`);
+    if (!had.includes(other)) notices.shared(other, user.name, title, `/${{ document: 'd', spreadsheet: 's', presentation: 'p', form: 'q', plan: 't', notebook: 'n', file: 'f' }[kind]}/${file}`);
     return files.people(user.id, file);
   });
   app.delete('/api/files/:id/people/:user', async (r) => {
@@ -274,10 +277,10 @@ export async function createApp(config: Config, db: Db) {
     return download(reply, o.name, 'application/octet-stream', o.data);
   });
   app.get('/api/files/:id/export', async (r, reply) => {
-    const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'), { format, sheet } = z.object({ format: z.enum(['docx', 'xlsx', 'pptx', 'csv', 'pdf']), sheet: z.string().max(64).optional() }).parse(r.query);
+    const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'), { format, sheet, page } = z.object({ page: z.string().max(64).optional(), format: z.enum(['docx', 'xlsx', 'pptx', 'csv', 'pdf']), sheet: z.string().max(64).optional() }).parse(r.query);
     if (!FORMATS[f.kind].includes(format)) throw new UserError(400, 'wrong_format', 'This kind of file cannot be saved in that format.');
     limiter.hit(`${format === 'pdf' ? 'pdf' : 'export-file'}:${user.id}`, format === 'pdf' ? 60 : 300, 3600);
-    const doc = await live.current(f.id), made = format === 'csv' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'csv', { sheet }) } : await office({ id: f.id, kind: f.kind as Made }, doc, user.name, format === 'pdf');
+    const doc = await live.current(f.id), made = format === 'csv' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'csv', { sheet }) } : await office({ id: f.id, kind: f.kind as Made }, doc, user.name, format === 'pdf', page);
     const data = format === 'pdf' ? await pdf.make(made.data, made.type) : made.data;
     await record(db, 'exported', { user: user.id, file: f.id, ip: r.ip, detail: { format } });
     return download(reply, `${f.title}.${format}`, TYPES[format], data);

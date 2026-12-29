@@ -27,6 +27,7 @@ Phase 5, Grandpa AI, needs a key with an allowance, so it waits. Until then the 
 4. **Teams**: ~~chats, groups, teams, channels, files, search, offline, calls, polls, pinned messages~~ (done).
 
 5. **Planner**, like Microsoft Planner and To Do: ~~boards, table, month, timeline, numbers, my tasks, notices~~ (done). Open: tasks of a team shown inside Teams, tasks that wait for others.
+6. **Notes**, like OneNote: ~~sections, pages, marks, drawing, links, templates, search~~ (done). Open: sound recordings, comments, handwriting to text.
 
 ## The 18 acceptance criteria
 

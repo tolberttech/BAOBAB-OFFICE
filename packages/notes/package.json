@@ -1,0 +1,17 @@
+{
+  "name": "@baobab/notes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/index.ts",
+    "./templates": "./src/templates.ts",
+    "./paper": "./src/paper.ts"
+  },
+  "dependencies": {
+    "@baobab/docs": "^0.1.0",
+    "@baobab/plans": "^0.1.0",
+    "yjs": "^13.6.33"
+  }
+}

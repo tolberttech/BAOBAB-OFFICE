@@ -17,7 +17,7 @@
     "build": "npm run build -w @baobab/web",
     "start": "node --disable-warning=ExperimentalWarning apps/server/src/main.ts",
     "admin": "node --disable-warning=ExperimentalWarning apps/server/src/admin.ts",
-    "typecheck": "tsc -p packages/docs && tsc -p packages/sheets && tsc -p packages/slides && tsc -p packages/calendar && tsc -p packages/forms && tsc -p packages/plans && tsc -p apps/server && tsc -p apps/web && tsc -p .",
+    "typecheck": "tsc -p packages/docs && tsc -p packages/sheets && tsc -p packages/slides && tsc -p packages/calendar && tsc -p packages/forms && tsc -p packages/plans && tsc -p packages/notes && tsc -p apps/server && tsc -p apps/web && tsc -p .",
     "test": "node --disable-warning=ExperimentalWarning --test \"packages/*/test/*.test.ts\" \"apps/*/test/*.test.ts\"",
     "test:e2e": "playwright test",
     "check": "npm run typecheck && npm test && npm run build && npm run test:e2e",
