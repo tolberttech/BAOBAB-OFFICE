@@ -47,6 +47,9 @@ export interface Filter { range: string; keep: Record<number, string[]> }
 /** A picture over the cells. Its bytes are kept apart, named by their contents. */
 export interface Picture { id: string; asset: string; x: number; y: number; w: number; h: number; /** What it shows, for people who cannot see it. */ alt: string }
 
+/** Filter buttons over the cells: for a column of the sheet's filter, or for a field of the pivot table whose formula stands at `pivot`, such as `Sheet2!A1`. */
+export interface Slicer { id: string; x: number; y: number; w: number; h: number; column?: number; pivot?: string; field?: string }
+
 export type TableLook = 'blue' | 'green' | 'gold' | 'purple' | 'grey' | 'plain';
 /** The colour of the heading and of every second row. */
 export const TABLE_LOOKS: Record<TableLook, [string, string]> = { blue: ['#1b63d1', '#e8f0fd'], green: ['#1d7a46', '#e7f4ec'], gold: ['#8a5a00', '#fdf4dc'], purple: ['#6b3fa0', '#f2ebfa'], grey: ['#44546a', '#eef1f5'], plain: ['', '#f3f4f6'] };
@@ -63,7 +66,7 @@ export interface Sheet {
   cells: Record<string, Cell>;
   colInfo: Record<number, Line>; rowInfo: Record<number, Line>;
   merges: string[]; frozen: { rows: number; cols: number };
-  charts: Chart[]; rules: Rule[]; lists: ListRule[]; filter?: Filter; color?: string; hidden?: 1; notes?: Note[]; tables?: Table[]; pictures?: Picture[];
+  charts: Chart[]; rules: Rule[]; lists: ListRule[]; filter?: Filter; color?: string; hidden?: 1; notes?: Note[]; tables?: Table[]; pictures?: Picture[]; slicers?: Slicer[];
   /** Set when the sheet is locked. `open` are the cells that people may still fill in. */ protect?: { open: string[] };
 }
 export interface Workbook { meta: { title: string }; sheets: Sheet[]; names: Record<string, string> }

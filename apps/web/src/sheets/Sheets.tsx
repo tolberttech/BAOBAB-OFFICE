@@ -19,6 +19,7 @@ import { NamesPanel } from './Names.tsx';
 import { NotesPanel } from './Notes.tsx';
 import { makePivot, pivotHere, PivotPanel, showBehind } from './Pivot.tsx';
 import { Toolbar } from './Toolbar.tsx';
+import { SlicerView } from './Slicers.tsx';
 import { choosePicture, pictureBytes, PicturePanel, PictureView, putPicture } from './Pictures.tsx';
 import { TableDialog, TablePanel } from './Tables.tsx';
 import { DuplicatesDialog, EntryDialog, LinkDialog, LockDialog, SeekDialog, SparkDialog, SplitDialog, type Tool } from './Tools.tsx';
@@ -101,7 +102,9 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   };
   // The panel takes room from the sheet, so bring the whole chart or picture into what is left.
   const reveal = () => {
-      setTimeout(() => { const el = document.querySelector('.on-sheet.on')?.getBoundingClientRect(), g = document.querySelector('.sheet-area .grid'), b = g?.getBoundingClientRect(); if (el && b) g!.scrollBy(Math.max(0, Math.min(el.right + 24 - b.right, el.left - b.left - 60)), Math.max(0, Math.min(el.bottom + 24 - b.bottom, el.top - b.top - 40))); }, 60);
+      const near = () => { const el = document.querySelector('.on-sheet.on')?.getBoundingClientRect(), g = document.querySelector('.sheet-area .grid'), b = g?.getBoundingClientRect(); if (el && b) g!.scrollBy(Math.max(0, Math.min(el.right + 24 - b.right, el.left - b.left - 60)), Math.max(0, Math.min(el.bottom + 24 - b.bottom, el.top - b.top - 40))); return !!el; };
+      // What is out of sight is not drawn, so the sheet first goes to about the right place.
+      setTimeout(() => { if (near()) return; const id = desk.chart, on = desk.s, x = on && [...book.charts(on), ...book.picturesOf(on), ...book.slicersOf(on)].find((o) => o.id === id); if (!x) return; document.querySelector('.sheet-area .grid')?.scrollTo(Math.max(0, x.x - 20) * zoom, Math.max(0, x.y - 20) * zoom); setTimeout(near, 80); }, 60);
   };
   const picture = async (blob?: Blob) => { const id = blob ? await putPicture(desk, file, blob) : await choosePicture(desk, file); if (id) { setPanel('picture'); reveal(); } };
   const comment = () => { setWriting(true); setPanel('notes'); };
@@ -112,6 +115,8 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     if (k !== 'Tab') leaving.current = false;
     const arrow = ({ ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] } as Record<string, [number, number]>)[k];
     if (desk.chart) {
+      const button = book.slicersOf(s).find((x) => x.id === desk.chart); if (button && editable && (k === 'Delete' || k === 'Backspace')) { take(() => { desk.run(() => book.removeSlicer(button.id)); desk.pickChart(null); }); return; }
+      if (button && editable && arrow && !ctrl) { take(() => desk.run(() => book.updateSlicer(button.id, e.shiftKey ? { w: Math.max(120, button.w + arrow[1] * 10), h: Math.max(80, button.h + arrow[0] * 10) } : { x: Math.max(0, button.x + arrow[1] * 10), y: Math.max(0, button.y + arrow[0] * 10) }))); return; }
       const c = book.charts(s).find((x) => x.id === desk.chart) ?? book.picturesOf(s).find((x) => x.id === desk.chart), seen = c && 'asset' in c;
       if (k === 'Delete' || k === 'Backspace') { if (!editable) return; take(() => { desk.run(() => (seen ? book.removePicture(desk.chart!) : book.removeChart(s, desk.chart!))); desk.pickChart(null); }); return; }
       if (k === 'Escape') { leaving.current = true; take(() => desk.pickChart(null)); return; }
@@ -167,6 +172,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   const over = (p: Pane) => <>
     {book.charts(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={t('Change the chart {name}', { name: c.title || t(KIND_NAMES[c.kind]) })} least={[160, 120]} zoom={zoom} onOpen={() => setPanel('chart')} onChange={(x) => book.updateChart(s, c.id, x)} onFocusBack={back}>{(w, h) => <ChartView book={book} on={c.on} q={c.q} chart={c} w={w} h={h} />}</OnSheet>)}
     {book.picturesOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={c.alt ? t('Change the picture {name}', { name: c.alt }) : t('Change the picture')} ratio zoom={zoom} onOpen={() => setPanel('picture')} onChange={(x) => book.updatePicture(c.id, x)} onFocusBack={back}>{() => <PictureView file={file} p={c} />}</OnSheet>)}
+    {book.slicersOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} least={[120, 80]} zoom={zoom} onChange={(x) => book.updateSlicer(c.id, x)} onFocusBack={back}>{() => <SlicerView desk={desk} s={s} x={c} />}</OnSheet>)}
     {y && y.where === 'cell' && y.sheet === s.id && inside(p, y.r, y.c) && <TextBox desk={desk} where="cell" style={editorBox(desk, s, y.r, y.c, p)} />}
   </>;
   return (
@@ -186,7 +192,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
         </div>
         {panel && <aside className="panel-side"><header><h2>{{ chart: t('Chart'), rules: t('Colour rules'), functions: t('Functions'), versions: t('Versions'), pivot: t('Pivot table'), notes: t('Comments'), names: t('Names'), table: t('Table'), picture: t('Picture') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
           {panel === 'chart' && <ChartPanel desk={desk} />}{panel === 'picture' && <PicturePanel desk={desk} file={file} />}{panel === 'rules' && <RulesPanel desk={desk} />}{panel === 'functions' && <FunctionsPanel desk={desk} />}
-          {panel === 'pivot' && <PivotPanel desk={desk} />}{panel === 'table' && <TablePanel desk={desk} onMake={() => setDialog('table')} />}{panel === 'names' && <NamesPanel desk={desk} />}{panel === 'notes' && <NotesPanel desk={desk} user={user} owner={role === 'owner'} writing={writing} onWriting={setWriting} />}
+          {panel === 'pivot' && <PivotPanel desk={desk} onButtons={reveal} />}{panel === 'table' && <TablePanel desk={desk} onButtons={reveal} onMake={() => setDialog('table')} />}{panel === 'names' && <NamesPanel desk={desk} />}{panel === 'notes' && <NotesPanel desk={desk} user={user} owner={role === 'owner'} writing={writing} onWriting={setWriting} />}
           {panel === 'versions' && <Versions<Workbook> session={session} editable={editable} connected={state.connected} preview={(c) => <Preview content={c} />} restore={(c) => fillDoc(session.doc, c)} />}
         </aside>}
         <nav className="rail" aria-label={t('Panels')}>
@@ -196,7 +202,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       </div>
       <Status desk={desk} s={s} zoom={zoom} onZoom={setZoom} />
       {menu && <Floating at={menu} label={t('Cells')} menu onClose={() => { setMenu(null); back(); }}>{cells}</Floating>}
-      {filter && <Floating at={filter.at} label={t('Filter')} onClose={() => { setFilter(null); back(); }}><FilterMenu desk={desk} c={filter.c} onClose={() => { setFilter(null); back(); }} /></Floating>}
+      {filter && <Floating at={filter.at} label={t('Filter')} onClose={() => { setFilter(null); back(); }}><FilterMenu desk={desk} c={filter.c} onButtons={reveal} onClose={() => { setFilter(null); back(); }} /></Floating>}
       {list && <Floating at={list} label={t('Choices')} menu onClose={() => { setList(null); back(); }}>{(book.listAt(s, sel.r, sel.c) ?? []).map((x) => <MenuItem key={x} onClick={() => desk.run(() => book.type(s, sel.r, sel.c, x))}>{x}</MenuItem>)}</Floating>}
       {Asked && <Asked desk={desk} onClose={() => { setDialog(null); back(); }} />}{(dialog === 'rows' || dialog === 'cols') && <SizeDialog desk={desk} axis={dialog} onClose={() => { setDialog(null); back(); }} />}
       {printing && <div className="print-area"><PrintSheet book={book} s={s} />{book.charts(s).map((c) => <ChartView key={c.id} book={book} on={c.on} q={c.q} chart={c} w={Math.min(c.w, 680)} h={c.h} />)}{book.picturesOf(s).map((p) => <div key={p.id} className="print-picture" style={{ width: Math.min(p.w, 680) }}><PictureView file={file} p={p} /></div>)}</div>}
@@ -215,7 +221,7 @@ interface Box { x: number; y: number; w: number; h: number }
 /** Another size for a picture, which keeps its shape. */
 const scaled = (b: Box, w: number) => { const f = Math.max(16 / Math.min(b.w, b.h), Math.min(4000 / Math.max(b.w, b.h), w / b.w)); return { w: Math.round(b.w * f), h: Math.round(b.h * f) }; };
 /** A chart or a picture over the cells, which can be moved and made larger. */
-function OnSheet({ desk, item: c, name, ratio, least = [16, 16], zoom, onOpen, onChange, onFocusBack, children }: { desk: Desk; item: Box & { id: string }; name: string; ratio?: boolean; least?: [number, number]; zoom: number; onOpen: () => void; onChange: (x: Partial<Box>) => void; onFocusBack: () => void; children: (w: number, h: number) => ReactNode }) {
+function OnSheet({ desk, item: c, name, ratio, least = [16, 16], zoom, onOpen, onChange, onFocusBack, children }: { desk: Desk; item: Box & { id: string }; name?: string; ratio?: boolean; least?: [number, number]; zoom: number; onOpen?: () => void; onChange: (x: Partial<Box>) => void; onFocusBack: () => void; children: (w: number, h: number) => ReactNode }) {
   const [live, setLive] = useState<Partial<Record<'x' | 'y' | 'w' | 'h', number>> | null>(null), on = desk.chart === c.id, at = { x: c.x, y: c.y, w: c.w, h: c.h, ...live };
   const drag = (e: React.PointerEvent, size: boolean) => {
     if (e.button !== 0) return;
@@ -229,7 +235,7 @@ function OnSheet({ desk, item: c, name, ratio, least = [16, 16], zoom, onOpen, o
   return (
     <div data-own className={`on-sheet${on ? ' on' : ''}${ratio ? ' bare' : ''}`} style={{ left: at.x, top: at.y, width: at.w, height: at.h }} onPointerDown={(e) => drag(e, false)} onDoubleClick={onOpen}>
       {children(at.w, at.h)}
-      <button type="button" className="chart-open" onPointerDown={(e) => e.stopPropagation()} onClick={() => { desk.pickChart(c.id); onOpen(); }} aria-label={name}><Pencil /></button>
+      {onOpen && <button type="button" className="chart-open" onPointerDown={(e) => e.stopPropagation()} onClick={() => { desk.pickChart(c.id); onOpen(); }} aria-label={name}><Pencil /></button>}
       {on && desk.editable && <span className="grip" style={{ left: at.w, top: at.h }} onPointerDown={(e) => drag(e, true)} />}
     </div>
   );

@@ -1,11 +1,11 @@
 /** Baobab document → DOCX. Runs in the browser (so exporting works offline) and on the server. */
 import {
-  AlignmentType, BorderStyle, CommentRangeEnd, CommentRangeStart, CommentReference, Document, ExternalHyperlink, Footer, FootnoteReferenceRun, Header, HeadingLevel, ImageRun, ImportedXmlComponent,
-  LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, Paragraph, SectionType, ShadingType, Tab, Table, TableCell, TableLayoutType, TableOfContents, TableRow, TextRun,
+  AlignmentType, Bookmark, BorderStyle, CommentRangeEnd, CommentRangeStart, CommentReference, Document, ExternalHyperlink, Footer, FootnoteReferenceRun, Header, HeadingLevel, ImageRun, ImportedXmlComponent, InternalHyperlink,
+  LeaderType, LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, PageReference, Paragraph, SectionType, ShadingType, Tab, Table, TableCell, TableLayoutType, TableOfContents, TableRow, TabStopType, TextRun,
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { cleanEntry, hintOf, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, safeLink, type DocumentContent, type Node } from '../index.ts';
+import { choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
@@ -23,6 +23,16 @@ class Tracked extends XmlComponent {
 }
 class FieldAttributes extends XmlAttributeComponent<{ instr: string }> { protected override readonly xmlKeys = { instr: 'w:instr' }; }
 class MergeField extends XmlComponent { constructor(name: string, run: XmlComponent) { super('w:fldSimple'); this.root.push(new FieldAttributes({ instr: ` MERGEFIELD "${name.replace(/"/g, '')}" ` }), run); } }
+class FieldMark extends XmlComponent { constructor(kind: string) { super('w:fldChar'); this.root.push(new FieldKind({ kind })); } }
+class FieldKind extends XmlAttributeComponent<{ kind: string }> { protected override readonly xmlKeys = { kind: 'w:fldCharType' }; }
+class FieldWords extends XmlComponent { constructor(words: string) { super('w:instrText'); this.root.push(new KeepSpaces({ space: 'preserve' }), words); } }
+class KeepSpaces extends XmlAttributeComponent<{ space: string }> { protected override readonly xmlKeys = { space: 'xml:space' }; }
+/** The pieces of an IF field of Word. The columns in it are fields of their own. */
+function ifField(c: Choice): (XmlComponent | string)[] {
+  const mark = (k: string) => new FieldMark(k), column = (name: string) => [mark('begin'), new FieldWords(` MERGEFIELD "${printable(name).replace(/["\\]/g, '')}" `), mark('end')], safe = (s: string) => printable(s).replace(/[\\"]/g, '\\$&');
+  const words = (s: string) => s.split(/(\{[^{}]{1,100}\})/).flatMap((x) => (/^\{[^{}]+\}$/.test(x) ? column(x.slice(1, -1)) : x ? [new FieldWords(safe(x))] : [])), sign = { is: '=', not: '<>', has: '=', filled: '<>', empty: '=', more: '>', less: '<' }[c.test], value = !needsValue(c.test) ? '' : c.test === 'has' ? `*${safe(c.value)}*` : safe(c.value);
+  return [mark('begin'), new FieldWords(' IF '), ...column(c.name), new FieldWords(` ${sign} "${value}" "`), ...words(c.yes), new FieldWords('" "'), ...words(c.no), new FieldWords('" '), mark('separate'), fieldText({ ...c }), mark('end')];
+}
 class FieldContent extends XmlComponent { constructor(run: XmlComponent) { super('w:sdtContent'); this.root.push(run); } }
 /** A form field, which Word calls a content control. */
 class FormField extends XmlComponent { constructor(about: XmlComponent, run: XmlComponent) { super('w:sdt'); this.root.push(about, new FieldContent(run)); } }
@@ -108,6 +118,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         const href = safeLink(n.marks?.find((m) => m.type === 'link')?.attrs?.href);
         out.push(href ? new ExternalHyperlink({ link: href, children: [run] }) : run);
       } else if (n.type === 'hardBreak') out.push(tracked(n, new TextRun({ break: 1 })));
+      else if (n.type === 'field' && choiceOf(n.attrs)) { const all = options.pdf || n.marks?.some((m) => m.type === 'deletion') ? [fieldText(n.attrs)] : ifField(choiceOf(n.attrs)!); for (const x of all) out.push(tracked(n, new TextRun({ ...runOptions(n, around), children: [typeof x === 'string' ? printable(x) : x as unknown as string] }))); }
       else if (n.type === 'field') { const name = printable(String(n.attrs?.name ?? '')); out.push(new MergeField(name, tracked(n, new TextRun({ ...runOptions(n, around), text: `«${name}»` })) as unknown as XmlComponent) as unknown as ParagraphChild); }
       else if (n.type === 'entry') {
         const e = cleanEntry(n.attrs), empty = !e.value && e.kind !== 'check', words = empty ? (options.pdf ? '\u2002'.repeat({ text: 38, date: 18, choice: 18, check: 0 }[e.kind]) : hintOf(e, before) || PROMPTS[e.kind]) : entryText(e), gone = n.marks?.some((m) => m.type === 'deletion');
@@ -150,11 +161,13 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     };
   };
 
+  // LibreOffice counts pages for the reference to a bookmark, but not for the entries of a table of contents.
+  const marked = new Map(options.pdf && [...walk(doc)].some((n) => n.type === 'tableOfContents') ? [...walk(doc)].filter((n) => n.type === 'heading' && (Number(n.attrs?.level) || 1) <= 3 && plainText(n)).map((n, i) => [n, `_Toc${i + 1}`] as const) : []);
   const blocks = async (nodes: Node[] | undefined, around: Around): Promise<(Paragraph | Table | TableOfContents)[]> => {
     const out: (Paragraph | Table | TableOfContents)[] = [];
     for (const n of nodes ?? []) switch (n.type) {
       case 'paragraph': out.push(new Paragraph({ ...paragraphOptions(n, around), children: await inline(n.content, around) })); break;
-      case 'heading': out.push(new Paragraph({ ...paragraphOptions(n, around), heading: LEVELS[(Number(n.attrs?.level) || 1) - 1], children: await inline(n.content, around) })); break;
+      case 'heading': out.push(new Paragraph({ ...paragraphOptions(n, around), heading: LEVELS[(Number(n.attrs?.level) || 1) - 1], children: marked.has(n) ? [new Bookmark({ id: marked.get(n)!, children: await inline(n.content, around) })] : await inline(n.content, around) })); break;
       case 'blockquote': out.push(...await blocks(n.content, { ...around, quote: true })); break;
       case 'codeBlock':
         for (const line of (n.content ?? []).map((c) => c.text ?? '').join('').split('\n')) out.push(new Paragraph({ style: 'Code', children: [new TextRun({ children: withTabs(line) })] }));
@@ -164,6 +177,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       case 'pageBreak': case 'sectionBreak': out.push(new Paragraph({ spacing: { before: 0, after: 0 }, children: [new PageBreak()] })); break;
       case 'tableOfContents':
         out.push(new Paragraph({ style: 'TOCHeading', children: [new TextRun('Contents')] }));
+        if (options.pdf) { for (const [h, id] of marked) out.push(new Paragraph({ style: `TOC${Number(h.attrs?.level) || 1}`, tabStops: [{ type: TabStopType.RIGHT, position: Math.round(around.width * 15), leader: LeaderType.DOT }], children: [new InternalHyperlink({ anchor: id, children: [new TextRun({ children: [printable(plainText(h)), new Tab()] }), new PageReference(id, { hyperlink: true })] })] })); break; }
         out.push(new TableOfContents('Contents', { hyperlink: true, headingStyleRange: '1-3', cachedEntries: outline(doc).filter((h) => h.level <= 3).map((h) => ({ title: printable(h.text), level: h.level })) }));
         break;
       case 'bibliography': for (const e of sources.entries) out.push(new Paragraph({ indent: { left: 480, hanging: 480 }, children: e.runs.map((r) => new TextRun({ text: printable(r.text), italics: r.italic })) })); break;

@@ -56,6 +56,9 @@ const byValue = (a: Value, b: Value) => { const k = (v: Value) => (v === null ||
 /** The different values of a field, for choosing which to keep. */
 export function pivotItems(g: Grid, field: string): Scalar[] { const read = reader(g, headers(g), field), seen = new Map<string, Value>(); for (let r = 1; r < g.rows; r++) { const x = read(r); if (!seen.has(x.key)) seen.set(x.key, x.v); } return [...seen.values()].filter((v): v is Scalar => v !== null && v !== '' && !isError(v)).sort(byValue); }
 
+/** Whether rows that pass the filters hold a value of a field. */
+export function pivotHas(g: Grid, field: string, filters: Pivot['filters']): (v: Scalar) => boolean { const names = headers(g), read = reader(g, names, field), sieve = filters.map((f) => ({ read: reader(g, names, f.field), keep: new Set(f.keep.map((v) => lookupKey(v))) })), seen = new Set<string>(); for (let r = 1; r < g.rows; r++) if (sieve.every((f) => f.keep.has(f.read(r).key))) seen.add(read(r).key); return (v) => seen.has(lookupKey(v)); }
+
 interface Node { item: Item | null; at: number[]; children: Node[] }
 const HEAD: Style = { b: 1, fill: '#dbe7f5' }, SUB: Style = { b: 1, fill: '#f1f5fa' }, TOTAL: Style = { b: 1, fill: '#e6eef8', bt: 'thin #7a93b2' };
 const texts = (a: Arg | undefined): string[] => (a === undefined || a === null ? [] : [...each(a)].filter((v) => v !== null && v !== '').map((v) => { if (isError(v)) throw v; return valueText(v).trim(); }));

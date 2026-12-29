@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { bookOf, CHART_KINDS, FormulaSyntax, FUNCTIONS, parseRange, rangeName, SheetError, type IconSet, type RuleKind, type Style, type Workbook } from '@baobab/sheets';
 import { t } from '../i18n.ts';
+import { putSlicer } from './Slicers.tsx';
 import { Button, Dialog, Field, IconButton } from '../ui/kit.tsx';
 import { KIND_NAMES } from './Chart.tsx';
 import { Desk, type Found } from './desk.ts';
@@ -66,12 +67,12 @@ export function FindBar({ desk, onClose }: { desk: Desk; onClose: () => void }) 
   );
 }
 
-export function FilterMenu({ desk, c, onClose }: { desk: Desk; c: number; onClose: () => void }) {
+export function FilterMenu({ desk, c, onButtons, onClose }: { desk: Desk; c: number; onButtons: () => void; onClose: () => void }) {
   const s = desk.s!, { book } = desk, all = useMemo(() => book.choices(s, c), []), kept = s.filter?.keep.get(c), [on, setOn] = useState(() => new Set(kept ?? all)), [q, setQ] = useState(''), shown = all.filter((x) => x.toLowerCase().includes(q.toLowerCase()));
   const sort = (down: boolean) => { desk.select(s.filter!.q.r1, c); desk.sort(down); onClose(); };
   return (
     <div className="filter-menu">
-      <div className="menu"><button type="button" onClick={() => sort(false)}>{t('Sort A to Z')}</button><button type="button" onClick={() => sort(true)}>{t('Sort Z to A')}</button></div>
+      <div className="menu"><button type="button" onClick={() => sort(false)}>{t('Sort A to Z')}</button><button type="button" onClick={() => sort(true)}>{t('Sort Z to A')}</button><button type="button" onClick={() => { if (putSlicer(desk, { columns: [c] })) onButtons(); onClose(); }}>{t('Put filter buttons on the sheet')}</button></div>
       <input autoFocus aria-label={t('Find a value')} placeholder={t('Find a value')} value={q} onChange={(e) => setQ(e.target.value)} />
       <label className="check"><input type="checkbox" checked={shown.length > 0 && shown.every((x) => on.has(x))} onChange={(e) => setOn(new Set(e.target.checked ? [...on, ...shown] : [...on].filter((x) => !shown.includes(x))))} /><b>{t('All')}</b></label>
       <div className="filter-values" tabIndex={0} role="group" aria-label={t('Values to show')}>{shown.slice(0, 500).map((x) => <label key={x} className="check"><input type="checkbox" checked={on.has(x)} onChange={() => { const next = new Set(on); if (!next.delete(x)) next.add(x); setOn(next); }} />{x || t('(empty)')}</label>)}{shown.length > 500 && <p className="hint">{t('{n} more. Type above to find one.', { n: shown.length - 500 })}</p>}</div>

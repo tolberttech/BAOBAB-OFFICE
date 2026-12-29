@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strFromU8, unzipSync } from 'fflate';
-import { cited, cleanSource, DEFAULT_META, fieldsOf, letterFor, merge, peopleOf, plainText, readBibtex, type CiteStyle, type Node } from '../src/index.ts';
+import { cited, cleanSource, DEFAULT_META, fieldsOf, holds, letterFor, merge, peopleOf, plainText, readBibtex, type CiteStyle, type Mark, type Node, type Test } from '../src/index.ts';
 import { exportDocx, importDocx } from '../src/docx/index.ts';
 
 const src = (o: object) => cleanSource({ kind: 'book', ...o })!, text = (t: string, ...marks: NonNullable<Node['marks']>): Node => ({ type: 'text', text: t, ...(marks.length ? { marks } : {}) }), p = (...content: Node[]): Node => ({ type: 'paragraph', content }), doc = (...content: Node[]): Node => ({ type: 'doc', content }), field = (name: string): Node => ({ type: 'field', attrs: { name } });
@@ -32,6 +32,14 @@ test('mail merge fills every letter, and lines without words close up', () => {
   const { columns, people } = peopleOf([[], ['First name', 'Street', 'Box ', '', 'Box'], ['Ama', 'High St\nKumasi', '', 'x', 'y'], ['', '', ''], ['Kofi', 'Ring Rd', 'PO 5']]); assert.deepEqual(columns, ['First name', 'Street', 'Box']); assert.equal(people.length, 2);
   const letter = doc(p(text('Dear '), { ...field('first_name'), marks: [{ type: 'bold' }] }, text(',')), p(field('Street')), p(field('Box')), p(), p(text('Bye '), field('Nobody'))); assert.deepEqual(fieldsOf(letter), ['first_name', 'Street', 'Box', 'Nobody']);
   assert.equal(plainText(letterFor(letter, people[0]!)), 'Dear Ama,\nHigh St\nKumasi\nBye'); const made = merge(letter, people); assert.equal(made.content!.filter((n) => n.type === 'pageBreak').length, 1); assert.match(plainText(made), /Dear Kofi,\nRing Rd\nPO 5/); assert.deepEqual(made.content![0]!.content![1], { type: 'text', text: 'Ama', marks: [{ type: 'bold' }] }); assert.equal(letterFor(doc(p(field('x'))), {}).content!.length, 1);
+});
+
+test('words that depend on the list', async () => {
+  const p1 = { City: 'Accra', Title: 'Dr', 'Last name': 'Mensah', Owes: '1,250' }, p2 = { City: 'kumasi', Title: '', 'Last name': 'Boateng', Owes: '80' }, is = (name: string, test: Test, value = '') => [holds(p1, { name, test, value }), holds(p2, { name, test, value })];
+  assert.deepEqual([is('city', 'is', 'KUMASI'), is('City', 'not', 'Accra'), is('City', 'has', 'cc'), is('Title', 'filled'), is('Title', 'empty'), is('Owes', 'more', '100'), is('Owes', 'less', '100'), is('Owes', 'is', '1250'), is('Owes', 'more', 'x'), is('Nobody', 'is', 'x'), is('City', 'has', '')], [[false, true], [false, true], [true, false], [true, false], [false, true], [true, false], [false, true], [true, false], [false, false], [false, false], [false, false]]);
+  const either = (attrs: object, marks?: Mark[]) => ({ type: 'field', attrs, ...(marks ? { marks } : {}) }), d = doc(p(text('Dear '), either({ name: 'Title', test: 'filled', value: '', yes: '{Title} {Last name}', no: 'friend "of" \\ ours' }, [{ type: 'bold' }]), text(',')), p(either({ name: 'Owes', test: 'more', value: '100', yes: 'Please pay {Owes}.', no: '' })), p(either({ name: 'City', test: 'has', value: 'cc', yes: 'Coast', no: 'Inland' }), field('City')));
+  assert.equal(plainText(letterFor(d, p1)), 'Dear Dr Mensah,\nPlease pay 1,250.\nCoastAccra'); assert.equal(plainText(letterFor(d, p2)), 'Dear friend "of" \\ ours,\nInlandkumasi'); assert.deepEqual(fieldsOf(d), ['Title', 'Last name', 'Owes', 'City']); assert.match(plainText(d), /«Owes > 100: Please pay \{Owes\}\. \| –»/);
+  const back = await importDocx(await exportDocx({ doc: d, meta: DEFAULT_META, comments: [] }, { asset: async () => null })); assert.deepEqual(back.warnings, []); assert.deepEqual(back.doc, d);
 });
 
 test('fields, columns and sources in Word files', async () => {

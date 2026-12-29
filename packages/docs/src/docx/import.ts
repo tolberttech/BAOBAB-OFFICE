@@ -5,7 +5,7 @@
  * The caller keeps the original file, so nothing is ever truly lost.
  */
 import { unzipSync, strFromU8 } from 'fflate';
-import { cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
+import { type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
 import { readOmml } from './omml.ts';
 import { mathSource } from '../math.ts';
@@ -15,6 +15,12 @@ export interface ImportResult extends DocumentContent { assets: Map<string, Uint
 export class DocxError extends Error {}
 
 const mergeName = (instr: string) => { const m = /^\s*MERGEFIELD\s+(?:"([^"]+)"|(\S+))/i.exec(instr); return m ? (m[1] ?? m[2]!).slice(0, 100) : null; };
+/** An IF field about a column, with that column written as {Name}. Other IF fields keep what they show. */
+function ifChoice(instr: string): Choice | null {
+  const word = String.raw`(?:"((?:[^"\\]|\\.)*)"|([^\s"]+))`, m = new RegExp(String.raw`^\s*IF\s+"?\{([^{}]+)\}"?\s*(=|<>|>|<)\s*${word}\s+${word}(?:\s+${word})?\s*(?:\\\*\s*\w+\s*)*$`, 'is').exec(instr); if (!m) return null;
+  const s = (i: number) => (m[i] ?? m[i + 1] ?? '').replace(/\\(.)/gs, '$1'), value = s(3), sign = m[2]!, part = /^\*([^*?]+)\*$/.exec(value); if (/\{/.test(value) || (part && sign !== '=') || (!part && /[*?]/.test(value))) return null;
+  return choiceOf({ name: m[1], test: part ? 'has' : sign === '=' ? (value ? 'is' : 'empty') : sign === '<>' ? (value ? 'not' : 'filled') : sign === '>' ? 'more' : 'less', value: part ? part[1] : value, yes: s(5), no: s(7) });
+}
 const LIMIT_BYTES = 200 * 1024 * 1024, LIMIT_ENTRIES = 5000;
 
 const WARNINGS = {
@@ -106,7 +112,7 @@ class Importer {
   /** Suggested changes around the place that is being read. */
   private changes: Mark[] = [];
   private commentIds = new Map<string, string>();
-  private fields: { instr: string; showing: boolean; form?: El; list?: Node[]; at?: number }[] = [];
+  private fields: { instr: string; showing: boolean; form?: El; list?: Node[]; at?: number; choice?: Choice | null }[] = [];
   private meta: Meta = { ...DEFAULT_META };
   private relations = new Map<string, Map<string, { type: string; target: string; external: boolean }>>();
 
@@ -481,13 +487,13 @@ class Importer {
         if (c.name === 'fldChar') {
           const type = c.attrs.fldCharType;
           if (type === 'begin') { this.fields.push({ instr: '', showing: false, form: child(c, 'ffData'), list: ctx.inline, at: ctx.inline.length }); } else if (type === 'separate' && this.fields.at(-1)) {
-            this.fields.at(-1)!.showing = true;
-          } else if (type === 'end') { const f = this.fields.pop(); if (f && /^\s*TOC\b/.test(f.instr)) ctx.onToc(); if (f) this.oldEntry(f, ctx.inline); const name = f && mergeName(f.instr); if (name) push({ type: 'field', attrs: { name }, ...(marks.length ? { marks } : {}) }); }
+            const f = this.fields.at(-1)!; f.showing = true; f.choice = ifChoice(f.instr);
+          } else if (type === 'end') { const f = this.fields.pop(); if (f && /^\s*TOC\b/.test(f.instr)) ctx.onToc(); if (f) this.oldEntry(f, ctx.inline); const name = f && mergeName(f.instr), outer = this.fields.at(-1), choice = f && (f.choice ?? (f.showing ? null : ifChoice(f.instr))); if (name && outer && !outer.showing) outer.instr += `{${name}}`; else if (this.fields.some((x) => x.choice)) { /* What another field shows. */ } else if (choice) push({ type: 'field', attrs: { ...choice }, ...(marks.length ? { marks } : {}) }); else if (name) push({ type: 'field', attrs: { name }, ...(marks.length ? { marks } : {}) }); }
           continue;
         }
         if (c.name === 'instrText') { if (this.fields.at(-1)) this.fields.at(-1)!.instr += textOf(c); continue; }
         // What a merge field shows is only its own name, or the last person's.
-        if (this.fields.some((f) => !f.showing || mergeName(f.instr))) continue;
+        if (this.fields.some((f) => !f.showing || f.choice || mergeName(f.instr))) continue;
         switch (c.name) {
           case 't': case 'delText': text(textOf(c)); break;
           case 'tab': case 'ptab': text('\t'); break;

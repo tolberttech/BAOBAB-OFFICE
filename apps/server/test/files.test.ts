@@ -152,6 +152,12 @@ test('export to PDF', { skip: !existsSync('/usr/bin/soffice') && 'LibreOffice is
   assert.equal(pdf.bytes.subarray(0, 5).toString(), '%PDF-');
 });
 
+test('the contents of a PDF have the right page numbers, and lead there', { skip: !existsSync('/usr/bin/soffice') && 'LibreOffice is not installed' }, async () => {
+  const h = (level: number, text: string) => ({ type: 'heading', attrs: { level }, content: [{ type: 'text', text }] }), cut = { type: 'pageBreak' }, content = { doc: { type: 'doc', content: [{ type: 'tableOfContents' }, cut, h(1, 'Water'), cut, cut, h(2, 'Boreholes'), cut, h(1, 'Roads')] }, meta: DEFAULT_META, comments: [] };
+  const made = await new PdfMaker('/usr/bin/soffice').make(await exportDocx(content, { asset: async () => null, pdf: true }), 'docx'), { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs'), pdf = await getDocument({ data: new Uint8Array(made), verbosity: 0 }).promise, page = await pdf.getPage(1);
+  const words = (await page.getTextContent()).items.map((i) => ('str' in i ? i.str : '')).join('').replace(/[.\s]+/g, ''); assert.equal(words, 'ContentsWater2Boreholes4Roads5'); assert.ok((await page.getAnnotations()).filter((a) => a.subtype === 'Link').length >= 3);
+});
+
 test('a form becomes a PDF that can be filled in, with the answers given so far as words', { skip: !existsSync('/usr/bin/soffice') && 'LibreOffice is not installed' }, async () => {
   const ask = (kind: string, label: string, value = '', options: string[] = []) => ({ type: 'paragraph', content: [{ type: 'text', text: `${label}: ` }, { type: 'entry', attrs: { kind, label, value, options } }] });
   const docx = await exportDocx({ doc: { type: 'doc', content: [ask('text', 'Name', 'Ọlá Ñame'), ask('text', 'Town'), ask('text', 'Town'), ask('date', 'Born'), ask('choice', 'Language', '', ['Twi', 'Hausa']), ask('check', 'Agreed', 'yes'), ask('check', 'News')] }, meta: DEFAULT_META, comments: [] }, { asset: async () => null, pdf: true });

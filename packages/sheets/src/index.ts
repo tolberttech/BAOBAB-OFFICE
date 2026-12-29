@@ -2,6 +2,7 @@ export * from './model.ts';
 export { addRow, changeTable, completing, dataOf, dropTable, makeTable, resizeTable, setTotal, setTotals, totalOf, TOTALS, type Total } from './tables.ts';
 export { Book, bookOf, cleanTitle, fillDoc, FUNCTIONS, HERE, SheetError, type Edit, type Raw, type LiveTable, type Group, type SheetView } from './book.ts';
 export { HOWS, PERIODS, headers, pivotItems, pivotText, readPivot, suggest, type How, type Pivot } from './pivot.ts';
+export { addSlicers, pickSlicer, slicerState, type SlicerItem, type SlicerState } from './slicers.ts';
 export { validName } from './names.ts';
 export { entryText, type Drawn } from './book.ts';
 export { goalSeek, linkAt, linkFormula, partsOf, removeDuplicates, safeLink, SPARKS, splitText, tidyText, type Spark, type Tidy } from './tools.ts';

@@ -114,7 +114,7 @@ export function plainText(node: Node): string {
     if (n.text) out += n.text;
     else if (n.type === 'equation') out += equationText(n.attrs?.source);
     else if (n.type === 'entry') out += entryText(cleanEntry(n.attrs));
-    else if (n.type === 'field') out += `«${String(n.attrs?.name ?? '')}»`;
+    else if (n.type === 'field') out += fieldText(n.attrs);
     else if (n.type === 'hardBreak') out += '\n';
     n.content?.forEach(visit);
     if (BLOCKS.has(n.type) && !out.endsWith('\n')) out += '\n';
@@ -140,7 +140,8 @@ export function safeLink(href: unknown): string | null {
 
 export { compare } from './compare.ts';
 export { CITE_STYLES, cited, cleanSource, readBibtex, SOURCE_KINDS, sourcesOf, type Cited, type CiteStyle, type Run, type Source, type SourceKind } from './cite.ts';
-export { fieldsOf, letterFor, merge, peopleOf, valueOf, type Person } from './merge.ts';
+import { fieldText } from './merge.ts';
+export { choiceOf, fieldFor, fieldsOf, fieldText, holds, letterFor, merge, needsValue, peopleOf, TESTS, valueOf, type Choice, type Condition, type Person, type Test } from './merge.ts';
 export { addressFrom, ENVELOPES, LABELS, linesFor, onSheets, wrongSheet, type LabelSheet } from './labels.ts';
 
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;

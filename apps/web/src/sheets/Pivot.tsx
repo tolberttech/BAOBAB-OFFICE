@@ -3,6 +3,7 @@ import { ArrowUp, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { colName, headers, HOWS, isDateFormat, isError, makeTable, PERIODS, pivotItems, pivotText, quoteSheet, rangeName, readPivot, show, suggest, valueText, type Edit, type How, type Pivot, type Rect, type Scalar, type SheetView } from '@baobab/sheets';
 import { t } from '../i18n.ts';
+import { putSlicer, SlicerAdder } from './Slicers.tsx';
 import { Button, Field, IconButton, toast } from '../ui/kit.tsx';
 import type { Desk } from './desk.ts';
 import { fitCol } from './measure.ts';
@@ -31,7 +32,7 @@ export function makePivot(desk: Desk): boolean {
   book.undo.stopCapturing(); desk.run(() => { book.rename(s, name); book.type(s, 0, 0, `=${pivotText(p)}`); }); widen(desk, s, 0, 0); desk.show(id); desk.select(0, 0); return true;
 }
 
-export function PivotPanel({ desk }: { desk: Desk }) {
+export function PivotPanel({ desk, onButtons }: { desk: Desk; onButtons: () => void }) {
   const here = pivotHere(desk), { book } = desk, [data, setData] = useState(''), [wrong, setWrong] = useState(false);
   useEffect(() => { setData(here?.p.data ?? ''); setWrong(false); }, [here?.p.data]);
   const table = here ? book.tableOf(here.s, here.p.data) : null, names = useMemo(() => (table ? headers(table) : []), [here?.p.data, book.version]);
@@ -55,6 +56,7 @@ export function PivotPanel({ desk }: { desk: Desk }) {
       <section className="zone" aria-label={t('Only count')}><h3>{t('Only count')}</h3>
         {p.filters.map((f, i) => <Sieve key={f.field} title={label(f.field)} items={() => { try { return table ? pivotItems(table, f.field) : []; } catch { return []; } }} nf={dates.has(f.field) ? 'yyyy-mm-dd' : /\(month\)$/.test(f.field) ? 'mmm yyyy' : /\(week\)$/.test(f.field) ? 'yyyy-mm-dd' : undefined} keep={f.keep} onKeep={(keep) => set({ filters: p.filters.map((x, k) => (k === i ? { ...x, keep } : x)) })} onRemove={() => set({ filters: p.filters.filter((_, k) => k !== i) })} />)}
         {adder(t('Add to {name}', { name: t('Only count') }), fields.filter((f) => !p.filters.some((x) => x.field === f)), (f) => { const all = table ? pivotItems(table, f) : []; if (all.length > 200) toast(t('This has too many different values to choose from.')); else set({ filters: [...p.filters, { field: f, keep: all }] }); })}</section>
+      <SlicerAdder list={fields.map((f) => ({ value: f, name: label(f) }))} onPick={(f) => { if (putSlicer(desk, { s, r, c, fields: [f] })) onButtons(); }} />
       <label className="field">{t('Order')}<select value={p.order} onChange={(e) => set({ order: e.target.value as Pivot['order'] })}><option value="name">{t('By name')}</option><option value="largest">{t('Largest first')}</option><option value="smallest">{t('Smallest first')}</option></select></label>
       <label className="check"><input type="checkbox" checked={p.totals} onChange={(e) => set({ totals: e.target.checked })} />{t('Show totals')}</label>
       {p.rows.length > 1 && <label className="check"><input type="checkbox" checked={p.subtotals} onChange={(e) => set({ subtotals: e.target.checked })} />{t('Show a total for each group')}</label>}

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { changeTable, dropTable, makeTable, parseRange, rangeName, setTotal, setTotals, SheetError, TABLE_LOOKS, totalOf, type TableLook, type Total } from '@baobab/sheets';
 import { t } from '../i18n.ts';
+import { putSlicer, SlicerAdder } from './Slicers.tsx';
 import { Button, Dialog, Field } from '../ui/kit.tsx';
 import type { Desk } from './desk.ts';
 
@@ -27,7 +28,7 @@ function Looks({ look, onPick }: { look: TableLook; onPick: (l: TableLook) => vo
   return <fieldset className="table-looks"><legend>{t('Colours')}</legend>{(Object.keys(LOOKS) as TableLook[]).map((k) => <button key={k} type="button" aria-pressed={k === look} aria-label={t(LOOKS[k])} title={t(LOOKS[k])} onClick={() => onPick(k)}><i style={{ background: TABLE_LOOKS[k][0] || '#fff', boxShadow: TABLE_LOOKS[k][0] ? undefined : 'inset 0 -2px #64748b' }} /><i /><i style={{ background: TABLE_LOOKS[k][1] }} /><i /></button>)}</fieldset>;
 }
 
-export function TablePanel({ desk, onMake }: { desk: Desk; onMake: () => void }) {
+export function TablePanel({ desk, onMake, onButtons }: { desk: Desk; onMake: () => void; onButtons: () => void }) {
   const { book, sel } = desk, s = desk.s!, x = book.tableAt(s, sel.r, sel.c), [name, setName] = useState(''), [wrong, setWrong] = useState('');
   useEffect(() => { setName(x?.name ?? ''); setWrong(''); }, [x?.id, x?.name]);
   const others = book.tables.filter((y) => y !== x), list = others.length > 0 && <section className="zone" aria-label={t('Tables in this spreadsheet')}><h3>{x ? t('Other tables') : t('Tables in this spreadsheet')}</h3><ul className="rules">{others.map((y) => <li key={y.id}><span><button type="button" className="link" onClick={() => { desk.show(y.sheet.id); desk.selectRange(y.q); }}>{y.name}</button><small>{`${y.sheet.name}, ${rangeName(y.q)}`}</small></span></li>)}</ul></section>;
@@ -41,6 +42,7 @@ export function TablePanel({ desk, onMake }: { desk: Desk; onMake: () => void })
       <label className="check"><input type="checkbox" checked={!!x.bands} onChange={(e) => { const bands = e.target.checked; desk.run(() => changeTable(book, x, { bands })); }} />{t('Colour every second row')}</label>
       <label className="check"><input type="checkbox" checked={!!x.totals} onChange={(e) => { const on = e.target.checked; desk.run(() => setTotals(book, x, on)); }} />{t('Totals in the last row')}</label>
       {x.totals && <section className="zone" aria-label={t('Totals')}><h3>{t('Totals')}</h3><p className="hint">{t('They count only the rows a filter lets through.')}</p>{cols.slice(0, 60).map((c, i) => { const now = totalOf(book, x, x.q.c1 + i); return <label key={c.id} className="chip"><span>{c.name}</span><select value={now} onChange={(e) => { const how = e.target.value as Total | ''; if ((how as string) !== 'own') desk.run(() => setTotal(book, x, x.q.c1 + i, how)); }}><option value="">{t('Nothing')}</option>{(Object.keys(TOTAL_NAMES) as Total[]).map((k) => <option key={k} value={k}>{t(TOTAL_NAMES[k])}</option>)}{now === 'own' && <option value="own">{t('Your own')}</option>}</select></label>; })}</section>}
+      {s.filter?.q.r1 === x.q.r1 && s.filter.q.c1 === x.q.c1 && <SlicerAdder list={cols.map((c, i) => ({ value: String(x.q.c1 + i), name: c.name }))} onPick={(c) => { if (putSlicer(desk, { columns: [Number(c)] })) onButtons(); }} />}
       <Button onClick={() => desk.run(() => dropTable(book, x))}>{t('Make plain cells of it')}</Button>
       {list}
     </fieldset>

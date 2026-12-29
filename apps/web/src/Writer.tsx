@@ -14,6 +14,7 @@ import { changesOf, TrackChanges } from './editor/changes.ts';
 import { documentExtensions } from './editor/extensions.ts';
 import { showFields } from './editor/fields.ts';
 import { FindBar } from './editor/FindBar.tsx';
+import { Choices } from './editor/Condition.tsx';
 import { Equations } from './editor/Equation.tsx';
 import { openFields } from './editor/entries.ts';
 import { FormBar, FormFields } from './editor/Forms.tsx';
@@ -142,7 +143,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       <FileBar session={session} state={state} user={user} usual={DEFAULT_META.title} making={making} downloads={<>
         <MenuItem icon={<FileText />} onClick={saveDocx}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
-      {editable && <><Equations editor={editor} /><FormFields editor={editor} /></>}
+      {editable && <><Equations editor={editor} /><Choices editor={editor} list={list} /><FormFields editor={editor} /></>}
       {locked ? <FormBar editor={editor} onUnlock={() => session.setMeta({ fillOnly: false })} /> : editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => setFind(true)} onPanel={setPanel} onLock={() => session.setMeta({ fillOnly: true })} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} />
       <div className="desk">

@@ -2,10 +2,14 @@
 import { mergeAttributes, Node, type Editor } from '@tiptap/core';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { NodeSelection } from '@tiptap/pm/state';
-import { cited, cleanSource, equationText, mathML, parseMath, valueOf, type Cited, type CiteStyle, type Node as DocNode, type Person, type Run } from '@baobab/docs';
+import { choiceOf, cited, cleanSource, fieldFor, fieldText, needsValue, type Test, equationText, mathML, parseMath, type Cited, type CiteStyle, type Node as DocNode, type Person, type Run } from '@baobab/docs';
 import { t } from '../i18n.ts';
 
-declare module '@tiptap/core' { interface EditorEvents { fields: object; /** Someone wants to write an equation, or to change the one at `pos`. */ equation: { pos: number | null } } }
+declare module '@tiptap/core' { interface EditorEvents { fields: object; /** Someone wants to write an equation, or to change the one at `pos`. */ equation: { pos: number | null }; /** Someone wants words that depend on the list, or to change those at `pos`. */ choice: { pos: number | null } } }
+
+export const TEST_NAMES: Record<Test, string> = { is: 'is', not: 'is not', has: 'contains', filled: 'is filled in', empty: 'is empty', more: 'is more than', less: 'is less than' };
+/** A field as people read it in the text. */
+const named = (attrs: Record<string, unknown>) => { const c = choiceOf(attrs); return c ? `«${t('If {name} {test}', { name: c.name, test: t(TEST_NAMES[c.test]) })}${needsValue(c.test) ? ` ${c.value}` : ''}: ${c.yes || '–'} | ${c.no || '–'}»` : `«${String(attrs.name)}»`; };
 
 export interface Around { style: CiteStyle; person: Person | null }
 /** What the fields of each open document show at the moment. */
@@ -23,9 +27,12 @@ const write = (dom: HTMLElement, runs: Run[]) => dom.append(...runs.map((r) => (
 
 export const Field = Node.create({
   name: 'field', group: 'inline', inline: true, atom: true, selectable: true,
-  addAttributes: () => ({ name: { default: '', parseHTML: (e) => e.getAttribute('data-field') ?? '', renderHTML: (a) => ({ 'data-field': a.name }) } }),
-  parseHTML: () => [{ tag: 'span[data-field]' }], renderHTML: ({ node, HTMLAttributes }) => ['span', mergeAttributes(HTMLAttributes, { class: 'merge-field' }), `«${node.attrs.name}»`], renderText: ({ node }) => `«${node.attrs.name}»`,
-  addNodeView() { return ({ node, editor }) => { const dom = document.createElement('span'), name = String(node.attrs.name); dom.className = 'merge-field'; dom.dataset.field = name; dom.title = t('Merge field: {name}', { name }); const text = () => { const p = around.get(editor)?.person; return p ? valueOf(p, name) ?? `«${name}»` : `«${name}»`; }; return drawn(editor, dom, text, () => { dom.textContent = text() || '\u200b'; dom.classList.toggle('filled', !!around.get(editor)?.person); }); }; },
+  addAttributes: () => ({ name: { default: '', parseHTML: (e) => e.getAttribute('data-field') ?? '', renderHTML: (a) => ({ 'data-field': a.name }) }, ...Object.fromEntries(['test', 'value', 'yes', 'no'].map((k) => [k, { default: null, parseHTML: (e: HTMLElement) => e.getAttribute(`data-${k}`)?.slice(0, 5000) ?? null, renderHTML: (a: Record<string, unknown>) => (a.test && a[k] !== null ? { [`data-${k}`]: a[k] } : {}) }])) }),
+  parseHTML: () => [{ tag: 'span[data-field]' }], renderHTML: ({ node, HTMLAttributes }) => ['span', mergeAttributes(HTMLAttributes, { class: 'merge-field' }), fieldText(node.attrs)], renderText: ({ node }) => fieldText(node.attrs),
+  addKeyboardShortcuts() { const open = () => { const { selection } = this.editor.state; if (!(selection instanceof NodeSelection) || selection.node.type.name !== 'field' || !choiceOf(selection.node.attrs)) return false; this.editor.emit('choice', { pos: selection.from }); return true; }; return { Enter: open, F2: open }; },
+  addNodeView() { return ({ node, editor, getPos }) => { const dom = document.createElement('span'), name = String(node.attrs.name); dom.className = 'merge-field'; dom.dataset.field = name; const own = choiceOf(node.attrs); dom.title = own ? t('Double-click to change these words') : t('Merge field: {name}', { name });
+    if (own) { let was = false; dom.addEventListener('pointerdown', () => { was = dom.classList.contains('ProseMirror-selectednode'); }); dom.addEventListener('click', (e) => { const pos = getPos(); if ((was || e.detail === 2) && editor.isEditable && typeof pos === 'number') editor.emit('choice', { pos }); }); }
+     const text = () => { const p = around.get(editor)?.person; return (p ? fieldFor(node.attrs, p) : undefined) ?? named(node.attrs); }; return drawn(editor, dom, text, () => { dom.textContent = text() || '\u200b'; dom.classList.toggle('filled', !!around.get(editor)?.person); }); }; },
 });
 
 export const Equation = Node.create({

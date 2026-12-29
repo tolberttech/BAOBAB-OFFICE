@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core';
-import { ChevronLeft, ChevronRight, FileSpreadsheet, FileStack, FolderArchive, Table2, Tags } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileSpreadsheet, FileStack, FolderArchive, Split, Table2, Tags } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { fieldsOf, letterFor, merge, peopleOf, valueOf, type DocumentContent, type Person } from '@baobab/docs';
+import { fieldsOf, holds, letterFor, merge, peopleOf, valueOf, type Condition, type DocumentContent, type Person } from '@baobab/docs';
 import { pickFile } from '../actions.ts';
 import { api, messageOf, request, type FileInfo, type User } from '../api.ts';
 import { assetBytes } from '../assets.ts';
@@ -11,8 +11,9 @@ import { go } from '../router.ts';
 import { Button, Dialog, download, IconButton, toast } from '../ui/kit.tsx';
 import { useDocument } from '../Writer.tsx';
 import { Labels } from './Labels.tsx';
+import { ConditionRow } from './Condition.tsx';
 
-export interface MergeList { name: string; columns: string[]; people: Person[] }
+export interface MergeList { name: string; columns: string[]; people: Person[]; /** Everyone, also those the condition leaves out. */ all: Person[]; only: Condition | null }
 const MOST = 2000, FILES = 300;
 
 /** Mail merge. The list of people stays in this window's memory: it is not stored in the document, because others may be able to open that. */
@@ -20,7 +21,8 @@ export function Merge({ editor, file, user, content, list, onList, person, onPer
   const used = useDocument(editor, fieldsOf), [sheets, setSheets] = useState<FileInfo[] | null>(null), [busy, setBusy] = useState(false), [own, setOwn] = useState(''), [labels, setLabels] = useState(false);
   const people = list?.people ?? [], unknown = list ? used.filter((f) => valueOf(Object.fromEntries(list.columns.map((c) => [c, ''])), f) === undefined) : [];
   useEffect(() => () => onPerson(null), []);
-  const take = (name: string, rows: string[][]) => { const l = peopleOf(rows); if (!l.people.length) throw new Error(t('This list has no rows. The first row must hold the names of the columns, with one person in each row below.')); if (l.people.length > MOST) throw new Error(t('This list has more than {n} rows. Divide it into parts.', { n: MOST })); onList({ name, ...l }); onPerson(null); };
+  const take = (name: string, rows: string[][]) => { const l = peopleOf(rows); if (!l.people.length) throw new Error(t('This list has no rows. The first row must hold the names of the columns, with one person in each row below.')); if (l.people.length > MOST) throw new Error(t('This list has more than {n} rows. Divide it into parts.', { n: MOST })); onList({ name, ...l, all: l.people, only: null }); onPerson(null); };
+  const only = (c: Condition | null) => { onList({ ...list!, only: c, people: c ? list!.all.filter((p) => holds(p, c)) : list!.all }); onPerson(null); };
   const work = async (f: () => Promise<void>) => { setBusy(true); try { await f(); } catch (e) { toast(messageOf(e), { error: true }); } finally { setBusy(false); } };
   const fromDevice = async () => { const f = await pickFile('.xlsx,.xlsm,.csv,.tsv'); if (f) await work(async () => { const { bookOf, readCsv } = await import('@baobab/sheets'); if (/\.[ct]sv$/i.test(f.name)) take(f.name, readCsv(await f.text())); else { const { importXlsx } = await import('@baobab/sheets/xlsx'), book = bookOf((await importXlsx(new Uint8Array(await f.arrayBuffer()), f.name)).workbook); take(f.name, readCsv(book.csv(book.shown[0]!), ',')); } }); };
   const choose = () => work(async () => { setSheets((await api<{ files: FileInfo[] }>('GET', '/files?view=recent')).files.filter((f) => f.kind === 'spreadsheet')); });
@@ -40,16 +42,18 @@ export function Merge({ editor, file, user, content, list, onList, person, onPer
   return (
     <div className="merge">
       <section><h3>{t('1. The list of people')}</h3>
-        {list ? <p><b>{list.name}</b><br />{t('{n} rows', { n: people.length })}</p> : <p className="hint">{t('A table with a row for each person and the names of the columns on top.')}</p>}
-        <div className="row"><Button icon={<FileSpreadsheet />} disabled={busy} onClick={fromDevice}>{t('From this device…')}</Button><Button icon={<Table2 />} disabled={busy} onClick={choose}>{t('From Baobab…')}</Button></div></section>
+        {list ? <p><b>{list.name}</b><br />{list.only ? t('{i} of {n} rows', { i: people.length, n: list.all.length }) : t('{n} rows', { n: people.length })}</p> : <p className="hint">{t('A table with a row for each person and the names of the columns on top.')}</p>}
+        <div className="row"><Button icon={<FileSpreadsheet />} disabled={busy} onClick={fromDevice}>{t('From this device…')}</Button><Button icon={<Table2 />} disabled={busy} onClick={choose}>{t('From Baobab…')}</Button></div>
+        {list && <label className="check"><input type="checkbox" checked={!!list.only} onChange={(e) => only(e.target.checked ? { name: list.columns[0]!, test: 'filled', value: '' } : null)} />{t('Only some rows')}</label>}{list?.only && <ConditionRow columns={list.columns} list={list} now={list.only} onChange={only} />}</section>
       <section><h3>{t('2. Put fields in the text')}</h3>
         {list ? <div className="chips">{list.columns.map((c) => <button type="button" key={c} onMouseDown={(e) => e.preventDefault()} onClick={() => insert(c)}>{c}</button>)}</div>
           : <form className="row" onSubmit={(e) => { e.preventDefault(); if (own.trim()) { insert(own.trim()); setOwn(''); } }}><input aria-label={t('Name of a field')} placeholder={t('First name')} value={own} maxLength={100} onChange={(e) => setOwn(e.target.value)} /><Button type="submit">{t('Add field')}</Button></form>}
+        <Button icon={<Split />} onClick={() => editor.emit('choice', { pos: null })}>{t('If … then … otherwise')}</Button>
         {unknown.length > 0 && <p className="notice">{t('Not in the list, so left empty: {names}', { names: unknown.join(', ') })}</p>}</section>
       {list && <section><h3>{t('3. Look and finish')}</h3>
-        <label className="check"><input type="checkbox" checked={now !== null} onChange={(e) => onPerson(e.target.checked ? 0 : null)} />{t('Show the text for one person')}</label>
+        <label className="check"><input type="checkbox" checked={!!now} disabled={!people.length} onChange={(e) => onPerson(e.target.checked ? 0 : null)} />{t('Show the text for one person')}</label>
         {now && <div className="row"><IconButton label={t('Previous person')} disabled={!person} onClick={() => onPerson(person! - 1)}><ChevronLeft /></IconButton><span>{t('{n} of {all}', { n: person! + 1, all: people.length })}: <b>{now[list.columns[0]!]}</b></span><IconButton label={t('Next person')} disabled={person === people.length - 1} onClick={() => onPerson(person! + 1)}><ChevronRight /></IconButton></div>}
-        <Button look="primary" icon={<FileStack />} disabled={busy || !used.length} onClick={together}>{t('Make one document with all')}</Button><Button icon={<FolderArchive />} disabled={busy || !used.length} onClick={apart}>{t('Download a Word file for each')}</Button>
+        <Button look="primary" icon={<FileStack />} disabled={busy || !used.length || !people.length} onClick={together}>{t('Make one document with all')}</Button><Button icon={<FolderArchive />} disabled={busy || !used.length || !people.length} onClick={apart}>{t('Download a Word file for each')}</Button>
         {!used.length && <p className="hint">{t('Put at least one field in the text first.')}</p>}</section>}
       <section><h3>{t('Labels and envelopes')}</h3><p className="hint">{list ? t('One for each person in the list, to the millimetre.') : t('A sheet of labels with the same words, or an envelope. With a list there is one for each person.')}</p><Button icon={<Tags />} onClick={() => setLabels(true)}>{t('Labels and envelopes…')}</Button></section>
       {labels && <Labels list={list} font={content().meta.font} onClose={() => setLabels(false)} />}
