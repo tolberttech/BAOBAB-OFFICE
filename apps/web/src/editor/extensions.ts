@@ -1,4 +1,6 @@
 import { arrange } from './picture.ts';
+import { freePictures, holdFree } from './free.ts';
+import { isFree } from '@baobab/docs';
 import { Numbers, numberStyle } from './numbers.ts';
 import { ParagraphLook } from './paragraph.ts';
 import { Extension, Mark, mergeAttributes, Node, type AnyExtension, type Editor } from '@tiptap/core';
@@ -145,7 +147,7 @@ const Picture = Node.create<PictureOptions>({
   addAttributes: () => ({
     asset: { default: null, parseHTML: (e) => e.getAttribute('data-asset'), renderHTML: (a) => ({ 'data-asset': a.asset }) },
     alt: { default: '' }, width: { default: null, parseHTML: (e) => Number(e.getAttribute('width')) || null },
-    ...Object.fromEntries((['side', 'crop', 'turn', 'flip', 'line', 'lineWidth', 'form'] as const).map((k) => { const name = `data-${k.toLowerCase()}`, one = (v: unknown, a: Record<string, unknown>) => pictureAttrs({ ...a, [k]: v })[k] ?? null; return [k, { default: null, parseHTML: (e: HTMLElement) => one(e.getAttribute(name), k === 'lineWidth' ? { line: e.getAttribute('data-line') } : {}), renderHTML: (a: Record<string, unknown>) => { const v = one(a[k], a); return v === null ? {} : { [name]: Array.isArray(v) ? v.join(' ') : v }; } }]; })),
+    ...Object.fromEntries((['side', 'x', 'y', 'crop', 'turn', 'flip', 'line', 'lineWidth', 'form'] as const).map((k) => { const name = `data-${k.toLowerCase()}`, one = (v: unknown, a: Record<string, unknown>) => pictureAttrs({ ...a, [k]: v })[k] ?? null; return [k, { default: null, parseHTML: (e: HTMLElement) => one(e.getAttribute(name), k === 'lineWidth' ? { line: e.getAttribute('data-line') } : k === 'x' || k === 'y' ? { side: e.getAttribute('data-side') } : {}), renderHTML: (a: Record<string, unknown>) => { const v = one(a[k], a); return v === null ? {} : { [name]: Array.isArray(v) ? v.join(' ') : v }; } }]; })),
   }),
   // Only pictures Baobab holds. A picture linked from another website would tell that site who opened the document.
   parseHTML: () => [{ tag: 'img[data-asset]' }],
@@ -161,7 +163,7 @@ const Picture = Node.create<PictureOptions>({
         if (url) { img.src = url; dom.classList.remove('missing'); } else { dom.classList.add('missing'); if (tries++ < 8) setTimeout(load, 1500 * tries); }
       };
       const draw = (n: typeof node) => { img.alt = n.attrs.alt ?? ''; now = n.attrs; place(); if (n.attrs.asset !== asset) { asset = n.attrs.asset; void load(); } };
-      draw(node);
+      draw(node); holdFree(dom, editor, getPos, () => isFree(now.side));
       grip.addEventListener('pointerdown', (e) => {
         if (!editor.isEditable) return;
         e.preventDefault(); grip.setPointerCapture(e.pointerId);
@@ -170,13 +172,13 @@ const Picture = Node.create<PictureOptions>({
         grip.onpointermove = (m) => place(width(m.clientX));
         grip.onpointerup = (u) => { grip.onpointermove = grip.onpointerup = null; const pos = getPos(); if (typeof pos === 'number') editor.view.dispatch(editor.state.tr.setNodeAttribute(pos, 'width', width(u.clientX))); };
       });
-      return { dom, update: (n) => { if (n.type !== node.type) return false; draw(n as typeof node); return true; }, ignoreMutation: () => true, destroy: () => { stopped = true; } };
+      return { dom, update: (n) => { if (n.type !== node.type) return false; draw(n as typeof node); return true; }, ignoreMutation: () => true, stopEvent: (e) => isFree(now.side) && /^(mousedown|dragstart)$/.test(e.type), destroy: () => { stopped = true; } };
     };
   },
   addProseMirrorPlugins() {
     const { add, claim } = this.options, editor = this.editor;
     const pictures = (list: FileList | undefined) => [...(list ?? [])].filter((f) => f.type.startsWith('image/'));
-    return [new Plugin({ props: {
+    return [freePictures(editor), new Plugin({ props: {
       handlePaste: (_v, event, slice) => {
         slice.content.descendants((n) => { if (n.type.name === 'image') claim(n.attrs.asset); });
         // Word puts a picture of the text on the clipboard as well; the text is what was meant.

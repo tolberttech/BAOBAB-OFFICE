@@ -5,7 +5,7 @@
  * The caller keeps the original file, so nothing is ever truly lost.
  */
 import { lookIn } from './picturexml.ts';
-import { pictureAttrs } from '../picture.ts';
+import { pictureAttrs, roomOf, type PictureLook } from '../picture.ts';
 import { bulletOf, HEADING_FORMS, type HeadingNumbers } from '../lists.ts';
 import { cleanStops, frameText } from '../frame.ts';
 import { unzipSync, strFromU8 } from 'fflate';
@@ -176,7 +176,7 @@ class Importer {
     const guard = child(this.related('settings'), 'documentProtection'); this.meta.fillOnly = guard?.attrs.edit === 'forms' && ['1', 'true', 'on'].includes(guard.attrs.enforcement ?? '');
     this.meta.tracking = !!on(child(this.related('settings'), 'trackRevisions'));
 
-    const content = this.blocks(body.children, this.main); this.point({ type: 'doc', content });
+    this.opener = body.children.find((c) => c.name !== 'sectPr')?.name === 'p' ? body.children.find((c) => c.name === 'p') : undefined; const content = this.blocks(body.children, this.main); this.point({ type: 'doc', content });
     if (!content.length) content.push({ type: 'paragraph' });
     // The editor needs somewhere to type after a final table or page break.
     if (!['paragraph', 'heading'].includes(content.at(-1)!.type)) content.push({ type: 'paragraph' });
@@ -320,11 +320,13 @@ class Importer {
   /** A box of this width, whose left edge stands there. What is nearly as wide as the text goes across. */
   private box(content: Node[], width: number, at: 'left' | 'right' | null, more: Partial<BoxAttrs>): Node { const part = (width / this.room) * 100, held = (n: Node): Node[] => (/^(paragraph|heading|bulletList|orderedList|blockquote|codeBlock|table|horizontalRule)$/.test(n.type) ? [n] : n.type === 'textBox' ? (n.content ?? []) : []), inner = content.flatMap(held); return { type: 'textBox', attrs: { ...cleanBox({ ...more, side: !at || !(part <= 85) ? 'full' : at, width: Math.max(15, part) }) }, content: inner.length ? inner : [{ type: 'paragraph' }] }; }
 
+  /** The margins of the page in pixels, and whether the paragraph that is read is the first one. */
+  private corner = { left: 96, top: 96 }; private first = false; private opener: El | undefined;
   private page(s: El, before: PartSettings): PartSettings {
     const cols = Number(child(s, 'cols')?.attrs.num ?? 1), out: PartSettings = { ...before, columns: cols }; if (cols > 3) this.warn('columns'); const count = child(s, 'lnNumType')?.attrs; if (count && this.meta.lineNumbers === 'none') { this.meta.lineNumbers = count.restart === 'continuous' ? 'all' : 'page'; this.meta.lineEvery = Math.min(100, Math.max(1, Math.round(Number(count.countBy)) || 1)); }
     const size = child(s, 'pgSz')?.attrs, mar = child(s, 'pgMar')?.attrs;
     const w = points(size?.w) ?? 595, h = points(size?.h) ?? 842;
-    out.landscape = w > h; this.room = Math.max(100, (w - (points(mar?.left) ?? 72) - (points(mar?.right) ?? 72)) / 0.75);
+    out.landscape = w > h; this.corner = { left: (points(mar?.left) ?? 72) / 0.75, top: (points(mar?.top) ?? 72) / 0.75 }; this.room = Math.max(100, (w - (points(mar?.left) ?? 72) - (points(mar?.right) ?? 72)) / 0.75);
     out.pageSize = Math.abs(Math.min(w, h) - 612) < Math.abs(Math.min(w, h) - 595) ? 'Letter' : 'A4';
     const mm = (v: string | undefined, d: number) => { const p = points(v); return p === undefined ? d : Math.round(Math.abs(p) * 0.352778 * 10) / 10; };
     out.marginTop = mm(mar?.top, 25.4); out.marginBottom = mm(mar?.bottom, 25.4); out.marginLeft = mm(mar?.left, 25.4); out.marginRight = mm(mar?.right, 25.4);
@@ -512,7 +514,7 @@ class Importer {
   }
 
   private paragraph(p: El, part: string): Block[] {
-    let pPr = child(p, 'pPr');
+    this.first = p === this.opener; let pPr = child(p, 'pPr');
     // Baobab gives numbered captions their look by itself.
     if (pPr && this.resolved(val(pPr, 'pStyle')).chain.some((s) => /^caption$/i.test(s.name)) && (findAll(p, 'instrText').some((e) => /^\s*SEQ\b/.test(textOf(e))) || findAll(p, 'fldSimple').some((e) => /^\s*SEQ\b/.test(e.attrs.instr ?? '')))) pPr = { ...pPr, children: pPr.children.filter((c) => c.name !== 'pStyle') };
     const style = this.resolved(val(pPr, 'pStyle') ?? this.defaultStyle);
@@ -704,16 +706,26 @@ class Importer {
     const pic = find(d, 'pic'), size = Number(child(child(child(pic, 'spPr'), 'xfrm'), 'ext')?.attrs.cx) || Number(extent?.cx);
     const spot = find(d, 'positionH'), across = (Number(extent?.cx) || 0) / 9525, far = child(spot, 'posOffset'), from = far ? Number(textOf(far)) / 9525 - (spot!.attrs.relativeFrom === 'page' ? 96 : 0) : 0, how = child(spot, 'align') ? textOf(child(spot, 'align')!).trim() : null, wraps = ['wrapSquare', 'wrapTight', 'wrapThrough'].some((w) => find(d, w));
     const side = !anchored || !wraps || across > this.room * 0.9 ? null : how === 'right' || how === 'outside' || (!how && from + across / 2 > this.room / 2) ? 'right' : 'left', placed = side && how !== 'center' && (how || Math.min(Math.abs(from), Math.abs(from + across - this.room)) < 20);
-    const look = { ...pictureAttrs({ side }), ...lookIn(pic, (f) => this.paint(f)) };
+    const shape = lookIn(pic, (f) => this.paint(f)), free = this.freely(d, anchored, size / 9525, shape.turn ?? 0), look = { ...pictureAttrs(free ?? { side }), ...shape };
     for (const ref of refs) {
       const rel = this.rels(ctx.part).get(ref ?? '');
       const picture = rel && !rel.external ? this.pictures.get(rel.target) : null;
       if (!picture) { this.warn('picture'); continue; }
-      if (anchored && !placed) this.warn('floating');
+      if (anchored && !placed && !free) this.warn('floating');
       let width = size ? Math.round(size / 9525) : undefined;
       if (!width) { const css = /width:([\d.]+)pt/.exec(find(d, 'shape')?.attrs.style ?? ''); if (css) width = Math.round(Number(css[1]) / 0.75); }
-      ctx.inline.push({ type: 'image', attrs: { asset: picture.asset, alt: alt ?? '', ...(width ? { width } : {}), ...look } });
+      const made: Node = { type: 'image', attrs: { asset: picture.asset, alt: alt ?? '', ...(width ? { width } : {}), ...look } }; if (free) ctx.inline.unshift(made); else ctx.inline.push(made);
     }
+  }
+  /** The place of a picture that the text does not make room for, or null when it has none that Baobab can hold. */
+  private freely(d: El, anchored: boolean, w: number, turn: number): Partial<PictureLook> | null {
+    const anchor = child(d, 'anchor'); if (!anchored || !anchor || !find(d, 'wrapNone') || !w) return null;
+    const extent = find(d, 'extent')?.attrs, h = Number(child(child(child(find(d, 'pic'), 'spPr'), 'xfrm'), 'ext')?.attrs.cy) / 9525 || Number(extent?.cy) / 9525 || 0, spot = (name: string) => { const p = find(d, name), off = child(p, 'posOffset'), how = child(p, 'align'); return { from: p?.attrs.relativeFrom ?? '', off: off ? Number(textOf(off)) / 9525 || 0 : null, how: how ? textOf(how).trim() : null }; };
+    const across = spot('positionH'), down = spot('positionV'), { left, top } = this.corner, [rw, rh] = roomOf(w, h, turn); let x: number, y: number;
+    if (across.off !== null) { if (across.from === 'page') x = across.off - left; else if (/^(column|margin|character)$/.test(across.from)) x = across.off; else return null; } else x = across.how === 'right' || across.how === 'outside' ? this.room - w : across.how === 'center' ? (this.room - w) / 2 : 0;
+    // From the top of the page the place is only known in the first paragraph.
+    if (/^(paragraph|line)$/.test(down.from)) y = down.off ?? 0; else if (this.first && down.off !== null && /^(page|margin)$/.test(down.from)) y = down.off - (down.from === 'page' ? top : 0); else return null;
+    return { side: ['1', 'true'].includes(anchor.attrs.behindDoc ?? '') ? 'behind' : 'front', x: Math.round(x - (rw - w) / 2), y: Math.round(y - (rh - h) / 2) };
   }
 
   private table(t: El, part: string): Node {

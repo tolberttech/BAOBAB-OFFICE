@@ -43,7 +43,7 @@ export interface Group { level: number; from: number; to: number; shut: boolean 
 export const DEEPEST = 7;
 interface SavedNote { sheet: string; cell: string; by: string; name: string; at: number; text: string; done?: 1 }
 /** A picture on a sheet has no side: it stands where it was put. */
-const lookOnly = (p: object): Partial<Omit<PictureLook, 'side'>> => { const { side: _s, ...look } = pictureAttrs(p as Record<string, unknown>); return look; };
+const lookOnly = (p: object): Partial<Omit<PictureLook, 'side' | 'x' | 'y'>> => { const { side: _s, x: _x, y: _y, ...look } = pictureAttrs(p as Record<string, unknown>); return look; };
 type SavedPicture = Omit<Picture, 'id'> & { sheet: string };
 /** `cell` is a formula with ids. A higher `z` stands in front. */
 type SavedShape = Omit<Shape, 'id'> & { sheet: string; z: number };

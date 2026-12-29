@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { strFromU8, unzipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { cleanCut, cleanPicture, DEFAULT_META, pictureAttrs, roomOf, walk, type Node } from '../src/index.ts';
 import { exportDocx } from '../src/docx/export.ts';
 import { importDocx } from '../src/docx/import.ts';
@@ -15,9 +15,15 @@ test('what is said about a picture is checked', () => {
 });
 
 test('pictures go to Word with their place, cut, turn, line and form, and come back', async () => {
-  for (const look of [{ side: 'left' }, { side: 'right', crop: [0.1, 0.2, 0.3, 0] }, { crop: [0, 0.25, 0, 0.25] }, { turn: 90 }, { turn: 15, flip: 'h' }, { flip: 'hv', side: 'left' }, { line: '#1b63d1', lineWidth: 2.25 }, { line: '#1b63d1', form: 'round' }, { form: 'oval' }] as Record<string, unknown>[]) {
+  for (const look of [{ side: 'left' }, { side: 'right', crop: [0.1, 0.2, 0.3, 0] }, { crop: [0, 0.25, 0, 0.25] }, { turn: 90 }, { turn: 15, flip: 'h' }, { flip: 'hv', side: 'left' }, { side: 'behind', x: -60, y: 240 }, { side: 'front', x: 300, y: -20, turn: 90 }, { side: 'front', y: 15, crop: [0, 0.25, 0, 0.25] }, { line: '#1b63d1', lineWidth: 2.25 }, { line: '#1b63d1', form: 'round' }, { form: 'oval' }] as Record<string, unknown>[]) {
     const { attrs, warnings } = await trip(look); assert.deepEqual(attrs, { asset: attrs!.asset, alt: 'A well', width: 200, ...look }); assert.deepEqual(warnings, []);
   }
+});
+
+test('a free place goes to Word as it does it, and places only a page knows are told about', async () => {
+  const { xml } = await trip({ side: 'behind', x: 10, y: 20 }); assert.match(xml, /behindDoc="1"/); assert.match(xml, /<wp:wrapNone/); assert.match(xml, /relativeFrom="paragraph"><wp:posOffset>190500</); assert.deepEqual(pictureAttrs({ side: 'left', x: 9, y: 9 }), { side: 'left' }); assert.equal(cleanPicture({ side: 'front', x: 1e9 }).x, 4000);
+  const file = await exportDocx({ doc: { type: 'doc', content: [0, 1].map(() => ({ type: 'paragraph', content: [picture({ side: 'front', x: 10, y: 20 }), { type: 'text', text: 'Words' }] })) }, meta: DEFAULT_META, comments: [] }, { asset: async () => PNG }), parts = unzipSync(file), key = 'word/document.xml';
+  parts[key] = strToU8(strFromU8(parts[key]!).replaceAll('relativeFrom="column"', 'relativeFrom="page"').replaceAll('relativeFrom="paragraph"', 'relativeFrom="page"')); const got = await importDocx(zipSync(parts), 'x.docx'), [a, b] = [...walk(got.doc)].filter((n) => n.type === 'image'); assert.deepEqual([a!.attrs!.side, a!.attrs!.x, a!.attrs!.y], ['front', -86, -76]); assert.equal(b!.attrs!.side, undefined); assert.equal(got.warnings.length, 1);
 });
 
 test('a cut picture keeps its shape, and the text flows around one beside it', async () => {

@@ -50,7 +50,7 @@ export interface ListRule {
 export interface Filter { range: string; keep: Record<number, string[]> }
 
 /** A picture over the cells. Its bytes are kept apart, named by their contents. */
-export interface Picture extends Partial<Omit<PictureLook, 'side'>> { id: string; asset: string; x: number; y: number; w: number; h: number; /** What it shows, for people who cannot see it. */ alt: string }
+export interface Picture extends Partial<Omit<PictureLook, 'side' | 'x' | 'y'>> { id: string; asset: string; x: number; y: number; w: number; h: number; /** What it shows, for people who cannot see it. */ alt: string }
 
 /** A shape or a text box over the cells. `cell`, such as `Sheet2!A1`, is a cell whose text it shows in place of its own. */
 export interface Shape {
