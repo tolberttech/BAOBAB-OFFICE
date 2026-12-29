@@ -97,6 +97,24 @@ A chat is `direct`, `group` or `channel` (of a team). Chats one is not in answer
 
 A page says `{ t: "join", chat, mic, cam }` to start or join a call and gets `joined` with its place, the people and the addresses of helpers; `was` takes an earlier place back after a break. `{ t: "signal", to, data }` passes a WebRTC greeting to one place in the same call. `state` tells what is on, `leave` ends it, `decline` says no. The server sends `call` to everyone in the chat when a call begins, changes or ends (`call: null`), `declined`, `call-moved` and `call-refused`.
 
+## Calendar
+
+Times are written as people say them, `2027-01-05T09:00`, with a `zone` such as `Africa/Monrovia`; whole days are `2027-01-05` and belong to no zone. An event is `{ title, place, notes, allDay, start, end, zone, rule, changes, remind, busy, chat }`, described in `packages/calendar/src/index.ts`. `changes` holds single days of a repeating event by the start each would have: `null` when it is left out.
+
+| Request | Notes |
+| --- | --- |
+| `GET /calendars` | → `{ calendars, invited }`: what this person can open, with the number `rev` of each, and events of others they were invited to |
+| `GET /calendars/:id/events?since=` | → `{ rev, events, gone }`: only what changed after that number |
+| `PUT`, `PATCH`, `DELETE /calendars/:id` | `{ name, color, team? }`; `{ name?, color?, hidden? }`. Color and hidden are each person's own. The first calendar stays. |
+| `POST /calendars/:id/people`, `DELETE …/people/:user` | `{ person, role: viewer or editor }` → owner |
+| `PUT /calendars/:id/events/:event` | A whole event with `guests` by id or email. The id is made on the device, so repeating is safe. |
+| `PATCH`, `DELETE /events/:event` | Any parts. Of `changes` only the days given are touched, and `{}` makes a day as the others again. A new time asks the guests again. |
+| `POST /events/:event/answer` | `{ answer: yes, no, maybe or none }` → guest |
+| `POST /calendars/:id/import` | `{ events }`, at most 500. The same ids bring no doubles. |
+| `GET`, `PUT /calendars/:id/feed` | `{ on }` → `{ token }` → owner. `GET /api/ics/:token.ics` then gives the calendar to anyone who has the address. |
+
+The live connection says `{ t: "calendar" }` when something is new.
+
 `WS /api/live` sends JSON: `ready`, `beat` every 30 seconds, `message` with the whole message, `chats` when lists changed, `here`, `read`, and `typing`, which a page sends too.
 
 ## Live editing

@@ -13,7 +13,7 @@ export function tellNews(store: TeamStore, m: Message, c: Chat) {
   if (document.visibilityState === 'visible' && document.hasFocus()) { /* In Teams itself the list shows it. */ if (!location.pathname.startsWith('/teams')) { shown?.(); shown = toast(`${title}: ${body.slice(0, 80)}`, { action: { label: t('Open'), run: () => go(path) } }); } return; }
   tell(title, { body, tag: m.id, icon: '/icon.svg', data: { path } });
 }
-function tell(title: string, options: NotificationOptions & { data: { path: string } }) {
+export function tell(title: string, options: NotificationOptions & { data: { path: string } }) {
   if (!mayNotify()) return;
   // Phones show notices only through the service worker, which also opens the chat when one is touched.
   void navigator.serviceWorker?.getRegistration().then((r) => { if (r) return r.showNotification(title, options); const n = new Notification(title, options); n.onclick = () => { window.focus(); go(options.data.path); n.close(); }; }).catch(() => {});

@@ -94,21 +94,22 @@ function sendContents(): Promise<void> {
   })().catch(() => { /* the timer tries again */ }).finally(() => { sending = null; void countPending(); }));
 }
 
-/** Messages go after the files they carry have been made known. */
-let messages: (() => Promise<void>) | null = null;
-export const whenSending = (f: typeof messages) => { messages = f; };
+/** Messages go after the files they carry have been made known. The calendar sends its changes with them. */
+const senders = new Map<string, () => Promise<void>>();
+export const whenSending = (who: string, f: (() => Promise<void>) | null) => { if (f) senders.set(who, f); else senders.delete(who); };
+const sendSmall = async () => { const all = await Promise.allSettled([...senders.values()].map((f) => f())); for (const r of all) if (r.status === 'rejected') throw r.reason; };
 let running: Promise<void> | null = null;
 let again = false;
 export function sendAll(): Promise<void> {
   if (running) { again = true; return running; }
   running = (async () => {
-    try { do { again = false; await sendCreates(); await messages?.(); void sendContents(); await sendUploads(); await sendDocuments(); } while (again); } catch { /* still offline: the timer tries again */ }
+    try { do { again = false; await sendCreates(); await sendSmall(); void sendContents(); await sendUploads(); await sendDocuments(); } while (again); } catch { /* still offline: the timer tries again */ }
     await countPending();
   })().finally(() => { running = null; });
   return running;
 }
 /** Only the messages, which do not wait for a large document that is being saved. */
-export const sendMessages = () => sendCreates().then(() => messages?.()).catch(() => { /* the next time everything is sent */ });
+export const sendMessages = () => sendCreates().then(sendSmall).catch(() => { /* the next time everything is sent */ });
 let timer = 0;
 export function startOutbox() {
   if (timer) return;

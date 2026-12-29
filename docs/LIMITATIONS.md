@@ -2,7 +2,7 @@
 
 ## The product
 
-Not built: Mail, Calendar, Forms, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
+Not built: Mail, Forms, Grandpa AI, desktop apps, organisations, billing. They do not appear in the app. The [roadmap](ROADMAP.md) gives the order.
 
 ## Writer
 
@@ -83,6 +83,18 @@ Not built: Mail, Calendar, Forms, Grandpa AI, desktop apps, organisations, billi
 - Letters outside Western European alphabets are put in as a sharp picture, because the built-in PDF font lacks them. They look and print right, but cannot be searched.
 - When pages from another PDF are added, its form fields are not.
 
+## Calendar
+
+- Guests need a Baobab account. No invitation goes out by email, and answers do not go back to Outlook or Google.
+- Reminders come while Baobab is open, also behind other windows. Nothing arrives while it is closed: that needs a push service. For that the calendar of a phone can read Baobab's through its secret address, but it cannot write.
+- How often other programs read the address is up to them: Google Calendar may take many hours. The address must be reachable from the internet.
+- An answer to an invitation is for all days of a repeating event. Reminders are the same for everyone who has the event.
+- One cannot see when others are free, unless they share their calendar. There is no search for a time that suits all, and no rooms to book.
+- Taken from .ics files: titles, times, zones, rules, single changed days, places, notes, reminders. Not taken: guests, tasks, attachments and unusual rules, such as two dates in a month. What is left out is said before anything is kept.
+- .ics files were tested with files written like those of Outlook and Google, not yet with those programs themselves.
+- Events typed in words are understood in English only.
+- When two people change the same part of one event, the later change stays.
+
 ## Teams
 
 - A call has at most 8 people, because everyone sends to everyone. Larger meetings need a media server.
@@ -110,6 +122,6 @@ Not built: Mail, Calendar, Forms, Grandpa AI, desktop apps, organisations, billi
 
 - No email of any kind: no confirmation, reset, invitation or notice. Sharing works only with people who already have an account.
 - English only. The text is ready for translation, but no language is claimed until someone has translated and tested it.
-- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
+- An automatic check of WCAG 2.2 A and AA rules passes on sign-in, Home, Writer, Sheets, Slides, Teams, Calendar, the show, the speaker's window and Settings. Nobody has yet tested with a screen reader.
 - One server process: see section 5 of [Architecture](ARCHITECTURE.md). No load test has been run.
 - No automatic backups or monitoring. [Deployment](DEPLOYMENT.md) gives a backup command that was tested.

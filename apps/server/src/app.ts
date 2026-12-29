@@ -17,6 +17,8 @@ import { Drive, PART, type Content } from './drive.ts';
 import { UserError } from './errors.ts';
 import { Files, MAX_MEDIA, MAX_ORIGINAL, readContent, readDocument, type FileInfo, type Made, type View } from './files.ts';
 import { Limiter } from './limits.ts';
+import { calendarRoutes } from './calendar-routes.ts';
+import { Calendars } from './calendar.ts';
 import { Calls } from './calls.ts';
 import { Hub } from './hub.ts';
 import { CLOSE, Live } from './live.ts';
@@ -44,7 +46,7 @@ const SECURITY = {
 };
 
 export async function createApp(config: Config, db: Db) {
-  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), hub = new Hub();
+  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), calendars = new Calendars(db, teams, config.secretKey), hub = new Hub();
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 1024 * 1024, logger: config.logLevel === 'silent' ? false : { level: config.logLevel, redact: ['req.headers.cookie', 'req.headers.authorization'] }, forceCloseConnections: true });
   const COOKIE = config.production ? '__Host-baobab' : 'baobab';
   await app.register(cookie);
@@ -152,6 +154,7 @@ export async function createApp(config: Config, db: Db) {
     return sendZip(reply, 'Baobab Office export', (async function* () {
       yield { name: 'account.json', data: strToU8(JSON.stringify({ user, exportedAt: new Date().toISOString(), activity }, null, 1)) };
       yield { name: 'chats.json', data: strToU8(JSON.stringify(chats, null, 1)) };
+      for (const [n, c] of (await calendars.export(user.id)).entries()) yield { name: `calendars/${n + 1} ${c.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')}.ics`, data: strToU8(c.data) };
       for (const f of rows) for await (const e of entries({ id: f.id, kind: f.kind, title: f.title }, user.name, `${f.trashed_at ? 'Trash' : 'Files'}/${f.path ? `${(f.path as string).split('/').map(safeName).join('/')}/` : ''}`, name, true)) yield e;
     })());
   });
@@ -303,6 +306,7 @@ export async function createApp(config: Config, db: Db) {
   });
 
   const calls = new Calls(hub, teams, config.relay, async (m) => hub.tell(await teams.people(m.chat), { t: 'message', message: m }));
+  calendarRoutes(app, { me, limiter, calendars, hub });
   teamsRoutes(app, { me, limiter, teams, hub, live, files, calls });
 
   // ---- Live editing ------------------------------------------------------------------------------------------------

@@ -2,6 +2,7 @@ FROM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/docs/package.json packages/docs/
+COPY packages/calendar/package.json packages/calendar/
 COPY packages/sheets/package.json packages/sheets/
 COPY packages/slides/package.json packages/slides/
 COPY apps/server/package.json apps/server/
@@ -20,6 +21,7 @@ ENV NODE_ENV=production DATA_DIR=/data
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/packages/docs packages/docs
+COPY --from=build /app/packages/calendar packages/calendar
 COPY --from=build /app/packages/sheets packages/sheets
 COPY --from=build /app/packages/slides packages/slides
 COPY --from=build /app/apps/server apps/server

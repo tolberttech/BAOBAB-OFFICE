@@ -44,9 +44,9 @@ export class TeamStore {
 
   private async begin() {
     try { const d = await local(), [chats, outs, meta] = await Promise.all([d.getAll('chats'), d.getAll('sends'), d.get('meta', 'teams')]); this.chats = chats; this.outs = outs.sort((a, b) => a.at.localeCompare(b.at)); const m = meta?.value as { rev: number; teams: Team[] } | undefined; if (m) { this.rev = m.rev; this.teams = m.teams; } } catch { /* without storage it works with the server alone */ }
-    if (this.ended) return; this.loaded = true; this.tell(); whenSending(this.sendOuts); addEventListener('online', this.wake); addEventListener('offline', this.lost); this.watch = window.setInterval(() => { if (this.ws && Date.now() - this.heard > 75_000) this.lost(); }, 15_000); document.addEventListener('visibilitychange', this.look); addEventListener('focus', this.look); this.connect();
+    if (this.ended) return; this.loaded = true; this.tell(); whenSending('teams', this.sendOuts); addEventListener('online', this.wake); addEventListener('offline', this.lost); this.watch = window.setInterval(() => { if (this.ws && Date.now() - this.heard > 75_000) this.lost(); }, 15_000); document.addEventListener('visibilitychange', this.look); addEventListener('focus', this.look); this.connect();
   }
-  stop() { this.line.stop(); this.ended = true; clearTimeout(this.timer); clearTimeout(this.soon); this.ws?.close(); whenSending(null); removeEventListener('online', this.wake); removeEventListener('offline', this.lost); clearInterval(this.watch); document.removeEventListener('visibilitychange', this.look); removeEventListener('focus', this.look); }
+  stop() { this.line.stop(); this.ended = true; clearTimeout(this.timer); clearTimeout(this.soon); this.ws?.close(); whenSending('teams', null); removeEventListener('online', this.wake); removeEventListener('offline', this.lost); clearInterval(this.watch); document.removeEventListener('visibilitychange', this.look); removeEventListener('focus', this.look); }
   private heard = 0; private watch = 0;
   /** The connection is gone. A browser alone can take minutes to notice. */
   private lost = () => { const ws = this.ws; if (!ws) return; ws.onclose = null; ws.onmessage = null; ws.close(); this.gone(); };
@@ -60,8 +60,11 @@ export class TeamStore {
 
   // ---- What the server says ------------------------------------------------------------------------------------------------
 
+  /** Something in a calendar is new, or the connection is back. */
+  onCalendar: () => void = () => {};
   private hear(e: { t: string } & Record<string, any>) {
-    if (e.t === 'ready') { this.attempt = 0; void this.refresh().then(() => { this.online = true; this.tell(); this.line.back(); void sendAll(); }).catch(() => this.ws?.close()); }
+    if (e.t === 'ready') { this.attempt = 0; void this.refresh().then(() => { this.online = true; this.tell(); this.line.back(); void sendAll(); }).catch(() => this.ws?.close()); this.onCalendar(); }
+    else if (e.t === 'calendar') this.onCalendar();
     else if (e.t === 'call') { this.newer.add(e.chat); if (e.call) this.calls.set(e.chat, e.call); else this.calls.delete(e.chat); this.tell(); this.line.changed(e.chat); }
     else if (['joined', 'signal', 'call-refused', 'call-moved', 'declined'].includes(e.t)) this.line.hear(e);
     else if (e.t === 'message') { if (e.pins) this.pins++; this.take(e.message as Message, true); this.tell(); }

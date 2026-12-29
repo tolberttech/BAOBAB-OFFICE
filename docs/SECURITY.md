@@ -21,6 +21,7 @@
 | Reading other people's chats | One check for every route and every live event. A chat one is not in answers as if it did not exist. Whoever is removed loses its messages and its files at once. |
 | Unwanted messages | People are found by their complete email address or because they already work together. Anyone can be blocked. New chats and messages are limited in number. |
 | Files in chats | Sending a file gives its people the chosen right, never more, and only its owner can give it. Deleting the message takes it back. |
+| Calendars | One check for every route: a calendar or event one may not see answers as if it did not exist. Guests see their event and nothing else of the calendar. The address for other programs is 256 random bits, stored as a hash and encrypted for its owner, who can close or renew it. |
 | Calls | Only people of the chat can join, and whoever is removed or blocked leaves the call at once. Voices and pictures are encrypted (DTLS-SRTP) and go from browser to browser, or through your own relay, which cannot read them. The microphone and camera start only when a person calls or answers. |
 | Shared computers | Signing out deletes everything kept on the device. Pictures and files are not left in the browser's cache. |
 | Finding out what happened | Sign-ins, sharing, exports, deletion and security changes are recorded, and people see their own |

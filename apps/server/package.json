@@ -5,6 +5,7 @@
   "type": "module",
   "license": "UNLICENSED",
   "dependencies": {
+    "@baobab/calendar": "^0.1.0",
     "@baobab/docs": "^0.1.0",
     "@baobab/sheets": "^0.1.0",
     "@baobab/slides": "^0.1.0",

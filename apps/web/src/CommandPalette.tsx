@@ -1,4 +1,5 @@
-import { FilePlus2, FileText, FileSpreadsheet, House, LogOut, MessagesSquare, Moon, Presentation, Settings, Upload } from 'lucide-react';
+import { CalendarDays, FilePlus2, FileText, FileSpreadsheet, House, LogOut, MessagesSquare, Moon, Presentation, Settings, Upload } from 'lucide-react';
+
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { TEMPLATES } from '@baobab/docs/templates';
 import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
@@ -38,7 +39,7 @@ export function CommandPalette({ user, onClose, onSignOut }: { user: User; onClo
     ...TEMPLATES.map((x) => ({ id: x.id, icon: <FilePlus2 />, label: t('New: {name}', { name: t(x.name) }), run: () => newDocument(user, x.id) })),
     ...SHEET_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => ({ id: `sheet-${x.id}`, icon: <FileSpreadsheet />, label: t('New: {name}', { name: t(x.name) }), run: () => newSpreadsheet(user, x.id) })),
     ...SLIDE_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => ({ id: `deck-${x.id}`, icon: <Presentation />, label: t('New: {name}', { name: t(x.name) }), run: () => newPresentation(user, x.id) })),
-    { id: 'home', icon: <House />, label: t('Go to Home'), run: () => go('/') }, { id: 'teams', icon: <MessagesSquare />, label: t('Go to Teams'), run: () => go('/teams') }, { id: 'settings', icon: <Settings />, label: t('Settings'), run: () => go('/settings') },
+    { id: 'home', icon: <House />, label: t('Go to Home'), run: () => go('/') }, { id: 'teams', icon: <MessagesSquare />, label: t('Go to Teams'), run: () => go('/teams') }, { id: 'calendar', icon: <CalendarDays />, label: t('Go to Calendar'), run: () => go('/calendar') }, { id: 'settings', icon: <Settings />, label: t('Settings'), run: () => go('/settings') },
     { id: 'theme', icon: <Moon />, label: t('Switch between light and dark'), run: () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark') },
     { id: 'out', icon: <LogOut />, label: t('Sign out'), run: onSignOut },
   ];

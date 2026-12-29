@@ -1,4 +1,6 @@
-import { Clock, CloudOff, FilePlus2, FileSpreadsheet, FolderOpen, LogOut, Menu, MessagesSquare, Presentation, Search, Settings as Gear, Star, Trash2, Upload, Users } from 'lucide-react';
+import { CalendarDays, Clock, CloudOff, FilePlus2, FileSpreadsheet, FolderOpen, LogOut, Menu, MessagesSquare, Presentation, Search, Settings as Gear, Star, Trash2, Upload, Users } from 'lucide-react';
+import { Soon } from './calendar/Soon.tsx';
+import { calendarStore } from './calendar/store.ts';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { TEMPLATES } from '@baobab/docs/templates';
 import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
@@ -42,7 +44,7 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
       <nav className={nav ? 'side open' : 'side'} aria-label={t('Main')}>
         <Logo />
         <div className="make"><Button look="gold" icon={<FilePlus2 />} onClick={() => newDocument(user)}>{t('New document')}</Button><Button look="green" icon={<FileSpreadsheet />} onClick={() => newSpreadsheet(user)}>{t('New spreadsheet')}</Button><Button look="blue" icon={<Presentation />} onClick={() => newPresentation(user)}>{t('New presentation')}</Button></div>
-        <ul>{VIEWS.map((v) => <li key={v.id}><a href={v.id === 'recent' ? '/' : `/${v.id}`} aria-current={v === view && !(at && listing.folder && listing.folder.role !== 'owner') ? 'page' : undefined} onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go(v.id === 'recent' ? '/' : `/${v.id}`); setNav(false); } }}>{v.icon}{t(v.label)}</a></li>)}<li className="apart"><a href="/teams" onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go('/teams'); } }}><MessagesSquare />{t('Teams')}{called > 0 && <span className="news-count" aria-label={t('{n} new', { n: called })}>{called > 99 ? '99+' : called}</span>}</a></li></ul>
+        <ul>{VIEWS.map((v) => <li key={v.id}><a href={v.id === 'recent' ? '/' : `/${v.id}`} aria-current={v === view && !(at && listing.folder && listing.folder.role !== 'owner') ? 'page' : undefined} onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go(v.id === 'recent' ? '/' : `/${v.id}`); setNav(false); } }}>{v.icon}{t(v.label)}</a></li>)}<li className="apart"><a href="/teams" onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go('/teams'); } }}><MessagesSquare />{t('Teams')}{called > 0 && <span className="news-count" aria-label={t('{n} new', { n: called })}>{called > 99 ? '99+' : called}</span>}</a></li><li><a href="/calendar" onClick={(e) => { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); go('/calendar'); } }}><CalendarDays />{t('Calendar')}</a></li></ul>
         {storage && <div className="storage"><meter min={0} max={storage.limit} high={storage.limit * 0.9} value={storage.used} aria-label={t('Storage used')} /><small>{t('{used} of {limit} used', { used: size(storage.used), limit: size(storage.limit) })}</small></div>}
       </nav>
       {nav && <button type="button" className="scrim" aria-label={t('Close menu')} onClick={() => setNav(false)} />}
@@ -55,6 +57,7 @@ export function Home({ user, view: path, onSignOut, onSearch }: { user: User; vi
         <main>
           {(offline || pending > 0) && <p className="notice"><CloudOff />{offline ? t('You are offline. Files you have opened on this device still work.') : pending === 1 ? t('1 change is waiting to reach the server.') : t('{n} changes are waiting to reach the server.', { n: pending })}</p>}
           {problem && <p className="notice error">{problem}</p>}
+          {view.id === 'recent' && <Soon store={calendarStore(user, teamStore(user))} teams={teamStore(user)} />}
           {view.id === 'recent' && (
             <><div className="kinds" role="group" aria-label={t('What to start')}>{([['all', t('All')], ['document', t('Documents')], ['spreadsheet', t('Spreadsheets')], ['presentation', t('Presentations')]] as [Kinds, string][]).map(([k, name]) => <button key={k} type="button" aria-pressed={kinds === k} onClick={() => { localStorage.setItem('baobab-templates', k); setKinds(k); }}>{name}</button>)}</div>
             <section className="start" aria-label={t('Start something new')}>

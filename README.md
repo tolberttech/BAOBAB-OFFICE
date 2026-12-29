@@ -2,7 +2,7 @@
 
 **Create. Collaborate. Accomplish.** An African-born productivity platform that keeps working when the internet does not.
 
-Version 0.1 contains **Home**, **Baobab Drive**, **Baobab Writer**, **Baobab Sheets**, **Baobab Slides** and **Baobab Teams** (chats, channels and calls). The other apps in the plan are not built yet, and the product does not pretend otherwise: see the [roadmap](docs/ROADMAP.md) and [what is missing](docs/LIMITATIONS.md).
+Version 0.1 contains **Home**, **Baobab Drive**, **Baobab Writer**, **Baobab Sheets**, **Baobab Slides**, **Baobab Teams** (chats, channels and calls) and **Baobab Calendar**. The other apps in the plan are not built yet, and the product does not pretend otherwise: see the [roadmap](docs/ROADMAP.md) and [what is missing](docs/LIMITATIONS.md).
 
 What works today:
 
@@ -22,6 +22,7 @@ What works today:
 - Sharing with named people as viewer or editor, and working together live.
 - Teams: chats with one person or a group, and teams with channels for their subjects, open or for chosen people. Posts with answers, mentions, reactions, polls, pinned messages, pictures and files, formatting, search, who is online, who is writing and who has read it. Messages can be read and written offline.
 - Calls for up to 8 people, with voice, camera, screen sharing and a hand to put up. A call can go into a corner while you work on. "Only voices" saves data.
+- Calendar: day, work week, week, month and list. Events in words ("Lunch tomorrow 12:30"), moved and made longer with the mouse, repeating in many ways, with single days changed or left out. Guests who answer, shared calendars, a calendar for a team, reminders, a call in Teams from an event, a second time zone, search, and files to and from Google Calendar, Outlook and Apple Calendar (.ics). Works offline.
 - Version history: automatic and named versions, preview and restore.
 - Search inside files, light and dark theme, phone to desktop, installable as a web app.
 
@@ -53,8 +54,9 @@ npm run check      # types, tests, build, browser tests
 | `packages/docs` | The document format, DOCX import and export, templates. Runs in the browser and on the server. |
 | `packages/sheets` | The spreadsheet format, functions, calculation, XLSX and CSV import and export, templates. Runs in the browser and on the server. |
 | `packages/slides` | The presentation format, themes, PPTX import and export, templates. Runs in the browser and on the server. |
+| `packages/calendar` | When events happen: rules, time zones, changed days, .ics import and export. Runs in the browser and on the server. |
 | `apps/server` | API, live editing, storage, PDF. `migrations/` holds the database. |
-| `apps/web` | The app people see: Home, Writer, Sheets, Slides, Teams, settings, offline storage. |
+| `apps/web` | The app people see: Home, Writer, Sheets, Slides, Teams, Calendar, settings, offline storage. |
 | `e2e` | Browser tests that use the app as a person would. |
 
 Documents: [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [API](docs/API.md) · [Security](docs/SECURITY.md) · [Deployment](docs/DEPLOYMENT.md) · [Licensing](docs/LICENSING.md) · [Limitations](docs/LIMITATIONS.md)
