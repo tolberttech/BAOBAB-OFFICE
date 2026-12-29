@@ -21,7 +21,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - Mail merge takes up to 2000 people, or 300 for separate files. The list is read from the first sheet and is not stored in the document. It does not send email. Words can depend on a column (if … then … otherwise), one condition for each such place, and only the rows that meet up to six conditions, all of them or at least one, can be taken. In Word files these words are IF fields, and simple IF fields from Word come in as such.
 - Labels and envelopes are printed, or saved as a PDF from the print window, not as a Word file. Eleven usual sheets and five envelopes are known, and any other sheet by its sizes. The positions were measured in the printed PDF, not on paper from a printer. The words of the labels are not kept, only the sheet, the letter size and the sender, on this device.
 - Citations follow five styles for books, articles, web pages and reports; check them against your school's own rules. In Word files they are ordinary text, not Word's own citations.
-- A header or footer is one line with words on the left, in the centre and on the right, and one look for the whole document. It has no pictures or tables. {date} is always today; Word and the PDF write it their own way. When a document is printed from the browser, only the very first page can be a cover, a first number counts only when the first part has it, and left pages are the second, fourth and so on. In PDF and Word all of this works in every part, and pages with even numbers are left pages.
+- A header or footer is one line with words on the left, in the centre and on the right, and one look for the whole document. One picture, such as a logo, can stand in them for the whole document; a second one, and tables, cannot. It is never drawn higher than its margin. {date} is always today; Word and the PDF write it their own way. When a document is printed from the browser, only the very first page can be a cover, a first number counts only when the first part has it, and left pages are the second, fourth and so on. In PDF and Word all of this works in every part, and pages with even numbers are left pages.
 
 ## Word files
 
@@ -131,7 +131,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - Text goes from top to bottom like in a document. It cannot be put anywhere on the page as in OneNote.
 - Drawings are made in a window and stand in the text as pictures. Handwriting is not turned into text.
 - A recording has two hours at most, and stops when a phone locks its screen or closes the browser. Until it is stopped it is only in the memory of the browser. Words are not made from what is said. In Word and PDF only the name of a sound appears.
-- No comments on pages, and no password for a section.
+- No password for a section. A copied page leaves its comments behind.
 - Several people can write at once, but rights are given for the whole notebook, not for a section.
 - Notebooks of OneNote cannot be opened. A page can be pasted, or brought in through Word.
 - In Word and PDF the marks become signs before the text, and the lines or squares of the paper are left out.

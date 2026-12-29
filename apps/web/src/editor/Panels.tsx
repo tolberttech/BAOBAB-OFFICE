@@ -1,8 +1,8 @@
 import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
-import { Check, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Check, ImagePlus, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { type ChangeEvent, type ReactNode, useMemo, useRef, useState } from 'react';
-import { compare, type EdgeField as Field, outline, zonesOf, zonesText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
+import { compare, LOGO, logoPlace, placeLogo, type LogoPlace, type EdgeField as Field, outline, zonesOf, zonesText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
 import type { User } from '../api.ts';
 import { assetUrl } from '../assets.ts';
 import { t, when } from '../i18n.ts';
@@ -24,9 +24,9 @@ function removeMark(editor: Editor, id: string) {
   editor.view.dispatch(tr);
 }
 
-export function Comments({ session, editor, user, comments, editable, draft, onDraft }: { session: DocSession; editor: Editor; user: User; comments: Comment[]; editable: boolean; draft: string | null; onDraft: (id: string | null) => void }) {
+export function Comments({ session, editor, user, comments, editable, draft, onDraft, page }: { /** In a notebook: the page these belong to. */ page?: string; session: DocSession; editor: Editor; user: User; comments: Comment[]; editable: boolean; draft: string | null; onDraft: (id: string | null) => void }) {
   const [done, setDone] = useState(false), map = session.doc.getMap<Comment>('comments');
-  const put = (id: string, text: string, parent?: string) => { map.set(id, { id, author: user.name, authorId: user.id, text: text.trim().slice(0, 5000), at: new Date().toISOString(), ...(parent ? { parent } : {}) }); };
+  const put = (id: string, text: string, parent?: string) => { map.set(id, { id, author: user.name, authorId: user.id, text: text.trim().slice(0, 5000), at: new Date().toISOString(), ...(parent ? { parent } : {}), ...(page ? { page } : {}) }); };
   const remove = (c: Comment) => { session.doc.transact(() => { for (const x of comments) if (x.id === c.id || x.parent === c.id) map.delete(x.id); }); if (!c.parent) removeMark(editor, c.id); };
   const show = (id: string) => { const p = placeOf(editor, id); if (p) { editor.commands.setTextSelection(p.from + 1); (editor.view.domAtPos(p.from + 1).node.parentElement)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); } };
   const threads = comments.filter((c) => !c.parent && (done || !c.resolved)), resolved = comments.filter((c) => !c.parent && c.resolved).length;
@@ -52,18 +52,28 @@ export function Outline({ editor }: { editor: Editor }) {
   return items.length ? <ul className="outline">{items.map((h, i) => <li key={i}><button type="button" style={{ paddingInlineStart: `${h.level * 12}px` }} onClick={() => show(i)}>{h.text}</button></li>)}</ul> : <p className="hint">{t('Use heading styles and the parts of your document will be listed here.')}</p>;
 }
 
-const EDGE_NAMES: [Field, string][] = [['page', 'Page number'], ['pages', 'Number of all pages'], ['title', 'Title of the document'], ['date', 'Today’s date']];
+const EDGE_NAMES: [Field, string][] = [['page', 'Page number'], ['pages', 'Number of all pages'], ['title', 'Title of the document'], ['date', 'Today’s date'], ['logo', 'The picture']];
+const PLACES = ['Top left', 'Top centre', 'Top right', 'Bottom left', 'Bottom centre', 'Bottom right'];
+/** A logo or another picture for headers and footers: where it stands, on which pages, and how high it is. */
+function LogoSetup({ meta, src, onChoose, onChange }: { meta: Meta; src: string | null; onChoose: () => void; onChange: (m: Partial<Meta>) => void }) {
+  const at = logoPlace(meta), move = (part: Partial<LogoPlace>) => onChange(placeLogo(meta, { foot: false, at: 0, first: false, ...at, ...part })), high = (n: number) => { const key = at?.foot ? 'marginBottom' : 'marginTop'; onChange({ logoHeight: n, ...(at && meta[key] < n + 8 ? { [key]: Math.min(80, n + 8) } : {}) }); };
+  if (!meta.logo) return <div className="logo-setup"><Button icon={<ImagePlus />} onClick={onChoose}>{t('Logo or picture…')}</Button><p className="hint">{t('It stands in the header or footer of every page, or only on the first, as on a letterhead.')}</p></div>;
+  return <div className="logo-setup"><div className="logo-now">{src ? <img src={src} alt={t('The picture')} /> : <span className="hint">{t('This is not on this device yet.')}</span>}<Button onClick={onChoose}>{t('Another picture…')}</Button><IconButton label={t('Remove the picture')} onClick={() => onChange({ ...placeLogo(meta, null), logo: null })}><Trash2 /></IconButton></div>
+    <label className="field">{t('Place of the picture')}<select value={at ? at.at + (at.foot ? 3 : 0) : ''} onChange={(e) => { const n = Number(e.target.value); move({ foot: n > 2, at: (n % 3) as LogoPlace['at'] }); }}>{!at && <option value="">{t('Nowhere')}</option>}{PLACES.map((p, i) => <option key={p} value={i}>{t(p)}</option>)}</select></label>
+    <label className="field">{t('Pages with the picture')}<select disabled={!at} value={at?.first ? 'first' : 'all'} onChange={(e) => move({ first: e.target.value === 'first' })}><option value="all">{t('All pages')}</option><option value="first">{t('Only the first page')}</option></select></label>
+    <label className="field">{t('Height (mm)')}<input type="number" min={3} max={72} step={1} value={meta.logoHeight} onChange={(e) => { const n = e.target.valueAsNumber; if (n >= 3 && n <= 72) high(n); }} /></label></div>;
+}
 /** A header or footer: words on the left, in the centre and on the right, and what changes by itself. */
-function EdgeField({ name, label, value, onChange }: { name: string; label: string; value: string; onChange: (v: string) => void }) {
+function EdgeField({ name, label, value, logo, onChange }: { logo: boolean; name: string; label: string; value: string; onChange: (v: string) => void }) {
   const zones = zonesOf(value), boxes = useRef<(HTMLInputElement | null)[]>([]), last = useRef(0), set = (i: number, s: string) => onChange(zonesText(zones.with(i, s.replaceAll('\t', ' '))).slice(0, 500));
   const box = (i: number) => ({ ref: (e: HTMLInputElement | null) => { boxes.current[i] = e; }, value: zones[i]!, maxLength: 300, onFocus: () => { last.current = i; }, onChange: (e: ChangeEvent<HTMLInputElement>) => set(i, e.target.value) });
   const put = (f: Field) => { const b = boxes.current[last.current]!; b.setRangeText(`{${f}}`, b.selectionStart ?? b.value.length, b.selectionEnd ?? b.value.length, 'end'); set(last.current, b.value); setTimeout(() => b.focus()); };
-  return <div className="edge-field"><label className="field">{label}<input name={name} {...box(0)} placeholder={t('Left')} /></label><Popover menu align="right" label={t('Put in: {name}', { name: label })} button={<Plus />}>{() => EDGE_NAMES.map(([f, n]) => <MenuItem key={f} hint={`{${f}}`} onClick={() => put(f)}>{t(n)}</MenuItem>)}</Popover>
+  return <div className="edge-field"><label className="field">{label}<input name={name} {...box(0)} placeholder={t('Left')} /></label><Popover menu align="right" label={t('Put in: {name}', { name: label })} button={<Plus />}>{() => EDGE_NAMES.filter(([f]) => f !== 'logo' || (logo && !value.includes(LOGO))).map(([f, n]) => <MenuItem key={f} hint={`{${f}}`} onClick={() => put(f)}>{t(n)}</MenuItem>)}</Popover>
     <input {...box(1)} aria-label={t('{name}, in the centre', { name: label })} placeholder={t('Centre')} /><input {...box(2)} aria-label={t('{name}, on the right', { name: label })} placeholder={t('Right')} /></div>;
 }
-export function PageSetup({ meta, editable, onChange, children }: { children?: ReactNode; meta: Meta; editable: boolean; onChange: (m: Partial<Meta>) => void }) {
+export function PageSetup({ meta, editable, onChange, children, logo, onLogo }: { logo: string | null; onLogo: () => void; children?: ReactNode; meta: Meta; editable: boolean; onChange: (m: Partial<Meta>) => void }) {
   const margin = (key: 'marginTop' | 'marginRight' | 'marginBottom' | 'marginLeft', label: string) => <label className="field">{label}<input type="number" min={0} max={80} step={0.1} value={meta[key]} onChange={(e) => { const n = e.target.valueAsNumber; if (n >= 0 && n <= 80) onChange({ [key]: n }); }} /></label>;
-  const own = (key: 'header' | 'footer' | 'firstHeader' | 'firstFooter' | 'evenHeader' | 'evenFooter', label: string) => <EdgeField name={key} label={label} value={meta[key]} onChange={(v) => onChange({ [key]: v })} />;
+  const own = (key: 'header' | 'footer' | 'firstHeader' | 'firstFooter' | 'evenHeader' | 'evenFooter', label: string) => <EdgeField name={key} label={label} value={meta[key]} logo={!!meta.logo} onChange={(v) => onChange({ [key]: v })} />;
   return (
     <fieldset className="page-setup" disabled={!editable}>
       {children}
@@ -71,7 +81,7 @@ export function PageSetup({ meta, editable, onChange, children }: { children?: R
       <label className="field">{t('Direction')}<select value={meta.landscape ? 'l' : 'p'} onChange={(e) => onChange({ landscape: e.target.value === 'l' })}><option value="p">{t('Upright')}</option><option value="l">{t('Sideways')}</option></select></label>
       <div className="four"><span>{t('Margins (mm)')}</span>{margin('marginTop', t('Top'))}{margin('marginBottom', t('Bottom'))}{margin('marginLeft', t('Left'))}{margin('marginRight', t('Right'))}</div>
       <label className="field">{t('Columns')}<select value={meta.columns} onChange={(e) => onChange({ columns: Number(e.target.value) })}><option value={1}>{t('One')}</option><option value={2}>{t('Two')}</option><option value={3}>{t('Three')}</option></select></label>
-      {own('header', t('Header'))}{own('footer', t('Footer'))}
+      {own('header', t('Header'))}{own('footer', t('Footer'))}<LogoSetup meta={meta} src={logo} onChoose={onLogo} onChange={onChange} />
       <label className="field">{t('Page numbers')}<select value={meta.pageNumbers} onChange={(e) => onChange({ pageNumbers: e.target.value as Meta['pageNumbers'] })}><option value="none">{t('None')}</option><option value="left">{t('Bottom left')}</option><option value="center">{t('Bottom centre')}</option><option value="right">{t('Bottom right')}</option></select></label>
       {meta.pageNumbers !== 'none' && <><label className="check"><input type="checkbox" checked={meta.pageTotal} onChange={(e) => onChange({ pageTotal: e.target.checked })} />{t('With the number of all pages')}</label><label className="field">{t('The first number is')}<input type="number" min={0} max={9999} placeholder={t('as counted')} value={meta.pageFrom ?? ''} onChange={(e) => { const n = e.target.valueAsNumber; onChange({ pageFrom: Number.isNaN(n) ? null : Math.min(9999, Math.max(0, Math.round(n))) }); }} /></label></>}
       <label className="check"><input type="checkbox" checked={meta.firstOwn} onChange={(e) => onChange({ firstOwn: e.target.checked })} />{t('The first page is different')}</label>

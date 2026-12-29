@@ -1,20 +1,21 @@
 /** Baobab Notes: a notebook with sections and pages. */
 import type { Editor } from '@tiptap/core';
-import { ArrowLeft, BookOpen, Download, FileText, FileType, History, NotebookTabs, Paintbrush, Printer, Tags as TagsIcon, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, Download, MessageSquare, FileText, FileType, History, NotebookTabs, Paintbrush, Printer, Tags as TagsIcon, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { DEFAULT_META } from '@baobab/docs';
-import { cleanNotebook, COLORS, fillNotebook, HERE, LiveNotebook, PAPERS, readNotebook, tagsOf, type Notebook, type Page, type Paper, type Tag, type Tagged } from '@baobab/notes';
+import { DEFAULT_META, type Comment } from '@baobab/docs';
+import { cleanNotebook, COLORS, fillNotebook, HERE, LiveNotebook, PAPERS, readNotebook, tagsOf, type Notebook, type Page, type PageInfo, type Paper, type Tag, type Tagged } from '@baobab/notes';
 import { bookPaper, pagePaper } from '@baobab/notes/paper';
 import { ApiError, messageOf, request, type User } from '../api.ts';
 import { assetBytes } from '../assets.ts';
 import { createDocument, createNotebook } from '../documents.ts';
+import { Comments } from '../editor/Panels.tsx';
 import { FileBar, OpenFile, ReadingNotice, Splash, Versions } from '../Frame.tsx';
 import { t } from '../i18n.ts';
 import { go } from '../router.ts';
 import type { DocSession, SessionState } from '../session.ts';
 import { COLOR_NAMES } from '../ui/colors.ts';
 import { download, IconButton, MenuItem, toast } from '../ui/kit.tsx';
-import { PaperStyle } from '../Writer.tsx';
+import { PaperStyle, useComments } from '../Writer.tsx';
 import Look from './Look.tsx';
 import { pageName, PageView } from './Page.tsx';
 import { RecordBar, useRecorder } from './Recorder.tsx';
@@ -34,7 +35,8 @@ function useReaders(session: DocSession) {
 }
 
 function Workspace({ live, session, state, user, at }: Props & { live: LiveNotebook }) {
-  const shape = useSyncExternalStore(live.subscribe, live.read), { file } = session, { role, info, meta, connected } = state, editable = role !== 'viewer', key = `baobab-notes-${file}`, page = at ? shape.pages.find((p) => p.id === at) ?? null : null, body = page && live.body(page.id), [chosen, setChosen] = useState<string | null>(null), section = shape.sections.find((s) => s.id === (page?.section ?? chosen)) ?? shape.sections[0]!, [panel, setPanel] = useState<'marks' | 'look' | 'versions' | null>(null), [find, setFind] = useState(false), [making, setMaking] = useState(false), [editor, setEditor] = useState<Editor | null>(null), [wanted, setWanted] = useState<number | null>(null), here = useReaders(session), rec = useRecorder(live, file);
+  const shape = useSyncExternalStore(live.subscribe, live.read), { file } = session, { role, info, meta, connected } = state, editable = role !== 'viewer', key = `baobab-notes-${file}`, page = at ? shape.pages.find((p) => p.id === at) ?? null : null, body = page && live.body(page.id), [chosen, setChosen] = useState<string | null>(null), section = shape.sections.find((s) => s.id === (page?.section ?? chosen)) ?? shape.sections[0]!, [panel, setPanel] = useState<'comments' | 'marks' | 'look' | 'versions' | null>(null), [find, setFind] = useState(false), [making, setMaking] = useState(false), [editor, setEditor] = useState<Editor | null>(null), [wanted, setWanted] = useState<number | null>(null), here = useReaders(session), rec = useRecorder(live, file), comments = useComments(session), [draft, setDraft] = useState<string | null>(null), mine = comments.filter((c) => c.page === page?.id), waiting = comments.filter((c) => !c.parent && !c.resolved && shape.pages.some((p) => p.id === c.page)), comment = useCallback((id: string) => { setDraft(id); setPanel('comments'); }, []);
+  useEffect(() => setDraft(null), [page?.id]);
   const open = useCallback((id: string | null) => { setFind(false); if (small()) setPanel(null); go(id ? `/n/${file}/${id}` : `/n/${file}`, !small()); }, [file]);
   useEffect(() => { document.title = `${page ? `${pageName(page)} · ` : ''}${meta.title} · Baobab Notes`; }, [meta.title, page?.title]); useEffect(() => { session.awareness.setLocalStateField('page', page?.id ?? null); session.awareness.setLocalStateField('who', user.id); if (page) localStorage.setItem(key, page.id); }, [session, page?.id, user.id, key]);
   // When the open page goes away, its section stays.
@@ -46,25 +48,32 @@ function Workspace({ live, session, state, user, at }: Props & { live: LiveNoteb
   // From the list of marks: to the paragraph itself, once its page is there.
   useEffect(() => { if (wanted === null || !editor) return; const timer = setTimeout(() => { const el = [...editor.view.dom.querySelectorAll<HTMLElement>('[data-tag]:is(p, h1, h2, h3, h4, h5, h6)')][wanted]; setWanted(null); if (!el) return; el.scrollIntoView({ block: 'center' }); el.classList.add('note-flash'); setTimeout(() => el.classList.remove('note-flash'), 1600); if (editable) editor.chain().setTextSelection(editor.view.posAtDOM(el, 0)).focus(undefined, { scrollIntoView: false }).run(); }, 60); return () => clearTimeout(timer); }, [wanted, editor, editable]);
 
-  const whole = (id?: string) => { const n = live.whole(); return id ? pagePaper(n.pages.find((p) => p.id === id)!, t('Untitled page')) : bookPaper(n); }, name = (id?: string) => (id && page ? pageName(page) : meta.title);
+  const whole = (id?: string) => { const n = live.whole(); return id ? { ...pagePaper(n.pages.find((p) => p.id === id)!, t('Untitled page')), comments: comments.filter((c) => c.page === id) } : { ...bookPaper(n), comments: comments.filter((c) => n.pages.some((p) => p.id === c.page)) }; }, name = (id?: string) => (id && page ? pageName(page) : meta.title);
   const run = async (work: () => Promise<void>) => { setMaking(true); try { await work(); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); } };
   const word = (id?: string) => run(async () => { const { exportDocx } = await import('@baobab/docs/docx'); let missing = 0; const bytes = await exportDocx(whole(id), { asset: async (h) => { const b = await assetBytes(file, h); if (!b) missing++; return b; }, author: user.name }); download(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${name(id)}.docx`); if (missing) toast(t('{n} pictures are not on this device, so the file has a note in their place. Download it again when you are online.', { n: missing }), { error: true }); });
   const pdf = (id?: string) => run(async () => { if (!(await session.whenSaved(connected ? 8000 : 0))) throw new ApiError(0, 'offline', t('Making a PDF needs a connection. You can also use Print and choose “Save as PDF”.')); download(await (await request('GET', `/files/${file}/export?format=pdf${id ? `&page=${id}` : ''}`)).blob(), `${name(id)}.pdf`); });
   const toDocument = () => run(async () => { const d = whole(page!.id), assets = new Map<string, Uint8Array>(); for (const h of new Set(JSON.stringify(d.doc).match(/(?<="asset":")[0-9a-f]{64}/g) ?? [])) { const b = await assetBytes(file, h); if (b) assets.set(h, b); } go(`/d/${await createDocument(d, { assets, owner: user.name })}`); });
   const toggle = (p: typeof panel) => setPanel(panel === p ? null : p);
-  return <div className="writer notes-app" data-color={shape.color} data-page={page ? '' : undefined}><PaperStyle meta={DEFAULT_META} breaks={[]} resolved={[]} />
+  return <div className="writer notes-app" data-color={shape.color} data-page={page ? '' : undefined}><PaperStyle meta={DEFAULT_META} breaks={[]} resolved={[]} /><style>{[draft, ...mine.filter((c) => !c.parent && !c.resolved).map((c) => c.id)].filter((x) => x && /^[\w-]+$/.test(x)).map((x) => `@media screen{.note-sheet .commented[data-comment="${x}"]{background:#fff1c2;border-bottom:2px solid #f0b429}}`).join('')}</style>
     <FileBar session={session} state={state} user={user} usual="Untitled notebook" making={making} downloads={<>{page && <><MenuItem icon={<FileText />} onClick={() => void word(page.id)}>{t('This page for Word (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={() => void pdf(page.id)}>{t('This page as PDF')}</MenuItem><MenuItem icon={<Printer />} hint="Ctrl P" onClick={() => print()}>{t('Print this page')}</MenuItem><MenuItem icon={<FileType />} onClick={() => void toDocument()}>{t('Make a document of this page')}</MenuItem><hr /></>}<MenuItem icon={<FileText />} onClick={() => void word()}>{t('The notebook for Word (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={() => void pdf()}>{t('The notebook as PDF')}</MenuItem></>} />
     {!editable && <ReadingNotice info={info} />}
     <div className="desk"><Side live={live} shape={shape} section={section} page={page} editable={editable} by={user.name} here={here} onSection={turn} onPage={open} />
       <main className="note-main">{page && <button type="button" className="note-back" onClick={() => open(null)}><ArrowLeft />{section.name || t('Pages')}</button>}
         {rec.now && <RecordBar rec={rec.now} name={shape.pages.find((p) => p.id === rec.now!.page)?.title || t('Untitled page')} onPage={rec.now.page === page?.id ? null : () => open(rec.now!.page)} />}
-        {page && body ? <PageView key={`${page.id} ${(body as unknown as { _item: { id: { client: number; clock: number } } | null })._item?.id.clock}`} live={live} body={body} page={page} file={file} user={user} session={session} editable={editable} find={find} onFind={setFind} onEditor={setEditor} rec={rec.now} onRecord={(e) => void rec.start(page.id, e)} /> : <div className="note-none"><BookOpen /><p>{shape.pages.some((p) => p.section === section.id) ? t('Choose a page.') : t('This section has no page yet.')}</p></div>}</main>
-      {panel && <aside className="panel-side"><header><h2>{{ marks: t('Marked in this notebook'), look: t('How it looks'), versions: t('Versions') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
+        {page && body ? <PageView key={`${page.id} ${(body as unknown as { _item: { id: { client: number; clock: number } } | null })._item?.id.clock}`} live={live} body={body} page={page} file={file} user={user} session={session} editable={editable} find={find} onFind={setFind} onEditor={setEditor} rec={rec.now} onRecord={(e) => void rec.start(page.id, e)} onComment={comment} /> : <div className="note-none"><BookOpen /><p>{shape.pages.some((p) => p.section === section.id) ? t('Choose a page.') : t('This section has no page yet.')}</p></div>}</main>
+      {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), marks: t('Marked in this notebook'), look: t('How it looks'), versions: t('Versions') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
+        {panel === 'comments' && <>{page && editor && !editor.isDestroyed ? <Comments key={page.id} session={session} editor={editor} user={user} comments={mine} editable={editable} draft={draft} onDraft={setDraft} page={page.id} /> : <p className="hint">{t('Choose a page.')}</p>}<OtherPages all={waiting.filter((c) => c.page !== page?.id)} pages={shape.pages} onGo={(p) => open(p)} /></>}
         {panel === 'marks' && <Marked live={live} onGo={(p, n) => { open(p); setWanted(n); }} />}
         {panel === 'versions' && <Versions<Notebook> session={session} editable={editable} connected={connected} preview={(c) => <Look file={file} content={c} />} restore={(c) => fillNotebook(session.doc, cleanNotebook(c), HERE)} />}
         {panel === 'look' && <fieldset disabled={!editable} className="forms-settings">{page && <fieldset className="note-papers"><legend>{t('Paper of this page')}</legend>{PAPERS.map((p) => <label key={p} data-paper={p}><input type="radio" name="paper" checked={page.paper === p} onChange={() => live.change(page.id, { paper: p })} /><i aria-hidden="true" />{t(PAPER_NAMES[p])}</label>)}</fieldset>}<fieldset className="cal-colors"><legend>{t('Color of the notebook')}</legend>{COLORS.map((c) => <label key={c} data-color={c} title={t(COLOR_NAMES[c]!)}><input type="radio" name="book-color" aria-label={t(COLOR_NAMES[c]!)} checked={shape.color === c} onChange={() => live.paint(c)} />{shape.color === c && <span aria-hidden="true">✓</span>}</label>)}</fieldset></fieldset>}</aside>}
-      <nav className="rail" aria-label={t('Panels')}><IconButton label={t('Marked in this notebook')} active={panel === 'marks'} onClick={() => toggle('marks')}><TagsIcon /></IconButton><IconButton label={t('How it looks')} active={panel === 'look'} onClick={() => toggle('look')}><Paintbrush /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>{page && <IconButton className="note-list" label={t('Sections and pages')} onClick={() => open(null)}><NotebookTabs /></IconButton>}</nav></div>
+      <nav className="rail" aria-label={t('Panels')}><IconButton label={waiting.length ? t('Comments: {n}', { n: waiting.length }) : t('Comments')} active={panel === 'comments'} onClick={() => toggle('comments')}><MessageSquare />{waiting.length > 0 && <span className="count">{waiting.length}</span>}</IconButton><IconButton label={t('Marked in this notebook')} active={panel === 'marks'} onClick={() => toggle('marks')}><TagsIcon /></IconButton><IconButton label={t('How it looks')} active={panel === 'look'} onClick={() => toggle('look')}><Paintbrush /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>{page && <IconButton className="note-list" label={t('Sections and pages')} onClick={() => open(null)}><NotebookTabs /></IconButton>}</nav></div>
   </div>;
+}
+
+/** Open conversations elsewhere in the notebook, so that none is overlooked. */
+function OtherPages({ all, pages, onGo }: { all: Comment[]; pages: PageInfo[]; onGo: (page: string) => void }) {
+  const list = pages.map((p) => ({ page: p, all: all.filter((c) => c.page === p.id) })).filter((x) => x.all.length); if (!list.length) return null;
+  return <section className="note-marked note-talk"><h3>{t('On other pages')}</h3><ul>{list.map(({ page, all }) => <li key={page.id}><button type="button" onClick={() => onGo(page.id)}><span className="count">{all.length}</span><span><b>{pageName(page)}</b><small>{all.at(-1)!.author}: {all.at(-1)!.text.slice(0, 80)}</small></span></button></li>)}</ul></section>;
 }
 
 /** Every marked paragraph of all pages, to find what is still to be done or asked. */

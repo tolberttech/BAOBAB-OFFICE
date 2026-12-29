@@ -45,12 +45,12 @@ export const assetBytes = async (file: string, hash: string): Promise<Uint8Array
 
 const MAX_SIDE = 1800, KEEP_UNDER = 250 * 1024;
 /** A phone photo is several megabytes. Shrinking it before upload saves the person data and changes nothing they would see on paper. */
-export async function preparePicture(blob: Blob): Promise<{ bytes: Uint8Array; width: number }> {
+export async function preparePicture(blob: Blob, most = MAX_SIDE): Promise<{ bytes: Uint8Array; width: number }> {
   const bytes = new Uint8Array(await blob.arrayBuffer()), type = imageType(bytes);
   if (!type) throw new Error('This picture format is not supported. Use PNG, JPEG, GIF or WebP.');
   const bitmap = await createImageBitmap(blob).catch(() => { throw new Error('This picture is damaged and could not be opened.'); });
-  const { width, height } = bitmap, scale = Math.min(1, MAX_SIDE / Math.max(width, height));
-  if (type === 'image/gif' || (type !== 'image/webp' && bytes.length < KEEP_UNDER)) return { bytes, width };
+  const { width, height } = bitmap, scale = Math.min(1, most / Math.max(width, height));
+  if (type === 'image/gif' || (type !== 'image/webp' && scale === 1 && bytes.length < KEEP_UNDER)) return { bytes, width };
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
   const g = canvas.getContext('2d')!;

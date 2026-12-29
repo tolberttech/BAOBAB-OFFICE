@@ -6,10 +6,10 @@ import type { Transaction } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { Download, FilePenLine, FileText, History, ListTree, MessageSquare, Printer, Settings2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { assetsOf, compare, DEFAULT_META, edgePieces, edgeWords, footZones, type Zones, zonesOf, HEADINGS, otherSide, paperOf, PARAGRAPH, partOf, type PartSettings, plainText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
+import { assetsOf, compare, LOGO, logoHeight, logoPlace, placeLogo, DEFAULT_META, edgePieces, edgeWords, footZones, type Zones, zonesOf, HEADINGS, otherSide, paperOf, PARAGRAPH, partOf, type PartSettings, plainText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
 import { pickFile } from './actions.ts';
 import { ApiError, messageOf, request, type User } from './api.ts';
-import { assetBytes, assetUrl, claimAsset, keepAsset, preparePicture } from './assets.ts';
+import { assetBytes, assetUrl, claimAsset, keepAsset, loadAsset, preparePicture } from './assets.ts';
 import { createDocument } from './documents.ts';
 import { Changes, type View } from './editor/Changes.tsx';
 import { changesOf, TrackChanges } from './editor/changes.ts';
@@ -20,7 +20,7 @@ import { Choices } from './editor/Condition.tsx';
 import { Equations } from './editor/Equation.tsx';
 import { openFields } from './editor/entries.ts';
 import { FormBar, FormFields } from './editor/Forms.tsx';
-import { goToPage, lookOf, numberOf, pageAt, Pages, showPages, type PageInfo } from './editor/pages.ts';
+import { goToPage, lookOf, numberOf, pageAt, Pages, showPages, type Logo, type PageInfo } from './editor/pages.ts';
 import { breaksIn, pageNames, partAt, printParts, showParts, splitSettings, widest, type Break } from './editor/parts.ts';
 import { Merge, type MergeList } from './editor/Merge.tsx';
 import { Sources } from './editor/Sources.tsx';
@@ -72,9 +72,10 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
   useEffect(() => showParts(editor, meta), [editor, meta]);
   useEffect(() => printParts(editor), [editor]);
   const breaks = useDocument(editor, () => breaksIn(editor.state.doc)), at = useEditorState({ editor, selector: ({ editor: e }) => partAt(e.state.doc, e.state.selection.from) });
-  const [paged, setPaged] = useState(() => { try { return localStorage.getItem('baobab-pages') !== 'off'; } catch { return true; } }), [pages, setPages] = useState<PageInfo | null>(null), look = useRef(lookOf(meta, breaks, todayWords())), shown = useRef<ReturnType<typeof showPages> | null>(null); look.current = lookOf(meta, breaks, todayWords());
+  const mark = useLogo(file, meta.logo), logo = useMemo(() => (meta.logo ? { src: mark?.src ?? null, height: meta.logoHeight } : null), [mark, meta.logo, meta.logoHeight]);
+  const [paged, setPaged] = useState(() => { try { return localStorage.getItem('baobab-pages') !== 'off'; } catch { return true; } }), [pages, setPages] = useState<PageInfo | null>(null), look = useRef(lookOf(meta, breaks, todayWords(), logo)), shown = useRef<ReturnType<typeof showPages> | null>(null); look.current = lookOf(meta, breaks, todayWords(), logo);
   useEffect(() => { if (!paged) return; const p = shown.current = showPages(editor, () => look.current, setPages); return () => { shown.current = null; p.end(); }; }, [editor, paged]);
-  useEffect(() => { shown.current?.refresh(); }, [meta, breaks, zoom, view]);
+  useEffect(() => { shown.current?.refresh(); }, [meta, breaks, zoom, view, logo]);
   const setPage = (m: Partial<Meta>) => {
     const [part, rest] = splitSettings(m); if (at.end === null) { session.setMeta(m); return; } if (Object.keys(rest).length) session.setMeta(rest);
     if (Object.keys(part).length) editor.view.dispatch(editor.state.tr.setNodeAttribute(at.end, 'part', { ...at.settings!, ...part }));
@@ -133,11 +134,18 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       download(await (await request('GET', `/files/${file}/export?format=pdf`)).blob(), `${meta.title}.pdf`);
     } catch (e) { toast(messageOf(e), { error: true, action: { label: t('Print'), run: () => print() } }); } finally { setMaking(false); }
   };
+  const chooseLogo = async () => {
+    const f = await pickFile('image/png,image/jpeg,image/gif,image/webp'); if (!f) return;
+    try {
+      const { bytes } = await preparePicture(f, 1000), asset = await keepAsset(file, bytes), now: Meta = { ...session.state.meta, ...at.settings }, high = now.logo ? now.logoHeight : DEFAULT_META.logoHeight;
+      setPage({ logo: asset, logoHeight: high, ...(logoPlace(now) ? {} : placeLogo(now, { foot: false, at: 0, first: false })) });
+    } catch (e) { toast(messageOf(e), { error: true }); }
+  };
   const compareWith = async () => {
     const f = await pickFile('.docx'); if (!f) return;
     try {
       const { importDocx } = await import('@baobab/docs/docx'), old = await importDocx(new Uint8Array(await f.arrayBuffer()), f.name), assets = new Map(old.assets);
-      for (const a of assetsOf(editor.getJSON() as Node)) { const b = await assetBytes(file, a); if (b) assets.set(a, b); }
+      for (const a of assetsOf(editor.getJSON() as Node, meta)) { const b = await assetBytes(file, a); if (b) assets.set(a, b); }
       go(`/d/${await createDocument({ doc: compare(old.doc, editor.getJSON() as Node, { author: user.name, at: new Date().toISOString() }), meta: { ...meta, title: t('{title}, compared with {other}', { title: meta.title, other: f.name.replace(/\.docx$/i, '') }).slice(0, 200) } }, { assets, owner: user.name })}`);
     } catch (e) { toast(messageOf(e), { error: true }); }
   };
@@ -146,7 +154,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
 
   return (
     <div className="writer">
-      <PaperStyle meta={meta} breaks={breaks} resolved={comments.filter((c) => c.resolved).map((c) => c.id)} />
+      <PaperStyle meta={meta} breaks={breaks} logo={mark} resolved={comments.filter((c) => c.resolved).map((c) => c.id)} />
       <FileBar session={session} state={state} user={user} usual={DEFAULT_META.title} making={making} downloads={<>
         <MenuItem icon={<FileText />} onClick={saveDocx}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
@@ -157,10 +165,10 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
         <div className="scroll">
           {find && <FindBar editor={editor} editable={editable} onClose={() => { setFind(false); editor.commands.focus(); }} />}
           <article className={`paper show-${view}`} style={{ zoom }} onDoubleClick={(e) => { const edge = (e.target as Element).closest('.gap-head, .gap-foot, .page-head, .page-foot'); if (!edge || !writer) return; setPanel('page'); const box = /head/.test(edge.className) ? 'header' : 'footer'; setTimeout(() => document.querySelector<HTMLInputElement>(`.panel-side [name="${box}"]`)?.focus(), 60); }}>
-            <div className="page-head"><EdgeLine zones={pages?.first.head ?? topOf(breaks[0]?.part ?? meta, meta.title)} /></div>
+            <div className="page-head"><EdgeLine zones={pages?.first.head ?? topOf(breaks[0]?.part ?? meta, meta.title)} logo={logo} margin={(breaks[0]?.part ?? meta).marginTop} /></div>
             <EditorContent editor={editor} />
             <Notes editor={editor} editable={editable} places={pages?.notes} />
-            <div className="page-foot" title={pages ? undefined : t('Real page numbers appear in PDF and print')}><EdgeLine zones={pages?.last.foot ?? sayEdge(footZones(meta.footer, meta.pageNumbers, meta.pageTotal), meta.title)} /></div>
+            <div className="page-foot" title={pages ? undefined : t('Real page numbers appear in PDF and print')}><EdgeLine zones={pages?.last.foot ?? sayEdge(footZones(meta.footer, meta.pageNumbers, meta.pageTotal), meta.title)} logo={logo} margin={meta.marginBottom} /></div>
           </article>
         </div>
         {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), changes: t('Changes'), outline: t('Outline'), versions: t('Versions'), page: t('Page setup'), merge: t('Mail merge'), sources: t('Sources') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
@@ -170,7 +178,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
           {panel === 'versions' && <Versions<DocumentContent> session={session} editable={writer} connected={state.connected} preview={(c) => <VersionPreview file={file} content={c} now={editor.getJSON() as Node} author={t('Since then')} />} restore={(c) => { session.setMeta(c.meta); editor.chain().setMeta('settled', true).setContent(c.doc).run(); }} />}
           {panel === 'merge' && editable && <Merge editor={editor} file={file} user={user} content={content} list={list} onList={setList} person={person} onPerson={setPerson} />}
           {panel === 'sources' && <Sources editor={editor} editable={editable} style={meta.citationStyle} onStyle={(citationStyle) => session.setMeta({ citationStyle })} />}
-          {panel === 'page' && <PageSetup meta={{ ...meta, ...at.settings }} editable={writer} onChange={setPage}>{at.count > 1 && <div className="part-setup"><p><b>{t('Part {n} of {all}', { n: at.index + 1, all: at.count })}</b></p><p className="hint">{t('These settings are for the part in which the cursor stands. Font and text size are for the whole document.')}</p>
+          {panel === 'page' && <PageSetup meta={{ ...meta, ...at.settings }} editable={writer} onChange={setPage} logo={mark?.src ?? null} onLogo={() => void chooseLogo()}>{at.count > 1 && <div className="part-setup"><p><b>{t('Part {n} of {all}', { n: at.index + 1, all: at.count })}</b></p><p className="hint">{t('These settings are for the part in which the cursor stands. Font and text size are for the whole document.')}</p>
             {at.start !== null && <label className="field">{t('This part starts')}<select value={at.here ? 'here' : 'page'} onChange={(e) => editor.view.dispatch(editor.state.tr.setNodeAttribute(at.start!, 'here', e.target.value === 'here'))}><option value="page">{t('On a new page')}</option><option value="here">{t('On the same page')}</option></select></label>}
             <div className="row"><Button onClick={forAll}>{t('Use for all parts')}</Button>{at.start !== null && <Button onClick={joinParts}>{t('Join with the part before')}</Button>}</div></div>}</PageSetup>}
         </aside>}
@@ -192,7 +200,7 @@ function ChangesButton({ editor, tracking, active, onClick }: { editor: Editor; 
   return <IconButton label={n ? t('Changes: {n}', { n }) : tracking ? t('Changes are tracked') : t('Changes')} className={tracking ? 'tracking' : ''} active={active} onClick={onClick}><FilePenLine />{n > 0 && <span className="count">{n > 99 ? '99+' : n}</span>}</IconButton>;
 }
 
-function useComments(session: DocSession): Comment[] {
+export function useComments(session: DocSession): Comment[] {
   const map = session.doc.getMap<Comment>('comments'), read = () => [...map.values()].filter((c) => c && typeof c.text === 'string').sort((a, b) => String(a.at).localeCompare(String(b.at)));
   const [list, setList] = useState(read);
   useEffect(() => { const f = () => setList(read()); f(); map.observe(f); return () => map.unobserve(f); }, [session]);
@@ -202,10 +210,23 @@ function useComments(session: DocSession): Comment[] {
 /** What stands above the text on screen: the header of the first page. */
 const topOf = (p: PartSettings, title: string) => sayEdge(zonesOf(p.firstOwn ? p.firstHeader : p.header), title), todayWords = () => new Date().toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' });
 const sayEdge = (z: Zones, title: string) => z.map((s) => edgeWords(s, { page: '1', pages: '1', title, date: todayWords() })) as Zones;
-const EdgeLine = ({ zones }: { zones: Zones }) => (zones.some(Boolean) ? <div className="edge">{zones.map((z, i) => <span key={i}>{z}</span>)}</div> : null);
+const EdgeLine = ({ zones, logo, margin }: { zones: Zones; logo: Logo | null; margin: number }) => (zones.some(Boolean) ? <div className="edge">{zones.map((z, i) => <span key={i} className={logo && z.includes(LOGO) ? 'with-logo' : undefined}>{logo ? edgePieces(z).map((x, j) => ('text' in x || x.field !== 'logo' ? <i key={j}>{'text' in x ? x.text : `{${x.field}}`}</i> : logo.src && <img key={j} src={logo.src} alt={t('Picture of the header')} draggable={false} style={{ height: `${logoHeight(logo.height, margin)}mm` }} />)) : z}</span>)}</div> : null);
+interface Mark { src: string; /** The picture itself as text, for the margins of printed pages. */ data: string; ratio: number }
+/** Fetches the picture for headers. Pictures can come a moment later than the text, so it asks again for a while. */
+function useLogo(file: string, asset: string | null): Mark | null {
+  const [mark, setMark] = useState<Mark | null>(null);
+  useEffect(() => {
+    setMark(null); if (!asset) return; let on = true, timer = 0, tries = 0;
+    const load = async () => { const blob = await loadAsset(file, asset), src = blob && (await assetUrl(file, asset)); if (!on) return; if (!blob || !src) { if (tries++ < 8) timer = window.setTimeout(() => void load(), 1500 * tries); return; }
+      const [data, b] = await Promise.all([new Promise<string>((f) => { const r = new FileReader(); r.onload = () => f(String(r.result)); r.readAsDataURL(blob); }), createImageBitmap(blob)]); if (on) setMark({ src, data, ratio: b.width / b.height || 1 }); b.close(); };
+    void load().catch(() => {}); return () => { on = false; clearTimeout(timer); };
+  }, [file, asset]); return mark;
+}
 
+/** Margins of printed pages show a picture in its own size only, so it is put into a drawing that has the wanted one. */
+const printed = (l: Mark, high: number) => { const w = Math.round(high * l.ratio * 10) / 10; return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}mm" height="${high}mm" viewBox="0 0 ${w} ${high}"><image width="${w}" height="${high}" href="${l.data}"/></svg>`)}")`; };
 /** The page's size, margins and text style, and the same settings for printing. */
-export function PaperStyle({ meta, breaks, resolved }: { meta: Meta; breaks: Break[]; resolved: string[] }) {
+export function PaperStyle({ meta, breaks, resolved, logo = null }: { logo?: Mark | null; meta: Meta; breaks: Break[]; resolved: string[] }) {
   const css = useMemo(() => {
     const [paper, h] = paperOf(meta), parts = [...breaks.map((b, i) => ({ settings: b.part, here: i > 0 && breaks[i - 1]!.here })), { settings: partOf(meta), here: breaks.at(-1)?.here ?? false }], w = breaks.length ? Math.round(widest(parts.map((p) => p.settings)) + meta.marginLeft + meta.marginRight) : paper, quote = (s: string) => `"${s.replace(/[\\"<]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `).replace(/\s+/g, ' ')}"`;
     const font = `"${meta.font}", ${FALLBACK[meta.font] ?? 'sans-serif'}`;
@@ -214,7 +235,7 @@ ${around(p, p.header, p.footer, p.pageNumbers)}}`; };
     // The browser counts pages from one. Another first number is a way of writing them: “1” is written “5”, “2” is written “6”.
     const from = parts[0]!.settings.pageFrom, number = from === null || from === 1 ? 'counter(page)' : 'counter(page,own)';
     /** Every place is named each time, because a first or left page would otherwise keep what the others have there. */
-    const around = (p: PartSettings, head: string, foot: string, where: PartSettings['pageNumbers']) => { const say = (s: string) => edgePieces(s).map((x) => ('text' in x ? quote(x.text) : x.field === 'page' ? number : x.field === 'pages' ? 'counter(pages)' : quote(x.field === 'title' ? meta.title : todayWords()))).join(' ') || (meta.edgeLine ? '""' : 'none'), line = (side: string, z: Zones) => (['left', 'center', 'right'] as const).map((at, i) => `@${side}-${at}{content:${z.some(Boolean) ? say(z[i]!) : 'none'};font:${meta.edgeItalic ? 'italic ' : ''}${meta.edgeBold ? 'bold ' : ''}${meta.edgeSize}pt ${font};color:${meta.edgeColor}${meta.edgeLine ? `;border-${side === 'top' ? 'bottom' : 'top'}:.5pt solid #a0aec0;margin-${side === 'top' ? 'bottom' : 'top'}:${Math.min(5, (side === 'top' ? p.marginTop : p.marginBottom) / 4)}mm;vertical-align:${side === 'top' ? 'bottom' : 'top'};padding:3pt 0` : ''}}`).join(''); return line('top', zonesOf(head)) + line('bottom', footZones(foot, where, p.pageTotal)); };
+    const around = (p: PartSettings, head: string, foot: string, where: PartSettings['pageNumbers']) => { const say = (s: string, margin: number) => edgePieces(s).map((x) => ('text' in x ? quote(x.text) : x.field === 'logo' ? logo ? printed(logo, logoHeight(meta.logoHeight, margin)) : meta.logo ? '""' : quote(LOGO) : x.field === 'page' ? number : x.field === 'pages' ? 'counter(pages)' : quote(x.field === 'title' ? meta.title : todayWords()))).join(' ') || (meta.edgeLine ? '""' : 'none'), line = (side: string, z: Zones) => (['left', 'center', 'right'] as const).map((at, i) => `@${side}-${at}{content:${z.some(Boolean) ? say(z[i]!, side === 'top' ? p.marginTop : p.marginBottom) : 'none'};font:${meta.edgeItalic ? 'italic ' : ''}${meta.edgeBold ? 'bold ' : ''}${meta.edgeSize}pt ${font};color:${meta.edgeColor}${meta.edgeLine ? `;border-${side === 'top' ? 'bottom' : 'top'}:.5pt solid #a0aec0;margin-${side === 'top' ? 'bottom' : 'top'}:${Math.min(5, (side === 'top' ? p.marginTop : p.marginBottom) / 4)}mm;vertical-align:${side === 'top' ? 'bottom' : 'top'};padding:3pt 0` : ''}}`).join(''); return line('top', zonesOf(head)) + line('bottom', footZones(foot, where, p.pageTotal)); };
     const pages = (name: string, p: PartSettings, first: boolean) => `@page ${name}${page(p)}${p.evenOwn ? `\n@page ${name}:left{${around(p, p.evenHeader, p.evenFooter, otherSide(p.pageNumbers))}}` : ''}${first && p.firstOwn ? `\n@page ${name}:first{${around(p, p.firstHeader, p.firstFooter, p.firstNumber ? p.pageNumbers : 'none')}}` : ''}`;
     return `.paper{--w:${w}mm;--h:${h}mm;--mt:${meta.marginTop}mm;--mr:${meta.marginRight}mm;--mb:${meta.marginBottom}mm;--ml:${meta.marginLeft}mm}
 .page-head,.page-foot,.paper .notes,.paper .notes input,.page-gap .edge{font-family:${font}}
@@ -225,7 +246,7 @@ ${HEADINGS.map((x, i) => `.tiptap h${i + 1}{font-size:${x.size}pt;color:${x.colo
 ${meta.columns > 1 && !breaks.length ? `.text,.version-text .tiptap{column-count:${meta.columns};column-gap:12.7mm}.text .page-break{column-span:all}` : ''}
 ${resolved.filter((r) => /^[\w-]+$/.test(r)).map((r) => `.commented[data-comment="${r}"]{background:none;border:0}`).join('')}
 ${number.includes('own') ? `@counter-style own{system:fixed;symbols:${Array.from({ length: 2000 }, (_, i) => `"${from! + i}"`).join(' ')};suffix:""}\n` : ''}${breaks.length ? [...new Map(pageNames(parts).map((n, i) => [n, pages(n, parts[i]!.settings, !i)] as const)).values()].join('\n') : pages('', partOf(meta), true)}`;
-  }, [meta, breaks, resolved.join()]);
+  }, [meta, breaks, resolved.join(), logo]);
   return <style>{css}</style>;
 }
 

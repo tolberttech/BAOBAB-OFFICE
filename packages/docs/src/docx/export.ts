@@ -5,7 +5,7 @@ import {
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { edgePieces, footZones, type Zones, zonesOf, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk } from '../index.ts';
+import { logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
@@ -251,8 +251,12 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
 
   const parts = partsOf(doc, meta), sections: ISectionOptions[] = [];
   const look = { size: `${meta.edgeSize}pt` as const, color: meta.edgeColor.slice(1).toUpperCase(), ...(meta.edgeBold ? { bold: true } : {}), ...(meta.edgeItalic ? { italics: true } : {}) }, today = new Date().toISOString().slice(0, 10);
+  const logoData = meta.logo ? await options.asset(meta.logo) : null, logoType = logoData && imageType(logoData), logoKind = logoType === 'image/png' ? 'png' : logoType === 'image/jpeg' ? 'jpg' : logoType === 'image/gif' ? 'gif' : null;
+  const logo = (margin: number): ParagraphChild[] => { if (!logoData || !logoKind) return meta.logo ? [] : [new TextRun({ ...look, text: LOGO })]; const [w, h] = imageSize(logoData) ?? [100, 100], high = (logoHeight(meta.logoHeight, margin) / 25.4) * 96; return [new ImageRun({ type: logoKind, data: logoData, transformation: { width: Math.round((high * w) / h), height: Math.round(high) }, altText: { name: 'Logo', title: '', description: '' } })]; };
+  /** With a picture in it, a header begins as high as the picture needs. */
+  const away = (p: PartSettings, foot: boolean) => { const margin = foot ? p.marginBottom : p.marginTop, usual = Math.min(12.5, margin / 2); return mm(logoData && EDGE_KEYS.some((k) => /footer/i.test(k) === foot && p[k].includes(LOGO)) ? Math.min(usual, (margin - logoHeight(meta.logoHeight, margin)) / 2) : usual); };
   const edge = (p: PartSettings, zones: Zones, side: 'top' | 'bottom') => {
-    const runs = (s: string) => edgePieces(s).map((x) => ('text' in x ? new TextRun({ ...look, text: printable(x.text) }) : x.field === 'page' ? new TextRun({ ...look, children: [PageNumber.CURRENT] }) : x.field === 'pages' ? new TextRun({ ...look, children: [PageNumber.TOTAL_PAGES] }) : new SimpleField(x.field === 'title' ? 'TITLE' : 'DATE \\@ "d MMMM yyyy"', { ...look, text: x.field === 'title' ? printable(meta.title) : today })));
+    const runs = (s: string) => edgePieces(s).flatMap((x): ParagraphChild | ParagraphChild[] => ('text' in x ? new TextRun({ ...look, text: printable(x.text) }) : x.field === 'logo' ? logo(side === 'top' ? p.marginTop : p.marginBottom) : x.field === 'page' ? new TextRun({ ...look, children: [PageNumber.CURRENT] }) : x.field === 'pages' ? new TextRun({ ...look, children: [PageNumber.TOTAL_PAGES] }) : new SimpleField(x.field === 'title' ? 'TITLE' : 'DATE \\@ "d MMMM yyyy"', { ...look, text: x.field === 'title' ? printable(meta.title) : today })));
     const last = zones.findLastIndex(Boolean), width = twips(((paperOf(p)[0] - p.marginLeft - p.marginRight) / 25.4) * 72), some = last >= 0;
     return new Paragraph({ spacing: { after: 0 }, ...(last > 0 ? { tabStops: [{ type: TabStopType.CENTER, position: Math.round(width / 2) }, { type: TabStopType.RIGHT, position: Math.round(width) }] } : {}), ...(meta.edgeLine && some ? { border: { [side === 'top' ? 'bottom' : 'top']: { style: BorderStyle.SINGLE, size: 4, space: 4, color: 'A0AEC0' } } } : {}), children: zones.slice(0, last + 1).flatMap((z, i) => [...(i ? [new TextRun({ ...look, children: [new Tab()] })] : []), ...runs(z)]) });
   };
@@ -266,7 +270,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       properties: { ...(sections.length ? { type: here ? SectionType.CONTINUOUS : SectionType.NEXT_PAGE } : {}), page: {
         // The library swaps width and height itself for landscape pages.
         size: { width: mm(shortSide), height: mm(longSide), orientation: p.landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
-        margin: { top: mm(p.marginTop), right: mm(p.marginRight), bottom: mm(p.marginBottom), left: mm(p.marginLeft), header: mm(Math.min(12.5, p.marginTop / 2)), footer: mm(Math.min(12.5, p.marginBottom / 2)) },
+        margin: { top: mm(p.marginTop), right: mm(p.marginRight), bottom: mm(p.marginBottom), left: mm(p.marginLeft), header: away(p, false), footer: away(p, true) },
         ...(p.pageFrom !== null ? { pageNumbers: { start: p.pageFrom } } : {}),
       }, ...(p.firstOwn ? { titlePage: true } : {}), ...(p.columns > 1 ? { column: { count: p.columns, space: 720, equalWidth: true } } : {}) },
       ...(heads ? { headers: { default: top(p, p.header), ...(firsts ? { first: top(p, p.firstOwn ? p.firstHeader : p.header) } : {}), ...(even ? { even: top(p, p.evenOwn ? p.evenHeader : p.header) } : {}) } } : {}),

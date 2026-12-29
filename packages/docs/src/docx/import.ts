@@ -36,7 +36,7 @@ const WARNINGS = {
   numbering: 'Custom list numbering was simplified.',
   headingNumbers: 'Automatic heading numbers were left out.',
   tabs: 'Custom tab stops were replaced by standard ones.',
-  headerFooter: 'Headers and footers keep their words and one look for all of them, but not pictures and tables.',
+  headerFooter: 'Headers and footers keep their words, one picture and one look for all of them, but not tables, drawings and further pictures.',
   form: 'Some form fields became plain text.',
   embedded: 'Embedded files were left out.',
 } as const;
@@ -276,8 +276,8 @@ class Importer {
       const xml = rel && this.part(rel.target);
       if (!xml) continue;
       if (kind === 'footer') { if (which === 'default') { out.pageNumbers = 'none'; out.pageTotal = false; } else if (which === 'first') out.firstNumber = false; }
-      if (find(xml, 'drawing') || find(xml, 'pict') || find(xml, 'tbl')) this.warn('headerFooter');
-      const zones = this.edge(xml, kind), number = (place: number, total?: boolean) => { const m = place < 0 ? null : /^\{page\}( \/ \{pages\})?$/.exec(zones[place]!); if (!m || (total !== undefined && !!m[1] !== total)) return false; zones[place] = ''; if (!place && !zones[1]) { zones[0] = zones[2]; zones[2] = ''; } return true; };
+      if (find(xml, 'tbl')) this.warn('headerFooter');
+      const zones = this.edge(xml, kind, rel!.target), number = (place: number, total?: boolean) => { const m = place < 0 ? null : /^\{page\}( \/ \{pages\})?$/.exec(zones[place]!); if (!m || (total !== undefined && !!m[1] !== total)) return false; zones[place] = ''; if (!place && !zones[1]) { zones[0] = zones[2]; zones[2] = ''; } return true; };
       // A number that stands alone at its place is the page number of the document. Anywhere else it is part of the words.
       if (kind === 'footer') {
         if (which === 'default') { const total = zones.includes('{page} / {pages}'), at = zones.findIndex((z) => z === '{page}' || z === '{page} / {pages}'); if (at >= 0 && number(at)) { out.pageNumbers = (['left', 'center', 'right'] as const)[at]!; out.pageTotal = total; } }
@@ -291,7 +291,14 @@ class Importer {
 
   private edgeSeen = false;
   /** The words of a header or footer by their place in the line. The look of the first words becomes that of all. */
-  private edge(xml: El, kind: 'header' | 'footer'): Zones {
+  private edge(xml: El, kind: 'header' | 'footer', part: string): Zones {
+    /** The first picture is kept as that of the document. A frame around the whole page is not one that stands in a line. */
+    const picture = (e: El): 0 | 1 | 2 | null | undefined => {
+      const ref = find(e, 'blip')?.attrs.embed ?? find(e, 'imagedata')?.attrs.id, rel = this.rels(part).get(ref ?? ''), found = rel && !rel.external ? this.pictures.get(rel.target) : null, high = Number(find(e, 'extent')?.attrs.cy) / 36000 || (Number(/height:([\d.]+)pt/.exec(find(e, 'shape')?.attrs.style ?? '')?.[1]) || 0) * 0.352778;
+      if (!found || !high || high > 80 || (this.meta.logo && this.meta.logo !== found.asset)) { this.warn('headerFooter'); return undefined; }
+      if (!this.meta.logo) { this.meta.logo = found.asset; this.meta.logoHeight = Math.round(high * 10) / 10; }
+      const across = find(e, 'positionH'), align = across && textOf(find(across, 'align') ?? across).trim(), shift = find(across, 'posOffset'), off = shift ? Number(textOf(shift)) / 36000 : 0; return !across ? null : align === 'right' || align === 'outside' || off > 100 ? 2 : align === 'center' || off > 50 ? 1 : 0;
+    };
     const zones: Zones = ['', '', ''], NAMES: [RegExp, string][] = [[/^\s*PAGE\b/i, '{page}'], [/^\s*(NUMPAGES|SECTIONPAGES)\b/i, '{pages}'], [/^\s*TITLE\b/i, '{title}'], [/^\s*(DATE|TIME)\b/i, '{date}']], named = (instr: string) => NAMES.find(([re]) => re.test(instr))?.[1];
     for (const p of findAll(xml, 'p')) {
       const pPr = child(p, 'pPr'), base = this.resolved(val(pPr, 'pStyle')), jc = child(pPr, 'jc')?.attrs.val ?? base.para.align, stops = all(child(pPr, 'tabs'), 'tab').map((x) => x.attrs.val), line: Zones = ['', '', ''], fields: { instr: string; showing: boolean; name?: string | undefined }[] = []; let at = jc === 'center' ? 1 : jc === 'right' || jc === 'end' ? 2 : 0;
@@ -302,7 +309,9 @@ class Importer {
       const visit = (e: El, rPr?: El) => {
         for (const c of e.children) switch (c.name) {
           case 'r': visit(c, child(c, 'rPr')); break;
-          case 'p': case 'pPr': case 'rPr': case 'del': case 'drawing': case 'pict': case 'AlternateContent': break;
+          case 'AlternateContent': { const c0 = child(c, 'Choice') ?? c; if (find(c0, 'blip') || !find(c, 'imagedata')) visit(c0); else visit(child(c, 'Fallback') ?? c0); break; }
+          case 'drawing': case 'pict': { const to = picture(c); if (to !== undefined && !line[to ?? at]!.includes('{logo}')) line[to ?? at] += '{logo}'; break; }
+          case 'p': case 'pPr': case 'rPr': case 'del': break;
           case 'fldSimple': { const name = named(c.attrs.instr ?? ''); if (name) put(name, child(find(c, 'r'), 'rPr')); else visit(c); break; }
           case 'fldChar': { const type = c.attrs.fldCharType, f = fields.at(-1); if (type === 'begin') fields.push({ instr: '', showing: false }); else if (f && type === 'separate') { f.showing = true; f.name = named(f.instr); } else if (f && type === 'end') { fields.pop(); const name = f.name ?? named(f.instr); if (name) put(name, rPr); } break; }
           case 'instrText': { const f = fields.at(-1); if (f) f.instr += textOf(c); break; }

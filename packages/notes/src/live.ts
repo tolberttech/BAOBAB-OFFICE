@@ -20,7 +20,7 @@ export function fillNotebook(doc: Y.Doc, n: Notebook, origin: unknown = HERE) {
   doc.transact(() => {
     const { sections, pages, book } = maps(doc); doc.getMap('meta').set('title', n.meta.title); book.set('color', n.color); for (const k of [...sections.keys()]) sections.delete(k); const wanted = new Set(n.pages.map((p) => p.id)); for (const k of [...pages.keys()]) if (!wanted.has(k)) pages.delete(k);
     const keys: string[] = []; for (let i = 0; i < Math.max(n.sections.length, n.pages.length); i++) keys.push(between(keys.at(-1) ?? null, null)); n.sections.forEach((s, i) => sections.set(s.id, map({ name: s.name, color: s.color }, keys[i]!)));
-    n.pages.forEach((p, i) => { const m = pages.get(p.id), b = textOf(m); if (m instanceof Y.Map && b) { for (const [k, v] of Object.entries(parts(p))) m.set(k, v); m.set('k', keys[i]!); if (JSON.stringify(bodyOf(b)) !== JSON.stringify(p.doc)) fillBody(b, p.doc); } else { const made = map(parts(p), keys[i]!); made.set('body', newBody(p.doc)); pages.set(p.id, made); } });
+    n.pages.forEach((p, i) => { const m = pages.get(p.id), b = textOf(m); if (m instanceof Y.Map && b) { for (const [k, v] of Object.entries(parts(p))) m.set(k, v); m.set('k', keys[i]!); if (JSON.stringify(bodyOf(b)) !== JSON.stringify(p.doc)) fillBody(b, p.doc, true); } else { const made = map(parts(p), keys[i]!); made.set('body', newBody(p.doc, true)); pages.set(p.id, made); } });
   }, origin);
 }
 

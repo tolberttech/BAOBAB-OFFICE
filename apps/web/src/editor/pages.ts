@@ -7,11 +7,18 @@ import { Extension, type Editor } from '@tiptap/core';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
-import { edgeWords, footZones, otherSide, paperOf, partOf, zonesOf, type Meta, type PartSettings, type Zones } from '@baobab/docs';
+import { edgePieces, edgeWords, logoHeight, footZones, otherSide, paperOf, partOf, zonesOf, type Meta, type PartSettings, type Zones } from '@baobab/docs';
 
+/** The picture for headers and footers. `src` is null until it is on this device. */
+export interface Logo { src: string | null; height: number }
+/** Writes one place of a header. Words are not in the text of the page itself, so they are neither found nor copied with it. */
+export function drawEdge(into: HTMLElement, words: string, logo: Logo | null, margin: number) {
+  if (!logo || !words.includes('{logo}')) { into.dataset.words = words; return; } into.className = 'with-logo';
+  for (const x of edgePieces(words)) if ('text' in x || x.field !== 'logo') { const s = document.createElement('i'); s.dataset.words = 'text' in x ? x.text : `{${x.field}}`; into.append(s); } else if (logo.src) { const img = document.createElement('img'); img.src = logo.src; img.alt = ''; img.draggable = false; img.style.height = `${logoHeight(logo.height, margin / MM)}mm`; into.append(img); }
+}
 /** What stands at the edges of a page. */
 interface Edges { head: Zones; foot: Zones; number: number }
-interface Gap { pos: number; kind: 'block' | 'line' | 'row'; before: Edges; after: Edges; /** Height of the text on the page that ends, its margin below, and the margin above on the next, in pixels. */ room: number; foot: number; head: number }
+interface Gap { pos: number; kind: 'block' | 'line' | 'row'; before: Edges; after: Edges; /** Height of the text on the page that ends, its margin below, and the margin above on the next, in pixels. */ room: number; foot: number; head: number; logo: Logo | null }
 /** `starts` are the places where the pages after the first begin, `notes` how far down each footnote stands. */
 export interface PageInfo { count: number; starts: number[]; notes: { top: number; first: boolean }[]; last: Edges; first: Edges }
 
@@ -29,7 +36,7 @@ export function goToPage(editor: Editor, info: PageInfo, page: number) {
 }
 function draw(g: Gap): HTMLElement {
   const box = document.createElement('div'), all = document.createElement('div'), part = (name: string, height: number, words?: Zones) => {
-    const d = document.createElement('div'); d.className = name; d.style.height = `${height}px`; if (words?.some(Boolean)) { const line = document.createElement('div'); line.className = 'edge'; for (const s of words) { const x = document.createElement('span'); x.dataset.words = s; line.append(x); } d.append(line); } all.append(d);
+    const d = document.createElement('div'); d.className = name; d.style.height = `${height}px`; if (words?.some(Boolean)) { const line = document.createElement('div'); line.className = 'edge'; for (const s of words) { const x = document.createElement('span'); drawEdge(x, s, g.logo, height); line.append(x); } d.append(line); } all.append(d);
   };
   box.className = 'page-gap'; box.contentEditable = 'false'; box.setAttribute('aria-hidden', 'true'); part('gap-foot', g.foot, g.before.foot); part('gap-band', BAND); part('gap-head', g.head, g.after.head); box.append(all); box.dataset.room = String(g.room); box.dataset.edge = String(g.foot + BAND + g.head);
   if (g.kind !== 'row') return box; const tr = document.createElement('tr'), td = document.createElement('td'); tr.className = 'page-row'; tr.contentEditable = 'false'; td.colSpan = 1000; td.append(box); tr.append(td); return tr;
@@ -56,11 +63,11 @@ function unitsOf(view: EditorView, y: (e: HTMLElement) => { top: number; bottom:
   view.state.doc.forEach((n, pos) => visit(n, pos, pos)); return out;
 }
 
-export interface Look { meta: Meta; /** Today, as it is written in headers. */ date: string; parts: { settings: PartSettings; here: boolean }[] }
+export interface Look { meta: Meta; /** Today, as it is written in headers. */ date: string; logo: Logo | null; parts: { settings: PartSettings; here: boolean }[] }
 /** Whether this document can be shown in pages: not with columns, which stand below each other on screen. */
 export const canPage = (look: Look) => look.parts.every((p) => p.settings.columns < 2);
 
-function plan(view: EditorView, { parts, meta, date }: Look): { gaps: Gap[]; last: Edges; first: Edges; room: number; noteOn: number[] } {
+function plan(view: EditorView, { parts, meta, date, logo }: Look): { gaps: Gap[]; last: Edges; first: Edges; room: number; noteOn: number[] } {
   const dom = view.dom, zoom = zoomOf(dom), base = dom.getBoundingClientRect().top, down = (v: number) => (v - base) / zoom, y = (e: HTMLElement) => { const b = e.getBoundingClientRect(); return { top: down(b.top), bottom: down(b.bottom) }; };
   const units = unitsOf(view, y), marks = [...dom.querySelectorAll('.footnote')].map((e) => down((e.getBoundingClientRect().top + e.getBoundingClientRect().bottom) / 2));
   let part = 0, start = 0, opened = 0, page = 1; const from = parts[0]!.settings.pageFrom ?? 1, gaps: Gap[] = [], noteOn: number[] = [];
@@ -68,7 +75,7 @@ function plan(view: EditorView, { parts, meta, date }: Look): { gaps: Gap[]; las
   const edges = (): Edges => { const p = parts[part]!.settings, number = page - 1 + from, own = page === opened + 1 && p.firstOwn, even = !own && p.evenOwn && number % 2 === 0; const said = (z: Zones) => z.map((s) => edgeWords(s, { page: String(number), title: meta.title, date })) as Zones; return { head: said(zonesOf(own ? p.firstHeader : even ? p.evenHeader : p.header)), foot: said(footZones(own ? p.firstFooter : even ? p.evenFooter : p.footer, own && !p.firstNumber ? 'none' : even ? otherSide(p.pageNumbers) : p.pageNumbers, p.pageTotal)), number }; };
   const first = edges(); let now = first, size = sizes(parts[0]!.settings);
   const fits = (bottom: number) => { const n = marks.filter((m) => m >= start && m < bottom).length; return bottom - start + (n ? n * NOTE + LINE : 0) <= size.room + 0.5; };
-  const turn = (pos: number, kind: Gap['kind'], at: number, fresh = false) => { for (let n = noteOn.length; n < marks.length && marks[n]! < at; n++) noteOn.push(page); const old = size, before = now; if (fresh) opened = page; page++; now = edges(); size = sizes(parts[part]!.settings); gaps.push({ pos, kind, before, after: now, room: old.room, foot: old.foot, head: size.head }); start = at; };
+  const turn = (pos: number, kind: Gap['kind'], at: number, fresh = false) => { for (let n = noteOn.length; n < marks.length && marks[n]! < at; n++) noteOn.push(page); const old = size, before = now; if (fresh) opened = page; page++; now = edges(); size = sizes(parts[part]!.settings); gaps.push({ pos, kind, before, after: now, room: old.room, foot: old.foot, head: size.head, logo }); start = at; };
   const over = (i: number) => { let j = i; while (j > 0 && units[j - 1]!.node.type.name === HEAD && units[j - 1]!.top - units[j - 1]!.margin > start + 1) j--; const u = units[j]!; turn(u.outer, u.row ? 'row' : 'block', u.top - u.margin); };
   units.forEach((u, i) => {
     const name = u.node.type.name; if (name === 'pageBreak') { turn(u.pos + u.node.nodeSize, 'block', u.bottom); return; }
@@ -124,4 +131,4 @@ export function showPages(editor: Editor, look: () => Look, tell: (info: PageInf
   const wait = (ms: number, f: () => void) => { clearTimeout(timer); timer = window.setTimeout(f, ms); }, later = () => wait(Math.max(120, Math.min(1500, cost * 4)), run), typed = () => { if (cost < 40) later(); else wait(200, () => { if (ended) return; if (outlineOf() === shape) wait(5000, run); else later(); }); }, sized = new ResizeObserver(later); sized.observe(dom); editor.on('update', typed); narrow.addEventListener('change', later); addEventListener('afterprint', later); void document.fonts.ready.then(() => { if (!ended) later(); }); run();
   return { refresh: later, end: () => { ended = true; clearTimeout(timer); sized.disconnect(); editor.off('update', typed); narrow.removeEventListener('change', later); removeEventListener('afterprint', later); if (!editor.isDestroyed) off(); } };
 }
-export const lookOf = (meta: Meta, breaks: { part: PartSettings; here: boolean }[], date: string): Look => ({ meta, date, parts: [...breaks.map((b, i) => ({ settings: b.part, here: i > 0 && breaks[i - 1]!.here })), { settings: partOf(meta), here: breaks.at(-1)?.here ?? false }] });
+export const lookOf = (meta: Meta, breaks: { part: PartSettings; here: boolean }[], date: string, logo: Logo | null = null): Look => ({ meta, date, logo, parts: [...breaks.map((b, i) => ({ settings: b.part, here: i > 0 && breaks[i - 1]!.here })), { settings: partOf(meta), here: breaks.at(-1)?.here ?? false }] });

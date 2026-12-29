@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { deflateSync } from 'node:zlib';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { edgeWords, footZones, zonesOf, zonesText, compare, partOf, partsOf, cleanEntry, cleanMeta, type Mark, DEFAULT_META, plainText, sha256Hex, walk, type Comment, type DocumentContent, type Node } from '../src/index.ts';
+import { assetsOf, logoHeight, logoPlace, placeLogo, edgeWords, footZones, zonesOf, zonesText, compare, partOf, partsOf, cleanEntry, cleanMeta, type Mark, DEFAULT_META, plainText, sha256Hex, walk, type Comment, type DocumentContent, type Node } from '../src/index.ts';
 import { merge } from '../src/merge.ts';
 import { exportDocx, importDocx } from '../src/docx/index.ts';
 
@@ -286,4 +286,14 @@ test('headers and footers with three places, fields and a look of their own go t
     header: '<w:p><w:r><w:rPr><w:b/><w:color w:val="C00000"/><w:sz w:val="28"/></w:rPr><w:t>Top</w:t></w:r><w:r><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/></w:r><w:r><w:t xml:space="preserve">Page </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PA</w:instrText></w:r><w:r><w:instrText>GE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>7</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>',
     footer: '<w:p><w:r><w:t>Foot</w:t></w:r></w:p><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:fldSimple w:instr=" PAGE "><w:r><w:t>7</w:t></w:r></w:fldSimple></w:p>' }), 'x.docx');
   assert.deepEqual([word1.meta.header, word1.meta.footer, word1.meta.pageNumbers, word1.meta.edgeBold, word1.meta.edgeColor, word1.meta.edgeSize], ['Top\t\tPage {page}', 'Foot', 'center', true, '#c00000', 14]);
+});
+
+test('a picture stands in headers and footers, in Word files too, and moves with its words kept', async () => {
+  const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')), logo = await sha256Hex(png), doc: Node = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'one' }] }] };
+  const base = { ...DEFAULT_META, logo, logoHeight: 18, marginTop: 30, header: 'Ministry\t\t{date}', footer: 'Accra', pageNumbers: 'center' as const };
+  const all = { ...base, ...placeLogo(base, { foot: false, at: 0, first: false }) }; assert.equal(all.header, '{logo} Ministry\t\t{date}'); assert.deepEqual(logoPlace(all), { foot: false, at: 0, first: false });
+  const first = { ...all, ...placeLogo(all, { foot: false, at: 2, first: true }) }; assert.deepEqual([first.header, first.firstOwn, first.firstHeader, first.firstFooter, first.firstNumber], ['Ministry\t\t{date}', true, 'Ministry\t\t{logo} {date}', 'Accra', true]); assert.deepEqual(logoPlace(first), { foot: false, at: 2, first: true });
+  const foot = { ...first, ...placeLogo(first, { foot: true, at: 1, first: false }) }; assert.deepEqual([foot.footer, foot.firstFooter, foot.firstHeader], ['Accra\t{logo}', 'Accra\t{logo}', 'Ministry\t\t{date}']); assert.equal(logoPlace({ ...foot, ...placeLogo(foot, null) }), null);
+  for (const meta of [all, first]) { const back = await importDocx(await exportDocx({ doc, meta, comments: [] }, { asset: async (a) => (a === logo ? png : null) }), 'x.docx'); assert.deepEqual([back.meta.header, back.meta.firstHeader, back.meta.footer, back.meta.logo, Math.round(back.meta.logoHeight), back.warnings], [meta.header.replace('{logo} M', '{logo} M'), meta.firstHeader, meta.footer, logo, 18, []]); assert.ok(back.assets.has(logo)); }
+  assert.deepEqual(assetsOf(doc, all), [logo]); assert.equal(cleanMeta({ logo: '../secret' }).logo, null); assert.equal(logoHeight(40, 25), 20); assert.equal(logoHeight(10, 25), 10);
 });

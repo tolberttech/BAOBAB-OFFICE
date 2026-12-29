@@ -30,7 +30,7 @@ export function Merge({ editor, file, user, content, list, onList, person, onPer
   // The text gets the keyboard at once. Left to the editor it would come a moment later, and lose a quick first letter.
   const insert = (name: string) => { editor.chain().focus().insertContent([{ type: 'field', attrs: { name } }]).run(); editor.view.focus(); };
   const together = () => work(async () => {
-    const c = content(), assets = new Map<string, Uint8Array>(), { assetsOf } = await import('@baobab/docs'); for (const a of assetsOf(c.doc)) { const b = await assetBytes(file, a); if (b) assets.set(a, b); }
+    const c = content(), assets = new Map<string, Uint8Array>(), { assetsOf } = await import('@baobab/docs'); for (const a of assetsOf(c.doc, c.meta)) { const b = await assetBytes(file, a); if (b) assets.set(a, b); }
     go(`/d/${await createDocument({ doc: merge(c.doc, people, c.meta), meta: { ...c.meta, tracking: false, title: t('{title} for {n} people', { title: c.meta.title, n: people.length }).slice(0, 200) } }, { assets, owner: user.name })}`);
   });
   const apart = () => work(async () => {
