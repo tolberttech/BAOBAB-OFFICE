@@ -1,7 +1,7 @@
 /** Draws a slide. The editor, the small pictures, the show, the speaker's window and printing all use this, so a slide looks the same everywhere. */
 import { ImagePlus } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useId, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
-import { backOf, cellLook, chartOf, decoration, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, shapePath, SLOTS, usual, type Blend, type ChartItem, type Color, type Item, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, type TableItem, type Theme } from '@baobab/slides';
+import { backOf, behind, cellLook, chartOf, decoration, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, shapePath, SLOTS, usual, type Blend, type ChartItem, type Color, type Item, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
 import { assetUrl } from '../assets.ts';
 import { FALLBACK } from '../fonts.ts';
 import { t } from '../i18n.ts';
@@ -88,21 +88,24 @@ const ItemView = memo(function ItemView({ i, slide, theme, file, hide, hints, li
   </div>;
 });
 
+/** What a master page puts there cannot be touched on the slide. */
+const BEHIND: HTMLAttributes<HTMLDivElement> = { 'aria-hidden': true, className: 'item behind' };
 /** The slide itself, `scale` times its real size. `over` are places that differ for the moment, while something is dragged. */
-export function SlideView({ slide, show, file, scale, over, itemProps, children, state, ...extra }: Extra & { slide: Slide; show: Pick<Presentation, 'size' | 'theme'>; file: string; scale: number; over?: Record<string, Partial<Item>> | null; itemProps?: (i: Item) => HTMLAttributes<HTMLDivElement>; children?: ReactNode; state?: StateOf }) {
-  const { size, theme } = show;
+export function SlideView({ slide, show, file, scale, over, itemProps, children, state, ...extra }: Extra & { slide: Slide; show: Pick<Presentation, 'size' | 'theme'> & Partial<Pick<Presentation, 'slides' | 'masters'>>; file: string; scale: number; over?: Record<string, Partial<Item>> | null; itemProps?: (i: Item) => HTMLAttributes<HTMLDivElement>; children?: ReactNode; state?: StateOf }) {
+  const { size, theme } = show, day = new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
   return (
     <div className="slide-frame" style={{ width: size.w * scale, height: size.h * scale }}>
       <div className="slide" style={{ ...themeVars(theme), width: size.w, height: size.h, transform: `scale(${scale})`, background: ground(backOf(slide, theme), slide.blend) }}>
         {decoration(theme, slide, size).map((d, n) => <i key={n} style={{ left: d.x, top: d.y, width: d.w, height: d.h, background: css(d.fill) }} />)}
-        {slide.items.map((i) => <ItemView key={i.id} i={over?.[i.id] ? { ...i, ...over[i.id] } as Item : i} slide={slide} theme={theme} file={file} {...extra} state={state} props={itemProps?.(i)} />)}
+        {behind(show, slide).map((i) => <ItemView key={i.id} i={spoken(i, show, slide, day)} slide={slide} theme={theme} file={file} props={BEHIND} />)}
+        {slide.items.map((i) => <ItemView key={i.id} i={over?.[i.id] ? { ...spoken(i, show, slide, day), ...over[i.id] } as Item : spoken(i, show, slide, day)} slide={slide} theme={theme} file={file} {...extra} state={state} props={itemProps?.(i)} />)}
         {children}
       </div>
     </div>
   );
 }
 /** A small picture of a slide. Nothing in it can be reached; whatever holds it says what it is. */
-export const Thumb = memo(function Thumb({ slide, show, file, w }: { slide: Slide; show: Pick<Presentation, 'size' | 'theme'>; file: string; w: number }) { return <div className="thumb-slide" aria-hidden="true" inert><SlideView slide={slide} show={show} file={file} scale={w / show.size.w} /></div>; });
+export const Thumb = memo(function Thumb({ slide, show, file, w }: { slide: Slide; show: Parameters<typeof SlideView>[0]['show']; file: string; w: number }) { return <div className="thumb-slide" aria-hidden="true" inert><SlideView slide={slide} show={show} file={file} scale={w / show.size.w} /></div>; });
 export const KIND_WORDS: Record<Item['kind'], string> = { shape: 'Shape', line: 'Line', picture: 'Picture', table: 'Table', chart: 'Chart' };
 /** What a thing is called when it is read aloud. */
 export function nameOf(i: Item): string { const said = i.kind === 'shape' ? i.text.map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim().slice(0, 80) : i.kind === 'chart' ? i.title : '', kind = i.kind === 'shape' && i.role ? HINTS[i.role] : i.kind === 'picture' && i.media ? (i.media.sound ? 'Sound' : 'Video') : i.kind === 'shape' && !i.fill && !i.line ? 'Text box' : KIND_WORDS[i.kind]; return [t(kind), said || i.alt].filter(Boolean).join(': '); }

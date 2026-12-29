@@ -3,7 +3,8 @@
  * so two people can move, add and change them at the same time, also without a connection, and nothing is doubled or lost.
  */
 import * as Y from 'yjs';
-import { cleanItem, cleanPresentation, cleanSize, cleanSlide, cleanTalk, cleanTheme, joinAt, layoutBack, layoutItems, isEmptyText, MAX_COLS, MAX_ITEMS, MAX_ROWS, MAX_SLIDES, newId, newSlide, type Item, type Join, type Layout, type Para, type Presentation, type Said, type ShapeItem, type Slide, type TableItem, type Theme } from './model.ts';
+import { cleanItem, cleanMaster, cleanPresentation, cleanSize, cleanSlide, cleanTalk, cleanTheme, joinAt, layoutBack, layoutItems, isEmptyText, MAX_COLS, MAX_ITEMS, MAX_ROWS, MAX_SLIDES, newId, newSlide, type Item, type Join, type Layout, type Para, type Presentation, type Said, type ShapeItem, type Slide, type TableItem, type Theme } from './model.ts';
+import { backed, following, MASTER_PAGES, masterId, masterOf, pageOf, plainMaster, type MasterPage } from './masters.ts';
 import { loosen, settle } from './lines.ts';
 import { inOrder, readItem, writeText } from './text.ts';
 
@@ -64,6 +65,7 @@ export function fillDeck(doc: Y.Doc, content: Presentation, origin: unknown = LO
     for (const id of [...slides.keys()]) slides.delete(id);
     const ks = keys(c.slides.length), seen = new Set<string>();
     c.slides.forEach((s, n) => { const id = seen.has(s.id) ? newId() : s.id; seen.add(id); slides.set(id, slideMap(s, ks[n]!)); });
+    for (const s of c.masters ?? []) slides.set(s.id, slideMap(s, 'a'));
   }, origin);
 }
 
@@ -87,7 +89,7 @@ export class Deck {
   /** The presentation as it is now. A slide that did not change is the same object as before. */
   read = (): Presentation => {
     if (this.now) return this.now;
-    const slides: Slide[] = [];
+    const slides: Slide[] = [], masters: Slide[] = [];
     for (const [id, m] of inOrder(this.slides)) {
       if (!(m instanceof Y.Map) || slides.length >= MAX_SLIDES) continue;
       let s = this.cache.get(id);
@@ -95,14 +97,14 @@ export class Deck {
         const raw: Record<string, unknown> = { id }; for (const [k, v] of m.entries()) if (!(v instanceof Y.AbstractType)) raw[k] = v;
         const notes = m.get('notes'), items = m.get('items');
         s = { ...cleanSlide({ ...raw, items: [], notes: notes instanceof Y.Text ? notes.toString() : '', talk: Object.entries(raw).flatMap(([k, v]) => (k.startsWith('c:') && v && typeof v === 'object' ? [{ ...v, id: k.slice(2) }] : [])) }), items: settle(items instanceof Y.Map ? inOrder(items).slice(0, MAX_ITEMS).map(([i, x]) => (x instanceof Y.Map ? readItem(i, x) : null)).filter((x): x is Item => x !== null) : []) };
-        this.cache.set(id, s);
+        if (pageOf(id)) s = cleanMaster(s); this.cache.set(id, s);
       }
-      slides.push(s);
+      if (pageOf(id)) masters.push(s); else slides.push(s);
     }
     const title = this.meta.get('title');
-    return this.now = { meta: { title: typeof title === 'string' && title.trim() ? title.slice(0, 200) : 'Untitled presentation' }, size: cleanSize(this.meta.get('size')), theme: cleanTheme(this.meta.get('theme')), slides };
+    return this.now = { meta: { title: typeof title === 'string' && title.trim() ? title.slice(0, 200) : 'Untitled presentation' }, size: cleanSize(this.meta.get('size')), theme: cleanTheme(this.meta.get('theme')), slides, ...(masters.length ? { masters: MASTER_PAGES.flatMap((k) => masters.filter((s) => s.id === masterId(k))) } : {}) };
   };
-  slide(id: string): Slide | undefined { return this.read().slides.find((s) => s.id === id); }
+  slide(id: string): Slide | undefined { const p = this.read(); return (pageOf(id) ? p.masters : p.slides)?.find((s) => s.id === id); }
 
   private s(id: string): Map | undefined { const m = this.slides.get(id); return m instanceof Y.Map ? m : undefined; }
   private items(id: string): Map | undefined { const m = this.s(id)?.get('items'); return m instanceof Y.Map ? m : undefined; }
@@ -113,10 +115,10 @@ export class Deck {
 
   /** The key for a place in the list: after `after`, or first. */
   private spot(m: Map, after: string | null, without: Set<string> = new Set()): [string | null, string | null] {
-    const list = inOrder(m).filter(([id]) => !without.has(id)), i = after === null ? -1 : list.findIndex(([id]) => id === after), key = (n: number) => { const v = list[n]?.[1]; return v === undefined ? null : String((v instanceof Y.Map ? v.get('k') : v.k) ?? ''); };
+    const list = inOrder(m).filter(([id]) => !without.has(id) && !pageOf(id)), i = after === null ? -1 : list.findIndex(([id]) => id === after), key = (n: number) => { const v = list[n]?.[1]; return v === undefined ? null : String((v instanceof Y.Map ? v.get('k') : v.k) ?? ''); };
     return [i < 0 ? null : key(i), key(i + 1)];
   }
-  addSlide(layout: Layout, after: string | null): string { const { size, theme } = this.read(), s = newSlide(layout, size, theme); return this.insertSlides([s], after)[0] ?? ''; }
+  addSlide(layout: Layout, after: string | null): string { const { size, theme, masters } = this.read(), s = newSlide(layout, size, theme, masters); return this.insertSlides([s], after)[0] ?? ''; }
   insertSlides(list: Slide[], after: string | null): string[] {
     const fresh = list.slice(0, Math.max(0, MAX_SLIDES - this.slides.size)).map((s) => cleanSlide({ ...s, id: newId(), items: renamed(s.items), talk: undefined }));
     this.run(() => { const [a, b] = this.spot(this.slides, after), ks = keys(fresh.length, a, b); fresh.forEach((s, n) => this.slides.set(s.id, slideMap(s, ks[n]!))); });
@@ -128,7 +130,12 @@ export class Deck {
     const moving = this.read().slides.filter((s) => ids.includes(s.id)), gone = new Set(ids); if (after !== null && gone.has(after)) return;
     this.run(() => { const [a, b] = this.spot(this.slides, after, gone), ks = keys(moving.length, a, b); moving.forEach((s, n) => this.s(s.id)?.set('k', ks[n])); });
   }
-  setSlide(ids: string[], part: Partial<Pick<Slide, 'bg' | 'blend' | 'plain' | 'hidden' | 'transition'>>) { this.run(() => { for (const id of ids) { const m = this.s(id); if (m) for (const [k, v] of Object.entries(part)) if (v && v !== 'none') m.set(k, v); else m.delete(k); } }); }
+  setSlide(ids: string[], part: Partial<Pick<Slide, 'bg' | 'blend' | 'plain' | 'hidden' | 'transition'>>) {
+    // Slides with the background of a master page take its new one.
+    const page = ids.length === 1 && pageOf(ids[0]!), more = page && ('bg' in part || 'blend' in part) ? backed(this.read(), page) : [], ground = Object.fromEntries(Object.entries(part).filter(([k]) => k === 'bg' || k === 'blend'));
+    this.run(() => { this.put(ids, part); if (more.length) this.put(more, ground); });
+  }
+  private put(ids: string[], part: object) { for (const id of ids) { const m = this.s(id); if (m) for (const [k, v] of Object.entries(part)) if (v && v !== 'none') m.set(k, v); else m.delete(k); } }
   setNotes(id: string, text: string) {
     const n = this.s(id)?.get('notes'); if (!(n instanceof Y.Text)) return;
     // Only what differs is written, so that someone else's typing in the same notes stays.
@@ -138,14 +145,14 @@ export class Deck {
   /** Parts with the same role move to their new place, filled ones without a place stay, empty ones go. */
   setLayout(id: string, layout: Layout) {
     const s = this.slide(id), m = this.s(id), items = this.items(id); if (!s || !m || !items) return;
-    const { size, theme } = this.read(), left = [...s.items];
+    const { size, theme, masters } = this.read(), left = [...s.items];
     this.run(() => {
-      m.set('layout', layout); const bg = layoutBack(layout, theme); if (bg) { m.set('bg', bg); m.delete('blend'); } else if (s.bg === layoutBack(s.layout, theme)) m.delete('bg');
-      for (const p of layoutItems(layout, size)) {
+      m.set('layout', layout); const bg = layoutBack(layout, theme, masters); if (bg) { m.set('bg', bg); m.delete('blend'); } else if (s.bg === layoutBack(s.layout, theme, masters)) m.delete('bg');
+      for (const p of layoutItems(layout, size, masters)) {
         const at = left.findIndex((i) => i.role === p.role || (p.role === 'body' && i.role === 'subtitle') || (p.role === 'subtitle' && i.role === 'body')), old = at < 0 ? undefined : left.splice(at, 1)[0];
         if (!old) { items.set(newId(), itemMap({ ...p, id: '' } as Item, between(this.top(items), null))); continue; }
         const o = items.get(old.id) as Map, q = p as Partial<ShapeItem>; for (const k of ['x', 'y', 'w', 'h', 'role'] as const) o.set(k, p[k]);
-        for (const k of ['v', 'size'] as const) if (old.kind === 'shape') { if (q[k] === undefined) o.delete(k); else o.set(k, q[k]); }
+        for (const k of ['v', 'size', ...(masters ? ['color', 'font', 'bold'] as const : [])] as const) if (old.kind === 'shape') { if (q[k] === undefined) o.delete(k); else o.set(k, q[k]); }
       }
       for (const i of left) if (i.role && (i.kind === 'shape' ? isEmptyText(i.text) : i.kind === 'picture' && !i.asset)) items.delete(i.id);
     });
@@ -155,7 +162,7 @@ export class Deck {
     const old = this.read().size, fx = size.w / old.w, fy = size.h / old.h, f = Math.min(fx, fy);
     this.run(() => {
       this.meta.set('size', cleanSize(size));
-      for (const s of this.read().slides) for (const i of s.items) {
+      for (const s of [...this.read().slides, ...this.read().masters ?? []]) for (const i of s.items) {
         // Pictures and shapes keep their proportions; places for words take the new width.
         const m = this.item(s.id, i.id); if (!m) continue;
         const wide = i.role && i.kind === 'shape', w = i.w * (wide ? fx : f), h = i.h * (wide ? fy : f); m.set('w', w); m.set('h', h); m.set('x', (i.x + i.w / 2) * fx - w / 2); m.set('y', (i.y + i.h / 2) * fy - h / 2);
@@ -176,13 +183,28 @@ export class Deck {
   }
   /** Changes some properties; `undefined` takes one away. */
   setItems(slide: string, parts: Record<string, object>) {
-    const all = loosen(this.slide(slide)?.items ?? [], parts);
-    this.run(() => { for (const [id, part] of Object.entries(all)) { const m = this.item(slide, id); if (m) for (const [k, v] of Object.entries(part)) if (v === undefined || v === null || v === false) m.delete(k); else m.set(k, v); } });
+    const all = loosen(this.slide(slide)?.items ?? [], parts), page = pageOf(slide), p = this.read();
+    const more = page ? Object.entries(parts).flatMap(([id, part]) => { const was = this.slide(slide)?.items.find((i) => i.id === id); return was ? following(p, page, was, part as Record<string, unknown>) : []; }) : [];
+    this.run(() => { this.change(slide, all); for (const x of more) this.change(x.slide, { [x.id]: x.part }); });
+  }
+  private change(slide: string, all: Record<string, object>) {
+    { for (const [id, part] of Object.entries(all)) { const m = this.item(slide, id); if (m) for (const [k, v] of Object.entries(part)) if (v === undefined || v === null || v === false) m.delete(k); else m.set(k, v); } }
   }
   removeItems(slide: string, ids: string[]) { const items = this.items(slide); if (!items) return;
     // Lines that hung on something that goes keep the place they have now.
     const left = (this.slide(slide)?.items ?? []).filter((i) => i.kind === 'line' && !ids.includes(i.id) && [i.from, i.to].some((h) => h && ids.includes(h.id)));
     this.run(() => { for (const i of left) { const m = items.get(i.id) as Map; for (const k of ['x', 'y', 'w', 'h', 'rot', 'flipH', 'flipV'] as const) if (i[k] === undefined) m.delete(k); else m.set(k, i[k]); if (i.kind === 'line') for (const k of ['from', 'to'] as const) if (i[k] && ids.includes(i[k].id)) m.delete(k); } for (const id of ids) items.delete(id); });
+  }
+
+  // ---- Master pages ------------------------------------------------------------------------------------------------------
+
+  /** Makes a master page that can be changed. Until something is, it looks like it did. */
+  openMaster(k: MasterPage): string { const id = masterId(k), { size, theme, masters } = this.read(); if (!this.s(id)) this.doc.transact(() => this.slides.set(id, slideMap(plainMaster(k, size, theme, masters), 'a')), 'master'); return id; }
+  /** Gives a layout its usual places back, also on the slides that followed it. */
+  resetMaster(k: MasterPage) {
+    const p = this.read(), m = masterOf(p, k); if (!m) return; const plain = plainMaster(k, p.size, p.theme, k === 'all' ? undefined : p.masters), grounds = backed(p, k), keys = ['x', 'y', 'w', 'h', 'rot', 'size', 'color', 'font', 'bold', 'v', 'fill', 'blend', 'clear', 'line', 'lineW', 'dash', 'pad', 'shadow'];
+    const more = m.items.flatMap((i) => { const to = plain.items.find((x) => x.role && x.role === i.role) as unknown as Record<string, unknown> | undefined; return to ? following(p, k, i, Object.fromEntries(keys.map((x) => [x, to[x]]))) : []; });
+    this.run(() => { for (const x of more) this.change(x.slide, { [x.id]: x.part }); this.put(grounds.filter((id) => id !== m.id), { bg: plain.bg, blend: plain.blend }); this.slides.delete(m.id); });
   }
 
   // ---- Comments ----------------------------------------------------------------------------------------------------------
@@ -192,7 +214,15 @@ export class Deck {
   finishTalk(slide: string, id: string, done: boolean) { const m = this.s(slide), x = m?.get(`c:${id}`); if (m && x) { const { done: _was, ...rest } = x; this.run(() => m.set(`c:${id}`, done ? { ...rest, done: 1 } : rest)); } }
   removeTalk(slide: string, ids: string[]) { const m = this.s(slide); if (m) this.run(() => { for (const id of ids) m.delete(`c:${id}`); }); }
 
-  setText(slide: string, id: string, change: (p: Para[]) => Para[]) { const f = this.words(slide, id), i = this.slide(slide)?.items.find((x) => x.id === id); if (f && i?.kind === 'shape') this.run(() => writeText(f, change(i.text))); }
+  setText(slide: string, id: string, change: (p: Para[]) => Para[]) {
+    const f = this.words(slide, id), i = this.slide(slide)?.items.find((x) => x.id === id), page = pageOf(slide); if (!f || i?.kind !== 'shape') return; const text = change(i.text);
+    this.run(() => {
+      writeText(f, text); if (!page || !i.role) return;
+      // The paragraphs of slides follow those of their layout, as long as they were the same.
+      const was = i.text[0] as Record<string, unknown> | undefined, now = text[0] as Record<string, unknown> | undefined;
+      for (const k of ['align', 'list', 'line', 'before', 'after']) if (was?.[k] !== now?.[k]) for (const s of this.read().slides) if (s.layout === page) for (const x of s.items) if (x.role === i.role) for (const e of this.words(s.id, x.id)?.toArray() ?? []) if (e instanceof Y.XmlElement && e.getAttribute(k) === was?.[k]) { if (now?.[k] === undefined) e.removeAttribute(k); else (e as Y.XmlElement<any>).setAttribute(k, now[k]); }
+    });
+  }
   arrange(slide: string, ids: string[], where: 'front' | 'back' | 'forward' | 'backward') {
     const items = this.items(slide), all = this.slide(slide)?.items.map((i) => i.id); if (!items || !all) return;
     const chosen = all.filter((i) => ids.includes(i)), rest = all.filter((i) => !ids.includes(i)); if (!chosen.length) return;

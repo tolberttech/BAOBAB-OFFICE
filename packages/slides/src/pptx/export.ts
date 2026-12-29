@@ -3,7 +3,8 @@ import { strToU8, zipSync } from 'fflate';
 import { imageType, MEDIA_TYPES, mediaType } from '@baobab/docs';
 import { bookOf, emptySheet, type Cell } from '@baobab/sheets';
 import { chartXml, exportXlsx } from '@baobab/sheets/xlsx';
-import { backOf, cellLook, decoration, HANG, INDENT, joinAt, LAYOUT_NAMES, LAYOUTS, layoutBack, layoutItems, SLOTS, slideName, usual, type Blend, type ChartItem, type Color, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
+import { backOf, cellLook, decoration, HANG, INDENT, joinAt, LAYOUT_NAMES, LAYOUTS, layoutItems, SLOTS, slideName, usual, type Blend, type ChartItem, type Color, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
+import { changedMasters, masterOf, plainMaster } from '../masters.ts';
 import { axesOf, ends, lineOf } from '../lines.ts';
 import { timingXml, transitionXml } from './timing.ts';
 
@@ -31,9 +32,22 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
   };
 
   put('ppt/theme/theme1.xml', themeXml(theme), 'theme'); put('ppt/theme/theme2.xml', themeXml(theme), 'theme');
-  put('ppt/slideMasters/slideMaster1.xml', master(theme, size), 'presentationml.slideMaster');
-  rels('ppt/slideMasters/_rels/slideMaster1.xml.rels', [...LAYOUTS.map((_, i): [string, string] => ['slideLayout', `../slideLayouts/slideLayout${i + 1}.xml`]), ['theme', '../theme/theme1.xml']]);
-  LAYOUTS.forEach((l, i) => { put(`ppt/slideLayouts/slideLayout${i + 1}.xml`, layout(l, theme, size), 'presentationml.slideLayout'); rels(`ppt/slideLayouts/_rels/slideLayout${i + 1}.xml.rels`, [['slideMaster', '../slideMasters/slideMaster1.xml']]); });
+  // Master pages: what stands on every slide goes into the master, and the rest into its layout.
+  type Links = [string, string, boolean?][]; const linking = (links: Links) => (type: string, target: string, out?: boolean) => { links.push([type, target, out]); return `rId${links.length}`; };
+  const behindXml = async (items: Item[], from: number, s: Slide, link: ReturnType<typeof linking>, every = false) => {
+    const out: string[] = []; for (const [n, i] of items.entries()) { const id = from + n, x = i.role ? null : i.kind === 'picture' ? await picture(i.asset).then((f) => f && pictureXml(i, id, link('image', `../${f}`), theme)) : i.kind === 'line' ? lineXml(i, id, theme, { ...s, items }) : i.kind === 'table' ? frame(i, id, tableXml(i, s, theme)) : i.kind === 'shape' ? shapeXml(i, id, s, theme, (href) => link('hyperlink', href, true)) : null; if (x) out.push(every ? x.replace(/ name="/, ' name="Every slide: ') : x); } return out;
+  };
+  const masters = changedMasters(p), every = masterOf({ masters }, 'all'), ground: Slide = every ?? plainMaster('all', size, theme), first0: Links = [...LAYOUTS.map((_, i): [string, string] => ['slideLayout', `../slideLayouts/slideLayout${i + 1}.xml`]), ['theme', '../theme/theme1.xml']];
+  const ink = (s: Pick<Slide, 'bg' | 'blend'>) => usual({}, 0, s, theme).color, inked = !!every?.items.some((i) => i.kind === 'shape' && !i.color && i.text.length);
+  const masterXml = master(theme, size, ground, await behindXml(every?.items ?? [], 100, ground, linking(first0)));
+  put('ppt/slideMasters/slideMaster1.xml', masterXml, 'presentationml.slideMaster');
+  rels('ppt/slideMasters/_rels/slideMaster1.xml.rels', first0);
+  for (const [i, l] of LAYOUTS.entries()) {
+    const m = masterOf({ masters }, l), s = m ?? plainMaster(l, size, theme, masters), links: Links = [['slideMaster', '../slideMasters/slideMaster1.xml']], link = linking(links);
+    // A number that is dark on most slides could not be read on a dark title. Such a layout gets its own copy of what stands on every slide.
+    const apart = inked && !m?.plain && ink(s) !== ink(ground), parts = [...(apart ? await behindXml(every!.items, 200, s, link, true) : []), ...(m ? await behindXml(m.items, 400, s, link) : [])];
+    put(`ppt/slideLayouts/slideLayout${i + 1}.xml`, layout(l, theme, size, s, parts, !!m?.plain || apart), 'presentationml.slideLayout'); rels(`ppt/slideLayouts/_rels/slideLayout${i + 1}.xml.rels`, links);
+  }
   put('ppt/notesMasters/notesMaster1.xml', notesMaster(), 'presentationml.notesMaster'); rels('ppt/notesMasters/_rels/notesMaster1.xml.rels', [['theme', '../theme/theme2.xml']]);
 
   for (const [n, s] of p.slides.entries()) {
@@ -102,7 +116,9 @@ function paragraph(x: Para, item: Parameters<typeof usual>[0], s: Pick<Slide, 'b
   const pr = `<a:pPr marL="${emu(left)}" indent="${x.list ? -emu(HANG) : 0}" algn="${{ left: 'l', center: 'ctr', right: 'r', justify: 'just' }[x.align ?? 'left']}"${level ? ` lvl="${level}"` : ''}>${x.line ? `<a:lnSpc><a:spcPct val="${Math.round(x.line * 100_000)}"/></a:lnSpc>` : ''}${space('spcBef', x.before ?? u.before)}${space('spcAft', x.after)}${x.list === 'bullet' ? '<a:buFont typeface="Arial"/><a:buChar char="•"/>' : x.list === 'number' ? '<a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/>' : '<a:buNone/>'}</a:pPr>`;
   const rpr = (tag: string, r: Para['runs'][number] | null) => `<a:${tag} lang="en-GB" sz="${Math.round((r?.size ?? u.size) * 100)}" b="${r?.b || u.b ? 1 : 0}"${r?.i ? ' i="1"' : ''}${r?.u ? ' u="sng"' : ''}${r?.s ? ' strike="sngStrike"' : ''} dirty="0">${solid(r?.color ?? u.color, t)}${typeface(r?.font ?? u.font, t)}${r?.link ? `<a:hlinkClick r:id="${link(r.link)}"/>` : ''}</a:${tag}>`;
   const runs = x.runs.map((r) => r.text.split('\n').map((v, i) => `${i ? `<a:br>${rpr('rPr', r)}</a:br>` : ''}${v ? `<a:r>${rpr('rPr', r)}<a:t>${esc(v.replace(/\t/g, ' '))}</a:t></a:r>` : ''}`).join('')).join('');
-  return `<a:p>${pr}${runs}${rpr('endParaRPr', null)}</a:p>`;
+  // The number and the day are written by PowerPoint itself.
+  const { auto } = item as Partial<ShapeItem>, field = auto === 'number' || auto === 'date' ? `<a:fld id="{${auto === 'number' ? 'B6F15528-21DE-4FAA-801E-634DDDAF4B2B' : '5BCAD085-E8A6-8845-BD4E-CB4CCA059FC4'}}" type="${auto === 'number' ? 'slidenum' : 'datetime3'}">${rpr('rPr', x.runs[0] ?? null)}<a:t>${auto === 'number' ? '‹#›' : new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</a:t></a:fld>` : '';
+  return `<a:p>${pr}${field || runs}${rpr('endParaRPr', null)}</a:p>`;
 }
 const body = (i: ShapeItem, fit: number | undefined) => { const [px, py] = i.pad ?? [10, 5]; return `<a:bodyPr wrap="square" lIns="${emu(px)}" tIns="${emu(py)}" rIns="${emu(px)}" bIns="${emu(py)}" rtlCol="0" anchor="${{ top: 't', middle: 'ctr', bottom: 'b' }[i.v ?? (i.role ? 'top' : 'middle')]}">${i.role ? `<a:normAutofit${fit && fit < 1 ? ` fontScale="${Math.round(fit * 100_000)}"` : ''}/>` : '<a:noAutofit/>'}</a:bodyPr><a:lstStyle/>`; };
 
@@ -110,7 +126,7 @@ function shapeXml(i: ShapeItem, id: number, s: Slide, t: Theme, link: (href: str
   const seen = new Map<string, string>(), once = (h: string) => { if (!seen.has(h)) seen.set(h, link(h)); return seen.get(h)!; };
   const geometry = i.path ? `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="10000" h="10000">${pathXml(i.path)}</a:path></a:pathLst></a:custGeom>` : `<a:prstGeom prst="${PRESETS[i.shape]}"><a:avLst/></a:prstGeom>`;
   const box = !i.fill && !i.line && i.shape === 'rect' && !i.path && !i.role;
-  return `<p:sp><p:nvSpPr>${named(i, id, i.role === 'title' ? 'Title' : box ? 'Text' : i.role ? 'Text' : 'Shape')}<p:cNvSpPr${box ? ' txBox="1"' : ''}>${i.role ? '<a:spLocks noGrp="1"/>' : ''}</p:cNvSpPr><p:nvPr>${i.role ? `<p:ph ${HOLDERS[i.role]}/>` : ''}</p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}${geometry}${filling(i.fill, i.blend, t, i.clear)}${stroke(i.line, i.lineW, t, i.dash)}${shade(i.shadow, t)}</p:spPr><p:txBody>${body(i, fit)}${i.text.map((x) => paragraph(x, i, s, t, once)).join('')}</p:txBody></p:sp>`;
+  return `<p:sp><p:nvSpPr>${named(i, id, i.auto ? { number: 'Slide number', date: 'Day', footer: 'Footer' }[i.auto] : i.role === 'title' ? 'Title' : box ? 'Text' : i.role ? 'Text' : 'Shape')}<p:cNvSpPr${box ? ' txBox="1"' : ''}>${i.role ? '<a:spLocks noGrp="1"/>' : ''}</p:cNvSpPr><p:nvPr>${i.role ? `<p:ph ${HOLDERS[i.role]}/>` : ''}</p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}${geometry}${filling(i.fill, i.blend, t, i.clear)}${stroke(i.line, i.lineW, t, i.dash)}${shade(i.shadow, t)}</p:spPr><p:txBody>${body(i, fit)}${i.text.map((x) => paragraph(x, i, s, t, once)).join('')}</p:txBody></p:sp>`;
 }
 function pathXml(path: string): string {
   return (path.match(/[MLCZ][^MLCZ]*/g) ?? []).map((c) => {
@@ -154,13 +170,13 @@ function themeXml(t: Theme): string {
 }
 const holder = (i: ReturnType<typeof layoutItems>[number], id: number, t: Theme, s: Pick<Slide, 'bg'>) => i.kind === 'picture' ? empty(i as Item, id) : shapeXml({ ...i, id: '', text: [{ ...(i as ShapeItem).text[0]!, runs: [{ text: i.role === 'title' ? 'Title' : 'Text' }] }] } as ShapeItem, id, s as Slide, t, () => '');
 function decor(t: Theme, l: Slide['layout'], size: Presentation['size'], from: number) { return decoration(t, { layout: l }, size).map((d, n) => `<p:sp><p:nvSpPr><p:cNvPr id="${from + n}" name="Baobab decoration"/><p:cNvSpPr/><p:nvPr userDrawn="1"/></p:nvSpPr><p:spPr>${xfrm(d)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${solid(d.fill, t)}<a:ln><a:noFill/></a:ln></p:spPr></p:sp>`); }
-function layout(l: Slide['layout'], t: Theme, size: Presentation['size']): string {
-  const s = { bg: layoutBack(l, t) }, type = { title: 'title', content: 'obj', two: 'twoObj', section: 'secHead', picture: 'picTx', titleOnly: 'titleOnly', quote: 'cust', blank: 'blank' }[l], items = layoutItems(l, size);
-  return `<p:sldLayout ${NS} type="${type}" preserve="1"><p:cSld name="${LAYOUT_NAMES[l]}">${s.bg ? back(s.bg, t) : ''}${tree([...decor(t, l, size, 50), ...items.map((i, n) => holder(i, n + 2, t, s as Slide))])}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
+function layout(l: Slide['layout'], t: Theme, size: Presentation['size'], s: Slide, parts: string[], alone: boolean): string {
+  const type = { title: 'title', content: 'obj', two: 'twoObj', section: 'secHead', picture: 'picTx', titleOnly: 'titleOnly', quote: 'cust', blank: 'blank' }[l], items = layoutItems(l, size, [s]);
+  return `<p:sldLayout ${NS} type="${type}" preserve="1"${alone ? ' showMasterSp="0"' : ''}><p:cSld name="${LAYOUT_NAMES[l]}">${s.bg ? back(s.bg, t, s.blend) : ''}${tree([...decor(t, l, size, 50), ...parts, ...items.map((i, n) => holder(i, n + 2, t, s))])}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
 }
-function master(t: Theme, size: Presentation['size']): string {
+function master(t: Theme, size: Presentation['size'], ground: Slide, parts: string[]): string {
   const m = names(t), [title, content] = layoutItems('content', size), lvl = (n: number, pt: number, extra: string, font: string) => `<a:lvl${n}pPr marL="${emu((n - 1) * INDENT + HANG)}" indent="${-emu(HANG)}" algn="l">${extra}<a:defRPr sz="${pt * 100}"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="${font}"/></a:defRPr></a:lvl${n}pPr>`;
-  return `<p:sldMaster ${NS}><p:cSld>${back(t.bg, t)}${tree([holder(title!, 2, t, {}), holder(content!, 3, t, {})])}</p:cSld><p:clrMap bg1="${m.lt1 === 'bg1' ? 'lt1' : 'dk1'}" tx1="${m.lt1 === 'bg1' ? 'dk1' : 'lt1'}" bg2="${m.lt1 === 'bg1' ? 'lt2' : 'dk2'}" tx2="${m.lt1 === 'bg1' ? 'dk2' : 'lt2'}" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst>${LAYOUTS.map((_, i) => `<p:sldLayoutId id="${2147483649 + i}" r:id="rId${i + 1}"/>`).join('')}</p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr algn="l"><a:buNone/><a:defRPr sz="3600"${t.headBold ? ' b="1"' : ''}><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>${[24, 21, 18, 17, 17].map((pt, i) => lvl(i + 1, pt, '<a:buFont typeface="Arial"/><a:buChar char="•"/>', '+mn-lt')).join('')}</p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>`;
+  return `<p:sldMaster ${NS}><p:cSld>${back(backOf(ground, t), t, ground.blend)}${tree([holder(title!, 2, t, {}), holder(content!, 3, t, {}), ...parts])}</p:cSld><p:clrMap bg1="${m.lt1 === 'bg1' ? 'lt1' : 'dk1'}" tx1="${m.lt1 === 'bg1' ? 'dk1' : 'lt1'}" bg2="${m.lt1 === 'bg1' ? 'lt2' : 'dk2'}" tx2="${m.lt1 === 'bg1' ? 'dk2' : 'lt2'}" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst>${LAYOUTS.map((_, i) => `<p:sldLayoutId id="${2147483649 + i}" r:id="rId${i + 1}"/>`).join('')}</p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr algn="l"><a:buNone/><a:defRPr sz="3600"${t.headBold ? ' b="1"' : ''}><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>${[24, 21, 18, 17, 17].map((pt, i) => lvl(i + 1, pt, '<a:buFont typeface="Arial"/><a:buChar char="•"/>', '+mn-lt')).join('')}</p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>`;
 }
 const noteShape = (id: number, name: string, ph: string, y: number, h: number, inner: string) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr><a:spLocks noGrp="1"${ph.includes('sldImg') ? ' noRot="1" noChangeAspect="1"' : ''}/></p:cNvSpPr><p:nvPr><p:ph ${ph}/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="${y}"/><a:ext cx="5486400" cy="${h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>${inner}</p:sp>`;
 const notesMaster = () => `<p:notesMaster ${NS}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>${tree([noteShape(2, 'Slide', 'type="sldImg" idx="2"', 1143000, 3086100, ''), noteShape(3, 'Notes', 'type="body" sz="quarter" idx="3"', 4400550, 3600450, '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB"/><a:t>Notes</a:t></a:r></a:p></p:txBody>')])}</p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:notesStyle><a:lvl1pPr><a:defRPr sz="1200"/></a:lvl1pPr></p:notesStyle></p:notesMaster>`;

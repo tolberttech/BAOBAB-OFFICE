@@ -22,6 +22,12 @@ async function scan(page: Page, screen: string) {
   expect(found, screen).toEqual([]);
 }
 
+/** Nothing sticks out of a panel, also on a computer whose letters are wider than here. */
+async function fits(page: Page, what = 'panel') {
+  const out = () => page.locator('.panel-side').evaluate((e) => (e.scrollWidth <= e.clientWidth ? [] : [...e.querySelectorAll('*')].filter((x) => x.getBoundingClientRect().right > e.getBoundingClientRect().left + e.clientWidth).map((x) => `${x.tagName} ${x.textContent!.slice(0, 40)}`)));
+  expect(await out(), what).toEqual([]); const wide = await page.addStyleTag({ content: '.panel-side * { letter-spacing: .06em; }' }); expect(await out(), `${what} with wide letters`).toEqual([]); await wide.evaluate((e) => (e as HTMLElement).remove());
+}
+
 for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 850 }, 'light'], ['desktop-dark', { width: 1360, height: 850 }, 'dark'], ['phone', { width: 380, height: 760 }, 'light']] as const) {
   test(`accessibility rules: ${name}`, async ({ browser }) => {
     const context = await browser.newContext({ viewport, colorScheme, reducedMotion: 'reduce' }), page = await context.newPage();
@@ -42,7 +48,7 @@ for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 
     await expect(page.getByText('Say how many families.')).toBeVisible();
     await expect(page.locator('.saved')).toHaveText('Saved');
     // Nothing in the side panel may be cut off.
-    expect(await page.locator('.panel-side').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await fits(page);
     await scan(page, `${name}-writer`);
     await page.getByRole('button', { name: 'Changes', exact: true }).click(); await page.getByLabel('Track changes').check(); await text.getByText('[Explain the problem').click({ clickCount: 3 }); await page.keyboard.type('Families walk four hours for water.');
     await expect(page.locator('.changes li').first()).toBeVisible(); await scan(page, `${name}-changes`); await page.getByLabel('Track changes').uncheck(); await expect(page.locator('.saved')).toHaveText('Saved');
@@ -64,9 +70,10 @@ for (const [name, viewport, colorScheme] of [['desktop', { width: 1360, height: 
     await page.getByRole('grid').focus(); await page.keyboard.press('Escape'); await page.keyboard.press('Tab'); expect(await page.evaluate(() => document.activeElement?.getAttribute('role'))).not.toBe('grid');
     await page.getByRole('button', { name: 'Home' }).click(); await page.getByRole('button', { name: 'Business pitch' }).click(); const stage = page.getByRole('listbox', { name: /^Things on the slide/ }); await expect(stage.getByRole('option').first()).toBeVisible(); await expect(page.locator('.saved')).toHaveText('Saved');
     await scan(page, `${name}-slides`);
-    await stage.getByRole('option').first().click(); for (const panel of ['Design', 'Format', 'Animation', 'Comments']) { await page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name: panel }).click(); expect(await page.locator('.panel-side').evaluate((e) => e.scrollWidth <= e.clientWidth), panel).toBe(true); await scan(page, `${name}-slides-${panel.toLowerCase()}`); }
-    await page.getByRole('button', { name: 'Sound and video' }).click(); const [film] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: /from this device/ }).click()]); await film.setFiles('e2e/files/film.webm'); await expect(page.locator('.media-panel video')).toBeVisible(); expect(await page.locator('.panel-side').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true); await scan(page, `${name}-slides-film`);
+    await stage.getByRole('option').first().click(); for (const panel of ['Design', 'Format', 'Animation', 'Comments']) { await page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name: panel }).click(); await fits(page, panel); await scan(page, `${name}-slides-${panel.toLowerCase()}`); }
+    await page.getByRole('button', { name: 'Sound and video' }).click(); const [film] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: /from this device/ }).click()]); await film.setFiles('e2e/files/film.webm'); await expect(page.locator('.media-panel video')).toBeVisible(); await fits(page); await scan(page, `${name}-slides-film`);
     await page.getByRole('button', { name: 'Sound and video' }).click(); await page.getByRole('menuitem', { name: 'Record your voice' }).click(); await scan(page, `${name}-slides-record`); await page.keyboard.press('Escape');
+    await page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name: 'Design' }).click(); await page.getByRole('button', { name: 'Change the master slides' }).click(); await page.getByRole('listbox', { name: 'Master slides' }).getByRole('option', { name: 'Two columns' }).click(); await fits(page, 'master slides'); await scan(page, `${name}-slides-masters`); await page.getByRole('button', { name: 'Back to the slides' }).click();
     await page.getByRole('complementary').getByRole('button', { name: 'Close' }).click(); await stage.focus(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Tab'); expect(await page.evaluate(() => document.activeElement?.className)).not.toContain('canvas-focus');
     await page.getByRole('button', { name: 'Present', exact: true }).click(); await expect(page.getByRole('dialog', { name: 'Presentation' })).toBeVisible(); await scan(page, `${name}-show`); await page.keyboard.press('Escape'); await page.goto(`${page.url()}/speaker`); await expect(page.getByRole('heading', { name: 'Notes' })).toBeVisible(); await scan(page, `${name}-speaker`);
     await page.goto('/mine'); await page.getByRole('button', { name: 'New folder' }).click(); await page.getByLabel('Name', { exact: true }).fill('Contracts'); await scan(page, `${name}-new-folder`); await page.keyboard.press('Enter'); await expect(page.getByRole('link', { name: /Contracts/ })).toBeVisible();

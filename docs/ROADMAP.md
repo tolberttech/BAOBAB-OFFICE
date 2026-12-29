@@ -8,7 +8,7 @@ The order is that of the brief. A phase is done when its software works, is docu
 | 1 | Accounts, Home, settings, database, deployment | **Done** for single people. Organisations move to Phase 11. Email is missing: see below. |
 | 2 | Writer | **First release done.** Track changes, comparison, mail merge, bibliography and columns were added later. Equations, form fields and sections too. |
 | 3 | Sheets | **First release done.** Pivot tables, comments on cells, results that spread and names were added after it. So were rules about typing, links, small charts in cells and help with lists. So were tables that grow by themselves and lend their names to formulas, pictures, locked sheets, groups that fold away, and the rows behind a pivot number. |
-| 4 | Slides | **First release done.** Blends, shadows, comments, connected lines, joined table cells, and sound and video were added after it. Own master slides remain. |
+| 4 | Slides | **First release done.** Blends, shadows, comments, connected lines, joined table cells, sound and video, and own master slides were added after it. |
 | 5 | Grandpa AI across the apps | Needs an API key and allowance |
 | 6 | Drive and PDF | **Done.** S3 storage is put off until the size asks for it: see [Architecture](ARCHITECTURE.md). |
 | 7 | Offline and sync | **Done for Writer, Sheets and Slides.** Each new app adds its own. |
@@ -23,7 +23,7 @@ Phase 5, Grandpa AI, needs a key with an allowance, so it waits. Until then the 
 
 1. **Writer**: done.
 2. **Sheets**: ~~pivot tables, comments on cells, results that spread, named ranges~~ (done). ~~Rules about typing, removing duplicates, text to columns, links, small charts, goal seek~~ (done). ~~Tables, pictures, locked sheets~~ (done). ~~Groups that fold away, the rows behind a pivot number~~ (done).
-3. **Slides**: ~~joined cells, gradients, shadows, comments, connected lines, sound and video~~ (done), own master slides.
+3. **Slides**: ~~joined cells, gradients, shadows, comments, connected lines, sound and video, own master slides~~ (done).
 
 ## The 18 acceptance criteria
 

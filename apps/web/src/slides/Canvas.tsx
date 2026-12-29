@@ -48,7 +48,7 @@ export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPictu
     }, (moved, m) => {
       finish(moved, next); if (moved || m.type !== 'pointerup') return; if (moving.length > 1) { desk.select([item.id]); return; }
       // A click on something already chosen starts writing in it; an empty place starts at once.
-      const blank = item.role && (item.kind === 'shape' ? item.text.every((p) => !p.runs.length) : item.kind === 'picture' && !item.asset);
+      const blank = !desk.master && item.role && (item.kind === 'shape' ? item.text.every((p) => !p.runs.length) : item.kind === 'picture' && !item.asset);
       if (item.kind === 'picture' && blank) onPicture(item.id); else if (item.kind === 'shape' && (blank || alone)) desk.edit(item.id, { x: m.clientX, y: m.clientY }); else if (item.kind === 'table' && cell && alone) desk.editCell(item.id, cell[0]!, cell[1]!);
     });
   };

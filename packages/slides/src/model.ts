@@ -35,7 +35,7 @@ export interface Blend { to: Color; dir: number }
 export interface Shadow { blur: number; far: number; dir: number; color: Color; clear: number }
 export const SHADOWS = { soft: { blur: 14, far: 4, dir: 90, color: '#000000', clear: 65 }, far: { blur: 26, far: 14, dir: 90, color: '#000000', clear: 68 }, hard: { blur: 0, far: 8, dir: 45, color: '#000000', clear: 70 } } as const satisfies Record<string, Shadow>;
 export interface Words { text: Para[]; v?: 'top' | 'middle' | 'bottom'; /** The usual look of the words, where a run says nothing else. */ size?: number; color?: Color; font?: string; /** 0 takes away the boldness a theme gives. */ bold?: 0 | 1 }
-export interface ShapeItem extends Box, Words { kind: 'shape'; shape: ShapeName; /** An outline drawn by hand, on a grid of 10000 by 10000. */ path?: string; fill?: Color; blend?: Blend; shadow?: Shadow; /** How much shows through, 0 to 100. */ clear?: number; line?: Color; lineW?: number; dash?: 1; /** The space inside the edges. */ pad?: [number, number] }
+export interface ShapeItem extends Box, Words { kind: 'shape'; shape: ShapeName; /** An outline drawn by hand, on a grid of 10000 by 10000. */ path?: string; fill?: Color; blend?: Blend; shadow?: Shadow; /** How much shows through, 0 to 100. */ clear?: number; line?: Color; lineW?: number; dash?: 1; /** The space inside the edges. */ pad?: [number, number]; /** Writes the number of the slide or the day by itself, or is the line of words at the bottom. */ auto?: 'number' | 'date' | 'footer' }
 export interface Hold { id: string; side: Side }
 export interface LineItem extends Box { kind: 'line'; line: Color; lineW: number; dash?: 1; start?: 1; end?: 1; /** Corners or a curve instead of a straight line. */ bend?: 'elbow' | 'curve'; axes?: Axes; /** The things it hangs on. */ from?: Hold; to?: Hold }
 /** `crop` is the part cut off at the left, top, right and bottom, from 0 to 1. Without an asset it is a place that waits for a picture. */
@@ -57,7 +57,7 @@ export type Transition = (typeof TRANSITIONS)[number];
 /** A comment on a slide, on a thing on it, or an answer `to` another comment. */
 export interface Said { id: string; by: string; name: string; at: number; text: string; item?: string; to?: string; done?: 1 }
 export interface Slide { talk?: Said[]; id: string; layout: Layout; bg?: Color; blend?: Blend; plain?: 1; hidden?: 1; transition?: Transition; notes: string; items: Item[] }
-export interface Presentation { meta: { title: string }; size: { w: number; h: number }; theme: Theme; slides: Slide[] }
+export interface Presentation { meta: { title: string }; size: { w: number; h: number }; theme: Theme; slides: Slide[]; /** Pages with fixed ids that stand behind the slides: see masters.ts. */ masters?: Slide[] }
 
 export const WIDE = { w: 1280, h: 720 }, OLD = { w: 960, h: 720 };
 export const MAX_SLIDES = 1000, MAX_ITEMS = 500, MAX_ROWS = 100, MAX_COLS = 26, MAX_CHART = 200;
@@ -117,8 +117,10 @@ const PLACES: Record<Layout, Place[]> = {
   blank: [],
 };
 /** Title slides and sections stand out by their dark background. */
-export const layoutBack = (l: Layout, t: Theme): Color | undefined => ((l === 'title' || l === 'section') && t.bg !== 'dk1' ? 'dk2' : undefined);
-export function layoutItems(l: Layout, size: { w: number; h: number }): Omit<ShapeItem | PictureItem, 'id'>[] {
+export const layoutBack = (l: Layout, t: Theme, masters?: Slide[]): Color | undefined => masters?.find((s) => s.id === `master-${l}`)?.bg ?? ((l === 'title' || l === 'section') && t.bg !== 'dk1' ? 'dk2' : masters?.find((s) => s.id === 'master-all')?.bg);
+export function layoutItems(l: Layout, size: { w: number; h: number }, masters?: Slide[]): Omit<ShapeItem | PictureItem, 'id'>[] {
+  const own = masters?.find((s) => s.id === `master-${l}`);
+  if (own) return own.items.filter((i): i is ShapeItem | PictureItem => !!i.role && (i.kind === 'shape' || i.kind === 'picture')).map(({ id: _, ...i }) => (i.kind === 'shape' ? { ...i, text: [{ ...i.text[0], runs: [] }] } : ({ ...i, asset: '', media: undefined } as object)) as Omit<ShapeItem | PictureItem, 'id'>);
   const fx = size.w / WIDE.w, fy = size.h / WIDE.h;
   return PLACES[l].map(({ role, box: [x, y, w, h], v, align, size: pt, list }) => {
     const at = { role, x: Math.round(x * fx), y: Math.round(y * fy), w: Math.round(w * fx), h: Math.round(h * fy) };
@@ -139,7 +141,7 @@ export function decoration(t: Theme, s: Pick<Slide, 'layout' | 'plain'>, { w, h 
 
 export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => 'abcdefghijklmnopqrstuvwxyz012345'[b % 32]).join('');
 export const words = (text: string, more: Omit<Para, 'runs'> = {}): Para[] => text.split('\n').map((x) => ({ runs: x ? [{ text: x }] : [], ...more }));
-export const newSlide = (layout: Layout, size: { w: number; h: number }, t: Theme): Slide => { const bg = layoutBack(layout, t); return { id: newId(), layout, notes: '', items: layoutItems(layout, size).map((i) => ({ ...i, id: newId() }) as Item), ...(bg ? { bg } : {}) }; };
+export const newSlide = (layout: Layout, size: { w: number; h: number }, t: Theme, masters?: Slide[]): Slide => { const bg = layoutBack(layout, t, masters), from = [`master-${layout}`, 'master-all'].map((id) => masters?.find((s) => s.id === id)).find((s) => s?.bg), blend = from?.bg === bg ? from?.blend : undefined; return { id: newId(), layout, notes: '', items: layoutItems(layout, size, masters).map((i) => ({ ...i, id: newId() }) as Item), ...(bg ? { bg } : {}), ...(blend ? { blend } : {}) }; };
 export const emptyPresentation = (title = 'Untitled presentation'): Presentation => ({ meta: { title }, size: { ...WIDE }, theme: THEMES[0]!, slides: [newSlide('title', WIDE, THEMES[0]!)] });
 export const isEmptyText = (p: Para[]) => p.every((x) => x.runs.every((r) => !r.text));
 export const plain = (p: Para[]) => p.map((x) => x.runs.map((r) => r.text).join('')).join('\n');
@@ -235,7 +237,7 @@ export function cleanItem(raw: unknown): Item | null {
   switch (r.kind) {
     case 'shape': {
       const pad = Array.isArray(r.pad) ? [num(r.pad[0], 0, 500, 10), num(r.pad[1], 0, 500, 5)] as [number, number] : undefined;
-      return tidy({ kind: 'shape', ...box, shape: one(r.shape, SHAPES) ?? 'rect', path: cleanPath(r.path), fill: cleanColor(r.fill), blend: r.fill ? cleanBlend(r.blend) : undefined, shadow: cleanShadow(r.shadow), clear: num(r.clear, 0, 100, 0) || undefined, line: cleanColor(r.line), lineW, dash: flag(r.dash), pad, text: cleanText(r.text), v: one(r.v, ['top', 'middle', 'bottom'] as const), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, color: cleanColor(r.color), font: cleanFont(r.font) ?? undefined, bold: r.bold === 0 || r.bold === 1 ? r.bold : undefined }) as ShapeItem;
+      return tidy({ kind: 'shape', ...box, shape: one(r.shape, SHAPES) ?? 'rect', path: cleanPath(r.path), fill: cleanColor(r.fill), blend: r.fill ? cleanBlend(r.blend) : undefined, shadow: cleanShadow(r.shadow), clear: num(r.clear, 0, 100, 0) || undefined, line: cleanColor(r.line), lineW, dash: flag(r.dash), pad, text: cleanText(r.text), v: one(r.v, ['top', 'middle', 'bottom'] as const), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, color: cleanColor(r.color), font: cleanFont(r.font) ?? undefined, bold: r.bold === 0 || r.bold === 1 ? r.bold : undefined, auto: one(r.auto, ['number', 'date', 'footer'] as const) }) as ShapeItem;
     }
     case 'line': return tidy({ kind: 'line', ...box, line: cleanColor(r.line) ?? 'dk1', lineW: lineW || 2, dash: flag(r.dash), start: flag(r.start), end: flag(r.end), bend: one(r.bend, ['elbow', 'curve'] as const), axes: r.bend ? one(r.axes, ['hh', 'vv', 'hv', 'vh'] as const) : undefined, from: cleanHold(r.from), to: cleanHold(r.to) }) as LineItem;
     case 'picture': {
@@ -267,7 +269,11 @@ export function cleanSlide(raw: unknown): Slide {
   return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: one(r.layout, LAYOUTS) ?? 'blank', bg: cleanColor(r.bg), blend: cleanBlend(r.blend), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), notes: str(r.notes, 50_000), items: settle((Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null)), talk: cleanTalk(r.talk) }) as Slide;
 }
 export const cleanSize = (raw: unknown) => { const r = obj(raw); return { w: Math.round(num(r.w, 200, 6000, WIDE.w)), h: Math.round(num(r.h, 200, 6000, WIDE.h)) }; };
+/** A master page is a slide without notes, comments and movement. */
+export const cleanMaster = (raw: unknown): Slide => { const { id, layout, bg, blend, plain, items } = cleanSlide(raw), l = LAYOUTS.find((x) => id === `master-${x}`) ?? (id === 'master-all' ? 'blank' : layout); return tidy({ id, layout: l, bg, blend, plain, notes: '', items: items.map(({ enter: _a, turn: _b, each: _c, ...i }) => (id === 'master-all' ? tidy({ ...i, role: undefined }) : i) as Item) }) as Slide; };
+export const cleanMasters = (raw: unknown): Slide[] => ['all', ...LAYOUTS].flatMap((k) => { const s = (Array.isArray(raw) ? raw : []).slice(0, 50).find((x) => obj(x).id === `master-${k}`); return s ? [cleanMaster(s)] : []; });
 export function cleanPresentation(raw: unknown): Presentation {
   const r = obj(raw), theme = cleanTheme(r.theme), size = cleanSize(r.size), slides = (Array.isArray(r.slides) ? r.slides : []).slice(0, MAX_SLIDES).map(cleanSlide);
-  return { meta: { title: str(obj(r.meta).title, 200).trim() || 'Untitled presentation' }, size, theme, slides };
+  for (const s of slides) if (/^master-/.test(s.id)) s.id = newId();
+  const masters = cleanMasters(r.masters); return { meta: { title: str(obj(r.meta).title, 200).trim() || 'Untitled presentation' }, size, theme, slides, ...(masters.length ? { masters } : {}) };
 }

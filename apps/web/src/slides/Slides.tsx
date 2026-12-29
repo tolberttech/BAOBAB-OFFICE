@@ -1,7 +1,7 @@
 import { ClipboardPaste, Copy, Download, EyeOff, FileImage, FileText, Film, History, MonitorUp, Paintbrush, PanelsTopLeft, Play, Plus, Presentation as Icon, Printer, Scissors, SlidersHorizontal, SquarePlus, Trash2, Eye, ArrowUp, ArrowDown, X, MessageSquare, MessageSquarePlus, Workflow } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { assetsOf, cleanPresentation, readDeck, slideName, type Presentation, type Slide } from '@baobab/slides';
+import { assetsOf, cleanPresentation, masterOf, pageOf, readDeck, slideName, type Presentation, type Slide } from '@baobab/slides';
 import { pickFile } from '../actions.ts';
 import { ApiError, messageOf, request, type User } from '../api.ts';
 import { assetBytes, claimAsset, keepAsset, loadAsset, preparePicture } from '../assets.ts';
@@ -13,6 +13,7 @@ import { Button, colorOf, Dialog, download, Field, IconButton, MenuItem, Popover
 import { Canvas, follow, type Other } from './Canvas.tsx';
 import { CommentsPanel, openTalks } from './Comments.tsx';
 import { SlideDesk } from './desk.ts';
+import { MasterBar, MasterThumbs, pageName } from './Masters.tsx';
 import { MEDIA_ACCEPT, readMedia, Recorder } from './Media.tsx';
 import { AnimationPanel, DesignPanel, FormatPanel } from './Panels.tsx';
 import { openSpeaker, Show } from './Show.tsx';
@@ -22,7 +23,7 @@ import { fits, SlideView, Thumb } from './View.tsx';
 const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation', MARK = 'data-baobab-slides';
 async function rescue(session: DocSession, title: string, user: User) {
   const content = readDeck(session.doc), assets = new Map<string, Uint8Array>();
-  for (const s of content.slides) for (const a of assetsOf(s.items)) { const b = await assetBytes(session.file, a); if (b) assets.set(a, b); }
+  for (const s of [...content.slides, ...content.masters ?? []]) for (const a of assetsOf(s.items)) { const b = await assetBytes(session.file, a); if (b) assets.set(a, b); }
   return `/p/${await createPresentation({ ...content, meta: { title } }, { assets, owner: user.name })}`;
 }
 export default function Slides({ file, user }: { file: string; user: User }) {
@@ -39,6 +40,8 @@ function Loaded({ session, state, user }: { session: DocSession; state: SessionS
 
 type Panel = 'comments' | 'design' | 'format' | 'animation' | 'versions' | null;
 type Paper = 'slides' | 'notes' | 'six';
+/** The panels that also work for master pages. */
+const SHARED = new Set<Panel>(['design', 'format']);
 interface Spot { x: number; y: number }
 
 function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: DocSession; state: SessionState; user: User }) {
@@ -58,7 +61,7 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
   const held = desk.sel.join(); useEffect(() => { if (!held) return; const timer = setTimeout(() => { if (document.activeElement === document.body && !desk.editing) back(); }); return () => clearTimeout(timer); }, [held]);
 
   const print = (p: Paper) => { want.current = p; window.print(); };
-  const present = (from: string | null) => { desk.done(); setShowing({ from }); };
+  const present = (from: string | null) => { desk.done(); desk.leaveMasters(); if (from && pageOf(from)) from = desk.s?.id ?? null; setShowing({ from }); };
   const makePptx = async () => {
     setMaking(true);
     try { const { exportPptx } = await import('@baobab/slides/pptx'); download(new Blob([await exportPptx(desk.deck.read(), { asset: (h) => assetBytes(file, h), author: user.name, fit: (a, b) => fits.get(`${a}:${b}`) }) as Uint8Array<ArrayBuffer>], { type: PPTX }), `${meta.title}.pptx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
@@ -72,7 +75,7 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
       const { bytes } = await preparePicture(blob), bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>])), asset = await keepAsset(file, bytes), old = into && desk.s?.items.find((i) => i.id === into);
       if (old) { const f = Math.min(old.w / bitmap.width, old.h / bitmap.height), w = bitmap.width * f, h = bitmap.height * f; desk.set({ [into]: { asset, crop: undefined, w, h, x: old.x + (old.w - w) / 2, y: old.y + (old.h - h) / 2 } }); return; }
       // An empty place for a picture on this slide is used first.
-      const place = desk.s?.items.find((i) => i.kind === 'picture' && !i.asset); if (place && into === undefined) { await putPicture(blob, place.id); return; }
+      const place = desk.master ? undefined : desk.s?.items.find((i) => i.kind === 'picture' && !i.asset); if (place && into === undefined) { await putPicture(blob, place.id); return; }
       const f = Math.min(1, (show.size.w * 0.6) / bitmap.width, (show.size.h * 0.7) / bitmap.height); desk.add([{ kind: 'picture', asset, ...desk.place(Math.round(bitmap.width * f), Math.round(bitmap.height * f)) } as Omit<Slide['items'][number], 'id'>]);
     } catch (e) { toast(messageOf(e), { error: true }); }
   };
@@ -80,13 +83,18 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
     const done = blob.size > 4_000_000 ? toast(t('Opening it…'), { stay: true }) : null;
     try {
       const m = await readMedia(blob), asset = await keepAsset(file, new Uint8Array(await m.poster.arrayBuffer())), media = { asset: await keepAsset(file, m.bytes), ...(m.sound ? { sound: 1 as const } : {}), ...(m.len ? { len: m.len } : {}) };
-      const hole = m.sound ? undefined : desk.s?.items.find((i) => i.kind === 'picture' && !i.asset), room = hole ?? { w: show.size.w * 0.6, h: show.size.h * 0.7 }, f = m.sound ? 1 : Math.min(room.w / m.w, room.h / m.h), w = Math.round(m.w * f), h = Math.round(m.h * f);
+      const hole = m.sound || desk.master ? undefined : desk.s?.items.find((i) => i.kind === 'picture' && !i.asset), room = hole ?? { w: show.size.w * 0.6, h: show.size.h * 0.7 }, f = m.sound ? 1 : Math.min(room.w / m.w, room.h / m.h), w = Math.round(m.w * f), h = Math.round(m.h * f);
       if (hole) { desk.set({ [hole.id]: { asset, media, crop: undefined, w, h, x: hole.x + (hole.w - w) / 2, y: hole.y + (hole.h - h) / 2 } }); desk.select([hole.id]); } else desk.add([{ kind: 'picture', asset, media, ...desk.place(w, h, m.sound) } as Omit<Slide['items'][number], 'id'>]);
       setPanel('format');
     } catch (e) { toast(messageOf(e), { error: true }); } finally { done?.(); }
   };
   const putPoster = async (id: string, b: Blob) => { try { desk.set({ [id]: { asset: await keepAsset(file, new Uint8Array(await b.arrayBuffer())) } }); } catch (e) { toast(messageOf(e), { error: true }); } };
   const pickMedia = async () => { const f = await pickFile(MEDIA_ACCEPT); if (f) await putMedia(f); };
+  /** A logo stands at the top right of every slide. */
+  const pickLogo = async () => {
+    const f = await pickFile('image/png,image/jpeg,image/gif,image/webp'); if (!f) return;
+    try { const { bytes } = await preparePicture(f), b = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>])), asset = await keepAsset(file, bytes), k = Math.min(170 / b.width, 64 / b.height), w = Math.round(b.width * k), h = Math.round(b.height * k); desk.enterMasters(); desk.add([{ kind: 'picture', asset, x: show.size.w - w - 40, y: 24, w, h, alt: t('Logo') } as Omit<Slide['items'][number], 'id'>]); toast(masterOf(desk.deck.read(), 'title')?.plain ? t('The logo stands on every slide but the title slides now.') : t('The logo stands on every slide now. Drag it to its place.')); } catch (e) { toast(messageOf(e), { error: true }); }
+  };
   const pickPicture = async (into?: string) => { const f = await pickFile('image/png,image/jpeg,image/gif,image/webp'); if (f) await putPicture(f, into); };
 
   const onCopy = (e: React.ClipboardEvent, cut: boolean) => { if (typing(e.target)) return; const slides = !!(e.target as Element).closest('.thumbs'), o = slides ? desk.copySlides(cut && editable) : desk.copyItems(cut && editable); if (!o) return; e.preventDefault(); e.clipboardData.setData('text/plain', o.text); e.clipboardData.setData('text/html', pack(o)); };
@@ -103,17 +111,17 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
   /** Keys that mean the same on the stage and in the list of slides. */
   const common = (e: KeyboardEvent): boolean => {
     const k = e.key, ctrl = e.ctrlKey || e.metaKey, take = (f: () => void) => { e.preventDefault(); f(); return true; };
-    if (k === 'F5') return take(() => present(e.shiftKey ? desk.s?.id ?? null : null)); if (ctrl && e.altKey && e.code === 'KeyM' && editable && desk.s) return take(comment); if (!ctrl || e.altKey) return false; const l = k.toLowerCase();
+    if (k === 'F5') return take(() => present(e.shiftKey ? desk.s?.id ?? null : null)); if (ctrl && e.altKey && e.code === 'KeyM' && editable && desk.s && !desk.master) return take(comment); if (!ctrl || e.altKey) return false; const l = k.toLowerCase();
     if (l === 's') return take(() => toast(state.connected ? t('Baobab saves as you type.') : t('Saved on this device. It is sent when you are online again.'))); if (l === 'p') return take(() => print('slides')); if (!editable) return false;
     if (l === 'z') return take(() => (e.shiftKey ? desk.redo() : desk.undo())); if (l === 'y') return take(() => desk.redo()); if (l === 'm') return take(() => desk.addSlide(desk.s?.layout === 'title' || !desk.s ? 'content' : desk.s.layout)); return false;
   };
   const key = (e: KeyboardEvent) => {
     const letter = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== ' '; if (desk.editing) { if (letter || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); desk.early += e.key === 'Enter' ? '\n' : e.key; } else if (e.key === 'Escape') desk.done(); return; }
     // Typing with something chosen writes in it.
-    if (letter && editable && desk.one?.kind === 'shape') { e.preventDefault(); const { id } = desk.one; desk.edit(id); desk.early = e.key; return; }
+    if (letter && editable && desk.one?.kind === 'shape') { e.preventDefault(); const { id } = desk.one; desk.edit(id); if (desk.editing) desk.early = e.key; return; }
     if (common(e)) return; const k = e.key, ctrl = e.ctrlKey || e.metaKey, take = (f: () => void) => { e.preventDefault(); f(); }, arrow = ({ ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] } as Record<string, [number, number]>)[k];
     if (k === 'Tab') { if (leaving.current) return; if (desk.cycle(e.shiftKey ? -1 : 1)) e.preventDefault(); return; }
-    if (k === 'Escape') { if (desk.cropping) desk.done(); else { if (!desk.sel.length) leaving.current = true; desk.select([]); } return; } leaving.current = false;
+    if (k === 'Escape') { if (desk.cropping) desk.done(); else { if (!desk.sel.length && desk.master) return desk.leaveMasters(); if (!desk.sel.length) leaving.current = true; desk.select([]); } return; } leaving.current = false;
     if (k === 'PageDown') return take(() => desk.step(1)); if (k === 'PageUp') return take(() => desk.step(-1)); if (ctrl && k.toLowerCase() === 'a') return take(() => desk.selectAll());
     if (!desk.sel.length) { if (arrow && !ctrl) take(() => desk.step(arrow[0] + arrow[1])); return; } if (!editable) return;
     if (arrow) return take(() => { const d = ctrl ? 1 : 8; desk.set(Object.fromEntries(desk.items.map((i) => [i.id, e.shiftKey && i.kind !== 'table' ? { w: Math.max(4, i.w + arrow[0] * d), h: Math.max(i.kind === 'line' ? 0 : 4, i.h + arrow[1] * d) } : { x: i.x + arrow[0] * d, y: i.y + arrow[1] * d }]))); });
@@ -129,23 +137,24 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
         downloads={<><MenuItem icon={<Icon />} onClick={makePptx}>{t('PowerPoint presentation (.pptx)')}</MenuItem><MenuItem icon={<Download />} onClick={makePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('slides')} hint="Ctrl P">{t('Print the slides')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('notes')}>{t('Print with notes')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('six')}>{t('Print handouts, six on a page')}</MenuItem>
           {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
       {editable ? <Toolbar desk={desk} onPicture={() => void pickPicture()} onMedia={() => void pickMedia()} onRecord={() => setVoice(true)} onLink={() => setLink(true)} /> : <ReadingNotice info={info} />}
+      {desk.master && <MasterBar desk={desk} />}
       <ImportNotes file={file} />
       <div className="desk">
-        <Thumbs desk={desk} show={show} others={others} onKey={common} />
+        {desk.master ? <MasterThumbs desk={desk} show={show} /> : <Thumbs desk={desk} show={show} others={others} onKey={common} />}
         <div className="stage">
           <div ref={area} className="stage-area" onPointerDown={(e) => { if (e.target === e.currentTarget) desk.select([]); }}>{s ? <Canvas key={s.id} desk={desk} show={show} slide={s} scale={scale} others={theirs} focus={focus} onKey={key} onPicture={(id) => void pickPicture(id)} onMenu={(x, y) => setMenu({ x, y })} onTalk={() => setPanel('comments')} />
             : <div className="empty"><Icon /><p>{t('There are no slides yet.')}</p>{editable && <Button look="primary" icon={<Plus />} onClick={() => desk.addSlide('title')}>{t('Add a slide')}</Button>}</div>}</div>
-          {s && <Notes key={s.id} value={s.notes} editable={editable} onChange={(n) => desk.deck.setNotes(s.id, n)} />}
+          {s && !desk.master && <Notes key={s.id} value={s.notes} editable={editable} onChange={(n) => desk.deck.setNotes(s.id, n)} />}
         </div>
-        {panel && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), design: t('Design'), format: t('Format'), animation: t('Animation'), versions: t('Versions') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
-          {panel === 'versions' ? <Versions<Presentation> session={session} editable={editable} connected={state.connected} preview={(c) => <VersionView content={c} file={file} />} restore={(c) => desk.deck.replace(cleanPresentation(c))} /> : panel === 'comments' ? <CommentsPanel desk={desk} user={user} owner={role === 'owner'} writing={writing} onWriting={setWriting} /> : <fieldset disabled={!editable}>{panel === 'design' ? <DesignPanel desk={desk} /> : panel === 'format' ? <FormatPanel desk={desk} onReplace={(id) => void pickPicture(id)} onPoster={(id, b) => void putPoster(id, b)} /> : <AnimationPanel desk={desk} onPlay={() => present(s?.id ?? null)} />}</fieldset>}
+        {panel && !(desk.master && !SHARED.has(panel)) && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), design: t('Design'), format: t('Format'), animation: t('Animation'), versions: t('Versions') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
+          {panel === 'versions' ? <Versions<Presentation> session={session} editable={editable} connected={state.connected} preview={(c) => <VersionView content={c} file={file} />} restore={(c) => desk.deck.replace(cleanPresentation(c))} /> : panel === 'comments' ? <CommentsPanel desk={desk} user={user} owner={role === 'owner'} writing={writing} onWriting={setWriting} /> : <fieldset disabled={!editable}>{panel === 'design' ? <DesignPanel desk={desk} onLogo={() => void pickLogo()} /> : panel === 'format' ? <FormatPanel desk={desk} onReplace={(id) => void pickPicture(id)} onPoster={(id, b) => void putPoster(id, b)} /> : <AnimationPanel desk={desk} onPlay={() => present(s?.id ?? null)} />}</fieldset>}
         </aside>}
         <nav className="rail" aria-label={t('Panels')}>
-          <IconButton label={t('Design')} active={panel === 'design'} onClick={() => toggle('design')}><Paintbrush /></IconButton><IconButton label={t('Format')} active={panel === 'format'} onClick={() => toggle('format')}><SlidersHorizontal /></IconButton><IconButton label={t('Animation')} active={panel === 'animation'} onClick={() => toggle('animation')}><PanelsTopLeft /></IconButton><IconButton label={t('Comments')} active={panel === 'comments'} onClick={() => toggle('comments')}><MessageSquare /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>
+          <IconButton label={t('Design')} active={panel === 'design'} onClick={() => toggle('design')}><Paintbrush /></IconButton><IconButton label={t('Format')} active={panel === 'format'} onClick={() => toggle('format')}><SlidersHorizontal /></IconButton>{!desk.master && <><IconButton label={t('Animation')} active={panel === 'animation'} onClick={() => toggle('animation')}><PanelsTopLeft /></IconButton><IconButton label={t('Comments')} active={panel === 'comments'} onClick={() => toggle('comments')}><MessageSquare /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton></>}
         </nav>
       </div>
-      <footer className="status"><span>{s ? t('Slide {n} of {m}', { n: desk.index + 1, m: show.slides.length }) : t('No slides')}</span><span className="space" /><label>{t('Zoom')} <select aria-label={t('Zoom')} value={zoom ?? 'fit'} onChange={(e) => setZoom(e.target.value === 'fit' ? null : Number(e.target.value))}><option value="fit">{t('Fit')} ({Math.round(fit * 100)}%)</option>{[0.5, 0.75, 1, 1.5, 2].map((z) => <option key={z} value={z}>{z * 100}%</option>)}</select></label></footer>
-      {menu && <Floating at={menu} onClose={() => { setMenu(null); back(); }}>{desk.sel.length ? <><MenuItem icon={<Scissors />} hint="Ctrl X" onClick={() => void menuCopy(true)}>{t('Cut')}</MenuItem><MenuItem icon={<Copy />} hint="Ctrl C" onClick={() => void menuCopy(false)}>{t('Copy')}</MenuItem></> : null}<MenuItem icon={<ClipboardPaste />} hint="Ctrl V" onClick={() => void menuPaste()}>{t('Paste')}</MenuItem>{desk.sel.length ? <><MenuItem icon={<SquarePlus />} hint="Ctrl D" onClick={() => desk.duplicate()}>{t('Duplicate')}</MenuItem><MenuItem icon={<Trash2 />} hint="Del" onClick={() => desk.remove()}>{t('Delete')}</MenuItem><hr /><ArrangeMenu desk={desk} /><hr />{desk.pair && <MenuItem icon={<Workflow />} onClick={() => desk.connect()}>{t('Connect the two chosen things')}</MenuItem>}{desk.one && <MenuItem icon={<MessageSquarePlus />} hint="Ctrl Alt M" onClick={comment}>{t('Comment')}</MenuItem>}<MenuItem icon={<PanelsTopLeft />} onClick={() => setPanel('animation')}>{t('Animation')}</MenuItem><MenuItem icon={<SlidersHorizontal />} onClick={() => setPanel('format')}>{t('Size, place and description')}</MenuItem></> : <><hr /><MenuItem icon={<FileImage />} onClick={() => void pickPicture()}>{t('Picture')}</MenuItem><MenuItem icon={<Film />} onClick={() => void pickMedia()}>{t('Sound or video')}</MenuItem><MenuItem icon={<Paintbrush />} onClick={() => setPanel('design')}>{t('Background and theme')}</MenuItem></>}</Floating>}
+      <footer className="status"><span>{desk.master ? `${t('Master slides')}: ${pageName(pageOf(s!.id)!)}` : s ? t('Slide {n} of {m}', { n: desk.index + 1, m: show.slides.length }) : t('No slides')}</span><span className="space" /><label>{t('Zoom')} <select aria-label={t('Zoom')} value={zoom ?? 'fit'} onChange={(e) => setZoom(e.target.value === 'fit' ? null : Number(e.target.value))}><option value="fit">{t('Fit')} ({Math.round(fit * 100)}%)</option>{[0.5, 0.75, 1, 1.5, 2].map((z) => <option key={z} value={z}>{z * 100}%</option>)}</select></label></footer>
+      {menu && <Floating at={menu} onClose={() => { setMenu(null); back(); }}>{desk.sel.length ? <><MenuItem icon={<Scissors />} hint="Ctrl X" onClick={() => void menuCopy(true)}>{t('Cut')}</MenuItem><MenuItem icon={<Copy />} hint="Ctrl C" onClick={() => void menuCopy(false)}>{t('Copy')}</MenuItem></> : null}<MenuItem icon={<ClipboardPaste />} hint="Ctrl V" onClick={() => void menuPaste()}>{t('Paste')}</MenuItem>{desk.sel.length ? <><MenuItem icon={<SquarePlus />} hint="Ctrl D" onClick={() => desk.duplicate()}>{t('Duplicate')}</MenuItem><MenuItem icon={<Trash2 />} hint="Del" onClick={() => desk.remove()}>{t('Delete')}</MenuItem><hr /><ArrangeMenu desk={desk} /><hr />{desk.pair && <MenuItem icon={<Workflow />} onClick={() => desk.connect()}>{t('Connect the two chosen things')}</MenuItem>}{desk.one && !desk.master && <MenuItem icon={<MessageSquarePlus />} hint="Ctrl Alt M" onClick={comment}>{t('Comment')}</MenuItem>}{!desk.master && <MenuItem icon={<PanelsTopLeft />} onClick={() => setPanel('animation')}>{t('Animation')}</MenuItem>}<MenuItem icon={<SlidersHorizontal />} onClick={() => setPanel('format')}>{t('Size, place and description')}</MenuItem></> : <><hr /><MenuItem icon={<FileImage />} onClick={() => void pickPicture()}>{t('Picture')}</MenuItem><MenuItem icon={<Film />} onClick={() => void pickMedia()}>{t('Sound or video')}</MenuItem><MenuItem icon={<Paintbrush />} onClick={() => setPanel('design')}>{t('Background and theme')}</MenuItem></>}</Floating>}
       {voice && <Recorder onClose={() => setVoice(false)} onDone={(b) => { setVoice(false); void putMedia(b); }} />}
       {link && <LinkDialog desk={desk} onClose={() => setLink(false)} />}
       {showing && <Show deck={desk.deck} file={file} from={showing.from} onClose={(last) => { setShowing(null); if (desk.slides.some((x) => x.id === last)) desk.go(last); setTimeout(back); }} />}

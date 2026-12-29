@@ -2,7 +2,7 @@
 import type { Editor } from '@tiptap/core';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
-import { assetsOf, cleanItem, cleanSlide, Deck, facing, groundOf, holds, inkOn, isEmptyText, layoutItems, plain, usual, words, type Color, type Item, type Layout, type LineItem, type Look, type Para, type Run, type ShapeItem, type Slide, type TableItem } from '@baobab/slides';
+import { assetsOf, cleanItem, cleanSlide, Deck, facing, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, pageOf, plain, plainMaster, usual, words, type Color, type Item, type Layout, type LineItem, type Look, type MasterPage, type Para, type Presentation, type Run, type ShapeItem, type Slide, type TableItem } from '@baobab/slides';
 import { align, around, type Line } from './place.ts';
 
 export type RunKey = 'b' | 'i' | 'u' | 's';
@@ -25,7 +25,15 @@ export class SlideDesk {
   snapshot = () => this.version;
   tell = () => { this.version++; for (const f of this.listeners) f(); };
 
-  get slides() { return this.deck.read().slides; }
+  /** Whether the master pages are on the stage instead of the slides. */
+  master = false; private left: string[] = []; private pages: { of: Presentation; list: Slide[] } | null = null;
+  get slides() {
+    const p = this.deck.read(); if (!this.master) return p.slides;
+    if (this.pages?.of !== p) this.pages = { of: p, list: MASTER_PAGES.map((k) => masterOf(p, k) ?? plainMaster(k, p.size, p.theme, p.masters)) }; return this.pages.list;
+  }
+  enterMasters(page: MasterPage = 'all') { if (!this.editable) return; if (!this.master) this.left = this.picked; this.master = true; this.lastIndex = 0; this.go(masterId(page)); }
+  leaveMasters() { if (!this.master) return; this.master = false; this.picked = this.left; this.lastIndex = 0; this.clean(); this.tell(); }
+  resetPage(page: MasterPage) { this.clean(); this.deck.resetMaster(page); this.deck.openMaster(page); this.tell(); }
   /** The slide on the stage. When somebody deletes it, the one that took its place. */
   get s(): Slide | undefined {
     const all = this.slides, i = all.findIndex((s) => s.id === this.picked.at(-1)); if (i >= 0) { this.lastIndex = i; return all[i]; }
@@ -43,6 +51,8 @@ export class SlideDesk {
   go(id: string, how: 'only' | 'add' | 'until' = 'only') {
     const all = this.slides.map((s) => s.id);
     if (how === 'add') { const has = this.picked.includes(id); this.picked = has && this.picked.length > 1 ? this.picked.filter((x) => x !== id) : [...this.picked.filter((x) => x !== id), id]; } else if (how === 'until') { const a = all.indexOf(this.s?.id ?? id), b = all.indexOf(id), r = all.slice(Math.min(a, b), Math.max(a, b) + 1); this.picked = a <= b ? r : r.reverse(); } else this.picked = [id];
+    // A master page can be changed as soon as it is on the stage.
+    if (this.master) { this.picked = [id]; const k = pageOf(id); if (k) this.deck.openMaster(k); }
     this.clean(); this.tell();
   }
   step(by: number) { const s = this.slides[Math.min(this.slides.length - 1, Math.max(0, this.index + by))]; if (s) this.go(s.id); }
@@ -53,7 +63,7 @@ export class SlideDesk {
   /** Letters typed before the editor was there. They are not lost. */
   early = '';
   edit(id: string, point: { x: number; y: number } | null = null) {
-    const i = this.s?.items.find((x) => x.id === id); if (!this.editable || !i) return;
+    const i = this.s?.items.find((x) => x.id === id); if (!this.editable || !i || (i.kind === 'shape' && (i.auto === 'number' || i.auto === 'date' || (this.master && i.role)))) return;
     this.clean(); this.sel = [id]; if (i.kind === 'shape') { this.editing = id; this.point = point; } else if (i.kind === 'table') this.cell = { id, r: 0, c: 0 }; this.tell();
   }
   editCell(id: string, r: number, c: number) { if (!this.editable) return; this.clean(); this.sel = [id]; this.cell = { id, r, c }; this.tell(); }
@@ -64,11 +74,11 @@ export class SlideDesk {
   // ---- Slides -------------------------------------------------------------------------------------------------------------------
 
   undo() { this.deck.undoer.undo(); } redo() { this.deck.undoer.redo(); }
-  addSlide(layout: Layout) { const id = this.deck.addSlide(layout, this.s?.id ?? null); if (id) this.go(id); }
-  duplicateSlides() { const ids = this.deck.duplicateSlides(this.chosen); if (ids.length) { this.picked = ids; this.clean(); this.tell(); } }
-  removeSlides() { const ids = this.chosen; this.lastIndex = Math.max(0, Math.min(...ids.map((id) => this.slides.findIndex((s) => s.id === id)))); this.picked = []; this.clean(); this.deck.removeSlides(ids); this.tell(); }
+  addSlide(layout: Layout) { if (this.master) this.leaveMasters(); const id = this.deck.addSlide(layout, this.s?.id ?? null); if (id) this.go(id); }
+  duplicateSlides() { if (this.master) return; const ids = this.deck.duplicateSlides(this.chosen); if (ids.length) { this.picked = ids; this.clean(); this.tell(); } }
+  removeSlides() { if (this.master) return; const ids = this.chosen; this.lastIndex = Math.max(0, Math.min(...ids.map((id) => this.slides.findIndex((s) => s.id === id)))); this.picked = []; this.clean(); this.deck.removeSlides(ids); this.tell(); }
   /** Moves the chosen slides one place, or to where they are dropped. */
-  shiftSlides(by: 1 | -1) { const all = this.slides.map((s) => s.id), p = this.chosen, rest = all.filter((x) => !p.includes(x)), at = rest.filter((x) => all.indexOf(x) < all.indexOf(p[0]!)).length + by; if (at < 0 || at > rest.length) return; this.deck.moveSlides(p, at ? rest[at - 1]! : null); }
+  shiftSlides(by: 1 | -1) { if (this.master) return; const all = this.slides.map((s) => s.id), p = this.chosen, rest = all.filter((x) => !p.includes(x)), at = rest.filter((x) => all.indexOf(x) < all.indexOf(p[0]!)).length + by; if (at < 0 || at > rest.length) return; this.deck.moveSlides(p, at ? rest[at - 1]! : null); }
   dropSlides(before: number) { const all = this.slides.map((s) => s.id), p = this.chosen, after = all.slice(0, before).filter((x) => !p.includes(x)).at(-1) ?? null; this.deck.moveSlides(p, after); }
 
   // ---- Things -------------------------------------------------------------------------------------------------------------------
@@ -82,7 +92,7 @@ export class SlideDesk {
   addText(text: Para[] = [{ runs: [] }], w = 480) { return this.add([{ kind: 'shape', shape: 'rect', ...this.place(w, 60), text, v: 'top' } as Omit<ShapeItem, 'id'>], isEmptyText(text)); }
   addTable(rows: number, cols: number, cells?: string[][]) { const { size } = this.deck.read(), w = Math.min(size.w - 140, Math.max(300, cols * 190)), h = rows * 44, id = this.add([{ kind: 'table', ...this.place(w, h), cols: Array.from({ length: cols }, () => w / cols), rows: Array.from({ length: rows }, (_, r) => ({ h: 44, cells: Array.from({ length: cols }, (_, c) => cells?.[r]?.[c] ?? '') })), head: 1 } as Omit<TableItem, 'id'>])[0]; if (id && !cells) this.editCell(id, 0, 0); }
   remove() {
-    if (!this.s || !this.sel.length) return; const s = this.s, items = this.items, { size } = this.deck.read(), empty = layoutItems(s.layout, size);
+    if (!this.s || !this.sel.length) return; const s = this.s, items = this.items, { size, masters } = this.deck.read(), empty = this.master ? [] : layoutItems(s.layout, size, masters);
     // The first deletion empties a place of the layout and the second takes it away, as in PowerPoint.
     const full = items.filter((i) => i.role && (i.kind === 'shape' ? !isEmptyText(i.text) : i.kind === 'picture' && i.asset) && empty.some((e) => e.role === i.role));
     this.deck.run(() => { for (const i of full) if (i.kind === 'shape') this.deck.setText(s.id, i.id, (t) => [{ ...t[0]!, runs: [] }]); else this.deck.setItems(s.id, { [i.id]: { asset: '', crop: undefined } }); this.deck.removeItems(s.id, items.filter((i) => !full.includes(i)).map((i) => i.id)); });
@@ -152,8 +162,8 @@ export class SlideDesk {
   /** Puts what was copied in place. It may come from another file, or from someone else's program, so it is checked first. */
   paste(raw: unknown): boolean {
     const c = raw as Partial<Clip> | null; if (!c || typeof c !== 'object') return false; const file = typeof c.file === 'string' ? c.file : '', claim = (l: Item[]) => { for (const a of assetsOf(l)) this.onClaim(file, a); };
-    if (Array.isArray(c.slides)) { const l = c.slides.slice(0, 200).map(cleanSlide); if (!l.length) return false; for (const s of l) claim(s.items); this.picked = this.deck.insertSlides(l, this.chosen.at(-1) ?? null); this.clean(); this.tell(); return true; }
-    if (!Array.isArray(c.items) || !this.s) return false; const list = c.items.slice(0, 500).map(cleanItem).filter((i): i is Item => i !== null); if (!list.length) return false; claim(list);
+    if (Array.isArray(c.slides)) { if (this.master) return false; const l = c.slides.slice(0, 200).map(cleanSlide); if (!l.length) return false; for (const s of l) claim(s.items); this.picked = this.deck.insertSlides(l, this.chosen.at(-1) ?? null); this.clean(); this.tell(); return true; }
+    if (!Array.isArray(c.items) || !this.s) return false; const list = c.items.slice(0, 500).map(cleanItem).filter((i): i is Item => i !== null); if (!list.length) return false; claim(list); if (this.master) for (const i of list) delete i.role;
     // On the slide it came from, a copy moves aside so that it can be seen.
     const same = list.some((i) => this.s!.items.some((x) => Math.abs(x.x - i.x) < 1 && Math.abs(x.y - i.y) < 1 && x.kind === i.kind && x.w === i.w)), d = same ? 24 : 0, b = around(list), { size } = this.deck.read(), dx = b.x + d > size.w - 20 ? -b.x : d, dy = b.y + d > size.h - 20 ? -b.y : d;
     this.add(list.map((i) => ({ ...i, role: undefined, x: i.x + dx, y: i.y + dy }))); return true;

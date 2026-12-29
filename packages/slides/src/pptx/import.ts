@@ -6,6 +6,7 @@ import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baob
 import { isDateFormat, show } from '@baobab/sheets';
 import { cleanItem, cleanPresentation, hexOf, LAYOUTS, LINE, newId, SLOTS, THEMES, TRANSITIONS, usual, type Align, type ChartGrid, type ChartKind, type Color, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
 import { PRESETS } from './export.ts';
+import { changedMasters, masterId, type MasterPage } from '../masters.ts';
 import { readTiming } from './timing.ts';
 
 export class PptxError extends Error {}
@@ -68,7 +69,7 @@ class Reader {
   private theme: Theme = THEMES[0]!; private mainTheme = ''; private size = { w: 1280, h: 720 }; private usualText: El | undefined;
   constructor(files: Record<string, Uint8Array>) { this.files = files; }
   private ours = false;
-  private warn(c: Code) { this.warnings.add(c); }
+  private quiet = false; private warn(c: Code) { if (!this.quiet) this.warnings.add(c); }
   private part(path: string): El | undefined { if (!this.parts.has(path)) { const f = this.files[path]; this.parts.set(path, f && parseXml(strFromU8(f))); } return this.parts.get(path); }
   private links(path: string): Link[] { const cut = path.lastIndexOf('/') + 1; return all(this.part(`${path.slice(0, cut)}_rels/${path.slice(cut)}.rels`), 'Relationship').map((r) => ({ id: r.attrs.Id ?? '', type: (r.attrs.Type ?? '').split('/').pop()!, out: r.attrs.TargetMode === 'External', target: r.attrs.TargetMode === 'External' ? r.attrs.Target ?? '' : resolve(path, r.attrs.Target ?? '') })); }
 
@@ -85,9 +86,9 @@ class Reader {
     const ids = [...(/<(?:\w+:)?sldIdLst\b[\s\S]*?<\/(?:\w+:)?sldIdLst>/.exec(source)?.[0] ?? '').matchAll(/<(?:\w+:)?sldId\b[^>]*?\s\w+:id="([^"]+)"/g)].map((m) => m[1]);
     const paths = ids.map((id) => links.find((l) => l.id === id)).filter((l): l is Link => l?.type === 'slide' && !!this.files[l.target]).map((l) => l.target);
     const master = links.find((l) => l.type === 'slideMaster')?.target; if (master) this.setTheme(master);
-    const slides: Slide[] = [];
+    await this.readMasters(paths); const slides: Slide[] = [];
     for (const path of paths.slice(0, 1000)) slides.push(await this.slide(path));
-    const presentation = cleanPresentation({ meta: { title }, size: this.size, theme: this.theme, slides });
+    const presentation = cleanPresentation({ meta: { title }, size: this.size, theme: this.theme, slides, masters: this.masters }), masters = changedMasters(presentation); if (masters.length) presentation.masters = masters; else delete presentation.masters;
     return { presentation, assets: this.assets, warnings: [...this.warnings].map((code) => ({ code, message: WARNINGS[code] })) };
   }
 
@@ -148,16 +149,42 @@ class Reader {
 
   // ---- Slides ----------------------------------------------------------------------------------------------------------------
 
+  /** The layouts whose places and background parts are kept in a master page. Other slides carry copies of theirs. */
+  private masters: Slide[] = []; private kept = new Set<string>(); private layoutIds = new Map<string, string>(); private photoBelow = false;
+  private under(path: string, type: string) { const l = this.links(path).find((x) => x.type === type)?.target; return l && this.files[l] ? l : undefined; }
+  private layoutOf(layout: Page | undefined, taken: Set<Role>): Layout {
+    const name = child(layout?.root, 'cSld')?.attrs.name; return ({ title: 'title', obj: 'content', twoObj: 'two', twoTxTwoObj: 'two', secHead: 'section', picTx: 'picture', titleOnly: 'titleOnly', blank: 'blank' } as Record<string, Layout>)[layout?.root.attrs.type ?? ''] ?? (name === 'Big words' ? 'quote' : taken.has('body2') ? 'two' : taken.has('body') ? 'content' : taken.has('title') ? 'titleOnly' : 'blank');
+  }
+  private async photoOf(x: Page | undefined): Promise<Item[]> { const pr = child(child(child(x?.root, 'cSld'), 'bg'), 'bgPr'), photo = child(pr, 'blipFill') && await this.picture(pr!, x!); return photo ? [{ id: newId(), kind: 'picture', x: 0, y: 0, w: this.size.w, h: this.size.h, asset: photo.asset, ...(photo.crop ? { crop: photo.crop } : {}), fixed: 1 }] : []; }
+  private async readMasters(paths: string[]) {
+    const used = new Map<string, number>(); for (const p of paths) { const l = this.under(p, 'slideLayout'); if (l) used.set(l, (used.get(l) ?? 0) + 1); }
+    const over = new Set([...used.keys()].map((l) => this.under(l, 'slideMaster'))), top = [...over][0]; if (over.size !== 1 || !top) return;
+    const master = this.page(top), builtIn = this.theme.id !== 'own', tree = (x: Page) => child(child(x.root, 'cSld'), 'spTree'), best = new Map<Layout, { path: string; places: Item[]; page: Page }>();
+    for (const { type, target } of this.links(top)) if (type === 'slideLayout' && this.files[target]) {
+      // Nobody needs to hear about a layout that no slide has.
+      this.quiet = !used.has(target); const page = this.page(target, master), taken = new Set<Role>(), places = (await this.tree(tree(page), page, { master, roles: { taken }, places: true })).filter((i) => i.role), k = this.layoutOf(page, taken), was = best.get(k);
+      if (!was || (used.get(target) ?? 0) > (used.get(was.path) ?? 0)) best.set(k, { path: target, places, page });
+    }
+    this.quiet = false; const ground = (x: Page) => { const b = child(child(x.root, 'cSld'), 'bg') && this.back(x); return b ? (({ color, blend }) => (blend || hexOf(color, this.theme) !== hexOf(this.theme.bg, this.theme) ? { bg: color, ...(blend ? { blend } : {}) } : {}))(this.both(b)) : null; };
+    const photo = await this.photoOf(master), things = () => this.tree(tree(master), master, { behind: true, builtIn: builtIn && master.own }), add = (k: MasterPage, s: Partial<Slide>) => this.masters.push({ id: masterId(k), layout: k === 'all' ? 'blank' : k, notes: '', items: [], ...s }); this.photoBelow = photo.length > 0;
+    add('all', { ...ground(master), items: [...photo, ...await things()] });
+    for (const [k, { path, places, page }] of best) {
+      this.quiet = !used.has(path); const own = await this.photoOf(page), back = ground(page), copied = findAll(page.root, 'cNvPr').some((x) => /^Every slide: /.test(x.attrs.name ?? '')), joins = copied || on(page.root.attrs.showMasterSp, true), covers = photo.length > 0 && !!back;
+      // A layout with a background of its own hides a picture in that of the master, but not the rest.
+      add(k, { ...(back ?? ground(master)), ...(!joins || covers ? { plain: 1 } : {}), items: [...own, ...places.map((i) => { const { alt: _, ...x } = i; return x.kind === 'shape' ? { ...x, text: [{ ...x.text[0], runs: [] }] } : x; }), ...(joins && covers ? await things() : []), ...await this.tree(tree(page), page, { behind: true, builtIn: builtIn && page.own })] }); this.kept.add(path); this.layoutIds.set(path, masterId(k));
+    }
+    this.quiet = false;
+  }
   private async slide(path: string): Promise<Slide> {
     const links = this.links(path), to = (l: Link[], type: string) => l.find((x) => x.type === type)?.target, layoutPath = to(links, 'slideLayout'), masterPath = layoutPath && to(this.links(layoutPath), 'slideMaster');
-    const master = masterPath && this.files[masterPath] ? this.page(masterPath) : undefined, layout = layoutPath && this.files[layoutPath] ? this.page(layoutPath, master) : undefined, p = this.page(path, layout ?? master), root = p.root, kind = layout?.root.attrs.type ?? '';
-    const roles = { taken: new Set<Role>() }, numbers = new Map<string, string[]>(), items: Item[] = [], plain = !on(root.attrs.showMasterSp, true), builtIn = this.theme.id !== 'own' && p.own;
-    const from = [p, layout, master].find((x) => child(child(x?.root, 'cSld'), 'bg')), back = from && this.back(from), picture = from && child(child(child(from.root, 'cSld'), 'bg'), 'bgPr');
-    const photo = child(picture, 'blipFill') && await this.picture(picture!, from!); if (photo) items.push({ id: newId(), kind: 'picture', x: 0, y: 0, w: this.size.w, h: this.size.h, asset: photo.asset, ...(photo.crop ? { crop: photo.crop } : {}), fixed: 1 });
-    // What the layout and the master draw behind the slide becomes part of it.
-    if (!plain) for (const under of [on(layout?.root.attrs.showMasterSp, true) ? master : undefined, layout]) if (under) for (const i of await this.tree(child(child(under.root, 'cSld'), 'spTree'), under, { behind: true, builtIn })) items.push({ ...i, fixed: 1 });
+    const master = masterPath && this.files[masterPath] ? this.page(masterPath) : undefined, layout = layoutPath && this.files[layoutPath] ? this.page(layoutPath, master) : undefined, p = this.page(path, layout ?? master), root = p.root;
+    const roles = { taken: new Set<Role>() }, numbers = new Map<string, string[]>(), items: Item[] = [], hides = !on(root.attrs.showMasterSp, true), builtIn = this.theme.id !== 'own' && p.own;
+    const from = [p, layout, master].find((x) => child(child(x?.root, 'cSld'), 'bg')), back = from && this.back(from), lifted = !!layoutPath && this.kept.has(layoutPath) && !hides && !(from === p && (this.photoBelow || (await this.photoOf(layout)).length > 0)), plain = hides || (this.kept.size > 0 && !lifted);
+    if (from === p || !lifted) items.push(...await this.photoOf(from));
+    // What the layout and the master draw behind the slide becomes part of it, unless their master pages show it.
+    if (!hides && !lifted) for (const under of [on(layout?.root.attrs.showMasterSp, true) ? master : undefined, layout]) if (under) for (const i of await this.tree(child(child(under.root, 'cSld'), 'spTree'), under, { behind: true, builtIn })) items.push({ ...i, fixed: 1 });
     items.push(...await this.tree(child(child(root, 'cSld'), 'spTree'), p, { layout, master, roles, numbers }));
-    const name = child(layout?.root, 'cSld')?.attrs.name, type = ({ title: 'title', obj: 'content', twoObj: 'two', twoTxTwoObj: 'two', secHead: 'section', picTx: 'picture', titleOnly: 'titleOnly', blank: 'blank' } as Record<string, Layout>)[kind] ?? (name === 'Big words' ? 'quote' : roles.taken.has('body2') ? 'two' : roles.taken.has('body') ? 'content' : roles.taken.has('title') ? 'titleOnly' : 'blank');
+    const type = this.masters.find((m) => layoutPath && m.id === this.layoutIds.get(layoutPath))?.layout ?? this.layoutOf(layout, roles.taken);
     const timing = child(root, 'timing');
     const change = child(root, 'transition') ?? find(all(root, 'AlternateContent').find((x) => find(x, 'transition')), 'transition'), how = change?.children.find((c) => !['#text', 'sndAc', 'extLst'].includes(c.name))?.name; const known = TRANSITIONS.find((x) => x === how && x !== 'none'); if (how && !known) this.warn('transitions');
     const notesPath = to(links, 'notesSlide'), notes = notesPath && this.part(notesPath), noted = notes ? findAll(notes, 'sp').find((s) => find(s, 'ph')?.attrs.type === 'body') : undefined, hex = back?.hex;
@@ -168,12 +195,12 @@ class Reader {
     return { ...(talk.length ? { talk } : {}), id: newId(), layout: LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && (back.blend || hex !== hexOf(this.theme.bg, this.theme)) ? (({ color, blend }) => ({ bg: color, ...(blend ? { blend } : {}) }))(this.both(back)) : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
   }
 
-  private async tree(e: El | undefined, p: Page, o: { behind?: boolean; builtIn?: boolean; layout?: Page; master?: Page; roles?: { taken: Set<Role> }; /** Which things came from which numbered shape. */ numbers?: Map<string, string[]>; move?: Move; group?: Paint | null }): Promise<Item[]> {
+  private async tree(e: El | undefined, p: Page, o: { /** The places of a layout, not what is in them. */ places?: boolean; behind?: boolean; builtIn?: boolean; layout?: Page; master?: Page; roles?: { taken: Set<Role> }; /** Which things came from which numbered shape. */ numbers?: Map<string, string[]>; move?: Move; group?: Paint | null }): Promise<Item[]> {
     const out: Item[] = [], note = (spid: string | undefined, from: number) => { if (spid && o.numbers) o.numbers.set(spid, out.slice(from).map((x) => x.id ||= newId())); }; let last: [string | undefined, number] = [undefined, 0]; const move = o.move ?? ((b) => b), list = (e?.children ?? []).flatMap((c) => { if (c.name !== 'AlternateContent') return [c]; const f = child(c, 'Fallback'), use = f?.children.some((x) => x.name !== '#text') ? f : child(c, 'Choice'); if (find(c, 'oMath')) this.warn('objects'); return use?.children ?? []; });
     for (const c of list) {
       const about = child(c.children.find((x) => /^nv/.test(x.name)), 'cNvPr')?.attrs ?? {}; note(...last); last = [about.id, out.length]; if (on(about.hidden)) continue;
       const more = { ...(about.descr ? { alt: about.descr } : {}), ...(/^Fixed /.test(about.name ?? '') ? { fixed: 1 as const } : {}) }, ph = o.behind ? undefined : find(c.children.find((x) => /^nv/.test(x.name)), 'ph');
-      if (o.behind && (find(c.children.find((x) => /^nv/.test(x.name)), 'ph') || (o.builtIn && about.name === 'Baobab decoration'))) continue;
+      if (o.behind && (find(c.children.find((x) => /^nv/.test(x.name)), 'ph') || (o.builtIn && about.name === 'Baobab decoration') || /^Every slide: /.test(about.name ?? ''))) continue;
       const cast = this.shadow(child(c, 'spPr'), p); if (c.name === 'cxnSp' && cast.shadow) this.warn('effects');
       if (c.name === 'grpSp') {
         const g = child(c, 'grpSpPr'), f = child(g, 'xfrm'), box = f && this.box(f), off = child(f, 'chOff'), ext = child(f, 'chExt'), cx = px(off?.attrs.x), cy = px(off?.attrs.y), sx = box && px(ext?.attrs.cx) ? box.w / px(ext?.attrs.cx) : 1, sy = box && px(ext?.attrs.cy) ? box.h / px(ext?.attrs.cy) : 1;
@@ -215,10 +242,13 @@ class Reader {
       let role: Role | undefined;
       if (ph && o.roles) { const want: Role[] = group === 'title' ? ['title'] : type === 'subTitle' ? ['subtitle'] : type === 'pic' ? ['picture'] : group === 'body' ? (type === 'body' && idx === '3' && p.own && this.theme.id !== 'own' ? ['caption'] : ['body', 'body2']) : []; role = want.find((r) => !o.roles!.taken.has(r)); if (role) o.roles.taken.add(role); }
       const said = findAll(child(c, 'txBody') ?? { name: '', attrs: {}, children: [], text: '' }, 't').some((x) => textOf(x).trim());
-      if (role === 'picture' && !said) { out.push({ kind: 'picture', ...at, role, asset: '' }); continue; }
+      if (role === 'picture' && (!said || o.places)) { out.push({ kind: 'picture', ...at, role, asset: '' }); continue; }
       if (ph && !role && !said) continue;
       const item: ShapeItem = { kind: 'shape', ...at, shape, text: [{ runs: [] }], ...(path ? { path } : {}), ...(role ? { role } : {}), ...(fill ? (({ color, blend }) => ({ fill: color, ...(blend ? { blend } : {}), ...(fill.clear ? { clear: fill.clear } : {}) }))(this.both(fill)) : {}), ...cast, ...(ink && lineW ? { line: this.use(ink), lineW, ...(dash ? { dash } : {}) } : {}) };
       this.words(item, c, above, group, p, o, this.paint(child(style, 'fontRef'), p));
+      // Fields write themselves. Other words around them stay words.
+      const fields = findAll(child(c, 'txBody') ?? c, 'fld').map((x) => x.attrs.type ?? ''), auto = fields.length === 1 && findAll(child(c, 'txBody')!, 't').filter((x) => textOf(x).trim()).length === 1 ? (fields[0] === 'slidenum' ? 'number' : /^datetime\d/.test(fields[0]!) ? 'date' : undefined) : this.ours && /^Footer \d+$/.test(about.name ?? '') ? 'footer' : undefined;
+      if (auto) { item.auto = auto; if (auto !== 'footer') item.text = [{ ...(item.text.find((x) => x.runs.length) ?? item.text[0]), runs: [] }]; }
       out.push(item);
     }
     note(...last); return out;

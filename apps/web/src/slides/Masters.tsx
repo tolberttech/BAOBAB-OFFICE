@@ -1,0 +1,34 @@
+/** Master pages on the screen: the list on the left, the bar above, and the switches for what stands on every slide. */
+import { ImagePlus, LayoutTemplate, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, type KeyboardEvent } from 'react';
+import { changedMasters, footItem, footOf, LAYOUT_NAMES, masterId, masterOf, pageOf, type Foot, type MasterPage, type Presentation } from '@baobab/slides';
+import { t } from '../i18n.ts';
+import { Button } from '../ui/kit.tsx';
+import type { SlideDesk } from './desk.ts';
+import { Text } from './Panels.tsx';
+import { SlideView } from './View.tsx';
+
+export const pageName = (k: MasterPage) => t(k === 'all' ? 'Every slide' : LAYOUT_NAMES[k]);
+export function MasterThumbs({ desk, show }: { desk: SlideDesk; show: Presentation }) {
+  const list = useRef<HTMLUListElement>(null), now = desk.s?.id, all = desk.slides; useEffect(() => { list.current?.querySelector('[data-now=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [now]);
+  const key = (e: KeyboardEvent) => { const l = e.key.toLowerCase(); if ((e.ctrlKey || e.metaKey) && (l === 'z' || l === 'y')) { e.preventDefault(); if (l === 'y' || e.shiftKey) desk.redo(); else desk.undo(); return; } const by = ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 } as Record<string, number>)[e.key], to = by ? all[desk.index + by] : e.key === 'Home' ? all[0] : e.key === 'End' ? all.at(-1) : undefined; if (by || to) e.preventDefault(); if (to) desk.go(to.id); if (e.key === 'Escape') desk.leaveMasters(); };
+  return <div className="thumbs masters"><ul ref={list} role="listbox" tabIndex={0} aria-label={t('Master slides')} aria-activedescendant={now && `slide-${now}`} onKeyDown={key}>
+    {all.map((s) => <li key={s.id} id={`slide-${s.id}`} role="option" aria-selected={s.id === now} data-now={s.id === now} data-every={s.id === masterId('all')} onClick={() => { desk.go(s.id); list.current?.focus({ preventScroll: true }); }}><div className="thumb-slide" aria-hidden="true" inert><SlideView slide={s} show={show} file={desk.file} scale={168 / show.size.w} hints /></div><span>{pageName(pageOf(s.id)!)}</span></li>)}
+  </ul></div>;
+}
+export function MasterBar({ desk }: { desk: SlideDesk }) {
+  const show = desk.deck.read(), page = pageOf(desk.s?.id ?? ''), changed = !!page && changedMasters(show).some((m) => m.id === masterId(page));
+  return <div className="notice master-bar" role="region" aria-label={t('Master slides')}><LayoutTemplate aria-hidden="true" /><p><b>{t('Master slides')}: {page && pageName(page)}.</b> {page === 'all' ? t('What you put here stands on every slide, behind its words.') : t('Move and style the places here. Slides with this layout follow, unless you changed them by hand.')}</p>
+    {changed && <Button icon={<RotateCcw />} onClick={() => desk.resetPage(page!)}>{t('Usual look')}</Button>}<Button look="primary" onClick={() => desk.leaveMasters()}>{t('Back to the slides')}</Button></div>;
+}
+/** Numbers, the day, a footer and a logo, without having to know what a master slide is. */
+export function EverySlide({ desk, onLogo }: { desk: SlideDesk; onLogo: () => void }) {
+  const show = desk.deck.read(), footer = footOf(show, 'footer'), titles = masterOf(show, 'title'), any = !!masterOf(show, 'all')?.items.length;
+  const put = (kind: Foot, words: string | null) => { const { deck } = desk, was = footOf(show, kind), all = deck.openMaster('all'); if (words === null) { if (was) deck.removeItems(all, [was.id]); } else if (was) deck.setText(all, was.id, (p) => [{ ...p[0], runs: [{ ...p[0]?.runs[0], text: words }] }]); else deck.addItems(all, [footItem(kind, show.size, words)]); };
+  const check = (kind: Foot, label: string) => <label className="check"><input type="checkbox" checked={!!footOf(show, kind)} onChange={(e) => put(kind, e.target.checked ? '' : null)} />{label}</label>;
+  return <section><h3>{t('On every slide')}</h3>{check('number', t('Numbers of the slides'))}{check('date', t('Today’s date'))}
+    <Text label={t('Words at the bottom')} value={footer?.text.map((p) => p.runs.map((r) => r.text).join('')).join(' ') ?? ''} onChange={(v) => put('footer', v.trim() || null)} />
+    <div className="buttons"><Button icon={<ImagePlus />} onClick={onLogo}>{t('Add a logo')}</Button>{!desk.master && <Button icon={<LayoutTemplate />} onClick={() => desk.enterMasters()}>{t('Change the master slides')}</Button>}</div>
+    {any && <label className="check"><input type="checkbox" checked={!titles?.plain} onChange={(e) => { const on = e.target.checked; desk.deck.setSlide([desk.deck.openMaster('title')], { plain: on ? undefined : 1 }); }} />{t('On title slides too')}</label>}
+    {!desk.master && <p className="hint">{t('Master slides hold what all slides share: a logo, colours, and where the words stand.')}</p>}</section>;
+}
