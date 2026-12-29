@@ -39,7 +39,9 @@ export interface ShapeItem extends Box, Words { kind: 'shape'; shape: ShapeName;
 export interface Hold { id: string; side: Side }
 export interface LineItem extends Box { kind: 'line'; line: Color; lineW: number; dash?: 1; start?: 1; end?: 1; /** Corners or a curve instead of a straight line. */ bend?: 'elbow' | 'curve'; axes?: Axes; /** The things it hangs on. */ from?: Hold; to?: Hold }
 /** `crop` is the part cut off at the left, top, right and bottom, from 0 to 1. Without an asset it is a place that waits for a picture. */
-export interface PictureItem extends Box { kind: 'picture'; asset: string; crop?: [number, number, number, number]; shadow?: Shadow }
+export interface PictureItem extends Box { kind: 'picture'; asset: string; crop?: [number, number, number, number]; shadow?: Shadow; media?: Media; /** What is said in a video, as WebVTT. */ captions?: string }
+/** A sound or a video behind a picture. The picture is what shows before it plays, on paper, and wherever nothing can play. */
+export interface Media { asset: string; sound?: 1; /** Starts by itself. */ auto?: 1; loop?: 1; mute?: 1; /** Goes on over the next slides. Only for sounds. */ on?: 1; /** Seconds left out at the beginning and at the end. */ from?: number; cut?: number; /** How long the whole of it is, in seconds. */ len?: number }
 /** `joins` are cells that became one: the first and last row and column of each. The words are in the first cell. */
 export type Join = [r1: number, c1: number, r2: number, c2: number];
 export interface TableItem extends Box { kind: 'table'; cols: number[]; rows: { h: number; cells: string[] }[]; joins?: Join[]; head?: 1; size?: number }
@@ -213,6 +215,19 @@ export const cleanGrid = (v: unknown): ChartGrid => {
   while (rows.length < 2) rows.push([]);
   return rows.map((r) => Array.from({ length: w }, (_, i) => (typeof r[i] === 'number' && Number.isFinite(r[i]) ? r[i] : typeof r[i] === 'string' && r[i] ? r[i].slice(0, 200) : null)));
 };
+export function cleanMedia(v: unknown): Media | undefined {
+  const m = obj(v); if (!isAssetId(m.asset)) return undefined; const time = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x > 0 && x < 360_000 ? Math.round(x * 1000) / 1000 : undefined);
+  const sound = flag(m.sound), len = time(m.len), whole = (time(m.from) ?? 0) + (time(m.cut) ?? 0) >= (len ?? Infinity);
+  return tidy({ asset: m.asset, sound, auto: flag(m.auto), loop: flag(m.loop), mute: sound ? undefined : flag(m.mute), on: sound && flag(m.on), from: whole ? undefined : time(m.from), cut: whole ? undefined : time(m.cut), len }) as Media;
+}
+/** Captions as WebVTT, from a .vtt or an .srt file. Nothing when there is no time in it. */
+export function cleanCaptions(v: unknown): string | undefined {
+  if (typeof v !== 'string' || v.length > 500_000) return undefined; const text = v.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim(), old = !/^WEBVTT/.test(text);
+  const words = old ? `WEBVTT\n\n${text.replace(/(\d\d:\d\d),(\d{3})/g, '$1.$2')}` : text;
+  return /\d\d:\d\d\.\d{3}\s+-->\s+(?:\d+:)?\d\d:\d\d\.\d{3}/.test(words) ? words : undefined;
+}
+/** Every picture, sound and video a slide needs. */
+export const assetsOf = (items: readonly Item[]): string[] => [...new Set(items.flatMap((i) => (i.kind === 'picture' ? [i.asset, i.media?.asset ?? ''] : [])).filter(Boolean))];
 /** `text`, `cols` and `rows` are read by the caller when they live in a shared document. */
 export function cleanItem(raw: unknown): Item | null {
   const r = obj(raw), id = typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), far = 20_000;
@@ -225,7 +240,7 @@ export function cleanItem(raw: unknown): Item | null {
     case 'line': return tidy({ kind: 'line', ...box, line: cleanColor(r.line) ?? 'dk1', lineW: lineW || 2, dash: flag(r.dash), start: flag(r.start), end: flag(r.end), bend: one(r.bend, ['elbow', 'curve'] as const), axes: r.bend ? one(r.axes, ['hh', 'vv', 'hv', 'vh'] as const) : undefined, from: cleanHold(r.from), to: cleanHold(r.to) }) as LineItem;
     case 'picture': {
       const c = Array.isArray(r.crop) ? r.crop.map((v) => num(v, 0, 0.99, 0)) : [], ok = c.length === 4 && c[0]! + c[2]! < 1 && c[1]! + c[3]! < 1 && c.some((v) => v > 0);
-      return tidy({ kind: 'picture', ...box, asset: isAssetId(r.asset) ? r.asset : '', crop: ok ? c as [number, number, number, number] : undefined, shadow: cleanShadow(r.shadow) }) as PictureItem;
+      return tidy({ kind: 'picture', ...box, asset: isAssetId(r.asset) ? r.asset : '', crop: ok ? c as [number, number, number, number] : undefined, shadow: cleanShadow(r.shadow), media: r.asset ? cleanMedia(r.media) : undefined, captions: r.media ? cleanCaptions(r.captions) : undefined }) as PictureItem;
     }
     case 'table': {
       const cols = (Array.isArray(r.cols) ? r.cols : []).slice(0, MAX_COLS).map((v) => num(v, 10, far, 100)), rows = (Array.isArray(r.rows) ? r.rows : []).slice(0, MAX_ROWS).map((v) => { const o = obj(v), cells = Array.isArray(o.cells) ? o.cells : []; return { h: num(o.h, 5, far, 40), cells: cols.map((_, i) => str(cells[i], 10_000)) }; });

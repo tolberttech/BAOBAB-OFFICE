@@ -6,6 +6,7 @@ import { assetUrl } from '../assets.ts';
 import { FALLBACK } from '../fonts.ts';
 import { t } from '../i18n.ts';
 import { DataChart } from '../sheets/Chart.tsx';
+import { MediaView } from './Media.tsx';
 
 export const css = (c: Color | undefined) => (!c ? 'none' : c.startsWith('#') ? c : `var(--${c})`);
 /** A filling as a background: one colour, or one that becomes another. CSS counts its degrees from the top. */
@@ -49,10 +50,11 @@ export function useFit(ref: React.RefObject<HTMLElement | null>, i: ShapeItem, s
 // ---- Things -------------------------------------------------------------------------------------------------------------
 
 function useUrl(file: string, asset: string): string | null { const [url, setUrl] = useState<string | null>(null); useEffect(() => { let on = true; setUrl(null); if (asset) void assetUrl(file, asset).then((u) => { if (on) setUrl(u); }); return () => { on = false; }; }, [file, asset]); return url; }
-export function PictureView({ i, file, hints, whole }: { i: PictureItem; file: string; hints?: boolean; /** Shows the parts that are cut off too, lightly. */ whole?: boolean }) {
+export function PictureView({ i, file, hints, whole, play, waiting }: { play?: 'try' | 'show'; waiting?: boolean; i: PictureItem; file: string; hints?: boolean; /** Shows the parts that are cut off too, lightly. */ whole?: boolean }) {
   const url = useUrl(file, i.asset), [l, tp, r, b] = i.crop ?? [0, 0, 0, 0], style: CSSProperties = { width: `${100 / (1 - l - r)}%`, height: `${100 / (1 - tp - b)}%`, left: `${(-100 * l) / (1 - l - r)}%`, top: `${(-100 * tp) / (1 - tp - b)}%` };
   if (!i.asset) return hints ? <div className="place"><ImagePlus /><span>{t('Click to add a picture')}</span></div> : null;
-  return <>{whole && url && <img className="rest" src={url} alt="" style={style} draggable={false} />}<div className="cut" style={i.shadow ? { filter: cast(i), overflow: i.crop ? undefined : 'visible' } : undefined}>{url ? <img src={url} alt={i.alt ?? ''} style={style} draggable={false} /> : <div className="place" />}</div></>;
+  const still = <>{whole && url && <img className="rest" src={url} alt="" style={style} draggable={false} />}<div className="cut" style={i.shadow ? { filter: cast(i), overflow: i.crop ? undefined : 'visible' } : undefined}>{url ? <img src={url} alt={i.alt ?? ''} style={style} draggable={false} /> : <div className="place" />}</div></>;
+  return i.media ? <MediaView key={i.media.asset} i={i} file={file} name={nameOf(i)} mode={whole ? undefined : play} waiting={waiting} style={style}>{still}</MediaView> : still;
 }
 function TableView({ i, slide, theme }: { i: TableItem; slide: Slide; theme: Theme }) {
   const size = `${i.size ?? 16}pt`;
@@ -76,13 +78,13 @@ function ShapeView({ i, slide, theme, live, hide, hints, state }: { i: ShapeItem
   </>;
 }
 export const boxStyle = (i: Item): CSSProperties => ({ left: i.x, top: i.y, width: i.w, height: i.h, transform: i.rot ? `rotate(${i.rot}deg)` : undefined });
-interface Extra { hide?: string | null; hints?: boolean; live?: boolean; cropping?: string | null }
+interface Extra { hide?: string | null; hints?: boolean; live?: boolean; cropping?: string | null; /** Whether sounds and videos can be played here, and how. */ play?: 'try' | 'show' }
 /** Which things are not there yet in a show, and which just came. `n` is the number of a paragraph. */
 export type StateOf = (id: string, n?: number) => string | undefined;
-const ItemView = memo(function ItemView({ i, slide, theme, file, hide, hints, live, cropping, state, props }: Extra & { i: Item; slide: Slide; theme: Theme; file: string; state?: StateOf; props?: HTMLAttributes<HTMLDivElement> }) {
+const ItemView = memo(function ItemView({ i, slide, theme, file, hide, hints, live, cropping, play, state, props }: Extra & { i: Item; slide: Slide; theme: Theme; file: string; state?: StateOf; props?: HTMLAttributes<HTMLDivElement> }) {
   const flip = i.kind === 'line' && (i.flipH || i.flipV) ? ` scale(${i.flipH ? -1 : 1}, ${i.flipV ? -1 : 1})` : i.kind === 'picture' && (i.flipH || i.flipV) ? ` scale(${i.flipH ? -1 : 1}, ${i.flipV ? -1 : 1})` : '', style = boxStyle(i);
   return <div className="item" data-item={i.id} data-kind={i.kind} data-fixed={i.fixed} data-state={state?.(i.id)} data-enter={i.enter} {...props} style={{ ...style, transform: `${style.transform ?? ''}${flip}` || undefined }}>
-    {i.kind === 'shape' ? <ShapeView i={i} slide={slide} theme={theme} live={live} hide={hide === i.id} hints={hints} state={i.each && state ? (n) => state(i.id, n) : undefined} /> : i.kind === 'picture' ? <PictureView i={i} file={file} hints={hints} whole={cropping === i.id} /> : i.kind === 'line' ? <LineView i={i} /> : i.kind === 'table' ? <TableView i={i} slide={slide} theme={theme} /> : <ChartItemView i={i} />}
+    {i.kind === 'shape' ? <ShapeView i={i} slide={slide} theme={theme} live={live} hide={hide === i.id} hints={hints} state={i.each && state ? (n) => state(i.id, n) : undefined} /> : i.kind === 'picture' ? <PictureView i={i} file={file} hints={hints} whole={cropping === i.id} play={play} waiting={state?.(i.id) === 'waiting'} /> : i.kind === 'line' ? <LineView i={i} /> : i.kind === 'table' ? <TableView i={i} slide={slide} theme={theme} /> : <ChartItemView i={i} />}
   </div>;
 });
 
@@ -103,4 +105,4 @@ export function SlideView({ slide, show, file, scale, over, itemProps, children,
 export const Thumb = memo(function Thumb({ slide, show, file, w }: { slide: Slide; show: Pick<Presentation, 'size' | 'theme'>; file: string; w: number }) { return <div className="thumb-slide" aria-hidden="true" inert><SlideView slide={slide} show={show} file={file} scale={w / show.size.w} /></div>; });
 export const KIND_WORDS: Record<Item['kind'], string> = { shape: 'Shape', line: 'Line', picture: 'Picture', table: 'Table', chart: 'Chart' };
 /** What a thing is called when it is read aloud. */
-export function nameOf(i: Item): string { const said = i.kind === 'shape' ? i.text.map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim().slice(0, 80) : i.kind === 'chart' ? i.title : '', kind = i.kind === 'shape' && i.role ? HINTS[i.role] : i.kind === 'shape' && !i.fill && !i.line ? 'Text box' : KIND_WORDS[i.kind]; return [t(kind), said || i.alt].filter(Boolean).join(': '); }
+export function nameOf(i: Item): string { const said = i.kind === 'shape' ? i.text.map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim().slice(0, 80) : i.kind === 'chart' ? i.title : '', kind = i.kind === 'shape' && i.role ? HINTS[i.role] : i.kind === 'picture' && i.media ? (i.media.sound ? 'Sound' : 'Video') : i.kind === 'shape' && !i.fill && !i.line ? 'Text box' : KIND_WORDS[i.kind]; return [t(kind), said || i.alt].filter(Boolean).join(': '); }

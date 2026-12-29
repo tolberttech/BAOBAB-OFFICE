@@ -1,5 +1,6 @@
 /** The text editor inside a shape. It writes into the same shared words the rest of the slide is read from. */
 import { Extension, Mark, Node, type AnyExtension } from '@tiptap/core';
+import { FocusNow } from '../editor/focus.ts';
 import StarterKit from '@tiptap/starter-kit';
 import { ySyncPlugin } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
@@ -41,7 +42,7 @@ export interface Leave { undo: () => void; redo: () => void; done: () => void }
 export function wordExtensions(fragment: Y.XmlFragment, leave: Leave): AnyExtension[] {
   return [
     StarterKit.configure({ document: false, paragraph: false, blockquote: false, bulletList: false, orderedList: false, listItem: false, listKeymap: false, code: false, codeBlock: false, heading: false, horizontalRule: false, link: false, trailingNode: false, undoRedo: false, dropcursor: false, gapcursor: false }),
-    Node.create({ name: 'doc', topNode: true, content: 'paragraph+' }), Paragraph, Look, Link,
+    Node.create({ name: 'doc', topNode: true, content: 'paragraph+' }), Paragraph, Look, Link, FocusNow,
     Extension.create({
       name: 'slideWords', priority: 1000,
       addProseMirrorPlugins: () => [ySyncPlugin(fragment)],

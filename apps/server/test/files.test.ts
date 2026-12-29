@@ -121,6 +121,8 @@ test('pictures are checked, counted against storage, and copied with their docum
   const s = await start(t, { storageLimit: 3000 }), ama = await s.person(), file = await ama.file(), hash = await sha256Hex(PNG);
   assert.equal((await ama.call('PUT', `/api/files/${file}/assets/${hash}`, Buffer.from('<svg onload=alert(1)>'))).status, 415);
   assert.equal((await ama.call('PUT', `/api/files/${file}/assets/${'0'.repeat(64)}`, PNG)).status, 400);
+  // Sounds and videos of presentations go the same way; the type comes from the bytes.
+  const song = Buffer.from('ID3 a short song'), songHash = await sha256Hex(song); assert.equal((await ama.call('PUT', `/api/files/${file}/assets/${songHash}`, song)).status, 200); assert.equal((await ama.call('GET', `/api/files/${file}/assets/${songHash}`)).headers.get('content-type'), 'audio/mpeg');
   assert.equal((await ama.call('PUT', `/api/files/${file}/assets/${hash}`, PNG)).status, 200);
   const big = Buffer.concat([PNG, Buffer.alloc(4000)]);
   assert.equal((await ama.call('PUT', `/api/files/${file}/assets/${await sha256Hex(big)}`, big)).json.error, 'storage_full');

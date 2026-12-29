@@ -351,3 +351,10 @@ test('parts with their own page: a sideways page and columns, in print and in Wo
   expect(partsOf(back.doc, back.meta).map((p) => [p.settings.landscape, p.settings.columns, p.settings.header, p.here])).toEqual([[false, 1, '', false], [true, 1, 'Tables', false], [false, 1, '', false], [false, 2, '', true]]);
   await page.getByRole('button', { name: 'Page setup' }).click(); await text(page).getByText('Wide').click(); await side.getByRole('button', { name: 'Join with the part before' }).click(); await expect(lines).toHaveCount(2); await expect(side).toContainText('Part 1 of 3'); await page.getByRole('button', { name: 'Undo' }).click(); await expect(lines).toHaveCount(3);
 });
+
+test('on a slow computer no letters are lost after a button or a dialog', async ({ page }) => {
+  await register(page); await blank(page); await page.keyboard.type('Name: ');
+  await page.evaluate(() => { const real = requestAnimationFrame.bind(window); window.requestAnimationFrame = (f) => { setTimeout(() => real(f), 600); return 0; }; });
+  const form = page.getByRole('dialog'); await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: 'Form field…' }).click(); await form.getByLabel('Name of the field').fill('Your name'); await form.getByRole('button', { name: 'Insert', exact: true }).click(); await page.keyboard.type('please');
+  await page.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name: /^Bold/ }).click(); await page.keyboard.type(' now'); await expect(text(page)).toContainText('please now'); await expect(text(page).locator('strong')).toHaveText(' now');
+});

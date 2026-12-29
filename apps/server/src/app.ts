@@ -15,7 +15,7 @@ import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { Drive, PART, type Content } from './drive.ts';
 import { UserError } from './errors.ts';
-import { Files, MAX_ASSET, MAX_ORIGINAL, readContent, readDocument, type FileInfo, type Made, type View } from './files.ts';
+import { Files, MAX_MEDIA, MAX_ORIGINAL, readContent, readDocument, type FileInfo, type Made, type View } from './files.ts';
 import { Limiter } from './limits.ts';
 import { CLOSE, Live } from './live.ts';
 import { PdfMaker } from './pdf.ts';
@@ -36,7 +36,7 @@ const WEB = join(import.meta.dirname, '../../web/dist');
 const SECURITY = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; media-src 'self' blob:; worker-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
 };
 
 export async function createApp(config: Config, db: Db) {
@@ -129,7 +129,7 @@ export async function createApp(config: Config, db: Db) {
   /** Any file in the form Microsoft Office reads, or with `pdf` in the form that makes the best PDF. */
   const office = async (f: { id: string; kind: Made }, doc: Y.Doc, author: string, pdf = false): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array }> => {
     if (f.kind === 'spreadsheet') return { type: 'xlsx', data: await sheets.write(doc, pdf ? 'pdf' : 'xlsx', { asset: picture(f.id) }) };
-    if (f.kind === 'presentation') return { type: 'pptx', data: await exportPptx(readDeck(doc), { asset: async (h) => (await files.asset(f.id, h))?.data ?? null, author }) };
+    if (f.kind === 'presentation') return { type: 'pptx', data: await exportPptx(readDeck(doc), { asset: async (h) => (await files.asset(f.id, h))?.data ?? null, author, still: pdf }) };
     return { type: 'docx', data: await docx(f.id, doc, author, pdf) };
   };
   /** A file as it goes into a zip: Office files in their Office format, others as they were uploaded. With `all` also as open JSON, and the file it was imported from. */
@@ -211,7 +211,7 @@ export async function createApp(config: Config, db: Db) {
 
   const upload = (r: FastifyRequest) => id.parse((r.params as { upload: string }).upload), folderId = (r: FastifyRequest) => { const p = id.safeParse((r.params as { id: string }).id); if (!p.success) throw new UserError(404, 'not_found', 'This folder does not exist, or you do not have access to it.'); return p.data; };
   const raw = (r: FastifyRequest): Buffer => { if (!Buffer.isBuffer(r.body) || !r.body.length) throw new UserError(400, 'empty', 'The file is empty.'); return r.body; };
-  app.put('/api/files/:id/assets/:hash', { bodyLimit: MAX_ASSET }, async (r) => { await files.putAsset((await me(r)).user.id, fileId(r), (r.params as { hash: string }).hash, raw(r)); return { ok: true }; });
+  app.put('/api/files/:id/assets/:hash', { bodyLimit: MAX_MEDIA }, async (r) => { await files.putAsset((await me(r)).user.id, fileId(r), (r.params as { hash: string }).hash, raw(r)); return { ok: true }; });
   app.get('/api/files/:id/assets/:hash', async (r, reply) => {
     const f = await files.access((await me(r)).user.id, fileId(r), 'viewer'), a = await files.asset(f.id, (r.params as { hash: string }).hash);
     if (!a) throw new UserError(404, 'not_found', 'This picture has not been uploaded yet.');

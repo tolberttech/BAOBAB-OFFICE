@@ -1,5 +1,5 @@
 /** Pictures: prepared on the device, named by their contents, kept locally and uploaded in the background. */
-import { imageType, isAssetId, sha256Hex } from '@baobab/docs';
+import { imageType, isAssetId, mediaType, sha256Hex } from '@baobab/docs';
 import { request } from './api.ts';
 import { local } from './local.ts';
 import { countPending, sendAll } from './outbox.ts';
@@ -11,7 +11,7 @@ export const visiting = (f: typeof visit) => { visit = f; };
 
 export async function keepAsset(file: string, bytes: Uint8Array): Promise<string> {
   const hash = await sha256Hex(bytes), d = await local();
-  await d.put('blobs', { hash, blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: imageType(bytes) ?? '' }) });
+  await d.put('blobs', { hash, blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: imageType(bytes) ?? mediaType(bytes) ?? '' }) });
   await d.put('uploads', { key: `${file}/${hash}`, file, kind: 'asset', hash, name: '' });
   void countPending(); void sendAll();
   return hash;

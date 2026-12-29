@@ -1,10 +1,10 @@
 /** Reads PowerPoint files. What Baobab cannot keep is left out and named, never dropped in silence. */
 import { ends, holds, lineOf, sidePoint, SIDES } from '../lines.ts';
 import { strFromU8, unzipSync } from 'fflate';
-import { imageType, safeLink, sha256Hex } from '@baobab/docs';
+import { imageType, mediaType, safeLink, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
 import { isDateFormat, show } from '@baobab/sheets';
-import { cleanItem, cleanPresentation, hexOf, LAYOUTS, LINE, newId, SLOTS, THEMES, TRANSITIONS, usual, type Align, type ChartGrid, type ChartKind, type Color, type Item, type Layout, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
+import { cleanItem, cleanPresentation, hexOf, LAYOUTS, LINE, newId, SLOTS, THEMES, TRANSITIONS, usual, type Align, type ChartGrid, type ChartKind, type Color, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type Theme } from '../model.ts';
 import { PRESETS } from './export.ts';
 import { readTiming } from './timing.ts';
 
@@ -12,7 +12,7 @@ export class PptxError extends Error {}
 const WARNINGS = {
   animations: 'Some animations were simplified or left out. Things still come in one after the other.',
   transitions: 'Some changes between slides became a simple fade.',
-  media: 'Sound and video were left out. A picture shows where a video was.',
+  media: 'Some sounds or videos were left out: they are larger than 50 MB, in a format browsers cannot play such as WMV, or only linked to. A picture shows where they were.',
   metafile: 'Some pictures are in a format browsers cannot show, such as EMF, and were left out.',
   shapes: 'Some shapes are of a kind Baobab Slides does not have. They became rectangles.',
   adjusted: 'Some shapes have slightly different corners or points.',
@@ -30,12 +30,12 @@ const WARNINGS = {
 type Code = keyof typeof WARNINGS;
 export interface SlideWarning { code: string; message: string }
 
-const LIMIT_BYTES = 600 * 1024 * 1024, LIMIT_ENTRIES = 20_000;
+const LIMIT_BYTES = 600 * 1024 * 1024, LIMIT_ENTRIES = 20_000, LIMIT_MEDIA = 50 * 1024 * 1024;
 export async function importPptx(bytes: Uint8Array, fileName = 'presentation.pptx'): Promise<{ presentation: Presentation; assets: Map<string, Uint8Array>; warnings: SlideWarning[] }> {
   let files: Record<string, Uint8Array>;
   try {
     let total = 0, entries = 0;
-    files = unzipSync(bytes, { filter: (f) => { if (/\.(mp4|m4v|mov|avi|wmv|mp3|wav|m4a|wma|bin|fntdata)$/i.test(f.name)) return false; total += f.originalSize; if (++entries > LIMIT_ENTRIES || total > LIMIT_BYTES) throw new PptxError('This file is too large to open safely.'); return true; } });
+    files = unzipSync(bytes, { filter: (f) => { if (/\.(avi|wmv|wma|bin|fntdata)$/i.test(f.name) || (/\.(mp4|m4v|mov|webm|ogv|mp3|wav|m4a|ogg)$/i.test(f.name) && f.originalSize > LIMIT_MEDIA)) return false; total += f.originalSize; if (++entries > LIMIT_ENTRIES || total > LIMIT_BYTES) throw new PptxError('This file is too large to open safely.'); return true; } });
   } catch (error) {
     if (error instanceof PptxError) throw error;
     if (bytes[0] === 0xd0 && bytes[1] === 0xcf) throw new PptxError('This is an older .ppt file, or it is protected with a password. Open it in the program that made it, save it as .pptx without a password, and try again.');
@@ -195,9 +195,8 @@ class Reader {
       const pr = child(c, 'spPr'), place = [c, ...above].map((s) => child(child(s, 'spPr'), 'xfrm')).find((x) => child(x, 'ext')); if (!place && !ph) continue;
       const box = move(place ? this.box(place) : { x: 0, y: 0, w: this.size.w, h: 100, rot: 0, flipH: false, flipV: false }), at = { id: newId(), x: near(box.x), y: near(box.y), w: near(box.w), h: near(box.h), ...(box.rot ? { rot: near(box.rot) } : {}), ...(box.flipH ? { flipH: 1 as const } : {}), ...(box.flipV ? { flipV: 1 as const } : {}), ...more };
       if (c.name === 'pic') {
-        if (find(child(c, 'nvPicPr'), 'videoFile') || find(child(c, 'nvPicPr'), 'audioFile') || find(child(c, 'nvPicPr'), 'media')) this.warn('media');
         const g = child(pr, 'prstGeom')?.attrs.prst; if (g && g !== 'rect') this.warn('adjusted');
-        const made = await this.picture(c, p); if (made) out.push({ kind: 'picture', ...at, asset: made.asset, ...cast, ...(made.crop ? { crop: made.crop } : {}) }); continue;
+        const made = await this.picture(c, p), media = await this.film(child(c, 'nvPicPr'), p); if (made) out.push({ kind: 'picture', ...at, asset: made.asset, ...cast, ...(made.crop ? { crop: made.crop } : {}), ...(media ? { media } : {}) }); continue;
       }
       const style = child(c, 'style'), ref = (n: string) => { const r = child(style, n); return r && Number(r.attrs.idx ?? 0) !== 0 ? this.paint(r, p) : undefined; }, first = <T>(f: (s: El) => T | undefined) => { for (const s of [c, ...above]) { const v = f(s); if (v !== undefined) return v; } return undefined; };
       const ln = first((s) => child(child(s, 'spPr'), 'ln')), inkRef = ref('lnRef'), inked = this.fill(ln, p, undefined, inkRef), ink = inked === undefined ? (inkRef ?? null) : inked, lineW = near(ln?.attrs.w ? px(ln.attrs.w) : inkRef ? Number(child(style, 'lnRef')?.attrs.idx) * 0.67 : 1), dash = val(ln, 'prstDash') && val(ln, 'prstDash') !== 'solid' ? 1 as const : undefined;
@@ -261,6 +260,14 @@ class Reader {
 
   // ---- Pictures ----------------------------------------------------------------------------------------------------------------
 
+  /** The sound or the video behind a picture. */
+  private async film(e: El | undefined, p: Page): Promise<Media | null> {
+    if (!e) return null; const inside = find(e, 'media'), sound = find(e, 'audioFile') ?? find(e, 'wavAudioFile'), file = find(e, 'videoFile') ?? sound; if (!inside && !file) return null;
+    const link = [inside?.attrs.embed, file?.attrs.embed, file?.attrs.link].map((id) => p.links.find((l) => l.id === id && !l.out)).find((l) => l && this.files[l.target]), b = link && this.files[link.target], type = b && mediaType(b);
+    if (!b || !type) { this.warn('media'); return null; } const h = await sha256Hex(b); this.assets.set(h, b);
+    const trim = inside && find(inside, 'trim')?.attrs, st = Number(trim?.st) || 0, end = Number(trim?.end) || 0;
+    return { asset: h, ...(sound || type.startsWith('audio/') ? { sound: 1 as const } : {}), ...(st > 0 ? { from: st / 1000 } : {}), ...(end > 0 ? { cut: end / 1000 } : {}) };
+  }
   private async picture(e: El, p: Page): Promise<{ asset: string; crop?: [number, number, number, number] } | null> {
     const fill = child(e, 'blipFill'), id = child(fill, 'blip')?.attrs.embed, link = p.links.find((l) => l.id === id); if (!link || link.out) { this.warn('metafile'); return null; }
     if (!this.hashes.has(link.target)) { const b = this.files[link.target]; if (!b || !imageType(b)) { this.warn('metafile'); this.hashes.set(link.target, null); } else { const h = await sha256Hex(b); this.assets.set(h, b); this.hashes.set(link.target, h); } }

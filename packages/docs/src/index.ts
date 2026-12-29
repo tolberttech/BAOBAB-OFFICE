@@ -141,6 +141,20 @@ export function imageType(b: Uint8Array): ImageType | null {
   if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
   return null;
 }
+/** Sounds and videos a browser can play, with the ending their files have. */
+export const MEDIA_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/ogg': 'ogv', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/wav': 'wav', 'audio/ogg': 'ogg' } as const;
+export type MediaType = keyof typeof MEDIA_TYPES;
+/** Like `imageType`, for sound and video. A recording of only sound in a WebM file is still called a video here: its header does not say so early enough. */
+export function mediaType(b: Uint8Array): MediaType | null {
+  const word = (at: number, n = 4) => String.fromCharCode(...b.subarray(at, at + n));
+  if (word(4) === 'ftyp') { const brand = word(8); return /^(avif|avis|heic|heix|hevc|heif|mif1|msf1|crx )$/.test(brand) ? null : /^M4[AB] $/.test(brand) ? 'audio/mp4' : brand === 'qt  ' ? 'video/quicktime' : 'video/mp4'; }
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return word(0, 64).includes('webm') ? 'video/webm' : null;
+  if (word(0) === 'RIFF' && word(8) === 'WAVE') return 'audio/wav';
+  if (word(0) === 'OggS') return word(28, 7).includes('theora') ? 'video/ogg' : 'audio/ogg';
+  if (word(0, 3) === 'ID3') return 'audio/mpeg';
+  // A sound without a label starts with eleven set bits, then its version and the number of its layer.
+  return b[0] === 0xff && (b[1]! & 0xe0) === 0xe0 && (b[1]! & 0x18) !== 0x08 && (b[1]! & 0x06) === 0x02 && (b[2]! & 0xf0) !== 0xf0 && (b[2]! & 0x0c) !== 0x0c ? 'audio/mpeg' : null;
+}
 /** Width and height in pixels from the file header, or null when it cannot be read. */
 export function imageSize(b: Uint8Array): [number, number] | null {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength), type = imageType(b);

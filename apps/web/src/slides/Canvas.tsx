@@ -89,7 +89,7 @@ export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPictu
     <div className={`canvas${desk.editable ? '' : ' reading'}`} onPointerDown={press} onDoubleClick={twice} onContextMenu={(e) => { if (!desk.editable) return; e.preventDefault(); onMenu(e.clientX, e.clientY); }}>
       <div ref={frame} className="canvas-frame">
         <div ref={focus} className="canvas-focus" tabIndex={0} role="listbox" aria-multiselectable="true" aria-label={t('Things on the slide. Tab goes to the next one, Enter writes in it.')} aria-activedescendant={desk.sel.length ? `item-${desk.sel.at(-1)}` : undefined} onKeyDown={onKey}>
-          <SlideView slide={slide} show={show} file={desk.file} scale={scale} over={over} hide={desk.editing} hints={desk.editable} cropping={desk.cropping} itemProps={(i) => (i.fixed ? { 'aria-hidden': true } : { id: `item-${i.id}`, role: 'option', 'aria-selected': desk.sel.includes(i.id), 'aria-label': nameOf(i) })} />
+          <SlideView slide={slide} show={show} file={desk.file} scale={scale} over={over} hide={desk.editing} hints={desk.editable} cropping={desk.cropping} play="try" itemProps={(i) => (i.fixed ? { 'aria-hidden': true } : { id: `item-${i.id}`, role: 'option', 'aria-selected': desk.sel.includes(i.id), 'aria-label': nameOf(i) })} />
         </div>
         {edited && <TextEdit key={edited.id} desk={desk} item={edited} slide={slide} show={show} scale={scale} />}
         {cell && <CellEdit key={`${cell.id}:${desk.cell!.r}:${desk.cell!.c}`} desk={desk} table={cell} scale={scale} show={show} />}

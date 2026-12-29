@@ -6,6 +6,7 @@ import { t } from '../i18n.ts';
 import { KIND_NAMES } from '../sheets/Chart.tsx';
 import { Button, IconButton, Popover, toast } from '../ui/kit.tsx';
 import type { SlideDesk } from './desk.ts';
+import { MediaPanel } from './Media.tsx';
 import { Colors, Layouts, SHAPE_NAMES } from './Toolbar.tsx';
 import { family, nameOf } from './View.tsx';
 
@@ -61,11 +62,12 @@ export function DesignPanel({ desk }: { desk: SlideDesk }) {
   </>;
 }
 
-export function FormatPanel({ desk, onReplace }: { desk: SlideDesk; onReplace: (id: string) => void }) {
+export function FormatPanel({ desk, onReplace, onPoster }: { desk: SlideDesk; onReplace: (id: string) => void; /** Another picture for a video, made from the video. */ onPoster: (id: string, b: Blob) => void }) {
   const i = desk.one, s = desk.s; if (!i || !s) return <p className="hint">{desk.items.length ? t('Choose one thing to see its size and more.') : t('Click something on the slide to change its size, place and more.')}</p>;
   const set = (part: object) => desk.set({ [i.id]: part });
   return <>
     {i.kind === 'chart' && <ChartEdit key={i.id} item={i} onChange={set} />}
+    {i.kind === 'picture' && i.media && <MediaPanel key={`${i.id}${i.media.asset}`} i={i} file={desk.file} editable={desk.editable} name={nameOf(i)} set={set} onPoster={(b) => onPoster(i.id, b)} />}
     {i.kind === 'picture' && i.asset && <Button icon={<RefreshCw />} onClick={() => onReplace(i.id)}>{t('Another picture')}</Button>}
     {i.kind === 'shape' && <section><label className="field">{t('Shape')}<select value={i.path ? 'own' : i.shape} onChange={(e) => set({ shape: e.target.value, path: undefined })}>{i.path && <option value="own">{t('Drawn by hand')}</option>}{Object.entries(SHAPE_NAMES).map(([k, n]) => <option key={k} value={k}>{t(n)}</option>)}</select></label>{i.fill && <label className="field">{t('See-through: {n}%', { n: i.clear ?? 0 })}<input type="range" min={0} max={95} step={5} value={i.clear ?? 0} onChange={(e) => set({ clear: Number(e.target.value) || undefined })} /></label>}{i.fill && <Blending theme={desk.deck.read().theme} base={i.fill} blend={i.blend} onChange={(blend) => set({ blend })} />}</section>}
     {i.kind === 'line' && <LineSection desk={desk} i={i} set={set} />}

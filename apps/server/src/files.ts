@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { cleanMeta, imageType, isAssetId, plainText, sha256Hex, Y_BODY, Y_COMMENTS, Y_META, type Comment, type DocumentContent } from '@baobab/docs';
+import { cleanMeta, imageType, isAssetId, mediaType, plainText, sha256Hex, Y_BODY, Y_COMMENTS, Y_META, type Comment, type DocumentContent } from '@baobab/docs';
 import { Book, typedText, type Workbook } from '@baobab/sheets';
 import { readDeck, type Presentation } from '@baobab/slides';
 import { deckText } from '@baobab/slides/text';
@@ -18,7 +18,7 @@ export type Kind = Made | 'file';
 export interface FileInfo { /** The folder it is in, when this person can open that folder. */ folder: string | null; /** The bytes of an upload, and its name when it was uploaded. */ size: number | null; content: string | null; name: string | null; linked: boolean; id: string; kind: Kind; title: string; preview: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null }
 export type View = 'recent' | 'mine' | 'shared' | 'starred' | 'trash';
 
-export const MAX_ASSET = 15 * 1024 * 1024, MAX_ORIGINAL = 50 * 1024 * 1024, MAX_STATE = 30 * 1024 * 1024;
+export const MAX_ASSET = 15 * 1024 * 1024, /** A sound or a video in a presentation. */ MAX_MEDIA = 50 * 1024 * 1024, MAX_ORIGINAL = 50 * 1024 * 1024, MAX_STATE = 30 * 1024 * 1024;
 const AUTO_VERSION_MINUTES = 10, AUTO_VERSIONS_KEPT = 100, PAGE = 100;
 /** PostgreSQL text cannot hold a zero byte. */
 export const clean = (s: string) => s.replaceAll('\0', '');
@@ -230,9 +230,10 @@ export class Files {
 
   async putAsset(user: string, file: string, hash: string, data: Buffer) {
     await this.access(user, file, 'editor');
-    const type = imageType(data);
-    if (!type) throw new UserError(415, 'not_a_picture', 'Only PNG, JPEG, GIF and WebP pictures can be added.');
-    if (!isAssetId(hash) || (await sha256Hex(data)) !== hash) throw new UserError(400, 'damaged', 'The picture was damaged on the way. Try again.');
+    const picture = imageType(data), type = picture ?? mediaType(data);
+    if (!type) throw new UserError(415, 'not_a_picture', 'Only PNG, JPEG, GIF and WebP pictures, and MP4, WebM, MP3, M4A, WAV and Ogg sounds and videos can be added.');
+    if (picture && data.length > MAX_ASSET) throw new UserError(413, 'too_large', 'This picture is too large.');
+    if (!isAssetId(hash) || (await sha256Hex(data)) !== hash) throw new UserError(400, 'damaged', 'This was damaged on the way. Try again.');
     await this.db.tx(async (q) => {
       const [f] = await q.query('SELECT owner_id FROM files WHERE id = $1', [file]);
       if (!f) throw notFound();

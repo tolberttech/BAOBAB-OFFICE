@@ -1,6 +1,6 @@
 /** Writes a presentation as a PowerPoint file. Everything a slide shows is written on the slide itself, so it looks the same whatever the program does with layouts. */
 import { strToU8, zipSync } from 'fflate';
-import { imageType } from '@baobab/docs';
+import { imageType, MEDIA_TYPES, mediaType } from '@baobab/docs';
 import { bookOf, emptySheet, type Cell } from '@baobab/sheets';
 import { chartXml, exportXlsx } from '@baobab/sheets/xlsx';
 import { backOf, cellLook, decoration, HANG, INDENT, joinAt, LAYOUT_NAMES, LAYOUTS, layoutBack, layoutItems, SLOTS, slideName, usual, type Blend, type ChartItem, type Color, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
@@ -8,18 +8,23 @@ import { axesOf, ends, lineOf } from '../lines.ts';
 import { timingXml, transitionXml } from './timing.ts';
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
-const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', MEDIA_REL = 'http://schemas.microsoft.com/office/2007/relationships/media', HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
 const emu = (n: number) => Math.round(n * 9525);
 export const PRESETS: Record<ShapeName, string> = { rect: 'rect', round: 'roundRect', ellipse: 'ellipse', triangle: 'triangle', rightTriangle: 'rtTriangle', diamond: 'diamond', parallelogram: 'parallelogram', hexagon: 'hexagon', pentagonArrow: 'homePlate', chevron: 'chevron', arrowRight: 'rightArrow', arrowLeft: 'leftArrow', arrowUp: 'upArrow', arrowDown: 'downArrow', arrowBoth: 'leftRightArrow', star: 'star5', plus: 'plus', speech: 'wedgeRectCallout' };
 const HOLDERS: Record<Role, string> = { title: 'type="title"', subtitle: 'type="subTitle" idx="1"', body: 'idx="1"', body2: 'idx="2"', caption: 'type="body" idx="3"', picture: 'type="pic" idx="4"' };
 
-export interface PptxOptions { asset: (hash: string) => Promise<Uint8Array | null>; author?: string; /** How much the words of a place were made smaller to fit, from 0 to 1. */ fit?: (slide: string, item: string) => number | undefined }
+export interface PptxOptions { asset: (hash: string) => Promise<Uint8Array | null>; author?: string; /** How much the words of a place were made smaller to fit, from 0 to 1. */ fit?: (slide: string, item: string) => number | undefined; /** Only the pictures of videos and sounds, for paper. */ still?: boolean }
 
 export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8Array> {
   const zip: Record<string, Uint8Array> = {}, types: string[] = [], put = (path: string, xml: string, type?: string) => { zip[path] = strToU8(HEAD + xml); if (type) types.push(`<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.${type}+xml"/>`); };
-  const rels = (path: string, list: [string, string, boolean?][]) => put(path, `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.map(([type, target, out], i) => `<Relationship Id="rId${i + 1}" Type="${REL}/${type}" Target="${esc(target)}"${out ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`);
+  const rels = (path: string, list: [string, string, boolean?][]) => put(path, `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.map(([type, target, out], i) => `<Relationship Id="rId${i + 1}" Type="${type.includes(':') ? type : `${REL}/${type}`}" Target="${esc(target)}"${out ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`);
   const { theme, size } = p, media = new Map<string, string | null>(); const writers = new Map<string, { id: number; last: number }>(); let charts = 0, notes = 0;
+  /** A sound or a video. It is written once, however often it is used. */
+  const played = async (hash: string) => {
+    if (!media.has(hash)) { const b = await o.asset(hash), type = b && mediaType(b), path = type ? `media/${hash.slice(0, 40)}.${MEDIA_TYPES[type]}` : null; media.set(hash, path); if (path) zip[`ppt/${path}`] = b!; }
+    return media.get(hash) ?? null;
+  };
   const picture = async (hash: string) => {
     if (!media.has(hash)) { const b = await o.asset(hash), type = b && imageType(b), ext = type?.slice(6).replace('jpeg', 'jpg'); media.set(hash, b && ext ? `media/${hash.slice(0, 40)}.${ext}` : null); if (b && ext) zip[`ppt/media/${hash.slice(0, 40)}.${ext}`] = b; }
     return media.get(hash) ?? null;
@@ -32,10 +37,12 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
   put('ppt/notesMasters/notesMaster1.xml', notesMaster(), 'presentationml.notesMaster'); rels('ppt/notesMasters/_rels/notesMaster1.xml.rels', [['theme', '../theme/theme2.xml']]);
 
   for (const [n, s] of p.slides.entries()) {
-    const links: [string, string, boolean?][] = [['slideLayout', `../slideLayouts/slideLayout${LAYOUTS.indexOf(s.layout) + 1}.xml`]], link = (type: string, target: string, out?: boolean) => { links.push([type, target, out]); return `rId${links.length}`; }, parts: string[] = [];
+    const links: [string, string, boolean?][] = [['slideLayout', `../slideLayouts/slideLayout${LAYOUTS.indexOf(s.layout) + 1}.xml`]], link = (type: string, target: string, out?: boolean) => { links.push([type, target, out]); return `rId${links.length}`; }, parts: string[] = [], plays = new Set<string>();
     for (const [k, i] of s.items.entries()) {
       const id = k + 2;
-      if (i.kind === 'picture') { const file = i.asset && await picture(i.asset); if (file) parts.push(pictureXml(i, id, link('image', `../${file}`), theme)); else if (!i.asset && i.role) parts.push(empty(i, id)); }
+      if (i.kind === 'picture') {
+        const file = i.asset && await picture(i.asset), play = file && i.media && !o.still && await played(i.media.asset), at = play && `../${play}`; if (at) plays.add(i.id);
+        if (file) parts.push(pictureXml(i, id, link('image', `../${file}`), theme, at ? { link: link(i.media!.sound ? 'audio' : 'video', at), embed: link(MEDIA_REL, at) } : undefined)); else if (!i.asset && i.role) parts.push(empty(i, id)); }
       else if (i.kind === 'chart') {
         charts++; const made = chartPart(i); zip[`ppt/embeddings/chart${charts}.xlsx`] = made.workbook; put(`ppt/charts/chart${charts}.xml`, made.xml, 'drawingml.chart');
         zip[`ppt/charts/_rels/chart${charts}.xml.rels`] = strToU8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/package" Target="../embeddings/chart${charts}.xlsx"/></Relationships>`);
@@ -54,7 +61,7 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
       for (const x of s.talk) { const name = x.name || 'Baobab', w = writers.get(name) ?? { id: writers.size, last: 0 }; writers.set(name, w); known.set(x.id, [w.id, ++w.last]); }
       put(`ppt/comments/comment${n + 1}.xml`, `<p:cmLst ${NS}>${s.talk.map((x) => { const [who, k] = known.get(x.id)!, up = x.to && known.get(x.to); return `<p:cm authorId="${who}" dt="${new Date(x.at).toISOString().slice(0, 23)}" idx="${k}"><p:pos ${corner(first(x).item)}/><p:text>${esc(x.text)}</p:text>${up ? `<p:extLst><p:ext uri="{C676402C-5697-4E1C-873F-D02D1690AC5C}"><p15:threadingInfo xmlns:p15="http://schemas.microsoft.com/office/powerpoint/2012/main" timeZoneBias="0"><p15:parentCm authorId="${up[0]}" idx="${up[1]}"/></p15:threadingInfo></p:ext></p:extLst>` : ''}</p:cm>`; }).join('')}</p:cmLst>`, 'presentationml.comments'); link('comments', `../comments/comment${n + 1}.xml`);
     }
-    put(`ppt/slides/slide${n + 1}.xml`, `<p:sld ${NS}${s.hidden ? ' show="0"' : ''}${s.plain ? ' showMasterSp="0"' : ''}><p:cSld name="${esc(slideName(s))}">${back(backOf(s, theme), theme, s.blend)}${tree(parts)}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timingXml(s, (id) => { const k = s.items.findIndex((i) => i.id === id), i = s.items[k]; return !i || (i.kind === 'picture' && !i.asset && !i.role) ? undefined : k + 2; })}</p:sld>`, 'presentationml.slide');
+    put(`ppt/slides/slide${n + 1}.xml`, `<p:sld ${NS}${s.hidden ? ' show="0"' : ''}${s.plain ? ' showMasterSp="0"' : ''}><p:cSld name="${esc(slideName(s))}">${back(backOf(s, theme), theme, s.blend)}${tree(parts)}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timingXml(s, (id) => { const k = s.items.findIndex((i) => i.id === id), i = s.items[k]; return !i || (i.kind === 'picture' && !i.asset && !i.role) ? undefined : k + 2; }, plays)}</p:sld>`, 'presentationml.slide');
     rels(`ppt/slides/_rels/slide${n + 1}.xml.rels`, links);
   }
 
@@ -66,9 +73,9 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
   zip['docProps/core.xml'] = strToU8(`${HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${esc(p.meta.title)}</dc:title><dc:creator>${esc(o.author ?? '')}</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`);
   zip['docProps/app.xml'] = strToU8(`${HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Baobab Slides</Application></Properties>`);
   zip['_rels/.rels'] = strToU8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="ppt/presentation.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="${REL}/extended-properties" Target="docProps/app.xml"/></Relationships>`);
-  zip['[Content_Types].xml'] = strToU8(`${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="webp" ContentType="image/webp"/><Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${types.join('')}</Types>`);
+  zip['[Content_Types].xml'] = strToU8(`${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="webp" ContentType="image/webp"/>${Object.entries(MEDIA_TYPES).map(([type, ext]) => `<Default Extension="${ext}" ContentType="${type}"/>`).join('')}<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${types.join('')}</Types>`);
   // The list of contents comes first in files Office writes, and some programs expect that.
-  return zipSync({ '[Content_Types].xml': zip['[Content_Types].xml'], ...zip }, { level: 6 });
+  return zipSync({ '[Content_Types].xml': zip['[Content_Types].xml'], ...Object.fromEntries(Object.entries(zip).map(([k, v]) => [k, k.startsWith('ppt/media/') ? [v, { level: 0 as const }] as [Uint8Array, { level: 0 }] : v])) }, { level: 6 });
 }
 
 // ---- Colours and frames ------------------------------------------------------------------------------------------------
@@ -113,7 +120,7 @@ function pathXml(path: string): string {
   }).join('');
 }
 const empty = (i: Item, id: number) => `<p:sp><p:nvSpPr>${named(i, id, 'Picture')}<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${HOLDERS.picture}/></p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}</p:spPr></p:sp>`;
-const pictureXml = (i: Extract<Item, { kind: 'picture' }>, id: number, rel: string, t: Theme) => { const c = i.crop?.map((v) => Math.round(v * 100_000)); return `<p:pic><p:nvPicPr>${named(i, id, 'Picture')}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rel}"/>${c ? `<a:srcRect l="${c[0]}" t="${c[1]}" r="${c[2]}" b="${c[3]}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(i)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${shade(i.shadow, t)}</p:spPr></p:pic>`; };
+const pictureXml = (i: Extract<Item, { kind: 'picture' }>, id: number, rel: string, t: Theme, play?: { link: string; embed: string }) => { const m = i.media, trim = m && (m.from || m.cut) ? `<p14:trim${m.from ? ` st="${Math.round(m.from * 1000)}"` : ''}${m.cut ? ` end="${Math.round(m.cut * 1000)}"` : ''}/>` : '', c = i.crop?.map((v) => Math.round(v * 100_000)); return `<p:pic><p:nvPicPr>${play ? named(i, id, m!.sound ? 'Sound' : 'Video').replace(/\/>$/, '><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr>') : named(i, id, 'Picture')}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>${play ? `<p:nvPr><a:${m!.sound ? 'audio' : 'video'}File r:link="${play.link}"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="${play.embed}">${trim}</p14:media></p:ext></p:extLst></p:nvPr>` : '<p:nvPr/>'}</p:nvPicPr><p:blipFill><a:blip r:embed="${rel}"/>${c ? `<a:srcRect l="${c[0]}" t="${c[1]}" r="${c[2]}" b="${c[3]}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(i)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${shade(i.shadow, t)}</p:spPr></p:pic>`; };
 /** The numbers PowerPoint gives to the middles of the sides (top, left, bottom, right) of a shape. */
 const SPOTS: Partial<Record<ShapeName, number[]>> = { ellipse: [0, 2, 4, 6], triangle: [0, 1, 3, 5], rightTriangle: [0, 1, 3, 5], hexagon: [4, 3, 2, 0], star: [0, 1, 2, 4] };
 function lineXml(i: LineItem, id: number, t: Theme, s: Slide): string {

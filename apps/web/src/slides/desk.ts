@@ -2,7 +2,7 @@
 import type { Editor } from '@tiptap/core';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
-import { cleanItem, cleanSlide, Deck, facing, groundOf, holds, inkOn, isEmptyText, layoutItems, plain, usual, words, type Color, type Item, type Layout, type LineItem, type Look, type Para, type Run, type ShapeItem, type Slide, type TableItem } from '@baobab/slides';
+import { assetsOf, cleanItem, cleanSlide, Deck, facing, groundOf, holds, inkOn, isEmptyText, layoutItems, plain, usual, words, type Color, type Item, type Layout, type LineItem, type Look, type Para, type Run, type ShapeItem, type Slide, type TableItem } from '@baobab/slides';
 import { align, around, type Line } from './place.ts';
 
 export type RunKey = 'b' | 'i' | 'u' | 's';
@@ -78,7 +78,7 @@ export class SlideDesk {
   setAll(part: object, only: (i: Item) => boolean = () => true) { this.set(Object.fromEntries(this.items.filter(only).map((i) => [i.id, part]))); }
   add(list: Omit<Item, 'id'>[], edit = false): string[] { if (!this.s) return []; const ids = this.deck.addItems(this.s.id, list); this.select(ids); if (edit && ids[0]) this.edit(ids[0]); return ids; }
   /** A new thing in the middle of the slide, a little lower when something is there already. */
-  place(w: number, h: number) { const { size } = this.deck.read(), taken = this.s?.items ?? []; let x = Math.round((size.w - w) / 2), y = Math.round((size.h - h) / 2); while (taken.some((i) => Math.abs(i.x - x) < 4 && Math.abs(i.y - y) < 4) && y + h < size.h + 200) { x += 24; y += 24; } return { x, y, w, h }; }
+  place(w: number, h: number, corner = false) { const { size } = this.deck.read(), taken = this.s?.items ?? []; let x = corner ? size.w - w - 90 : Math.round((size.w - w) / 2), y = corner ? size.h - h - 60 : Math.round((size.h - h) / 2); while (taken.some((i) => Math.abs(i.x - x) < 4 && Math.abs(i.y - y) < 4) && y + h < size.h + 200) { x += corner ? -w - 24 : 24; y += corner ? 0 : 24; } return { x, y, w, h }; }
   addText(text: Para[] = [{ runs: [] }], w = 480) { return this.add([{ kind: 'shape', shape: 'rect', ...this.place(w, 60), text, v: 'top' } as Omit<ShapeItem, 'id'>], isEmptyText(text)); }
   addTable(rows: number, cols: number, cells?: string[][]) { const { size } = this.deck.read(), w = Math.min(size.w - 140, Math.max(300, cols * 190)), h = rows * 44, id = this.add([{ kind: 'table', ...this.place(w, h), cols: Array.from({ length: cols }, () => w / cols), rows: Array.from({ length: rows }, (_, r) => ({ h: 44, cells: Array.from({ length: cols }, (_, c) => cells?.[r]?.[c] ?? '') })), head: 1 } as Omit<TableItem, 'id'>])[0]; if (id && !cells) this.editCell(id, 0, 0); }
   remove() {
@@ -151,7 +151,7 @@ export class SlideDesk {
   copySlides(cut: boolean): { clip: Clip; text: string } | null { const l = this.slides.filter((s) => this.chosen.includes(s.id)); if (!l.length) return null; const clip = { file: this.file, slides: structuredClone(l) }; if (cut) this.removeSlides(); return { clip, text: l.map((s) => s.items.map((i) => (i.kind === 'shape' ? plain(i.text) : '')).filter(Boolean).join('\n')).join('\n\n') }; }
   /** Puts what was copied in place. It may come from another file, or from someone else's program, so it is checked first. */
   paste(raw: unknown): boolean {
-    const c = raw as Partial<Clip> | null; if (!c || typeof c !== 'object') return false; const file = typeof c.file === 'string' ? c.file : '', claim = (l: Item[]) => { for (const i of l) if (i.kind === 'picture' && i.asset) this.onClaim(file, i.asset); };
+    const c = raw as Partial<Clip> | null; if (!c || typeof c !== 'object') return false; const file = typeof c.file === 'string' ? c.file : '', claim = (l: Item[]) => { for (const a of assetsOf(l)) this.onClaim(file, a); };
     if (Array.isArray(c.slides)) { const l = c.slides.slice(0, 200).map(cleanSlide); if (!l.length) return false; for (const s of l) claim(s.items); this.picked = this.deck.insertSlides(l, this.chosen.at(-1) ?? null); this.clean(); this.tell(); return true; }
     if (!Array.isArray(c.items) || !this.s) return false; const list = c.items.slice(0, 500).map(cleanItem).filter((i): i is Item => i !== null); if (!list.length) return false; claim(list);
     // On the slide it came from, a copy moves aside so that it can be seen.

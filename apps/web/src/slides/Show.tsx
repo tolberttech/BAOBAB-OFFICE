@@ -1,11 +1,13 @@
 /** Presenting: the show for the room, and a window with notes, the next slide and a clock for the speaker. Both work without a connection. */
 import { ChevronLeft, ChevronRight, CirclePause, CirclePlay, Eraser, Maximize, Minus, MonitorUp, Moon, Pencil, Plus, Pointer, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Deck, slideName, stepsOf, type Presentation, type Slide } from '@baobab/slides';
+import { assetsOf, Deck, slideName, stepsOf, type Presentation, type Slide } from '@baobab/slides';
 import { OpenFile } from '../Frame.tsx';
 import { t } from '../i18n.ts';
 import type { DocSession } from '../session.ts';
 import { Button, IconButton, toast } from '../ui/kit.tsx';
+import { assetUrl } from '../assets.ts';
+import { OnStage, Stage, startOrStop } from './Media.tsx';
 import { SlideView, type StateOf } from './View.tsx';
 
 interface At { slide: string; step: number; black: boolean; since: number; over: boolean }
@@ -24,7 +26,7 @@ function useSize(): [number, number] { const [s, set] = useState<[number, number
 export function Show({ deck, file, from, onClose, guest }: { /** Someone with a link, who has no speaker window. */ guest?: boolean; deck: Deck; file: string; from: string | null; onClose: (last: string) => void }) {
   useSyncExternalStore(deck.subscribe, () => deck.version);
   const show = deck.read(), slides = useMemo(() => { const l = show.slides.filter((s) => !s.hidden || s.id === from); return l.length ? l : show.slides; }, [show, from]), [at, setAt] = useState<At>(() => ({ slide: from ?? slides[0]?.id ?? '', step: 0, black: false, since: Date.now(), over: false })), [w, h] = useSize();
-  const root = useRef<HTMLDivElement>(null), now = useRef(at), typed = useRef(''), [before, setBefore] = useState<Slide | null>(null), [tool, setTool] = useState<'pen' | 'laser' | null>(null), [ink, setInk] = useState<Record<string, string[]>>({}), [dot, setDot] = useState<[number, number] | null>(null), [quiet, setQuiet] = useState(false), [isFull, setFull] = useState(true), air = useRef<BroadcastChannel | null>(null), leave = useRef(onClose); leave.current = onClose;
+  const [stage] = useState(() => new Stage()), root = useRef<HTMLDivElement>(null), now = useRef(at), typed = useRef(''), [before, setBefore] = useState<Slide | null>(null), [tool, setTool] = useState<'pen' | 'laser' | null>(null), [ink, setInk] = useState<Record<string, string[]>>({}), [dot, setDot] = useState<[number, number] | null>(null), [quiet, setQuiet] = useState(false), [isFull, setFull] = useState(true), air = useRef<BroadcastChannel | null>(null), leave = useRef(onClose); leave.current = onClose;
   const index = Math.max(0, slides.findIndex((s) => s.id === at.slide)), slide = slides[index], scale = Math.min(w / show.size.w, h / show.size.h), list = useRef(slides); list.current = slides; now.current = at;
 
   const move = useCallback((next: Partial<At>) => { const was = now.current; now.current = { ...was, ...next }; if (next.slide && next.slide !== was.slide) { const s = list.current.find((x) => x.id === next.slide); setBefore(s?.transition && !matchMedia('(prefers-reduced-motion: reduce)').matches ? list.current.find((x) => x.id === was.slide) ?? null : null); } setAt(now.current); }, []);
@@ -44,12 +46,16 @@ export function Show({ deck, file, from, onClose, guest }: { /** Someone with a 
     return () => { gone = true; c.postMessage({ ended: true }); c.close(); document.removeEventListener('fullscreenchange', full); document.removeEventListener('visibilitychange', awake); void lock?.release(); if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); };
   }, [file, move, next, back, end]);
   useEffect(() => { air.current?.postMessage({ at }); }, [at]);
+  useSyncExternalStore(stage.subscribe, () => stage.version); useEffect(() => () => stage.end(), [stage]); useEffect(() => { if (at.over) stage.end(); }, [at.over, stage]);
+  // What the next slide shows is fetched before it is needed.
+  useEffect(() => { for (const a of assetsOf(slides[index + 1]?.items ?? [])) void assetUrl(file, a); }, [slides, index, file]);
+  const films = [...stage.list.values()], film = films.find((p) => !p.el.paused) ?? films.find((p) => slide?.items.some((i) => i.id === p.id)) ?? films.find((p) => !p.el.ended);
   // The mouse and the buttons disappear when nothing moves.
   useEffect(() => { let timer = 0; const wake = () => { setQuiet(false); clearTimeout(timer); timer = window.setTimeout(() => setQuiet(true), 2500); }; wake(); addEventListener('pointermove', wake); return () => { clearTimeout(timer); removeEventListener('pointermove', wake); }; }, []);
   useEffect(() => { if (!slide && slides[0]) move({ slide: slides[0].id, step: 0 }); }, [slide, slides, move]);
 
   const key = (e: React.KeyboardEvent) => {
-    const k = e.key; if ((e.ctrlKey || e.metaKey) && ['p', 'l'].includes(k.toLowerCase())) { e.preventDefault(); const x = k.toLowerCase() === 'p' ? 'pen' as const : 'laser' as const; setTool((o) => (o === x ? null : x)); return; } if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key; if (e.altKey && k.toLowerCase() === 'p' && film) { e.preventDefault(); startOrStop(film.el, film.media); return; } if ((e.ctrlKey || e.metaKey) && ['p', 'l'].includes(k.toLowerCase())) { e.preventDefault(); const x = k.toLowerCase() === 'p' ? 'pen' as const : 'laser' as const; setTool((o) => (o === x ? null : x)); return; } if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (/^\d$/.test(k)) { typed.current += k; return; } const n = Number(typed.current); typed.current = ''; e.preventDefault(); e.stopPropagation();
     if (k === 'Enter' && n) { const s = list.current[Math.min(n, list.current.length) - 1]; if (s) move({ slide: s.id, step: 0, over: false, black: false }); }
     else if (['ArrowRight', 'ArrowDown', ' ', 'Enter', 'PageDown', 'n', 'N'].includes(k)) { if ((e.target as HTMLElement).tagName === 'BUTTON' && (k === ' ' || k === 'Enter')) (e.target as HTMLElement).click(); else next(); } else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace', 'p', 'P'].includes(k)) back();
@@ -57,26 +63,27 @@ export function Show({ deck, file, from, onClose, guest }: { /** Someone with a 
     else if (k === 'Tab') root.current?.querySelector<HTMLElement>('.show-tools button')?.focus();
   };
   const press = (e: React.PointerEvent) => {
-    if (e.button !== 0 || (e.target as Element).closest('button, a')) return; const box = root.current!.querySelector('.slide-frame')?.getBoundingClientRect(), p = (m: { clientX: number; clientY: number }) => `${Math.round((m.clientX - box!.left) / scale)} ${Math.round((m.clientY - box!.top) / scale)}`;
+    if (e.button !== 0 || (e.target as Element).closest('button, a, .film')) return; const box = root.current!.querySelector('.slide-frame')?.getBoundingClientRect(), p = (m: { clientX: number; clientY: number }) => `${Math.round((m.clientX - box!.left) / scale)} ${Math.round((m.clientY - box!.top) / scale)}`;
     if (tool === 'pen' && box) { let d = `M${p(e)}`; const id = at.slide, put = () => setInk((o) => ({ ...o, [id]: [...(o[id] ?? []).slice(0, -1), d] })); setInk((o) => ({ ...o, [id]: [...(o[id] ?? []), d] })); const go = (m: PointerEvent) => { d += `L${p(m)}`; put(); }, stop = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', stop); }; addEventListener('pointermove', go); addEventListener('pointerup', stop); return; }
     if (tool === 'laser') return; const x = e.clientX; const stop = (m: PointerEvent) => { removeEventListener('pointerup', stop); const d = m.clientX - x; if (d > 60) back(); else if (d < -60) next(); else if (e.pointerType === 'touch' && x < innerWidth * 0.25) back(); else next(); }; addEventListener('pointerup', stop);
   };
   if (!slide) return null; const state = stateAt(slide, at.step);
   return (
-    <div ref={root} className={`show${quiet ? ' quiet' : ''}${tool ? ` with-${tool}` : ''}`} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t('Presentation')} onKeyDown={key} onPointerDown={press} onPointerMove={(e) => { if (tool === 'laser') setDot([e.clientX, e.clientY]); }} onContextMenu={(e) => { e.preventDefault(); back(); }}>
+    <OnStage value={stage}><div ref={root} className={`show${quiet ? ' quiet' : ''}${tool ? ` with-${tool}` : ''}`} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t('Presentation')} onKeyDown={key} onPointerDown={press} onPointerMove={(e) => { if (tool === 'laser') setDot([e.clientX, e.clientY]); }} onContextMenu={(e) => { e.preventDefault(); back(); }}>
       {at.over ? <p className="show-end">{t('The end. Click to close.')}</p> : !at.black && <>
         {before && before.id !== slide.id && <div className={`show-slide leaving out-${slide.transition}`}><SlideView slide={before} show={show} file={file} scale={scale} /></div>}
         <div key={slide.id} className={`show-slide${before ? ` in-${slide.transition}` : ''}`} onAnimationEnd={(e) => { if (e.target === e.currentTarget) setBefore(null); }}>
-          <SlideView slide={slide} show={show} file={file} scale={scale} state={state} live>{ink[slide.id]?.length ? <svg className="ink" width={show.size.w} height={show.size.h} aria-hidden="true">{ink[slide.id]!.map((d, n) => <path key={n} d={d} />)}</svg> : null}</SlideView>
+          <SlideView slide={slide} show={show} file={file} scale={scale} state={state} live play="show">{ink[slide.id]?.length ? <svg className="ink" width={show.size.w} height={show.size.h} aria-hidden="true">{ink[slide.id]!.map((d, n) => <path key={n} d={d} />)}</svg> : null}</SlideView>
         </div></>}
       {tool === 'laser' && dot && <span className="laser" style={{ left: dot[0], top: dot[1] }} />}
       <p className="sr" role="status">{at.over ? t('The end') : t('Slide {n} of {m}: {name}', { n: index + 1, m: slides.length, name: slideName(slide) })}</p>
       <div className="show-tools" role="toolbar" aria-label={t('Presenting')} onPointerDown={(e) => e.stopPropagation()}>
         <IconButton label={t('Back')} onClick={back}><ChevronLeft /></IconButton><span>{index + 1} / {slides.length}</span><IconButton label={t('Next')} onClick={next}><ChevronRight /></IconButton>
         <IconButton label={t('Pen')} active={tool === 'pen'} onClick={() => setTool(tool === 'pen' ? null : 'pen')}><Pencil /></IconButton><IconButton label={t('Pointer')} active={tool === 'laser'} onClick={() => setTool(tool === 'laser' ? null : 'laser')}><Pointer /></IconButton>{!!ink[slide.id]?.length && <IconButton label={t('Wipe the drawing away')} onClick={() => setInk({ ...ink, [slide.id]: [] })}><Eraser /></IconButton>}
+        {film && <IconButton label={film.el.paused ? t('Play {name}', { name: film.name }) : t('Pause {name}', { name: film.name })} onClick={() => startOrStop(film.el, film.media)}>{film.el.paused ? <CirclePlay /> : <CirclePause />}</IconButton>}
         <IconButton label={t('Black screen')} active={at.black} onClick={() => move({ black: !at.black })}><Moon /></IconButton>{!guest && <IconButton label={t('Speaker window')} onClick={() => openSpeaker(file)}><MonitorUp /></IconButton>}{!isFull && <IconButton label={t('Full screen')} onClick={() => void root.current?.requestFullscreen?.().catch(() => {})}><Maximize /></IconButton>}<IconButton label={t('Close')} onClick={end}><X /></IconButton>
       </div>
-    </div>
+    </div></OnStage>
   );
 }
 

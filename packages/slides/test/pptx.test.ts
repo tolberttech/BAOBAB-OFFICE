@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { strFromU8, unzipSync, zipSync, strToU8 } from 'fflate';
 import { sha256Hex } from '@baobab/docs';
 import { parseXml } from '@baobab/docs/xml';
-import { cleanPresentation, emptyPresentation, hexOf, newId, newSlide, plain, SHAPES, THEMES, usual, WIDE, words, type ChartItem, type Item, type PictureItem, type Presentation, type ShapeItem, type TableItem } from '../src/index.ts';
+import { cleanCaptions, cleanPresentation, emptyPresentation, hexOf, newId, newSlide, plain, SHAPES, THEMES, usual, WIDE, words, type ChartItem, type Item, type PictureItem, type Presentation, type ShapeItem, type TableItem } from '../src/index.ts';
 import { exportPptx, importPptx } from '../src/pptx/index.ts';
 import { SLIDE_TEMPLATES } from '../src/templates.ts';
 
@@ -84,4 +84,22 @@ test('animations and changes between slides go to PowerPoint and come back', asy
 test('a file without the part that says which program wrote it', async () => {
   const { p } = await rich(), zip = unzipSync(await exportPptx(p, { asset: async () => PNG })); delete zip['docProps/app.xml']; delete zip['docProps/core.xml'];
   const back = await importPptx(zipSync(zip)); assert.equal(back.presentation.slides.length, 4); assert.ok(back.warnings.some((w) => w.code === 'chartStyle'));
+});
+
+test('sounds and videos go to PowerPoint and back, with how they start and which part is played', async () => {
+  const film = Uint8Array.from([0, 0, 0, 24, ...strToU8('ftypmp42'), 0, 0, 0, 0, ...strToU8('mp42isom')]), song = strToU8('ID3 a song'), [asset, f, s] = await Promise.all([PNG, film, song].map(sha256Hex)) as [string, string, string], files = new Map([[asset, PNG], [f, film], [s, song]]);
+  const media = (m: object, more = {}) => ({ id: newId(), kind: 'picture', x: 100, y: 100, w: 300, h: 200, asset, media: m, ...more }), slide = (items: object[]) => ({ id: newId(), layout: 'blank', notes: '', items });
+  const p = cleanPresentation({ meta: { title: 'Film' }, size: WIDE, theme: THEMES[0], slides: [
+    slide([media({ asset: f, auto: 1, loop: 1, mute: 1, from: 1.5, cut: 2.25 }, { alt: 'A film' }), media({ asset: s, sound: 1, auto: 1, on: 1 })]), slide([media({ asset: f })]),
+    slide([{ id: newId(), kind: 'shape', shape: 'rect', x: 0, y: 0, w: 100, h: 100, fill: 'a1', v: 'middle', text: [{ runs: [] }], enter: 'fade', turn: 1 }, media({ asset: s, sound: 1, auto: 1 }, { enter: 'appear', turn: 2 })]) ] });
+  const get = async (h: string) => files.get(h) ?? null, bytes = await exportPptx(p, { asset: get }), back = await importPptx(bytes), zip = unzipSync(bytes); assert.deepEqual(back.warnings, []); assert.deepEqual(bare(back.presentation), bare(p)); assert.deepEqual(back.assets.get(f), film);
+  assert.equal(Object.keys(zip).filter((n) => n.startsWith('ppt/media/')).length, 3); for (const n of [1, 2, 3]) { const xml = strFromU8(zip[`ppt/slides/slide${n}.xml`]!), ids = [...xml.matchAll(/<p:cTn id="(\d+)"/g)].map((m) => m[1]); parseXml(xml); assert.equal(new Set(ids).size, ids.length); }
+  // On paper only the pictures are needed.
+  assert.equal(Object.keys(unzipSync(await exportPptx(p, { asset: get, still: true }))).filter((n) => n.startsWith('ppt/media/')).length, 1);
+  // A format that no browser plays becomes its picture, and that is said.
+  const old = await importPptx(zipSync(Object.fromEntries(Object.entries(zip).map(([n, v]) => [n, n.endsWith('.mp4') ? strToU8('0&?u') : v])))); assert.deepEqual(old.warnings.map((w) => w.code), ['media']); assert.ok(!(old.presentation.slides[1]!.items[0] as PictureItem).media);
+});
+
+test('captions are read from both kinds of files, and nothing else is', () => {
+  assert.equal(cleanCaptions('\uFEFF1\r\n00:00:01,000 --> 00:00:02,500\r\nGood morning'), 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500\nGood morning'); assert.equal(cleanCaptions('WEBVTT\n\n00:01.000 --> 00:02.000\nHi')?.slice(0, 6), 'WEBVTT'); assert.equal(cleanCaptions('Only words'), undefined);
 });

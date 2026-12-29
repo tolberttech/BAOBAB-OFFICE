@@ -14,6 +14,7 @@ import { Entry } from './entries.ts';
 import { SectionBreak } from './parts.ts';
 import { Bibliography, Citation, Equation, Field } from './fields.ts';
 import { Find } from './find.ts';
+import { FocusNow } from './focus.ts';
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -176,6 +177,7 @@ const background = { background: { default: null, parseHTML: (e: HTMLElement) =>
 
 /** The parts that decide what a document can contain. Also used without an editor, to build documents from templates and imports. */
 export const documentExtensions = (picture: Partial<PictureOptions> = {}): AnyExtension[] => [
+  FocusNow,
   StarterKit.configure({ undoRedo: false, link: { openOnClick: false, autolink: true, defaultProtocol: 'https', HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' }, isAllowedUri: (url) => safeLink(/^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`) !== null } }),
   TextStyleKit.configure({ lineHeight: false }), TextAlign.configure({ types: ['paragraph', 'heading'] }), Highlight.configure({ multicolor: true }), Subscript, Superscript,
   Table.extend({ addAttributes() { return { ...this.parent?.(), borders: { default: true, parseHTML: (e: HTMLElement) => e.getAttribute('data-borders') !== 'none', renderHTML: (a: Record<string, unknown>) => (a.borders === false ? { 'data-borders': 'none', class: 'no-borders' } : {}) } }; } }).configure({ resizable: true, cellMinWidth: 40 }),

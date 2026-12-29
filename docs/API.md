@@ -43,7 +43,7 @@ File ids are UUIDs made by the client, so a request can be repeated safely. `→
 | `GET /files/:id/versions`, `GET /files/:id/versions/:version` | An automatic version at most every 10 minutes while someone writes; the last 100 are kept. Named ones stay. |
 | `POST /files/:id/versions` | `{ name }`. → editor |
 | `GET /files/:id/activity` | Who did what |
-| `PUT` and `GET /files/:id/assets/:hash` | Pictures. The name is the SHA-256 of the bytes. 15 MB. |
+| `PUT` and `GET /files/:id/assets/:hash` | Pictures (15 MB), and sounds and videos of presentations (50 MB). The name is the SHA-256 of the bytes, and the type is read from them. |
 | `PUT /files/:id/original?name=`, `GET /files/:id/original` | The file it was imported from. 50 MB. |
 | `GET /files/:id/export?format=&sheet=` | → viewer. Documents: docx, pdf. Spreadsheets: xlsx, pdf, or csv for one `sheet` id. Presentations: pptx, pdf. PDF 60 an hour. |
 
