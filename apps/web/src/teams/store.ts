@@ -89,7 +89,10 @@ export class TeamStore {
   forms = new Set<(file: string, changed: boolean) => void>();
   /** Whoever shows this person's tasks. */
   tasks = new Set<() => void>();
+  /** What was heard while the lists were being fetched. The answer can be older, so it is said again after it. */
+  private meanwhile: ({ t: string } & Record<string, any>)[] | null = null; private twice = false;
   private hear(e: { t: string } & Record<string, any>) {
+    if (this.meanwhile && !this.twice && ['message', 'read', 'here', 'status', 'doing', 'follows', 'planned'].includes(e.t)) this.meanwhile.push(e);
     if (e.t === 'ready') { this.attempt = 0; this.inView(); void this.refresh().then(() => { this.online = true; this.tell(); this.line.back(); void sendAll(); }).catch(() => this.ws?.close()); this.onCalendar(); this.askBusy(300); }
     else if (e.t === 'calendar') { this.onCalendar(); this.askBusy(1000); }
     else if (e.t === 'doing') { if (e.on) this.incall.add(e.user); else this.incall.delete(e.user); this.tell(); }
@@ -113,15 +116,16 @@ export class TeamStore {
     if (this.asking) { this.again = true; return this.asking; }
     return (this.asking = (async () => {
       do {
-        this.again = false; this.newer.clear(); const all = await api<All>('GET', `/chats${this.rev ? `?since=${Math.max(0, this.rev - 20)}` : ''}`); if (this.ended) return; const old = new Map(this.chats.map((c) => [c.id, c]));
+        this.again = false; this.newer.clear(); this.meanwhile = []; const all = await api<All>('GET', `/chats${this.rev ? `?since=${Math.max(0, this.rev - 20)}` : ''}`); if (this.ended) return; const old = new Map(this.chats.map((c) => [c.id, c]));
         this.chats = all.chats.map((c) => ({ ...c, from: all.fresh ? undefined : old.get(c.id)?.from })); this.teams = all.teams; this.here = new Set(all.here); this.statuses = all.statuses ?? {}; this.planned = all.planned ?? []; this.incall = new Set(all.incall); this.follows = all.follows ?? true; const calls = new Set([...this.calls.keys(), ...all.calls.map((c) => c.chat)]); this.calls = new Map([...all.calls.filter((c) => !this.newer.has(c.chat)).map((c) => [c.chat, c] as const), ...[...this.calls].filter(([c]) => this.newer.has(c) || c === this.line.chat)]); for (const c of calls) this.line.changed(c);
         const d = await local().catch(() => null); if (all.fresh) { this.said.clear(); await d?.clear('messages'); } for (const c of old.keys()) if (!this.chat(c)) { this.said.delete(c); if (d) for (const id of await d.getAllKeysFromIndex('messages', 'chat', c)) await d.delete('messages', id); }
         for (const m of all.messages) this.take(m, false); this.rev = Math.max(this.rev, all.rev);
+        const late = this.meanwhile ?? []; this.meanwhile = null; this.twice = true; try { for (const e of late) this.hear(e); } finally { this.twice = false; }
         if (d) { const tx = d.transaction(['chats', 'meta'], 'readwrite'), s = tx.objectStore('chats'); void s.clear(); for (const c of this.chats) void s.put(c); void tx.objectStore('meta').put({ key: 'teams', value: { rev: this.rev, teams: this.teams } }); await tx.done; }
         // The list was cleared for a fresh start: what is on the screen is fetched again.
         if (this.open && this.chat(this.open) && this.chat(this.open)!.from === undefined) await this.load(this.open).catch(() => {}); this.look(); this.tell();
       } while (this.again);
-    })().finally(() => { this.asking = null; }));
+    })().finally(() => { this.asking = null; this.meanwhile = null; }));
   }
   private put(id: string, part: Partial<Chat>) { this.chats = this.chats.map((c) => (c.id === id ? { ...c, ...part } : c)); const c = this.chat(id); if (c) void local().then((d) => d.put('chats', c)).catch(() => {}); this.tell(); }
   private take(m: Message, live: boolean) {
@@ -132,7 +136,7 @@ export class TeamStore {
     if (had && had.rev > m.rev) return; /* What others are told does not say what this person chose. */ if (m.poll?.secret && !m.poll.mine) m = { ...m, poll: { ...m.poll, mine: had?.poll?.mine ?? [] } }; if (fits) { if (list) this.said.set(m.chat, [...list.filter((x) => x.id !== m.id), m].sort((a, b) => a.n - b.n)); void local().then((d) => d.put('messages', m)).catch(() => {}); }
     if (live) {
       const last = c.last, fresh = m.n > (last?.n ?? 0) && !m.deleted, mine = m.by === this.me.id, part: Partial<Chat> = {}; if (fresh || last?.n === m.n) part.last = m.deleted ? { ...last!, body: t('This message was deleted'), files: 0 } : { n: m.n, name: m.name, by: m.by, body: m.body.slice(0, 200), files: m.files.length, event: m.event, at: m.at };
-      if (fresh && !mine && !m.event && m.n > c.readTo) { const called = m.everyone || m.mentions.includes(this.me.id) || !!list?.some((x) => x.id === m.replyTo && x.by === this.me.id); part.unread = c.unread + 1; if (called) part.mentioned = c.mentioned + 1; this.put(c.id, part); this.look(); if (!this.quiet && !this.watching(c.id) && (!c.muted || called)) this.onNews(m, c); return; }
+      if (fresh && !mine && !m.event && m.n > c.readTo) { const called = m.everyone || m.mentions.includes(this.me.id) || !!list?.some((x) => x.id === m.replyTo && x.by === this.me.id); part.unread = c.unread + 1; if (called) part.mentioned = c.mentioned + 1; this.put(c.id, part); this.look(); if (!this.twice && !this.quiet && !this.watching(c.id) && (!c.muted || called)) this.onNews(m, c); return; }
       if (mine && fresh) Object.assign(part, { unread: 0, mentioned: 0, readTo: m.n }); this.put(c.id, part);
     }
   }

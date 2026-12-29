@@ -113,3 +113,11 @@ test('a chat has tasks of its own, that everyone in it adds and ticks off', asyn
   await side(b.page).getByRole('button', { name: 'Clean the brushes' }).click(); await expect(b.page).toHaveURL(/\/t\/[^/]+\/.+/); await expect(b.page.getByRole('complementary', { name: 'Task' }).getByRole('textbox', { name: 'Name of the task' })).toHaveValue('Clean the brushes');
   const phone = await browser.newPage({ viewport: { width: 390, height: 780 }, storageState: await a.context.storageState() }); await phone.goto(a.page.url()); await phone.getByRole('button', { name: 'Tasks', exact: true }).click(); await expect(side(phone)).toContainText('Clean the brushes'); await scan(phone, 'tasks-phone'); await phone.close();
 });
+
+test('a message that arrives while the lists are being fetched is counted, once', async ({ browser }) => {
+  const [a, b] = await Promise.all([person(browser, 'Ama Mensah'), person(browser, 'Kofi Boateng')]); await startChat(a.page, b.email); await say(a.page, 'Hello Kofi'); await expect(b.page.getByRole('link', { name: 'Teams 1 new' })).toBeVisible();
+  // The answer of the server is from before the next message, and comes after it.
+  let asked = () => {}, go = () => {}; const old = new Promise<void>((f) => { asked = f; }), held = new Promise<void>((f) => { go = f; });
+  await b.page.route(/\/api\/chats(\?|$)/, async (r) => { const answer = await r.fetch(); asked(); await held; await r.fulfill({ response: answer }); }); await b.page.reload(); await old; await say(a.page, 'Are you there?'); await expect(b.page.getByText('Ama Mensah: Are you there?')).toBeVisible(); go();
+  await expect(b.page.getByRole('link', { name: 'Teams 2 new' })).toBeVisible(); await b.page.waitForTimeout(700); await expect(b.page.getByRole('link', { name: 'Teams 2 new' })).toBeVisible(); await a.context.close(); await b.context.close();
+});
