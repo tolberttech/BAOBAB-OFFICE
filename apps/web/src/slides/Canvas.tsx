@@ -8,7 +8,7 @@ import { t } from '../i18n.ts';
 import type { SlideDesk } from './desk.ts';
 import { around, bounds, crop, ends, HANDLES, lineOf, resize, resizeAll, snapEdge, snapMove, straight, touches, type Guide, type Handle, type Rect } from './place.ts';
 import { openTalks } from './Comments.tsx';
-import { boxStyle, family, nameOf, SlideView, useFit, wordsStyle } from './View.tsx';
+import { boxStyle, nameOf, SlideView, useFit, wordsStyle } from './View.tsx';
 import { wordExtensions } from './words.ts';
 
 type Over = Record<string, Partial<Item>>;
@@ -39,6 +39,9 @@ export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPictu
       follow(e, scale, (dx, dy) => { area = { x: Math.min(x, x + dx), y: Math.min(y, y + dy), w: Math.abs(dx), h: Math.abs(dy) }; setBand(area); }, (moved) => { setBand(null); if (moved && area) desk.select([...new Set([...was, ...slide.items.filter((i) => !i.fixed && touches(area!, bounds(i))).map((i) => i.id)])]); });
       return;
     }
+    // While a cell is open, the pointer chooses cells instead of moving the table.
+    const on = (e.target as Element).closest<HTMLElement>('[data-cell]')?.dataset.cell?.split(':').map(Number);
+    if (item.kind === 'table' && on && desk.cell?.id === item.id) { if (e.shiftKey) desk.reachTo(on[0]!, on[1]!); else { desk.editCell(item.id, on[0]!, on[1]!); chooseCells(desk, item.id); } return; }
     const chosen = desk.sel.includes(item.id), alone = chosen && desk.sel.length === 1; if (more) { desk.select([item.id], true); return; } if (!chosen) desk.select([item.id]);
     if (!desk.editable) return;
     const cell = (e.target as Element).closest<HTMLElement>('[data-cell]')?.dataset.cell?.split(':').map(Number), moving = desk.items, box0 = around(moving), still = rest(moving.map((i) => i.id)); let next: Over | null = null;
@@ -94,6 +97,7 @@ export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPictu
         </div>
         {edited && <TextEdit key={edited.id} desk={desk} item={edited} slide={slide} show={show} scale={scale} />}
         {cell && <CellEdit key={`${cell.id}:${desk.cell!.r}:${desk.cell!.c}`} desk={desk} table={cell} scale={scale} show={show} />}
+        {cell && desk.cellTo && <CellArea desk={desk} table={cell} scale={scale} />}
         {desk.drawing && <DrawWay desk={desk} scale={scale} />}
         <div className="marks">
           {ways && items.filter((i) => i.go).map((i) => <Goes key={`way${i.id}`} i={i} scale={scale} onGrab={one && desk.editable && i.go !== 'free' ? (e) => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); const [x, y] = i.goTo ?? [0, 0]; let next: Over | null = null; follow(e, scale, (dx, dy, m) => { let to: [number, number] = [x + dx, y + dy]; if (m.shiftKey) to = Math.abs(to[0]) > Math.abs(to[1]) ? [to[0], 0] : [0, to[1]]; setOver(next = { [i.id]: { goTo: [Math.round(to[0]), Math.round(to[1])] } }); }, (moved) => finish(moved, next)); } : undefined} />)}
@@ -150,6 +154,22 @@ function TextEdit({ desk, item, slide, show, scale }: { desk: SlideDesk; item: S
   return <div className="slide edit-layer" style={{ width: size.w, height: size.h, transform: `scale(${scale})`, ...Object.fromEntries(Object.entries(theme.colors).map(([k, v]) => [`--${k}`, v])) }}><div className="item" data-kind="shape" style={boxStyle(item)} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}><div className="text" data-v={item.v ?? (item.role ? 'top' : 'middle')} style={{ padding: `${py}px ${px}px` }}><div ref={ref} className="fit" style={wordsStyle(item, slide, theme)}><EditorContent editor={editor} /></div></div></div></div>;
 }
 
+/** Follows the pointer from the open cell to others, until it is let go. */
+function chooseCells(desk: SlideDesk, id: string) {
+  const move = (e: PointerEvent) => { if (!(e.buttons & 1) || desk.cell?.id !== id) { stop(); return; } const to = document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest<HTMLElement>('[data-cell]')).find((x) => x?.closest<HTMLElement>('[data-item]')?.dataset.item === id)?.dataset.cell?.split(':').map(Number); if (to) desk.reachTo(to[0]!, to[1]!); };
+  const stop = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop); }; addEventListener('pointermove', move); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
+}
+/** The chosen cells. */
+function CellArea({ desk, table: i, scale }: { desk: SlideDesk; table: TableItem; scale: number }) {
+  const [r1, c1, r2, c2] = desk.table?.area ?? [0, 0, 0, 0], [box, setBox] = useState<CSSProperties | null>(null);
+  useLayoutEffect(() => {
+    // The rows are measured, because long words make them higher than they are set.
+    const all = [...document.querySelectorAll<HTMLElement>(`.canvas [data-item="${i.id}"] [data-cell]`)], frame = all[0]?.closest('.canvas-frame')?.getBoundingClientRect(), list = all.filter((x) => { const [r, c] = x.dataset.cell!.split(':').map(Number); return r! >= r1 && r! <= r2 && c! >= c1 && c! <= c2; }).map((x) => x.getBoundingClientRect()); if (!frame || !list.length) return;
+    const l = Math.min(...list.map((b) => b.left)), y = Math.min(...list.map((b) => b.top)); setBox({ left: l - frame.left, top: y - frame.top, width: Math.max(...list.map((b) => b.right)) - l, height: Math.max(...list.map((b) => b.bottom)) - y });
+  }, [i, r1, c1, r2, c2, scale]);
+  return <><span className="cell-area" style={box ?? { display: 'none' }} /><span className="sr" role="status">{t('{r} rows, {c} columns', { r: r2 - r1 + 1, c: c2 - c1 + 1 })}</span></>;
+}
+
 function CellEdit({ desk, table, scale, show }: { desk: SlideDesk; table: TableItem; scale: number; show: Presentation }) {
   const { r, c } = desk.cell!, value = table.rows[r]?.cells[c] ?? '', [text, setText] = useState(value), ref = useRef<HTMLTextAreaElement>(null), last = useRef(text), s = desk.s!, [place, setPlace] = useState<CSSProperties | null>(null);
   last.current = text;
@@ -158,12 +178,12 @@ function CellEdit({ desk, table, scale, show }: { desk: SlideDesk; table: TableI
   const saver = useRef(save); saver.current = save; useEffect(() => () => saver.current(), []);
   useLayoutEffect(() => {
     const cell = document.querySelector<HTMLElement>(`.canvas [data-item="${table.id}"] [data-cell="${r}:${c}"]`), frame = cell?.closest('.canvas-frame'); if (!cell || !frame) return;
-    const a = cell.getBoundingClientRect(), b = frame.getBoundingClientRect(), look = getComputedStyle(cell); setPlace({ left: a.left - b.left, top: a.top - b.top, width: a.width, minHeight: a.height, color: look.color, background: look.backgroundColor !== 'rgba(0, 0, 0, 0)' ? look.backgroundColor : getComputedStyle(cell.parentElement!).backgroundColor === 'rgba(0, 0, 0, 0)' ? getComputedStyle(cell.closest('.slide')!).backgroundColor : getComputedStyle(cell.parentElement!).backgroundColor, fontWeight: look.fontWeight });
-  }, [table, r, c, scale]);
+    const a = cell.getBoundingClientRect(), b = frame.getBoundingClientRect(), look = getComputedStyle(cell); setPlace({ left: a.left - b.left, top: a.top - b.top, width: a.width, minHeight: a.height, color: look.color, background: look.backgroundColor !== 'rgba(0, 0, 0, 0)' ? look.backgroundColor : getComputedStyle(cell.parentElement!).backgroundColor === 'rgba(0, 0, 0, 0)' ? getComputedStyle(cell.closest('.slide')!).backgroundColor : getComputedStyle(cell.parentElement!).backgroundColor, fontWeight: look.fontWeight, fontStyle: look.fontStyle, textDecoration: look.textDecorationLine, textAlign: look.textAlign as CSSProperties['textAlign'], fontFamily: look.fontFamily, fontSize: parseFloat(look.fontSize) * scale });
+  }, [table, r, c, scale, show.theme]);
   useLayoutEffect(() => { const el = ref.current; if (el) { el.style.height = '0'; el.style.height = `${el.scrollHeight}px`; } });
   useEffect(() => { const el = ref.current; if (place && el && document.activeElement !== el) { el.focus({ preventScroll: true }); el.select(); } }, [place]);
   // Cells that went into a joined one are passed over.
   const go = (n: number) => { const w = table.cols.length, gone = (k: number) => { const y = Math.floor(k / w), x = k % w, j = y < table.rows.length && joinAt(table, y, x); return !!j && (j[0] !== y || j[1] !== x); }; let at = r * w + c + n; while (at >= 0 && gone(at)) at += n; if (at < 0) return; save(); if (at >= w * table.rows.length) desk.deck.addLine(s.id, table.id, 'rows', table.rows.length - 1); desk.editCell(table.id, Math.floor(at / w), at % w); };
-  return <textarea ref={ref} className="cell-edit" aria-label={t('Row {r}, column {c}', { r: r + 1, c: c + 1 })} value={text} style={{ ...place, visibility: place ? undefined : 'hidden', fontSize: `${(table.size ?? 16) * scale}pt`, padding: `${5 * scale}px ${10 * scale}px`, fontFamily: family(show.theme.body) }} onChange={(e) => setText(e.target.value)} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
-    onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Tab') { e.preventDefault(); go(e.shiftKey ? -1 : 1); } else if (e.key === 'Escape') { e.preventDefault(); desk.done(); document.querySelector<HTMLElement>('.canvas-focus')?.focus({ preventScroll: true }); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); go(table.cols.length); } }} />;
+  return <textarea ref={ref} className="cell-edit" aria-label={t('Row {r}, column {c}', { r: r + 1, c: c + 1 })} value={text} style={{ ...place, visibility: place ? undefined : 'hidden', padding: `${5 * scale}px ${10 * scale}px` }} onChange={(e) => setText(e.target.value)} onPointerDown={(e) => { e.stopPropagation(); if (e.button) return; if (!e.shiftKey) desk.reachTo(r, c); chooseCells(desk, table.id); }} onDoubleClick={(e) => e.stopPropagation()}
+    onKeyDown={(e) => { e.stopPropagation(); const l = e.key.toLowerCase(); if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && 'biuler'.includes(l) && l.length === 1) { e.preventDefault(); if (l === 'b' || l === 'i' || l === 'u') desk.mark(l); else desk.para({ align: ({ l: undefined, e: 'center', r: 'right' } as const)[l as 'l'] }); } else if (e.key === 'Tab') { e.preventDefault(); go(e.shiftKey ? -1 : 1); } else if (e.key === 'Escape') { e.preventDefault(); desk.done(); document.querySelector<HTMLElement>('.canvas-focus')?.focus({ preventScroll: true }); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); go(table.cols.length); } }} />;
 }

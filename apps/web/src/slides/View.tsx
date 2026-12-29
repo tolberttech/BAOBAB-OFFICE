@@ -2,7 +2,7 @@
 import './look.css';
 import { ImagePlus } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
-import { backOf, behind, cellLook, chartOf, decoration, DIMMED, GROWN, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, partsOf, shapePath, SLOTS, stepsOf, usual, type Art, type Blend, type ChartItem, type Color, type DiagramItem, type Item, type Moment, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
+import { type CellLook, backOf, behind, cellLook, chartOf, decoration, DIMMED, GROWN, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, partsOf, shapePath, SLOTS, stepsOf, usual, type Art, type Blend, type ChartItem, type Color, type DiagramItem, type Item, type Moment, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
 import { BentWords } from './Bent.tsx';
 import { assetUrl } from '../assets.ts';
 import { FALLBACK } from '../fonts.ts';
@@ -69,9 +69,10 @@ export function PictureView({ i, file, hints, whole, play, waiting, delay }: { p
   const still = <>{whole && url && <img className="rest" src={url} alt="" style={style} draggable={false} />}<div className="cut" style={i.shadow ? { filter: cast(i), overflow: i.crop ? undefined : 'visible' } : undefined}>{url ? <img src={url} alt={i.alt ?? ''} style={style} draggable={false} /> : <div className="place" />}</div></>;
   return i.media ? <MediaView key={i.media.asset} i={i} file={file} name={nameOf(i)} mode={whole ? undefined : play} waiting={waiting} delay={delay} style={style}>{still}</MediaView> : still;
 }
+const cellStyle = (l: CellLook, size: number, theme: Theme): CSSProperties => ({ background: css(l.fill), color: css(l.color), fontWeight: l.b ? 700 : 400, ...(l.i ? { fontStyle: 'italic' } : {}), ...(l.u || l.s ? { textDecoration: [l.u && 'underline', l.s && 'line-through'].filter(Boolean).join(' ') } : {}), ...(l.size !== size ? { fontSize: `${l.size}pt` } : {}), ...(l.font !== theme.body ? { fontFamily: family(l.font) } : {}), ...(l.align !== 'left' ? { textAlign: l.align } : {}), ...(l.v !== 'middle' ? { verticalAlign: l.v } : {}) });
 function TableView({ i, slide, theme }: { i: TableItem; slide: Slide; theme: Theme }) {
   const size = `${i.size ?? 16}pt`;
-  return <table style={{ fontSize: size, fontFamily: family(theme.body) }}><colgroup>{i.cols.map((w, n) => <col key={n} style={{ width: w }} />)}</colgroup><tbody>{i.rows.map((r, n) => { const look = cellLook(i, n, slide, theme), Cell = i.head && n === 0 ? 'th' : 'td'; return <tr key={n} style={{ height: r.h, background: css(look.fill), color: css(look.color), fontWeight: look.b ? 700 : 400 }}>{r.cells.map((c, k) => { const j = joinAt(i, n, k); return j && (j[0] !== n || j[1] !== k) ? null : <Cell key={k} data-cell={`${n}:${k}`} {...(j ? { colSpan: j[3] - j[1] + 1, rowSpan: j[2] - j[0] + 1 } : {})}>{c}</Cell>; })}</tr>; })}</tbody></table>;
+  return <table style={{ fontSize: size, fontFamily: family(theme.body) }}><colgroup>{i.cols.map((w, n) => <col key={n} style={{ width: w }} />)}</colgroup><tbody>{i.rows.map((r, n) => { const Cell = i.head && n === 0 ? 'th' : 'td'; return <tr key={n} style={{ height: r.h }}>{r.cells.map((c, k) => { const j = joinAt(i, n, k); return j && (j[0] !== n || j[1] !== k) ? null : <Cell key={k} style={cellStyle(cellLook(i, n, k, slide, theme), i.size ?? 16, theme)} data-cell={`${n}:${k}`} {...(j ? { colSpan: j[3] - j[1] + 1, rowSpan: j[2] - j[0] + 1 } : {})}>{c}</Cell>; })}</tr>; })}</tbody></table>;
 }
 /** Charts are drawn half as large again, because a slide is read from further away than a sheet. */
 const ZOOM = 1.5;

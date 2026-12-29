@@ -45,7 +45,9 @@ export interface PictureItem extends Box { kind: 'picture'; asset: string; crop?
 export interface Media { asset: string; sound?: 1; /** Starts by itself. */ auto?: 1; loop?: 1; mute?: 1; /** Goes on over the next slides. Only for sounds. */ on?: 1; /** Seconds left out at the beginning and at the end. */ from?: number; cut?: number; /** How long the whole of it is, in seconds. */ len?: number }
 /** `joins` are cells that became one: the first and last row and column of each. The words are in the first cell. */
 export type Join = [r1: number, c1: number, r2: number, c2: number];
-export interface TableItem extends Box { kind: 'table'; cols: number[]; rows: { h: number; cells: string[] }[]; joins?: Join[]; head?: 1; size?: number }
+/** What one cell of a table has by itself. What is not said comes from the theme. `fill: 'none'` lets the slide show through. */
+export interface CellStyle { fill?: Color | 'none'; color?: Color; b?: 0 | 1; i?: 1; u?: 1; s?: 1; size?: number; font?: string; align?: Exclude<Align, 'left'>; v?: 'top' | 'bottom' }
+export interface TableItem extends Box { /** By row and column, such as "0:2". */ styles?: Record<string, CellStyle>; kind: 'table'; cols: number[]; rows: { h: number; cells: string[] }[]; joins?: Join[]; head?: 1; size?: number }
 export interface ChartItem extends Box, ChartLook { kind: 'chart'; chart: ChartKind; title: string; grid: ChartGrid }
 /** A diagram that draws itself from a list: see diagram.ts. Points are lines, and a tab sets one under the line before it. */
 export interface DiagramItem extends Box { kind: 'diagram'; form: DiagramForm; words: string; tint?: Color; /** Each point in the next colour of the theme. */ mixed?: 1; /** Light boxes with a coloured edge. */ soft?: 1 }
@@ -158,7 +160,13 @@ export function slideName(s: Slide): string {
   return plain((texts.find((i) => i.role === 'title') ?? texts[0])?.text ?? []).replace(/\s+/g, ' ').trim().slice(0, 100);
 }
 /** How the cells of a table look: the heading in the first colour of the theme, every second row lightly filled. */
-export function cellLook(i: Pick<TableItem, 'head'>, r: number, s: Pick<Slide, 'bg' | 'blend'>, t: Theme): { fill?: Color; color: Color; b: boolean } {
+export interface CellLook { fill?: Color; color: Color; b: boolean; i: boolean; u: boolean; s: boolean; size: number; font: string; align: Align; v: 'top' | 'middle' | 'bottom' }
+export function cellLook(i: Pick<TableItem, 'head' | 'styles' | 'size'>, r: number, c: number, s: Pick<Slide, 'bg' | 'blend'>, t: Theme): CellLook {
+  const x = i.styles?.[`${r}:${c}`] ?? {}, u = usualCell(i, r, s, t), fill = x.fill === 'none' ? undefined : x.fill ?? u.fill;
+  // Words nobody gave a colour stay readable on every filling.
+  return { ...(fill ? { fill } : {}), color: x.color ?? (x.fill ? inkOn(fill ? hexOf(fill, t) : groundOf(s, t), t) : u.color), b: x.b === undefined ? u.b : !!x.b, i: !!x.i, u: !!x.u, s: !!x.s, size: x.size ?? i.size ?? 16, font: x.font ?? t.body, align: x.align ?? 'left', v: x.v ?? 'middle' };
+}
+function usualCell(i: Pick<TableItem, 'head'>, r: number, s: Pick<Slide, 'bg' | 'blend'>, t: Theme): { fill?: Color; color: Color; b: boolean } {
   if (i.head && r === 0) return { fill: 'a1', color: inkOn(t.colors.a1, t), b: true };
   const shade: Color | undefined = (r - (i.head ? 1 : 0)) % 2 ? (t.bg === 'dk1' ? 'dk2' : 'lt2') : undefined, under = shade ? hexOf(shade, t) : groundOf(s, t);
   return { ...(shade ? { fill: shade } : {}), color: inkOn(under, t), b: false };
@@ -183,6 +191,12 @@ const cleanArt = (v: unknown): Art | undefined => {
   return to || edge || glow || bend ? { ...(to ? { to, dir: ((Math.round(num(o.dir, -3600, 3600, 0)) % 360) + 360) % 360 } : {}), ...(edge ? { edge, edgeW: num(o.edgeW, 0.25, 20, 1) } : {}), ...(glow ? { glow, glowR: num(o.glowR, 1, 60, 8) } : {}), ...(bend ? { bend } : {}) } : undefined;
 };
 const cleanShadow = (v: unknown): Shadow | undefined => (v && typeof v === 'object' ? (({ blur, far, dir, color, clear }: Raw) => ({ blur: num(blur, 0, 200, 10), far: num(far, 0, 200, 4), dir: ((num(dir, -3600, 3600, 90) % 360) + 360) % 360, color: cleanColor(color) ?? '#000000', clear: num(clear, 0, 100, 65) }))(obj(v)) : undefined);
+export function cleanCell(v: unknown): CellStyle {
+  const o = obj(v); return tidy({ fill: o.fill === 'none' ? 'none' as const : cleanColor(o.fill), color: cleanColor(o.color), b: o.b === 0 || o.b === 1 ? o.b as 0 | 1 : undefined, i: flag(o.i), u: flag(o.u), s: flag(o.s), size: typeof o.size === 'number' ? num(o.size, 4, 100, 16) : undefined, font: cleanFont(o.font) ?? undefined, align: one(o.align, ['center', 'right', 'justify'] as const), v: one(o.v, ['top', 'bottom'] as const) }) as CellStyle;
+}
+const cleanCells = (v: unknown, rows: number, cols: number): Record<string, CellStyle> | undefined => {
+  const o = obj(v), out: Record<string, CellStyle> = {}; for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const k = `${r}:${c}`; if (!Object.hasOwn(o, k)) continue; const x = cleanCell(o[k]); if (Object.keys(x).length) out[k] = x; } return Object.keys(out).length ? out : undefined;
+};
 /** Joined cells that fit the table and do not run into each other. */
 const cleanJoins = (v: unknown, rows: number, cols: number): Join[] | undefined => {
   const out: Join[] = []; for (const j of (Array.isArray(v) ? v : []).slice(0, 500)) if (Array.isArray(j) && j.length === 4 && j.every((n) => Number.isInteger(n) && n >= 0)) { const [a, b, c, d] = j as Join; if (c < a || d < b || c >= rows || d >= cols || (a === c && b === d) || out.some((o) => a <= o[2] && c >= o[0] && b <= o[3] && d >= o[1])) continue; out.push([a, b, c, d]); }
@@ -243,7 +257,7 @@ export function cleanItem(raw: unknown): Item | null {
     }
     case 'table': {
       const cols = (Array.isArray(r.cols) ? r.cols : []).slice(0, MAX_COLS).map((v) => num(v, 10, far, 100)), rows = (Array.isArray(r.rows) ? r.rows : []).slice(0, MAX_ROWS).map((v) => { const o = obj(v), cells = Array.isArray(o.cells) ? o.cells : []; return { h: num(o.h, 5, far, 40), cells: cols.map((_, i) => str(cells[i], 10_000)) }; });
-      return cols.length && rows.length ? tidy({ kind: 'table', ...box, cols, rows, joins: cleanJoins(r.joins, rows.length, cols.length), head: flag(r.head), size: typeof r.size === 'number' ? num(r.size, 4, 100, 16) : undefined }) as TableItem : null;
+      return cols.length && rows.length ? tidy({ kind: 'table', ...box, cols, rows, joins: cleanJoins(r.joins, rows.length, cols.length), styles: cleanCells(r.styles, rows.length, cols.length), head: flag(r.head), size: typeof r.size === 'number' ? num(r.size, 4, 100, 16) : undefined }) as TableItem : null;
     }
     case 'chart': return tidy({ kind: 'chart', ...box, chart: one(r.chart, CHART_KINDS) ?? 'column', title: str(r.title, 300), ...cleanLook(r), grid: cleanGrid(r.grid) }) as ChartItem;
     case 'diagram': return tidy({ kind: 'diagram', ...box, rot: undefined, flipH: undefined, flipV: undefined, form: one(r.form, DIAGRAMS) ?? 'boxes', words: str(r.words, 10_000).replace(/[^\S\n\t ]/g, ' '), tint: cleanColor(r.tint), mixed: flag(r.mixed), soft: flag(r.soft) }) as DiagramItem;

@@ -2,7 +2,7 @@
 import type { Editor } from '@tiptap/core';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
-import { assetsOf, cleanItem, cleanSlide, Deck, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type OwnLayout, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn, type Way } from '@baobab/slides';
+import { cellLook, type CellLook, type CellStyle, type Join, assetsOf, cleanItem, cleanSlide, Deck, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type OwnLayout, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn, type Way } from '@baobab/slides';
 import { align, around, type Line } from './place.ts';
 
 export type RunKey = 'b' | 'i' | 'u' | 's';
@@ -17,7 +17,7 @@ export const keyOf = (p: Part) => `${p.item.id} ${p.does}`;
 export class SlideDesk {
   readonly deck: Deck; readonly file: string; editable = false;
   /** The slides chosen on the left; the last one is on the stage. */
-  picked: string[] = []; sel: string[] = []; editing: string | null = null; cell: { id: string; r: number; c: number } | null = null; cropping: string | null = null; /** A thing whose way is being drawn. */ drawing: string | null = null;
+  picked: string[] = []; sel: string[] = []; editing: string | null = null; cell: { id: string; r: number; c: number } | null = null; /** The cell at the other end, when several are chosen. */ cellTo: { r: number; c: number } | null = null; cropping: string | null = null; /** A thing whose way is being drawn. */ drawing: string | null = null;
   /** Where the person clicked to start writing, so that the cursor goes there. */
   point: { x: number; y: number } | null = null; editor: Editor | null = null;
   private listeners = new Set<() => void>(); private version = 0; private lastIndex = 0; private off: () => void;
@@ -54,7 +54,7 @@ export class SlideDesk {
 
   // ---- Choosing ------------------------------------------------------------------------------------------------------------
 
-  private clean() { this.sel = []; this.editing = null; this.cell = null; this.cropping = null; this.drawing = null; this.point = null; }
+  private clean() { this.sel = []; this.editing = null; this.cell = null; this.cellTo = null; this.cropping = null; this.drawing = null; this.point = null; }
   go(id: string, how: 'only' | 'add' | 'until' = 'only') {
     const all = this.slides.map((s) => s.id);
     if (how === 'add') { const has = this.picked.includes(id); this.picked = has && this.picked.length > 1 ? this.picked.filter((x) => x !== id) : [...this.picked.filter((x) => x !== id), id]; } else if (how === 'until') { const a = all.indexOf(this.s?.id ?? id), b = all.indexOf(id), r = all.slice(Math.min(a, b), Math.max(a, b) + 1); this.picked = a <= b ? r : r.reverse(); } else this.picked = [id];
@@ -74,6 +74,20 @@ export class SlideDesk {
     this.clean(); this.sel = [id]; if (i.kind === 'shape') { this.editing = id; this.point = point; } else if (i.kind === 'table') this.cell = { id, r: 0, c: 0 }; this.tell();
   }
   editCell(id: string, r: number, c: number) { if (!this.editable) return; this.clean(); this.sel = [id]; this.cell = { id, r, c }; this.tell(); }
+  /** Several cells are chosen, from the open one to this one. */
+  reachTo(r: number, c: number) { const y = this.cell; if (!y || (this.cellTo?.r === r && this.cellTo.c === c)) return; this.cellTo = y.r === r && y.c === c ? null : { r, c }; this.tell(); }
+  /** The table whose cells get a look, and which of them: the chosen ones, the open one, or all. */
+  get table(): { i: TableItem; area: Join; all: boolean } | null {
+    const i = this.one, y = this.cell, z = this.cellTo ?? y; if (i?.kind !== 'table') return null; if (!y || !z || y.id !== i.id) return { i, area: [0, 0, i.rows.length - 1, i.cols.length - 1], all: true };
+    return { i, area: this.deck.whole(i, [Math.min(y.r, z.r), Math.min(y.c, z.c), Math.min(i.rows.length - 1, Math.max(y.r, z.r)), Math.min(i.cols.length - 1, Math.max(y.c, z.c))]), all: false };
+  }
+  get tableLook(): CellLook | null { const x = this.table, s = this.s; return x && s ? cellLook(x.i, x.area[0], x.area[1], s, this.deck.read().theme) : null; }
+  clearCells() { this.styleCells({ fill: undefined, color: undefined, b: undefined, i: undefined, u: undefined, s: undefined, size: undefined, font: undefined, align: undefined, v: undefined }); }
+  /** A look for the chosen cells. The size of a whole table is kept once, so that new rows have it too. */
+  styleCells(part: { [K in keyof CellStyle]?: CellStyle[K] | undefined }) {
+    const x = this.table, s = this.s; if (!x || !s) return;
+    this.deck.run(() => { if (x.all && part.size) { this.deck.setItems(s.id, { [x.i.id]: { size: part.size } }); part = { ...part, size: undefined }; } this.deck.styleCells(s.id, x.i.id, x.area, part); });
+  }
   /** Stops writing. The thing stays chosen. */
   done() { const { sel } = this; if (!this.editing && !this.cell && !this.cropping && !this.drawing) return; this.clean(); this.sel = sel; this.tell(); }
   /** The next line drawn on the slide is the way this thing goes. */
@@ -151,19 +165,22 @@ export class SlideDesk {
   }
   private runs(change: (r: Run) => Run) { const s = this.s; if (s) this.deck.run(() => { for (const i of this.textItems) this.deck.setText(s.id, i.id, (t) => t.map((p) => ({ ...p, runs: p.runs.map(change) }))); }); }
   mark(k: RunKey) {
+    const cell = this.tableLook; if (cell) { this.styleCells(k === 'b' ? { b: cell.b ? 0 : 1 } : { [k]: cell[k] ? undefined : 1 }); return; }
     const now = this.look(), s = this.s; if (!now || !s) return; const on = !now[k];
     if (this.editing && this.editor && !(k === 'b' && usual(this.textItems[0]!, 0, s, this.deck.read().theme).b)) { this.editor.chain().focus().toggleMark(MARKS[k]).run(); return; }
     if (k === 'b') this.deck.run(() => { this.setAll({ bold: on ? 1 : 0 }, (i) => i.kind === 'shape'); this.runs(({ b: _, ...r }) => r); }); else this.runs(({ [k]: _, ...r }) => (on ? { ...r, [k]: 1 } : r));
   }
   /** Colour, size or font. For a whole shape it is kept once, and for chosen words with those words. */
   dress(part: { color?: Color | null; size?: number | null; font?: string | null }) {
+    if (this.table) { this.styleCells(Object.fromEntries(Object.entries(part).map(([k, v]) => [k, v ?? undefined]))); return; }
     if (this.editing && this.editor && !this.editor.state.selection.empty) { this.editor.chain().focus().setMark('look', part).run(); return; }
     const [k, v] = Object.entries(part)[0] as ['color' | 'size' | 'font', string | number | null];
     this.deck.run(() => { this.setAll({ [k]: v ?? undefined }, (i) => i.kind === 'shape'); this.runs(({ [k]: _, ...r }) => r); });
     this.editor?.commands.focus();
   }
-  grow(by: 1 | -1) { const now = this.look(); if (now) { const steps = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 88, 96, 120, 160, 200], next = by > 0 ? steps.find((x) => x > now.size) : steps.findLast((x) => x < now.size); if (next) this.dress({ size: next }); } }
+  grow(by: 1 | -1) { const now = this.tableLook ?? this.look(); if (now) { const steps = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 88, 96, 120, 160, 200], next = by > 0 ? steps.find((x) => x > now.size) : steps.findLast((x) => x < now.size); if (next) this.dress({ size: next }); } }
   para(part: Partial<Record<keyof Omit<Para, 'runs'>, unknown>>) {
+    if (this.table) { if ('align' in part) this.styleCells({ align: part.align as CellStyle['align'] }); return; }
     if (this.editing && this.editor) { this.editor.chain().focus().updateAttributes('paragraph', Object.fromEntries(Object.entries(part).map(([k, v]) => [k, v ?? null]))).run(); return; }
     const s = this.s; if (s) this.deck.run(() => { for (const i of this.textItems) this.deck.setText(s.id, i.id, (t) => t.map((p) => ({ ...p, ...part }) as Para)); });
   }
