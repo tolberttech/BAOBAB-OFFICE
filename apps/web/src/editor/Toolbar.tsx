@@ -1,10 +1,11 @@
+import { ListMenu } from './ListMenu.tsx';
 import { FramePanel, ParagraphDialog } from './ParagraphLook.tsx';
 import './look.css';
 import type { Editor } from '@tiptap/core';
 import { useEditorState } from '@tiptap/react';
 import { Square, Network, Captions, CornerDownRight, AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, CaseSensitive, ChevronDown, Code, Highlighter, Image, IndentDecrease, IndentIncrease, Italic, Link, List, ListOrdered, ListTree, MessageSquarePlus, Minus, Plus, Quote, Redo2, RemoveFormatting, Rows3, Search, SeparatorHorizontal, Strikethrough, Subscript, Superscript, Table, TextSelect, Underline, Undo2, BookMarked, CalendarDays, ChartColumn, Omega, Sigma, RectangleHorizontal, SquareSplitVertical, ClipboardPen, TextCursorInput, Users } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { BOX_LOOKS, HEADINGS, PARAGRAPH, safeLink, type Meta } from '@baobab/docs';
+import { type HeadingNumbers, BOX_LOOKS, HEADINGS, PARAGRAPH, safeLink, type Meta } from '@baobab/docs';
 import { pickFile } from '../actions.ts';
 import { FONTS } from '../fonts.ts';
 import { locale, t } from '../i18n.ts';
@@ -23,7 +24,7 @@ export const Swatches = ({ colors, none, onPick }: { colors: string[]; none: str
   <div className="swatches"><button type="button" className="none" onClick={() => onPick(null)}>{none}</button>{colors.map((c) => <button type="button" key={c} aria-label={c} title={c} style={{ background: c }} onClick={() => onPick(c)} />)}<label title={t('Another colour')}><input type="color" aria-label={t('Another colour')} onChange={(e) => onPick(e.target.value)} /></label></div>
 );
 
-export function Toolbar({ editor, meta, onPictures, onComment, onFind, onPanel, onLock, extra }: { /** Without these it is the toolbar of a note: no pages, no comments, no fields. */ onLock?: () => void; onComment?: () => void; extra?: ReactNode; editor: Editor; meta: Meta; onPictures: (f: File[]) => void; onFind: () => void; onPanel?: (p: 'merge' | 'sources' | 'page') => void }) {
+export function Toolbar({ editor, meta, onPictures, onComment, onFind, onPanel, onLock, onHeadings, extra }: { onHeadings?: (v: HeadingNumbers) => void; /** Without these it is the toolbar of a note: no pages, no comments, no fields. */ onLock?: () => void; onComment?: () => void; extra?: ReactNode; editor: Editor; meta: Meta; onPictures: (f: File[]) => void; onFind: () => void; onPanel?: (p: 'merge' | 'sources' | 'page') => void }) {
   const s = useEditorState({ editor, selector: ({ editor: e }) => {
     const style = e.getAttributes('textStyle'), level = e.isActive('heading') ? Number(e.getAttributes('heading').level) : 0, block = level ? e.getAttributes('heading') : e.getAttributes('paragraph');
     return {
@@ -58,7 +59,7 @@ export function Toolbar({ editor, meta, onPictures, onComment, onFind, onPanel, 
       </span>
       <span className="group">
         <Popover menu label={t('Alignment')} button={{ left: <AlignLeft />, center: <AlignCenter />, right: <AlignRight />, justify: <AlignJustify /> }[s.align] ?? <AlignLeft />}>{() => <>{([['left', 'Left', AlignLeft], ['center', 'Centre', AlignCenter], ['right', 'Right', AlignRight], ['justify', 'Justify', AlignJustify]] as const).map(([v, l, I]) => <MenuItem key={v} icon={<I />} onClick={() => c().setTextAlign(v).run()}>{t(l)}</MenuItem>)}</>}</Popover>
-        {toggle(t('Bulleted list'), s.bullet, <List />, () => c().toggleBulletList().run())}{toggle(t('Numbered list'), s.ordered, <ListOrdered />, () => c().toggleOrderedList().run())}
+        {toggle(t('Bulleted list'), s.bullet, <List />, () => c().toggleBulletList().run())}{toggle(t('Numbered list'), s.ordered, <ListOrdered />, () => c().toggleOrderedList().run())}<Popover label={t('Kinds of lists and numbers')} button={<ChevronDown />}>{(close) => <ListMenu onClose={close} editor={editor} onHeadings={onHeadings} />}</Popover>
         <IconButton label={t('Less indent')} onClick={() => c().changeIndent(-36).run()}><IndentDecrease /></IconButton><IconButton label={t('More indent')} onClick={() => c().changeIndent(36).run()}><IndentIncrease /></IconButton>
         <Popover menu label={t('Line and paragraph spacing')} button={<Rows3 />}>{() => <>{[1, 1.15, 1.5, 2].map((n) => <MenuItem key={n} aria-checked={s.line === n} onClick={() => c().setParagraphFormat({ lineHeight: n === PARAGRAPH.line ? null : n }).run()}>{t('Lines: {n}', { n })}{s.line === n ? ' ✓' : ''}</MenuItem>)}<MenuItem onClick={() => c().setParagraphFormat({ spaceAfter: s.after === 0 ? null : 0 }).run()}>{s.after === 0 ? t('Add space after paragraph') : t('Remove space after paragraph')}</MenuItem><MenuItem onClick={() => setAsked('paragraph')}>{t('Indents, spacing and tab stops…')}</MenuItem><hr />{([null, 2, 3, 4] as const).map((n) => <MenuItem key={n ?? 0} disabled={!!s.heading} aria-checked={s.drop === n} onClick={() => editor.chain().focus().updateAttributes('paragraph', { drop: n }).run()}>{n ? t('Large first letter: {n} lines', { n }) : t('Ordinary first letter')}{s.drop === n ? ' ✓' : ''}</MenuItem>)}</>}</Popover>
         <Popover label={t('Borders and shading')} button={<Square />}>{() => <FramePanel editor={editor} />}</Popover>

@@ -1,7 +1,8 @@
 /** Baobab document → DOCX. Runs in the browser (so exporting works offline) and on the server. */
+import { bulletOf, closeOf, HEADING_FORMS, headingNumbers } from '../lists.ts';
 import {
   SimpleField, AlignmentType, Bookmark, BorderStyle, CommentRangeEnd, CommentRangeStart, CommentReference, Document, ExternalHyperlink, DropCapType, Footer, FootnoteReferenceRun, FrameAnchorType, FrameWrap, Header, HeadingLevel, ImageRun, ImportedXmlComponent, InternalHyperlink,
-  LeaderType, LevelFormat, LineRuleType, Packer, PageBorderDisplay, PageBorderOffsetFrom, PageBorderZOrder, PageBreak, PageNumber, PageOrientation, PageReference, Paragraph, RelativeHorizontalPosition, SectionType, ShadingType, Tab, Table, TableAnchorType, TableCell, TableLayoutType, TableOfContents, TableRow, TabStopType, TextRun,
+  LeaderType, LevelSuffix, LevelFormat, LineRuleType, Packer, PageBorderDisplay, PageBorderOffsetFrom, PageBorderZOrder, PageBreak, PageNumber, PageOrientation, PageReference, Paragraph, RelativeHorizontalPosition, SectionType, ShadingType, Tab, Table, TableAnchorType, TableCell, TableLayoutType, TableOfContents, TableRow, TabStopType, TextRun,
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
@@ -69,13 +70,15 @@ const FORMATS: Record<string, (typeof LevelFormat)[keyof typeof LevelFormat]> = 
 /** XML cannot hold these characters, and Word refuses a file that contains one. */
 const printable = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '');
 
+const NUMBERS = { decimal: LevelFormat.DECIMAL, upperRoman: LevelFormat.UPPER_ROMAN, lowerRoman: LevelFormat.LOWER_ROMAN, upperLetter: LevelFormat.UPPER_LETTER, lowerLetter: LevelFormat.LOWER_LETTER };
 const withTabs = (s: string): (string | Tab)[] => printable(s).split(/(\t)/).filter(Boolean).map((t) => (t === '\t' ? new Tab() : t));
 
 /** What surrounds a block: the list it is in, how deep, and quote or code formatting. */
-interface Around { list?: { reference: string; level: number }; depth: number; quote?: boolean; header?: boolean; width: number }
+interface Around { list?: { reference: string; level: number; chain?: boolean }; depth: number; quote?: boolean; header?: boolean; width: number }
 
 export async function exportDocx({ doc, meta, comments }: DocumentContent, options: ExportOptions): Promise<Uint8Array> {
   const numbering: { reference: string; levels: ILevelsOptions[] }[] = [];
+  if (meta.headingNumbers !== 'none') { const { forms, chain } = HEADING_FORMS[meta.headingNumbers]; numbering.push({ reference: 'headings', levels: forms.map((f, i) => ({ level: i, format: NUMBERS[f], text: chain ? forms.slice(0, i + 1).map((_, k) => `%${k + 1}`).join('.') : `%${i + 1}.`, alignment: AlignmentType.LEFT, suffix: LevelSuffix.SPACE, style: { paragraph: { indent: { left: 0, hanging: 0 } } } })) }); }
   const charts: { xml: string; workbook: Uint8Array }[] = [];
   const footnotes: Record<string, { children: Paragraph[] }> = {};
   const pictures = new Map<string, Uint8Array | null>();
@@ -114,7 +117,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     return run as unknown as ParagraphChild;
   };
 
-  const shown = shownIn(doc), byId = new Map(placesIn(doc).filter((p) => p.id).map((p) => [p.id, p] as const).reverse()), wanted = new Map<string, Set<string>>(); for (const n of walk(doc)) if (n.type === 'crossRef') { const id = String(n.attrs?.target); wanted.set(id, (wanted.get(id) ?? new Set()).add(showsOf(n.attrs?.shows))); }
+  const nos = headingNumbers(doc, meta.headingNumbers), shown = shownIn(doc, meta.headingNumbers), byId = new Map(placesIn(doc, meta.headingNumbers).filter((p) => p.id).map((p) => [p.id, p] as const).reverse()), wanted = new Map<string, Set<string>>(); for (const n of walk(doc)) if (n.type === 'crossRef') { const id = String(n.attrs?.target); wanted.set(id, (wanted.get(id) ?? new Set()).add(showsOf(n.attrs?.shows))); }
   /** A field of Word with what it shows now. One that is stale is worked out again when Word opens the file. */
   const fieldRuns = async (instr: string, words: string, n: Node, around: Around, stale = false): Promise<ParagraphChild[]> => { const run = (text: string) => tracked(n, new TextRun({ ...runOptions(n, around), children: text ? [printable(text)] : [] })), part = (xml: string) => tracked(n, ImportedXmlComponent.fromXmlString(`<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${xml}</w:r>`) as unknown as XmlComponent); return [part(`<w:fldChar w:fldCharType="begin"${stale ? ' w:dirty="true"' : ''}/>`), part(`<w:instrText xml:space="preserve"> ${quoted(instr)} </w:instrText>`), part('<w:fldChar w:fldCharType="separate"/>'), run(words), part('<w:fldChar w:fldCharType="end"/>')]; };
   const inline = async (nodes: Node[] | undefined, around: Around): Promise<ParagraphChild[]> => {
@@ -147,7 +150,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       }
       else if (n.type === 'crossRef') {
         const words = shown.get(n) ?? '', shows = showsOf(n.attrs?.shows), place = byId.get(String(n.attrs?.target)), name = place && `_Ref${place.id}${place.kind === 'caption' && shows === 'number' ? 'n' : place.kind === 'caption' && shows === 'text' ? 'w' : ''}`;
-        out.push(...(!name ? [tracked(n, new TextRun({ ...runOptions(n, around), text: words }))] : shows === 'page' && options.pdf ? [new PageReference(name, { hyperlink: true })] : await fieldRuns(`${shows === 'page' ? 'PAGEREF' : 'REF'} ${name} \\h`, words, n, around, shows === 'page')));
+        out.push(...(!name ? [tracked(n, new TextRun({ ...runOptions(n, around), text: words }))] : shows === 'page' && options.pdf ? [new PageReference(name, { hyperlink: true })] : await fieldRuns(`${shows === 'page' ? 'PAGEREF' : 'REF'} ${name}${place?.kind === 'heading' && shows === 'number' && place.no ? ' \\r' : ''} \\h`, words, n, around, shows === 'page')));
       }
       else if (n.type === 'footnote') {
         const id = Object.keys(footnotes).length + 1;
@@ -213,7 +216,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       ...(lines ? { border: { top: side('t', FRAME_GAP.v), bottom: side('b', FRAME_GAP.v), left: side('l', FRAME_GAP.h), right: side('r', FRAME_GAP.h) } as NonNullable<IParagraphOptions['border']> } : {}), ...(fill ? { shading: { type: ShadingType.CLEAR, color: 'auto', fill: fill.slice(1).toUpperCase() } } : {}),
       ...(stops.length ? { tabStops: stops.map((s) => ({ position: twips(s.at), type: { l: TabStopType.LEFT, c: TabStopType.CENTER, r: TabStopType.RIGHT, d: TabStopType.DECIMAL }[s.kind], ...(s.leader ? { leader: { '.': LeaderType.DOT, '-': LeaderType.HYPHEN, _: LeaderType.UNDERSCORE }[s.leader] } : {}) })) } : {}),
       ...(ALIGN[a.textAlign] ? { alignment: ALIGN[a.textAlign] } : {}), ...(Object.keys(spacing).length ? { spacing } : {}),
-      ...(around.list ? { numbering: around.list } : around.depth || indent || first || a.indentRight > 0 ? { indent: { left: twips(indent + around.depth * 18), ...(a.indentRight > 0 ? { right: twips(a.indentRight) } : {}), ...(first < 0 ? { hanging: twips(-first) } : first ? { firstLine: twips(first) } : {}) } } : {}),
+      ...(around.list ? { numbering: { reference: around.list.reference, level: around.list.level } } : around.depth || indent || first || a.indentRight > 0 ? { indent: { left: twips(indent + around.depth * 18), ...(a.indentRight > 0 ? { right: twips(a.indentRight) } : {}), ...(first < 0 ? { hanging: twips(-first) } : first ? { firstLine: twips(first) } : {}) } } : {}),
       ...(counterOf(n) ? { style: 'Caption' } : around.quote ? { style: 'Quote' } : {}), ...(held.has(n) ? { keepNext: true } : {}),
     };
   };
@@ -241,7 +244,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         }
         out.push(new Paragraph({ ...paragraphOptions(n, around), children: await named(n, around) })); break;
       }
-      case 'heading': out.push(new Paragraph({ ...paragraphOptions(n, around), heading: LEVELS[(Number(n.attrs?.level) || 1) - 1], children: await named(n, around) })); break;
+      case 'heading': out.push(new Paragraph({ ...paragraphOptions(n, around), ...(meta.headingNumbers === 'none' ? {} : nos.has(n) ? { numbering: { reference: 'headings', level: (Number(n.attrs?.level) || 1) - 1 } } : { numbering: false as const }), heading: LEVELS[(Number(n.attrs?.level) || 1) - 1], children: await named(n, around) })); break;
       case 'blockquote': out.push(...await blocks(n.content, { ...around, quote: true })); break;
       case 'codeBlock':
         for (const line of (n.content ?? []).map((c) => c.text ?? '').join('').split('\n')) out.push(new Paragraph({ style: 'Code', children: [new TextRun({ children: withTabs(line) })] }));
@@ -255,24 +258,24 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
           else out.push(new TableOfContents('', { hyperlink: true, captionLabelIncludingNumbers: label.replace(/ /g, '_'), cachedEntries: mine.map((l) => ({ title: l.words, level: 1 })) })); break;
         }
         out.push(new Paragraph({ style: 'TOCHeading', children: [new TextRun('Contents')] }));
-        if (options.pdf) { for (const [h, id] of marked) out.push(line(plainText(h), id, Number(h.attrs?.level) || 1, around)); break; }
-        out.push(new TableOfContents('Contents', { hyperlink: true, headingStyleRange: '1-3', cachedEntries: outline(doc).filter((h) => h.level <= 3).map((h) => ({ title: printable(h.text), level: h.level })) }));
+        if (options.pdf) { for (const [h, id] of marked) out.push(line(`${nos.has(h) ? `${nos.get(h)} ` : ''}${plainText(h)}`, id, Number(h.attrs?.level) || 1, around)); break; }
+        out.push(new TableOfContents('Contents', { hyperlink: true, headingStyleRange: '1-3', cachedEntries: outline(doc, meta.headingNumbers).filter((h) => h.level <= 3).map((h) => ({ title: printable(h.number ? `${h.number} ${h.text}` : h.text), level: h.level })) }));
         break;
       case 'bibliography': for (const e of sources.entries) out.push(new Paragraph({ indent: { left: 480, hanging: 480 }, children: e.runs.map((r) => new TextRun({ text: printable(r.text), italics: r.italic })) })); break;
       case 'bulletList': case 'orderedList': {
         const level = around.list ? around.list.level + 1 : 0, depth = Math.min(level, 8);
-        const reference = `list${numbering.length + 1}`;
-        const ordered = n.type === 'orderedList', type = n.attrs?.type as string | null;
+        const ordered = n.type === 'orderedList', type = n.attrs?.type as string | null, chain = ordered && (!!around.list?.chain || n.attrs?.chain === true), goesOn = chain && !!around.list?.chain;
+        const reference = goesOn ? around.list!.reference : `list${numbering.length + 1}`, close = closeOf(n.attrs?.close), sign = bulletOf(n.attrs?.sign);
         // Each list gets its own definition, so that numbering starts where the editor shows it starting.
-        numbering.push({ reference, levels: Array.from({ length: 9 }, (_, i): ILevelsOptions => ({
-          level: i, format: ordered ? FORMATS[type ?? ''] ?? LevelFormat.DECIMAL : LevelFormat.BULLET, text: ordered ? `%${i + 1}.` : ['•', '◦', '▪'][i % 3]!,
-          start: ordered && i === depth ? Number(n.attrs?.start) || 1 : 1, alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 720 + i * 360, hanging: 360 } } },
+        if (!goesOn) numbering.push({ reference, levels: Array.from({ length: 9 }, (_, i): ILevelsOptions => ({
+          level: i, format: ordered ? FORMATS[chain ? '' : type ?? ''] ?? LevelFormat.DECIMAL : LevelFormat.BULLET, text: chain ? `${Array.from({ length: i + 1 }, (_, k) => `%${k + 1}`).join('.')}.` : ordered ? `${close === '()' ? '(' : ''}%${i + 1}${close ? ')' : '.'}` : sign ?? ['•', '◦', '▪'][i % 3]!,
+          start: ordered && i === depth ? Number(n.attrs?.start) || 1 : 1, alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 720 + i * 360, hanging: chain ? 360 + i * 180 : 360 } } },
         })) });
         for (const item of n.content ?? []) {
           const [first, ...rest] = item.content ?? [];
           if (first && first.type !== 'paragraph') out.push(new Paragraph({ numbering: { reference, level: depth }, children: [] }));
-          for (const c of first ? [first] : []) out.push(...await blocks([c], { ...around, list: { reference, level: depth } }));
-          for (const c of rest) out.push(...await blocks([c], /List$/.test(c.type) ? { ...around, list: { reference, level: depth } } : { ...around, list: undefined, depth: depth + 2 }));
+          for (const c of first ? [first] : []) out.push(...await blocks([c], { ...around, list: { reference, level: depth, chain } }));
+          for (const c of rest) out.push(...await blocks([c], /List$/.test(c.type) ? { ...around, list: { reference, level: depth, chain } } : { ...around, list: undefined, depth: depth + 2 }));
         }
         break;
       }
@@ -398,10 +401,18 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     ...(threads.length ? { comments: { children: threads.map((c, i) => ({ id: i, author: printable(c.author), date: new Date(c.at), initials: c.author.slice(0, 2).toUpperCase(), children: [c.text, ...replies(c.id).map((r) => `${r.author}: ${r.text}`)].flatMap((t) => t.split('\n')).map((t) => new Paragraph({ children: [new TextRun(printable(t))] })) })) } } : {}),
     sections,
   });
-  const bytes = new Uint8Array(await Packer.toArrayBuffer(file)), locked = meta.fillOnly && !options.pdf; if (!locked && !charts.length) return bytes;
+  const bytes = new Uint8Array(await Packer.toArrayBuffer(file)), locked = meta.fillOnly && !options.pdf; const counted = nos.size > 0; if (!locked && !charts.length && !counted) return bytes;
   const files = unzipSync(bytes), change = (at: string, from: string, to: string) => { files[at] = strToU8(strFromU8(files[at]!).replace(from, () => to)); };
   // The library has no way to say that only the form may be filled in, and none to hold charts.
   if (locked) change('word/settings.xml', '<w:defaultTabStop', '<w:documentProtection w:edit="forms" w:enforcement="1"/><w:defaultTabStop');
+  // The numbers belong to the styles as well, so that a heading somebody adds in Word counts too.
+  if (counted) {
+    const doc = strFromU8(files['word/document.xml']!), id = /<w:pStyle w:val="Heading\d"\/>.*?<w:numId w:val="([1-9]\d*)"\/>/.exec(doc)?.[1], num = strFromU8(files['word/numbering.xml']!), at = id && new RegExp(`<w:num w:numId="${id}"[^>]*>.*?<w:abstractNumId w:val="(\\d+)"/>`).exec(num)?.[1], from = at ? num.indexOf(`<w:abstractNum w:abstractNumId="${at}"`) : -1;
+    if (id && from >= 0) {
+      const to = num.indexOf('</w:abstractNum>', from); let level = 0; files['word/numbering.xml'] = strToU8(num.slice(0, from) + num.slice(from, to).replace(/<w:numFmt [^>]*\/>/g, (m) => { level++; return level <= 6 ? `${m}<w:pStyle w:val="Heading${level}"/>` : m; }) + num.slice(to));
+      files['word/styles.xml'] = strToU8(strFromU8(files['word/styles.xml']!).replace(/(<w:style [^>]*w:styleId="Heading([1-6])"[^>]*>.*?<w:pPr>)(.*?)(<\/w:pPr>)/g, (_, a: string, n: string, held: string, z: string) => { const put = `<w:numPr><w:ilvl w:val="${Number(n) - 1}"/><w:numId w:val="${id}"/></w:numPr>`, after = /<w:(spacing|ind|jc|outlineLvl)\b/.exec(held); return a + (after ? held.slice(0, after.index) + put + held.slice(after.index) : held + put) + z; }));
+    }
+  }
   if (charts.length) {
     const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', KIND = 'application/vnd.openxmlformats-officedocument';
     charts.forEach(({ xml, workbook }, i) => { files[`word/charts/chart${i + 1}.xml`] = strToU8(HEAD + xml); files[`word/embeddings/chart${i + 1}.xlsx`] = new Uint8Array(workbook); files[`word/charts/_rels/chart${i + 1}.xml.rels`] = strToU8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/package" Target="../embeddings/chart${i + 1}.xlsx"/></Relationships>`); });

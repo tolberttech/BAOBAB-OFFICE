@@ -4,6 +4,7 @@
  * Whatever cannot be represented is reported in `warnings`, so the person can decide before relying on the result.
  * The caller keeps the original file, so nothing is ever truly lost.
  */
+import { bulletOf, HEADING_FORMS, type HeadingNumbers } from '../lists.ts';
 import { cleanStops, frameText } from '../frame.ts';
 import { unzipSync, strFromU8 } from 'fflate';
 import { cleanLabel, newPlaceId, type Shows, BOX_STYLE, chartWords, plainText, walk, cleanBox, type BoxAttrs, numberPlace, otherSide, type Zones, zonesText, shapeKey, shapeOf, sign, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
@@ -36,7 +37,7 @@ const WARNINGS = {
   endnote: 'Endnotes became footnotes.',
   noteStyle: 'Formatting inside footnotes was removed.',
   numbering: 'Custom list numbering was simplified.',
-  headingNumbers: 'Automatic heading numbers were left out.',
+  headingNumbers: 'Automatic heading numbers were simplified.',
   headerFooter: 'Headers and footers keep their words, one picture and one look for all of them, but not tables, drawings and further pictures.',
   form: 'Some form fields became plain text.',
   embedded: 'Embedded files were left out.',
@@ -46,10 +47,12 @@ type WarningCode = keyof typeof WARNINGS;
 interface RunProps { bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; color?: string | null; size?: number; font?: string; highlight?: string | null; background?: string | null; script?: 'sub' | 'super' | null; caps?: boolean; hidden?: boolean }
 interface ParaProps { align?: string; before?: number; after?: number; line?: number; indent?: number; indentRight?: number; firstLine?: number; numId?: string; level?: number; outline?: number; fill?: string | null; frame?: string | null; stops?: Record<number, string | null> }
 interface Style { name: string; basedOn?: string; run: RunProps; para: ParaProps; borders?: El }
-interface Level { ordered: boolean; type: string | null; start: number; simple: boolean }
+interface Level { ordered: boolean; type: string | null; start: number; simple: boolean; fmt: string; text: string; chain: boolean; close: string | null; sign: string | null }
 
 const HIGHLIGHT: Record<string, string> = { yellow: '#ffff00', green: '#00ff00', cyan: '#00ffff', magenta: '#ff00ff', blue: '#0000ff', red: '#ff0000', darkBlue: '#000080', darkCyan: '#008080', darkGreen: '#008000', darkMagenta: '#800080', darkRed: '#800000', darkYellow: '#808000', darkGray: '#808080', lightGray: '#c0c0c0', black: '#000000', white: '#ffffff' };
 const QUOTE = /^(intense )?quote$/i, CODE = /^(code|source code|html preformatted)$/i;
+/** Numbers that tell those above them as well: 1.1 or 1.1.1. */
+const CHAIN = /^%1(?:\.%\d)+\.?$/;
 const LIST_TYPES: Record<string, string | null> = { decimal: null, decimalZero: null, lowerLetter: 'a', upperLetter: 'A', lowerRoman: 'i', upperRoman: 'I' };
 
 const on = (e: El | undefined): boolean | undefined => e && !['0', 'false', 'off', 'none'].includes(e.attrs.val ?? '1');
@@ -106,8 +109,8 @@ const authorOf = (e: El) => { const date = new Date(e.attrs.date ?? ''); return 
 const POINTS = /^\s*(SEQ|REF|PAGEREF)\s/;
 /** Such a field as a part of our text, or what it showed when it does more than we can. */
 function pointing(instr: string, held: Node[]): Node[] {
-  const marks = held[0]?.marks?.length ? { marks: held[0].marks } : {}, seq = /^\s*SEQ\s+"?([^\s"\\]+)"?\s*(?:\\\*\s*(?:ARABIC|MERGEFORMAT)\s*)*$/i.exec(instr), ref = /^\s*(PAGE)?REF\s+"?([^\s"\\]+)"?\s*(?:\\h\s*|\\\*\s*MERGEFORMAT\s*)*$/i.exec(instr);
-  if (seq) return [{ type: 'counter', attrs: { label: seq[1]! }, content: held, ...marks }]; if (ref) return [{ type: 'crossRef', attrs: { target: ref[2]!, shows: ref[1] ? 'page' : 'label' }, content: held, ...marks }]; return held;
+  const marks = held[0]?.marks?.length ? { marks: held[0].marks } : {}, seq = /^\s*SEQ\s+"?([^\s"\\]+)"?\s*(?:\\\*\s*(?:ARABIC|MERGEFORMAT)\s*)*$/i.exec(instr), ref = /^\s*(PAGE)?REF\s+"?([^\s"\\]+)"?\s*(?:\\h\s*|\\[rnw]\s*|\\\*\s*MERGEFORMAT\s*)*$/i.exec(instr);
+  if (seq) return [{ type: 'counter', attrs: { label: seq[1]! }, content: held, ...marks }]; if (ref) return [{ type: 'crossRef', attrs: { target: ref[2]!, shows: ref[1] ? 'page' : /\\[rnw]/.test(instr) ? 'number' : 'label' }, content: held, ...marks }]; return held;
 }
 /** What a table of contents lists when it is not the headings. */
 const listOf = (instr: string) => { const m = /\\[ac]\s+"?([^"\\]+)"?/.exec(instr); return m ? { attrs: { of: m[1]!.trim() } } : {}; };
@@ -175,7 +178,7 @@ class Importer {
     if (!content.length) content.push({ type: 'paragraph' });
     // The editor needs somewhere to type after a final table or page break.
     if (!['paragraph', 'heading'].includes(content.at(-1)!.type)) content.push({ type: 'paragraph' });
-    const doc: Node = { type: 'doc', content };
+    const doc: Node = { type: 'doc', content }; this.numberHeadings(doc);
     return {
       doc, meta: cleanMeta(this.meta as unknown as Record<string, unknown>), comments, assets: this.assets,
       warnings: [...this.counts].map(([code, count]) => ({ code, count, message: WARNINGS[code] })),
@@ -234,7 +237,7 @@ class Importer {
     const readLevel = (l: El): Level => {
       const fmt = val(l, 'numFmt') ?? 'decimal', text = val(l, 'lvlText') ?? '';
       const ordered = !['bullet', 'none'].includes(fmt);
-      return { ordered, type: LIST_TYPES[fmt] ?? null, start: Number(val(l, 'start') ?? 1), simple: !ordered || (fmt in LIST_TYPES && /^\(?%\d[.)]?$/.test(text)) };
+      return { ordered, type: LIST_TYPES[fmt] ?? null, start: Number(val(l, 'start') ?? 1), fmt, text, simple: !ordered || (fmt in LIST_TYPES && (/^\(?%\d[.)]?$/.test(text) || (fmt === 'decimal' && CHAIN.test(text)))), chain: ordered && CHAIN.test(text), close: /^\(%\d\)$/.test(text) ? '()' : /^%\d\)$/.test(text) ? ')' : null, sign: ordered ? null : bulletOf(({ '\uf0d8': '➤', '\uf0fc': '✓', '\uf0a7': '■', 'o': '○', '-': '–', '—': '–', '>': '➤', '✔': '✓', '▪': null } as Record<string, string | null>)[text] ?? text) };
     };
     for (const n of all(xml, 'num')) {
       let a = abstract.get(val(n, 'abstractNumId'));
@@ -299,7 +302,15 @@ class Importer {
   /** Every reference gets its place, now that all are known. One to anything else keeps the words it showed. */
   private point(n: Node) {
     if (!n.content) return; if (n.type === 'tableOfContents') return;
-    n.content = merge(n.content.flatMap((c) => { if (c.type === 'tableOfContents' && c.attrs?.of) c.attrs.of = this.series.get(c.attrs.of) ?? cleanLabel(String(c.attrs.of).replace(/_/g, ' ')); if (c.type !== 'crossRef') { this.point(c); return [c]; } const spot = this.spots.get(c.attrs!.target); if (!spot) return c.content ?? []; const { content: _, ...rest } = c; return [{ ...rest, attrs: { target: spot.id, shows: c.attrs!.shows === 'page' ? 'page' : spot.shows } }]; }));
+    n.content = merge(n.content.flatMap((c) => { if (c.type === 'tableOfContents' && c.attrs?.of) c.attrs.of = this.series.get(c.attrs.of) ?? cleanLabel(String(c.attrs.of).replace(/_/g, ' ')); if (c.type !== 'crossRef') { this.point(c); return [c]; } const spot = this.spots.get(c.attrs!.target); if (!spot) return c.content ?? []; const { content: _, ...rest } = c; return [{ ...rest, attrs: { target: spot.id, shows: c.attrs!.shows === 'label' ? spot.shows : c.attrs!.shows } }]; }));
+  }
+  /** Headings with a number of their own, and what it looks like. */
+  private counted: { level: number; at: number; l: Level }[] = [];
+  /** Finds the kind of numbers that comes closest. A heading without one says so when others have one. */
+  private numberHeadings(doc: Node) {
+    if (!this.counted.length) return; const first = this.counted.find((c) => c.at === 0)?.l ?? this.counted[0]!.l, style: Exclude<HeadingNumbers, 'none'> = /Letter/.test(first.fmt) ? 'letters' : /Roman/.test(first.fmt) ? 'roman' : 'decimal', { forms, chain } = HEADING_FORMS[style]; this.meta.headingNumbers = style;
+    if (this.counted.some(({ level, at, l }) => at !== level - 1 || l.fmt !== forms[at] || !(chain ? new RegExp(`^${Array.from({ length: at + 1 }, (_, k) => `%${k + 1}`).join('\\.')}\\.?$`) : new RegExp(`^%${at + 1}[.)]?$`)).test(l.text))) this.warn('headingNumbers');
+    for (const n of walk(doc)) if (n.type === 'heading') { if (n.attrs!.plain) delete n.attrs!.plain; else n.attrs!.plain = true; }
   }
   private ends = new Map<El, Node>();
   /** How wide the text is, in pixels. */
@@ -458,13 +469,14 @@ class Importer {
         else out.push(node); continue;
       }
       const { numId, level } = list;
-      const def = this.nums.get(numId)?.get(level) ?? { ordered: false, type: null, start: 1, simple: true };
+      const def = this.nums.get(numId)?.get(level) ?? { ordered: false, type: null, start: 1, simple: true, fmt: 'bullet', text: '', chain: false, close: null, sign: null };
       while (stack.length && (stack.at(-1)!.level > level || (stack.at(-1)!.level === level && stack.at(-1)!.numId !== numId))) stack.pop();
       if (stack.at(-1)?.level !== level) {
         const key = `${numId}:${level}`, nested = stack.length > 0;
         // The same list picked up again after a paragraph goes on counting, as it does in Word.
         const start = def.ordered ? (nested ? def.start : this.listCounters.get(key) ?? def.start) : 1;
-        const made: Node = def.ordered ? { type: 'orderedList', attrs: { start, type: def.type }, content: [] } : { type: 'bulletList', content: [] };
+        const made: Node = def.ordered ? { type: 'orderedList', attrs: { start, type: def.type, ...(def.close ? { close: def.close } : {}) }, content: [] } : { type: 'bulletList', ...(def.sign ? { attrs: { sign: def.sign } } : {}), content: [] };
+        if (def.chain && stack[0]?.node.type === 'orderedList') stack[0].node.attrs = { ...stack[0].node.attrs, chain: true };
         if (nested) stack.at(-1)!.node.content!.at(-1)!.content!.push(made); else out.push(made);
         if (def.ordered) this.listCounters.set(key, start);
         stack.push({ node: made, numId, level });
@@ -517,7 +529,7 @@ class Importer {
       else { this.series.set(name, label); inline.splice(0, count + 1, { type: 'counter', attrs: { label, id: this.spot(p, true) }, ...(c.marks ? { marks: c.marks } : {}) }); }
     } else if (level) { const id = this.spot(p, false); if (id) attrs.ref = id; }
 
-    if (props.numId && props.numId !== '0' && level) this.warn('headingNumbers');
+    if (props.numId && props.numId !== '0' && level) { const l = this.nums.get(props.numId)?.get(props.level ?? 0); if (l?.ordered) { attrs.plain = 'counts'; this.counted.push({ level, at: props.level ?? 0, l }); } }
     if (inList && this.nums.get(props.numId!)?.get(props.level ?? 0)?.simple === false) this.warn('numbering');
     // An empty paragraph with a line below it is a line across the page.
     if (!inline.length && !level && !inList && /^b /.test(String(attrs.frame ?? '')) && !attrs.fill) return [{ node: { type: 'horizontalRule' } }];

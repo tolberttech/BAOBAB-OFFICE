@@ -5,16 +5,17 @@ import { TextSelection } from '@tiptap/pm/state';
 import { cleanLabel, isPlaceId, newPlaceId, placesIn, refersTo, showsOf, type Node as DocNode, type Place, type Shows } from '@baobab/docs';
 import { t } from '../i18n.ts';
 import { drawn } from './fields.ts';
+import { numberStyle } from './numbers.ts';
 import { pageAt, pagesOf, numberOf } from './pages.ts';
 
 declare module '@tiptap/core' { interface Commands<ReturnType> { captions: { insertCaption: (label: string, words: string, above: boolean) => ReturnType; insertReference: (at: Spot, shows: Shows) => ReturnType } } }
 /** A caption or heading as it stands in this editor. */
 export interface Spot extends Place { /** Where its number stands, or where the heading begins. */ pos: number }
-const cache = new WeakMap<PmNode, Spot[]>();
+const cache = new WeakMap<PmNode, { style: string; spots: Spot[] }>();
 export function spotsOf(editor: Editor): Spot[] {
-  const doc = editor.state.doc, known = cache.get(doc); if (known) return known;
+  const doc = editor.state.doc, style = numberStyle(editor), known = cache.get(doc); if (known?.style === style) return known.spots;
   const at: number[] = []; doc.descendants((n, pos) => { if (n.type.name === 'heading') { if (placesIn(n.toJSON() as DocNode).length) at.push(pos); } else if (n.type.name === 'paragraph') { let done = false; n.forEach((c, off) => { if (!done && c.type.name === 'counter' && !c.marks.some((m) => m.type.name === 'deletion')) { done = true; at.push(pos + 1 + off); } }); } return !n.isTextblock; });
-  const spots = placesIn(doc.toJSON() as DocNode).map((p, i) => ({ ...p, pos: at[i] ?? 0 })); cache.set(doc, spots); return spots;
+  const spots = placesIn(doc.toJSON() as DocNode, style).map((p, i) => ({ ...p, pos: at[i] ?? 0 })); cache.set(doc, { style, spots }); return spots;
 }
 /** Leads to a place in the text. */
 export function goTo(editor: Editor, pos: number) { const $p = editor.state.doc.resolve(pos), start = $p.parent.isTextblock ? $p.before() : pos; editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(start + 1))).setMeta('addToHistory', false)); editor.view.focus(); (editor.view.nodeDOM(start) as HTMLElement | null)?.scrollIntoView?.({ block: 'center' }); }

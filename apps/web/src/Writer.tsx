@@ -14,6 +14,7 @@ import { assetBytes, assetUrl, claimAsset, keepAsset, loadAsset, preparePicture 
 import { createDocument } from './documents.ts';
 import { Changes, type View } from './editor/Changes.tsx';
 import { changesOf, TrackChanges } from './editor/changes.ts';
+import { showNumbers } from './editor/numbers.ts';
 import { Ruler } from './editor/Ruler.tsx';
 import { chartIn, diagramIn, chartOut, diagramOut } from './documents.ts';
 import { documentExtensions } from './editor/extensions.ts';
@@ -72,7 +73,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
     editorProps: { attributes: { 'aria-label': t('Document text'), role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true', class: 'text' } },
   }, [session]);
   useEffect(() => { const can = editable && view !== 'original'; if (editor.isEditable !== can) editor.setEditable(can, false); }, [editor, editable, view]);
-  useEffect(() => showParts(editor, meta), [editor, meta]);
+  useEffect(() => showParts(editor, meta), [editor, meta]); useEffect(() => showNumbers(editor, meta.headingNumbers), [editor, meta.headingNumbers]);
   useEffect(() => printParts(editor), [editor]);
   const breaks = useDocument(editor, () => breaksIn(editor.state.doc)), at = useEditorState({ editor, selector: ({ editor: e }) => partAt(e.state.doc, e.state.selection.from) });
   const mark = useLogo(file, meta.logo), logo = useMemo(() => (meta.logo ? { src: mark?.src ?? null, height: meta.logoHeight } : null), [mark, meta.logo, meta.logoHeight]);
@@ -163,7 +164,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
         <MenuItem icon={<FileText />} onClick={saveDocx}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
       {editable && <><Equations editor={editor} /><ChartWindow editor={editor} /><Choices editor={editor} list={list} /><FormFields editor={editor} /></>}
-      {locked ? <FormBar editor={editor} onUnlock={() => session.setMeta({ fillOnly: false })} /> : editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => setFind(true)} onPanel={setPanel} onLock={() => session.setMeta({ fillOnly: true })} /> : <ReadingNotice info={info} />}
+      {locked ? <FormBar editor={editor} onUnlock={() => session.setMeta({ fillOnly: false })} /> : editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => setFind(true)} onPanel={setPanel} onHeadings={(headingNumbers) => session.setMeta({ headingNumbers })} onLock={() => session.setMeta({ fillOnly: true })} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} />
       <div className="desk">
         <div className="scroll">

@@ -1,5 +1,6 @@
 import './look.css';
 import type { Editor } from '@tiptap/core';
+import { numberStyle } from './numbers.ts';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Check, ImagePlus, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { type ChangeEvent, type ReactNode, useMemo, useRef, useState } from 'react';
@@ -48,9 +49,9 @@ export function Comments({ session, editor, user, comments, editable, draft, onD
 }
 
 export function Outline({ editor }: { editor: Editor }) {
-  const items = useDocument(editor, outline);
+  const items = useDocument(editor, (d) => outline(d, numberStyle(editor)));
   const show = (n: number) => { const all = [...editor.view.dom.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter((h) => h.textContent?.trim()); all[n]?.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
-  return items.length ? <ul className="outline">{items.map((h, i) => <li key={i}><button type="button" style={{ paddingInlineStart: `${h.level * 12}px` }} onClick={() => show(i)}>{h.text}</button></li>)}</ul> : <p className="hint">{t('Use heading styles and the parts of your document will be listed here.')}</p>;
+  return items.length ? <ul className="outline">{items.map((h, i) => <li key={i}><button type="button" style={{ paddingInlineStart: `${h.level * 12}px` }} onClick={() => show(i)}>{h.number ? `${h.number}  ${h.text}` : h.text}</button></li>)}</ul> : <p className="hint">{t('Use heading styles and the parts of your document will be listed here.')}</p>;
 }
 
 const EDGE_NAMES: [Field, string][] = [['page', 'Page number'], ['pages', 'Number of all pages'], ['title', 'Title of the document'], ['date', 'Today’s date'], ['logo', 'The picture']];

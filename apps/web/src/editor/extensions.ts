@@ -1,3 +1,4 @@
+import { Numbers, numberStyle } from './numbers.ts';
 import { ParagraphLook } from './paragraph.ts';
 import { Extension, Mark, mergeAttributes, Node, type AnyExtension, type Editor } from '@tiptap/core';
 import { Highlight } from '@tiptap/extension-highlight';
@@ -119,10 +120,10 @@ const Contents = Node.create({
       const draw = () => {
         if (of) { const items = captions().map((s) => [`${s.label} ${s.number}${s.text ? `: ${s.text}` : ''}`, pageNumber(editor, s.pos)] as const), key = JSON.stringify(items); if (key === shown) return; shown = key; dom.replaceChildren(...(items.length ? items.map(([text, page]) => line(text, 1, page)) : [Object.assign(document.createElement('p'), { textContent: t('Captions with the label “{label}” will be listed here.', { label: of }) })])); return; }
         const pages = pagesOf(editor), at: number[] = []; if (pages) editor.state.doc.descendants((n, pos) => { if (n.type.name === 'heading' && plainText(n.toJSON() as DocNode)) at.push(numberOf(pages, pageAt(pages, pos))); return !n.isTextblock; });
-        const items = outline(editor.getJSON() as DocNode).map((h, i) => ({ ...h, page: at[i] })).filter((h) => h.level <= 3), key = JSON.stringify(items);
+        const items = outline(editor.getJSON() as DocNode, numberStyle(editor)).map((h, i) => ({ ...h, page: at[i] })).filter((h) => h.level <= 3), key = JSON.stringify(items);
         if (key === shown) return;
         shown = key;
-        dom.replaceChildren(Object.assign(document.createElement('strong'), { textContent: t('Contents') }), ...(items.length ? items.map((h) => line(h.text, h.level, h.page)) : [Object.assign(document.createElement('p'), { textContent: t('Headings you add will be listed here.') })]));
+        dom.replaceChildren(Object.assign(document.createElement('strong'), { textContent: t('Contents') }), ...(items.length ? items.map((h) => line(h.number ? `${h.number}\u2002${h.text}` : h.text, h.level, h.page)) : [Object.assign(document.createElement('p'), { textContent: t('Headings you add will be listed here.') })]));
       };
       dom.addEventListener('click', (e) => {
         const p = (e.target as Element).closest('p[data-level]'); if (!p) return; const n = [...dom.querySelectorAll('p')].indexOf(p as HTMLParagraphElement); if (of) { const s = captions()[n]; if (s) goTo(editor, s.pos); return; } let i = -1, at = -1; editor.state.doc.descendants((x, pos) => { if (at < 0 && x.type.name === 'heading' && Number(x.attrs.level) <= 3 && plainText(x.toJSON() as DocNode) && ++i === n) at = pos; return at < 0 && !x.isTextblock; });
@@ -206,5 +207,5 @@ export const documentExtensions = (picture: Partial<PictureOptions> = {}): AnyEx
   Table.extend({ addAttributes() { return { ...this.parent?.(), borders: { default: true, parseHTML: (e: HTMLElement) => e.getAttribute('data-borders') !== 'none', renderHTML: (a: Record<string, unknown>) => (a.borders === false ? { 'data-borders': 'none', class: 'no-borders' } : {}) } }; } }).configure({ resizable: true, cellMinWidth: 40 }),
   TableRow.extend({ addAttributes() { return { ...this.parent?.(), ...waitingRow('added'), ...waitingRow('gone') }; } }),
   TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }), TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...background }; } }),
-  WordKeys, ParagraphFormat, ParagraphLook, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Chart, TextBox, Counter, CrossRef, Entry, SectionBreak, Find,
+  WordKeys, ParagraphFormat, ParagraphLook, Numbers, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Chart, TextBox, Counter, CrossRef, Entry, SectionBreak, Find,
 ];
