@@ -115,6 +115,13 @@ Times are written as people say them, `2027-01-05T09:00`, with a `zone` such as 
 
 The live connection says `{ t: "calendar" }` when something is new.
 
+## When people are busy
+
+| Request | Notes |
+| --- | --- |
+| `POST /calendars/busy` | `{ people, from, to, zone, not }`, at most 50 people and 62 days → `{ people: [{ id, shown, busy: [[from, to]] }] }` in milliseconds. `not` is an event that does not count. |
+| `PUT /calendars/busy` | `{ on }`: whether people of the same teams may see when this person is busy. Off at first. |
+
 ## Forms
 
 A form is a file of the kind `form`, edited live like the others. What it holds is in `packages/forms/src/model.ts`. Everything about answers needs the right to change the form.

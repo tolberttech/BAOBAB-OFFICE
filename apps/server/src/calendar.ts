@@ -1,6 +1,7 @@
 /** Calendars, events and invitations. Who may open a calendar is decided in one place: the function calendars_of in the database. */
 import { randomUUID } from 'node:crypto';
-import { wrong, type Change, type Fields } from '@baobab/calendar';
+import { join, type Span } from '@baobab/calendar/free';
+import { occurrences, wrong, type Change, type Fields } from '@baobab/calendar';
 import { writeIcs } from '@baobab/calendar/ics';
 import { record } from './accounts.ts';
 import type { Db, Queryable, Row } from './db.ts';
@@ -37,17 +38,28 @@ export class Calendars {
   async guests(event: string): Promise<string[]> { return (await this.db.query('SELECT user_id FROM guests WHERE event_id = $1', [event])).map((r) => r.user_id); }
 
   /** All calendars of a person, the first one made when it is first needed, and the events of others they were invited to. */
-  async overview(user: string): Promise<{ calendars: CalendarInfo[]; invited: EventInfo[] }> {
+  async overview(user: string): Promise<{ calendars: CalendarInfo[]; invited: EventInfo[]; showsBusy: boolean }> {
     await this.db.query(`INSERT INTO calendars (id, owner_id, name, color, main) VALUES ($1, $2, '', 'green', true) ON CONFLICT DO NOTHING`, [randomUUID(), user]);
     const rows = await this.db.query(`SELECT c.id, coalesce(t.name, c.name) AS name, coalesce(s.color, c.color) AS color, a.role, c.main, c.team_id, c.owner_id, u.name AS owner_name, coalesce(s.hidden, false) AS hidden, c.rev::float8 AS rev, c.feed_hash IS NOT NULL AS feed,
         CASE WHEN a.role = 'owner' THEN (SELECT json_agg(json_build_object('id', p.user_id, 'name', x.name, 'role', p.role) ORDER BY x.name) FROM calendar_people p JOIN users x ON x.id = p.user_id WHERE p.calendar_id = c.id) END AS people
       FROM (SELECT id, max(CASE role WHEN 'owner' THEN 3 WHEN 'editor' THEN 2 ELSE 1 END) AS best FROM calendars_of($1) GROUP BY id) b JOIN LATERAL (SELECT (ARRAY['viewer', 'editor', 'owner'])[b.best] AS role) a ON true JOIN calendars c ON c.id = b.id
       LEFT JOIN teams t ON t.id = c.team_id LEFT JOIN users u ON u.id = c.owner_id LEFT JOIN calendar_state s ON s.calendar_id = c.id AND s.user_id = $1 ORDER BY c.main AND c.owner_id = $1 DESC, c.owner_id = $1 DESC NULLS LAST, name`, [user]);
     const invited = await this.db.query(`${EVENT} WHERE e.id IN (SELECT event_id FROM guests WHERE user_id = $1) AND e.deleted_at IS NULL AND e.calendar_id NOT IN (SELECT id FROM calendars_of($1)) ORDER BY e.updated_at DESC LIMIT 2000`, [user]);
-    return { calendars: rows.map((r) => ({ id: r.id, name: r.name, color: r.color, role: r.role, main: r.main && r.owner_id === user, team: r.team_id, owner: r.owner_id ? { id: r.owner_id, name: r.owner_name } : null, hidden: r.hidden, rev: r.rev, people: r.role === 'owner' ? r.people ?? [] : null, feed: r.role === 'owner' && r.feed })), invited: invited.map((r) => event(r, false)) };
+    return { calendars: rows.map((r) => ({ id: r.id, name: r.name, color: r.color, role: r.role, main: r.main && r.owner_id === user, team: r.team_id, owner: r.owner_id ? { id: r.owner_id, name: r.owner_name } : null, hidden: r.hidden, rev: r.rev, people: r.role === 'owner' ? r.people ?? [] : null, feed: r.role === 'owner' && r.feed })), invited: invited.map((r) => event(r, false)), showsBusy: (await this.db.query('SELECT shows_busy FROM users WHERE id = $1', [user]))[0]?.shows_busy ?? false };
   }
   async events(user: string, calendar: string, since: number): Promise<{ rev: number; events: EventInfo[]; gone: string[] }> {
     const c = await this.access(this.db, user, calendar), rows = await this.db.query(`${EVENT} WHERE e.calendar_id = $1 AND e.rev > $2 AND e.rev <= $3 AND ($2 > 0 OR e.deleted_at IS NULL)`, [calendar, since, Number(c.rev)]), left = since ? await this.db.query('SELECT event_id AS id FROM events_left WHERE calendar_id = $1 AND rev > $2', [calendar, since]) : []; return { rev: Number(c.rev), events: rows.filter((r) => !r.deleted_at).map((r) => event(r)), gone: [...rows.filter((r) => r.deleted_at), ...left].map((r) => r.id) };
+  }
+
+  // ---- When people are busy -------------------------------------------------------------------------------------------------
+
+  async showBusy(user: string, on: boolean) { await this.db.query('UPDATE users SET shows_busy = $2 WHERE id = $1', [user, on]); }
+  /** When people are busy, never with what. Seen by those of the same team if the person allows it; otherwise only as far as their calendars are open to the one who asks. */
+  async busy(user: string, people: string[], from: number, to: number, zone: string, not: string | null): Promise<{ id: string; shown: boolean; busy: Span[] }[]> {
+    const all = await this.db.query(`SELECT u.id, u.id = $1 OR (u.shows_busy AND EXISTS (SELECT 1 FROM team_members a JOIN team_members b ON b.team_id = a.team_id WHERE a.user_id = $1 AND b.user_id = u.id) AND NOT EXISTS (SELECT 1 FROM blocks k WHERE k.user_id = u.id AND k.other_id = $1)) AS open, EXISTS (SELECT 1 FROM calendars c JOIN calendar_people p ON p.calendar_id = c.id AND p.user_id = $1 WHERE c.owner_id = u.id AND c.main) AS shared FROM users u WHERE u.id = ANY($2::uuid[])`, [user, people]);
+    const rows = await this.db.query(`SELECT p.id AS person, e.data FROM unnest($2::uuid[]) p(id) JOIN events e ON e.deleted_at IS NULL AND e.id IS DISTINCT FROM $4 JOIN calendars c ON c.id = e.calendar_id LEFT JOIN guests g ON g.event_id = e.id AND g.user_id = p.id
+      WHERE (c.owner_id = p.id OR g.user_id IS NOT NULL OR (c.team_id IS NOT NULL AND EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = c.team_id AND m.user_id = p.id))) AND g.answer IS DISTINCT FROM 'no' AND (e.data->>'busy')::boolean AND (p.id = ANY($3::uuid[]) OR c.id IN (SELECT x.id FROM calendars_of($1) x))`, [user, all.filter((p) => p.open || p.shared).map((p) => p.id), all.filter((p) => p.open).map((p) => p.id), not]);
+    return all.map((p) => ({ id: p.id, shown: p.open || p.shared, busy: join(rows.filter((r) => r.person === p.id).flatMap((r) => occurrences(r.data as Fields, from, to, zone).map((o): Span => [Math.max(from, o.from), Math.min(to, o.to)]))) }));
   }
 
   // ---- Calendars ------------------------------------------------------------------------------------------------------------

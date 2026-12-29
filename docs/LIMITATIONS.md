@@ -89,11 +89,13 @@ Not built: Mail, Grandpa AI, desktop apps, organisations, billing. They do not a
 - Reminders and invitations also reach a device on which Baobab is closed, once notices are turned on there. The calendar of a phone can read Baobab's through its secret address, but it cannot write.
 - How often other programs read the address is up to them: Google Calendar may take many hours. The address must be reachable from the internet.
 - An answer to an invitation is for all days of a repeating event. Reminders are the same for everyone who has the event.
-- One cannot see when others are free, unless they share their calendar. There is no search for a time that suits all, and no rooms to book.
+- There are no rooms to book.
 - Taken from .ics files: titles, times, zones, rules, single changed days, places, notes, reminders. Not taken: guests, tasks, attachments and unusual rules, such as two dates in a month. What is left out is said before anything is kept.
 - .ics files were tested with files written like those of Outlook and Google, not yet with those programs themselves.
 - Events typed in words are understood in English only.
 - When two people change the same part of one event, the later change stays.
+
+- Finding a time looks 30 days ahead, between 8 and 18 o'clock of the one who asks, and needs a connection. It knows the busy times only of people who allow it.
 
 ## Forms
 

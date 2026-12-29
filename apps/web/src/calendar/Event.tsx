@@ -1,7 +1,7 @@
 /** One event: looking at it, answering an invitation, changing it. */
 import { addDays, daysBetween, localTime, moment, moved, rekey, split, starts, wall, weekday, written, wrong, type Change, type Fields, type Rule } from '@baobab/calendar';
 import { writeIcs } from '@baobab/calendar/ics';
-import { AlignLeft, Bell, CalendarDays, Clock, Copy, Download, Globe, MapPin, Pencil, Repeat, Trash2, Users, Video } from 'lucide-react';
+import { AlignLeft, Bell, CalendarDays, CalendarSearch, Clock, Copy, Download, Globe, MapPin, Pencil, Repeat, Trash2, Users, Video } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { messageOf } from '../api.ts';
 import { t } from '../i18n.ts';
@@ -9,6 +9,7 @@ import { go } from '../router.ts';
 import { PickPeople, Words } from '../teams/parts.tsx';
 import type { TeamStore } from '../teams/store.ts';
 import { Avatar, Button, Dialog, download, IconButton, toast } from '../ui/kit.tsx';
+import { Free } from './Free.tsx';
 import { local } from './Grid.tsx';
 import { clock, dayName, lastOf, nthOf, remindWords, ruleWords, say, timeWords, zoneWords } from './say.ts';
 import { here, wayTo, type Answer, type Guest, type CalendarStore, type Event, type Part, type Shown } from './store.ts';
@@ -49,7 +50,7 @@ export function ZonePick({ value, onChange, label, none }: { value: string; onCh
 
 const REMIND = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080], REMIND_DAYS = [-540, 360, 900, 9540];
 export function Editor({ store, teams, draft, onClose, onSaved }: { store: CalendarStore; teams: TeamStore; draft: Draft; onClose: () => void; onSaved: (day: string) => void }) {
-  const [f, setF] = useState(draft.fields), [calendar, setCalendar] = useState(draft.calendar), [guests, setGuests] = useState(draft.guests), [custom, setCustom] = useState(false), [zoned, setZoned] = useState(draft.fields.zone !== here), [why, setWhy] = useState(''), [busy, setBusy] = useState(false), [call, setCall] = useState(draft.fields.chat ?? ''), one = draft.which === 'one' && !!draft.shown?.event.rule;
+  const [f, setF] = useState(draft.fields), [calendar, setCalendar] = useState(draft.calendar), [guests, setGuests] = useState(draft.guests), [custom, setCustom] = useState(false), [zoned, setZoned] = useState(draft.fields.zone !== here), [why, setWhy] = useState(''), [busy, setBusy] = useState(false), [finding, setFinding] = useState(false), [call, setCall] = useState(draft.fields.chat ?? ''), one = draft.which === 'one' && !!draft.shown?.event.rule;
   const set = (p: Partial<Fields>) => { setF((x) => ({ ...x, ...p })); setWhy(''); }, day = f.start.slice(0, 10), last = f.allDay ? addDays(f.end, -1) : f.end.slice(0, 10), long = wall(f.end) - wall(f.start), wd = weekday(f.start);
   // The end keeps its distance, and a weekly event follows its first day.
   const begin = (start: string) => { if (Number.isNaN(wall(start))) return; const now = weekday(start), days = f.rule?.days; set({ start, end: written(wall(start) + long, f.allDay), ...(f.rule && days?.length === 1 && days[0] === wd ? { rule: { ...f.rule, days: [now] } } : f.rule?.nth ? { rule: { ...f.rule, nth: f.rule.nth === -1 && lastOf(start.slice(0, 10)) ? -1 : nthOf(start.slice(0, 10)) } } : {}) }); };
@@ -77,10 +78,11 @@ export function Editor({ store, teams, draft, onClose, onSaved }: { store: Calen
           <p className="hint">{ruleWords(r, f.start)}</p></div>}</>}
       <label className="field">{t('Place')}<input value={f.place} maxLength={500} onChange={(e) => set({ place: e.target.value })} /></label><label className="field">{t('Notes')}<textarea rows={4} maxLength={10_000} value={f.notes} onChange={(e) => set({ notes: e.target.value })} /></label></div>
     {!one && <div className="cal-form-side"><label className="field">{t('Calendar')}<select value={calendar} onChange={(e) => setCalendar(e.target.value)}>{store.writable.map((c) => <option key={c.id} value={c.id}>{store.nameOf(c)}</option>)}</select></label>
-      <PickPeople label={t('Guests')} chosen={guests} onChange={setGuests} not={[store.me.id]} />
+      <PickPeople label={t('Guests')} chosen={guests} onChange={setGuests} not={[store.me.id]} />{guests.length > 0 && !f.allDay && <Button icon={<CalendarSearch />} aria-expanded={finding} onClick={() => setFinding(!finding)}>{t('Find a time')}</Button>}
       <label className="field">{t('Call in Teams')}<select value={call} onChange={(e) => setCall(e.target.value)}><option value="">{t('No call')}</option><option value="new">{t('With the guests')}</option>{call && call !== 'new' && !chats.some((c) => c.id === call) && <option value={call}>{t('A chat that you are not in')}</option>}<optgroup label={t('In a chat that is there')}>{chats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</optgroup></select>{call && call !== 'new' && <small>{t('Only people of this chat can take part in the call.')}</small>}</label>
       <fieldset className="cal-remind"><legend>{t('Reminders')}</legend>{f.remind.map((m, i) => <select key={i} aria-label={t('Reminder {n}', { n: i + 1 })} value={m} onChange={(e) => remind(i, e.target.value)}><option value="">{t('No reminder')}</option>{[...new Set([...times, m])].sort((a, b) => a - b).map((x) => <option key={x} value={x}>{remindWords(x, f.allDay)}</option>)}</select>)}{f.remind.length < 3 && <Button look="quiet" icon={<Bell />} onClick={() => set({ remind: [...f.remind, times.find((x) => !f.remind.includes(x) && x >= (f.allDay ? 360 : 10)) ?? times[0]!] })}>{t('Add a reminder')}</Button>}</fieldset>
       <label className="check"><input type="checkbox" checked={f.busy} onChange={(e) => set({ busy: e.target.checked })} />{t('I am busy at this time')}</label></div>}
+    {finding && !one && guests.length > 0 && !f.allDay && !Number.isNaN(from) && !Number.isNaN(wall(f.end)) && <Free store={store} guests={guests} from={from} to={moment(f.end, f.zone)} not={draft.shown?.event.id ?? null} onPick={(at) => begin(localTime(at, f.zone))} />}
     {why && <p className="error" role="alert">{why}</p>}<footer><Button onClick={onClose}>{t('Cancel')}</Button><Button look="primary" type="submit" disabled={busy}>{draft.shown ? t('Save') : guests.length ? t('Save and invite') : t('Save')}</Button></footer></form></Dialog>;
 }
 export const removeDays = async (store: CalendarStore, s: Shown, which: Which) => { const e = s.event; if (which === 'one' && e.rule) await store.edit(e.id, { changes: { [s.key]: null } }); else if (which === 'on' && e.rule && s.key !== e.start) { const [before] = split(e, s.key); await store.edit(e.id, { rule: before.rule, changes: Object.fromEntries(Object.keys(e.changes).filter((k) => !(k in before.changes)).map((k) => [k, {}])) }); } else await store.plan({ event: e.id, do: 'delete' }); undoable(store, e, which, s); };

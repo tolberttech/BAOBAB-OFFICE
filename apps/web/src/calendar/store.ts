@@ -29,6 +29,9 @@ export class CalendarStore {
   me: Someone; calendars: Calendar[] = []; loaded = false; reminders: Reminder[] = []; version = 0;
   private teams: TeamStore; private base = new Map<string, Event>(); private invited = new Map<string, Event>(); private plans: Plan[] = []; private listeners = new Set<() => void>(); private asking: Promise<void> | null = null; private again = false; private ended = false; private all: Map<string, Event> | null = null; private clock = 0; private soon = 0; private coming: Reminder[] = []; private comingUntil = 0; private n = 0;
   onRemind: (r: Reminder) => void = () => {};
+  /** Whether people of the same teams may see when this person is busy. */
+  showsBusy = false;
+  async showBusy(on: boolean) { const set = (x: boolean) => { this.showsBusy = x; this.tell(); }; set(on); try { await api('PUT', '/calendars/busy', { on }); } catch (e) { set(!on); throw e; } }
   constructor(me: Someone, teams: TeamStore) { this.me = me; this.teams = teams; this.ready = this.begin(); /* The connection may be there before this device has read what it kept. */ teams.onCalendar = () => void this.refresh().catch(() => {}); if (teams.online) teams.onCalendar(); }
   private ready: Promise<void>;
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; }; snapshot = () => this.version;
@@ -45,7 +48,7 @@ export class CalendarStore {
     return (this.asking = (async () => {
       await this.ready;
       do {
-        this.again = false; const o = await api<{ calendars: Calendar[]; invited: Event[] }>('GET', '/calendars'), had = new Map(this.calendars.map((c) => [c.id, c.have])); if (this.ended) return; const d = await local().catch(() => null), kept: Event[] = [], lost: string[] = [];
+        this.again = false; const o = await api<{ calendars: Calendar[]; invited: Event[]; showsBusy: boolean }>('GET', '/calendars'), had = new Map(this.calendars.map((c) => [c.id, c.have])); if (this.ended) return; this.showsBusy = o.showsBusy; const d = await local().catch(() => null), kept: Event[] = [], lost: string[] = [];
         for (const c of o.calendars) { c.have = had.get(c.id); if (c.have === c.rev) continue; const news = await api<{ rev: number; events: Event[]; gone: string[] }>('GET', `/calendars/${c.id}/events?since=${c.have ?? 0}`); if (this.ended) return; for (const e of news.events) { this.base.set(e.id, e); kept.push(e); } for (const id of news.gone) if (this.base.get(id)?.calendar === c.id) { this.base.delete(id); lost.push(id); } c.have = news.rev; }
         const open = new Set(o.calendars.map((c) => c.id)); for (const e of this.base.values()) if (!open.has(e.calendar!)) { this.base.delete(e.id); lost.push(e.id); }
         this.calendars = o.calendars; this.invited = new Map(o.invited.map((e) => [e.id, e])); this.loaded = true;

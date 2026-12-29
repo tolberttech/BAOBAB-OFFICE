@@ -1,6 +1,7 @@
 /** The addresses of the calendar. */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { isZone } from '@baobab/calendar';
 import type { Session } from './accounts.ts';
 import type { Calendars, EventInfo } from './calendar.ts';
 import { notFound } from './errors.ts';
@@ -24,6 +25,11 @@ export function calendarRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest
   const invite = (user: { id: string; name: string }, e: EventInfo, had: string[]) => notices.invited(e.guests.map((g) => g.id).filter((g) => g !== user.id && !had.includes(g)), user.name, e);
 
   app.get('/api/calendars', async (r) => calendars.overview((await me(r)).user.id));
+  app.put('/api/calendars/busy', async (r) => { const { user } = await me(r); await calendars.showBusy(user.id, z.object({ on: z.boolean() }).parse(r.body).on); hub.tell([user.id], { t: 'calendar' }); return { ok: true }; });
+  app.post('/api/calendars/busy', async (r) => {
+    const { user } = await me(r), b = z.object({ people: z.array(id).max(50, 'Baobab can compare the times of 50 people.'), from: z.number().int(), to: z.number().int(), zone: z.string().refine(isZone, 'This time zone is not known.'), not: id.nullable().default(null) }).refine((x) => x.to > x.from && x.to - x.from <= 62 * 86_400_000, 'Ask for two months at most.').parse(r.body); limiter.hit(`busy:${user.id}`, 300, 600);
+    return { people: await calendars.busy(user.id, b.people, b.from, b.to, b.zone, b.not) };
+  });
   app.get('/api/calendars/:id/events', async (r) => calendars.events((await me(r)).user.id, at(r, 'id'), z.object({ since: z.coerce.number().int().min(0).default(0) }).parse(r.query).since));
   app.put('/api/calendars/:id', async (r) => { const { user } = await me(r), b = z.object({ name: name.default(''), color, team: id.nullable().default(null) }).refine((x) => x.team || x.name, 'Give the calendar a name.').parse(r.body); write(user.id); await calendars.create(user.id, at(r, 'id'), b.name, b.color, b.team); await tell(at(r, 'id')); return { ok: true }; });
   app.patch('/api/calendars/:id', async (r) => { const { user } = await me(r), b = z.object({ name: name.min(1, 'Give the calendar a name.').optional(), color: color.optional(), hidden: z.boolean().optional() }).parse(r.body); write(user.id); await calendars.change(user.id, at(r, 'id'), b); if (b.name === undefined) hub.tell([user.id], { t: 'calendar' }); else await tell(at(r, 'id')); return { ok: true }; });
