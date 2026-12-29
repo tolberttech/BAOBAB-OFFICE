@@ -27,6 +27,8 @@ export async function forget(doc: PDFDocument, gone: PDFPage[]): Promise<void> {
 
 /** Words that can be found, chosen and read aloud, but are not seen. The place is where their line begins, in points from the bottom left. */
 export interface Unseen { text: string; x: number; y: number; size: number; width: number; /** Degrees against the clock. */ angle: number }
+/** Programs that read a PDF expect the letters as they stand on the page, from left to right, and turn Arabic or Hebrew round themselves. */
+const visual = (s: string) => { const all = [...s]; return /\p{Script=Arabic}|\p{Script=Hebrew}/u.test(s) ? all.reverse() : all; };
 /** Letters of any script: each is a sign without a picture that only says which letter it stands for. */
 export class UnseenFont {
   private codes = new Map<string, number>(); private refs: PDFRef[] = []; private doc: PDFDocument; private ids: string[] = [];
@@ -34,7 +36,7 @@ export class UnseenFont {
   write(page: PDFPage, words: Unseen[]) {
     const out: string[] = ['q BT 3 Tr'], used = new Set<number>(), n = (v: number) => String(Math.round(v * 1000) / 1000);
     for (const w of words) {
-      const letters = [...w.text]; if (!letters.length || w.size <= 0 || w.width <= 0) continue; const a = (w.angle * Math.PI) / 180, cos = n(Math.cos(a)), sin = n(Math.sin(a));
+      const letters = visual(w.text); if (!letters.length || w.size <= 0 || w.width <= 0) continue; const a = (w.angle * Math.PI) / 180, cos = n(Math.cos(a)), sin = n(Math.sin(a));
       out.push(`${n((w.width / (letters.length * 0.5 * w.size)) * 100)} Tz ${cos} ${sin} ${n(-Math.sin(a))} ${cos} ${n(w.x)} ${n(w.y)} Tm`); let font = -1, run = ''; const end = () => { if (run) out.push(`<${run}> Tj`); run = ''; };
       for (const l of letters) { let c = this.codes.get(l); if (c === undefined) this.codes.set(l, c = this.codes.size); const f = Math.floor(c / 200); if (f !== font) { end(); font = f; used.add(f); out.push(`/Unseen${f} ${n(w.size)} Tf`); } run += ((c % 200) + 1).toString(16).padStart(2, '0'); }
       end();

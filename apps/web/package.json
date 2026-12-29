@@ -11,10 +11,18 @@
   "dependencies": {
     "@baobab/calendar": "^0.1.0",
     "@baobab/docs": "^0.1.0",
+    "@baobab/forms": "^0.1.0",
     "@baobab/sheets": "^0.1.0",
     "@baobab/slides": "^0.1.0",
-    "@baobab/forms": "^0.1.0",
     "@fontsource/stix-two-math": "^6.0.0",
+    "@tesseract.js-data/afr": "^1.0.0",
+    "@tesseract.js-data/amh": "^1.0.0",
+    "@tesseract.js-data/ara": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/fra": "^1.0.0",
+    "@tesseract.js-data/por": "^1.0.0",
+    "@tesseract.js-data/swa": "^1.0.0",
+    "@tesseract.js-data/yor": "^1.0.0",
     "@tiptap/core": "^3.35.3",
     "@tiptap/extension-collaboration": "^3.35.3",
     "@tiptap/extension-collaboration-caret": "^3.35.3",
@@ -38,6 +46,8 @@
     "qrcode-generator": "^2.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "tesseract.js": "^7.0.0",
+    "tesseract.js-core": "^7.0.0",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.33"
   }

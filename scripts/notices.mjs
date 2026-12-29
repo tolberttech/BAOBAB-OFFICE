@@ -22,5 +22,5 @@ const refused = [...seen].filter(([name, { licence }]) => !allowed(name, licence
 if (refused.length) { console.error('These licences have not been approved for a product that is sold. Check them before shipping:\n' + refused.map(([n, { licence }]) => `  ${n}: ${licence}`).join('\n')); process.exit(1); }
 const listed = [...seen].filter(([, { build }]) => !build);
 const out = listed.sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, { licence, text }]) => `${'='.repeat(80)}\n${name}  (${licence})\n\n${text || 'The package contains no licence file; its package.json names the licence above.'}\n`).join('\n');
-writeFileSync('THIRD_PARTY_NOTICES.txt', `Baobab Office contains the following open-source software. Made by: npm run notices\nBuilds of a package for one kind of computer carry the licence of that package.\n\n${out}`);
+writeFileSync('THIRD_PARTY_NOTICES.txt', `Baobab Office contains the following open-source software. Made by: npm run notices\nBuilds of a package for one kind of computer carry the licence of that package.\nThe letters of the languages in @tesseract.js-data come from the Tesseract project (tessdata_best), under the Apache License 2.0, which is printed under tesseract.js.\n\n${out}`);
 console.log(`${listed.length} packages`);

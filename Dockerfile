@@ -10,7 +10,7 @@ COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 RUN npm ci --no-audit --no-fund
 COPY . .
-RUN npm run build && npm prune --omit=dev --workspace @baobab/server --no-audit --no-fund
+RUN npm run build && npm prune --omit=dev --workspace @baobab/server --no-audit --no-fund && rm -rf node_modules/@tesseract.js-data node_modules/tesseract.js node_modules/tesseract.js-core
 
 # Ubuntu 24.04 for its LibreOffice 24.2, the version the PDF tests run with.
 FROM ubuntu:24.04

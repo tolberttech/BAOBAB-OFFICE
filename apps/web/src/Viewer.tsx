@@ -1,9 +1,9 @@
 /** An uploaded file: looking at it, its versions, and for PDF files also changing them. */
-import { ArrowLeft, Cloud, CloudOff, Download, FileUp, HardDriveDownload, History, Pencil, RotateCcw, Star, UserPlus } from 'lucide-react';
+import { ArrowLeft, Cloud, CloudOff, Download, FileUp, HardDriveDownload, History, Pencil, RotateCcw, ScanText, Star, UserPlus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { pickFile, isOffice } from './actions.ts';
 import { api, ApiError, messageOf, type FileInfo, type User } from './api.ts';
-import { contentOf, hereOf, keepHere, patchFile, replaceContent, upload } from './drive.ts';
+import { contentOf, hereOf, keepHere, lookOf, patchFile, replaceContent, upload } from './drive.ts';
 import { Share } from './editor/Share.tsx';
 import { folderPath, openUploaded } from './Files.tsx';
 import { ReadingNotice, Sorry, Splash, Title } from './Frame.tsx';
@@ -11,11 +11,12 @@ import { size, t, when } from './i18n.ts';
 import { keepInfo, local } from './local.ts';
 import { outbox, uploads } from './outbox.ts';
 import { go } from './router.ts';
+import { PictureWords } from './ReadWords.tsx';
 import { Shown } from './Shown.tsx';
 import { Button, Dialog, download, IconButton, toast } from './ui/kit.tsx';
 
 export default function Viewer({ file, user }: { file: string; user: User }) {
-  const [info, setInfo] = useState<FileInfo | null>(null), [here, setHere] = useState<Blob | null>(null), [state, setState] = useState<'loading' | 'ready' | 'gone' | 'away'>('loading'), [online, setOnline] = useState(true), [kept, setKept] = useState(false), [share, setShare] = useState(false), [panel, setPanel] = useState(false), [version, setVersion] = useState(''), [dirty, setDirty] = useState(false), [leaving, setLeaving] = useState(false);
+  const [info, setInfo] = useState<FileInfo | null>(null), [here, setHere] = useState<Blob | null>(null), [state, setState] = useState<'loading' | 'ready' | 'gone' | 'away'>('loading'), [online, setOnline] = useState(true), [kept, setKept] = useState(false), [share, setShare] = useState(false), [panel, setPanel] = useState(false), [version, setVersion] = useState(''), [dirty, setDirty] = useState(false), [leaving, setLeaving] = useState(false), [words, setWords] = useState(false);
   const moving = useSyncExternalStore(uploads.subscribe, uploads.list).find((m) => m.file === file), pending = useSyncExternalStore(outbox.subscribe, outbox.pending);
   const load = useCallback(async () => {
     const d = await local(); setKept(!!(await d.get('kept', file))); const waits = !!(await d.get('uploads', `${file}/content`)), known = await d.get('files', file);
@@ -42,13 +43,14 @@ export default function Viewer({ file, user }: { file: string; user: User }) {
         <IconButton label={info.starred ? t('Remove star') : t('Star')} active={info.starred} className="star" onClick={() => void run(() => patchFile(file, { starred: !info.starred }))}><Star /></IconButton>
         <span className="saved" role="status" data-state={dirty ? 'saving' : away || !online ? 'offline' : 'saved'}>{dirty || away || !online ? <CloudOff /> : <Cloud />}<span>{dirty ? t('Not saved yet') : away ? (moving.state === 'failed' ? t(moving.message ?? '') : online ? t('Sending…') : t('Offline. Saved on this device')) : online ? t('Saved') : t('Offline')}</span></span><span className="space" />
         {isOffice(name) && <Button look="gold" icon={<Pencil />} onClick={() => void openUploaded(user, info).catch(fail)}>{t('Open to edit')}</Button>}
-        <IconButton label={t('Keep on this device')} active={kept} onClick={() => void run(() => keepHere(info, !kept), kept ? t('No longer kept on this device.') : t('Kept on this device. It opens without a connection.'))}><HardDriveDownload /></IconButton><IconButton label={t('Versions')} active={panel} onClick={() => setPanel(!panel)}><History /></IconButton><IconButton label={t('Download')} onClick={() => void save()}><Download /></IconButton><Button look="primary" icon={<UserPlus />} onClick={() => setShare(true)}>{t('Share')}</Button></header>
+        {lookOf(name) === 'picture' && <IconButton label={t('Words in this picture')} onClick={() => setWords(true)}><ScanText /></IconButton>}<IconButton label={t('Keep on this device')} active={kept} onClick={() => void run(() => keepHere(info, !kept), kept ? t('No longer kept on this device.') : t('Kept on this device. It opens without a connection.'))}><HardDriveDownload /></IconButton><IconButton label={t('Versions')} active={panel} onClick={() => setPanel(!panel)}><History /></IconButton><IconButton label={t('Download')} onClick={() => void save()}><Download /></IconButton><Button look="primary" icon={<UserPlus />} onClick={() => setShare(true)}>{t('Share')}</Button></header>
       {!edit && <ReadingNotice info={info} />}
       <div className="viewer-body"><main><Shown key={source.key} name={name} size={info.size ?? 0} url={`/api/files/${file}/content?show`} here={source.here} load={() => contentOf(info)} onDownload={() => void save()}
         pdf={{ editable: edit, by: user.name, onDirty: setDirty, onSave: async (b) => { await replaceContent(info, new Blob([b as Uint8Array<ArrayBuffer>], { type: 'application/pdf' })); await load(); }, onTake: async (b, what) => { await upload(user.name, [{ file: new File([b as Uint8Array<ArrayBuffer>], `${info.title.replace(/\.pdf$/i, '')} (${what === 'black' ? t('blacked out') : t('pages')}).pdf`, { type: 'application/pdf' }), path: [] }], info.folder ?? null); toast(what === 'black' ? t('Done: “{name}” is next to this one. Nothing is left under its black places.', { name: `${info.title.replace(/\.pdf$/i, '')} (${t('blacked out')}).pdf` }) : t('The chosen pages are a new file now, next to this one.')); } }}>
         {isOffice(name) && <Button look="gold" icon={<Pencil />} onClick={() => void openUploaded(user, info).catch(fail)}>{t('Open to edit')}</Button>}</Shown></main>
         {panel && <aside className="side-panel" aria-label={t('Versions')}><h2>{t('Versions')}</h2>{edit && <Button icon={<FileUp />} onClick={() => void renew()}>{t('Upload a new version')}</Button>}{online ? <History2 file={file} now={info.content ?? ''} edit={edit} onUse={(id) => void run(async () => { await api('POST', `/files/${file}/uploads/${id}/use`); await load(); setVersion(crypto.randomUUID()); }, t('This is the file as it was. The later version is kept in the list.'))} /> : <p className="hint">{t('Versions are kept on the server. Connect to see them.')}</p>}</aside>}</div>
       {leaving && <Dialog title={t('Leave without saving?')} onClose={() => setLeaving(false)}><p>{t('Your changes to this PDF are not saved yet.')}</p><footer><Button look="danger" onClick={() => go(home)}>{t('Leave and lose them')}</Button><Button look="primary" onClick={() => setLeaving(false)}>{t('Stay')}</Button></footer></Dialog>}
+      {words && <PictureWords load={() => (here ? Promise.resolve(here) : contentOf(info))} name={info.title} user={user} folder={info.folder ?? null} onClose={() => setWords(false)} />}
       {share && <Share target={{ file }} path={`/f/${file}`} title={info.title} user={user} role={info.role} onClose={() => { setShare(false); void load(); }} />}
     </div>
   );

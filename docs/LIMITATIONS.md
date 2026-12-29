@@ -77,12 +77,13 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - Files over 400 KB show an icon instead of a small picture in the list, to save data.
 - Sharing, moving, copying and making folders need a connection. Uploading, renaming and making documents do not.
 - Files are in the database of the server. The limit is 1 GB for each person unless the operator changes it.
-- Words are found inside uploaded PDF, Word, Excel, PowerPoint and text files up to 50 MB, and in each the first 200 000 letters. Not in pictures and scans, in files locked with a password, in older Office files (.doc, .xls, .ppt) and OpenDocument files. For uploads the search needs a connection, except for their names.
+- Words are found inside uploaded PDF, Word, Excel, PowerPoint and text files up to 50 MB, and in each the first 200 000 letters. Not in pictures, in scans whose words were not read yet (open the PDF and use “Read the words in scans”), in files locked with a password, in older Office files (.doc, .xls, .ppt) and OpenDocument files. For uploads the search needs a connection, except for their names.
 
 ## PDF
 
 - A signature is a drawing on the page, not a digital certificate that proves who signed.
-- Text that is already in a PDF cannot be rewritten. There is no recognition of words in scans.
+- Text that is already in a PDF cannot be rewritten. 
+- Words in scans and photos are read on the device, in English, French, Portuguese, Swahili, Yoruba, Amharic, Arabic and Afrikaans. Tested with clean print: nearly without mistakes, but in Yoruba some of the marks on letters come out wrong. Real photos with shadows, folds or odd letters give more mistakes, and handwriting is mostly not recognised. Tables become lines of words. A page takes some seconds, longer on an old phone, and the first time a few megabytes are fetched for each language.
 - Blacking out makes a new file. Each page with black on it becomes a picture at 200 dots an inch, so it is larger and its lines are less sharp when printed big. “Black out everywhere” finds text, not words inside pictures or scans, nor names written in another way: look through the pages. Pages without black stay as they were, with what may be hidden in them, such as layers.
 - A PDF with a password can be read but not changed.
 - Letters outside Western European alphabets are put in as a sharp picture, because the built-in PDF font lacks them. They look and print right, but cannot be searched.

@@ -372,7 +372,9 @@ export async function createApp(config: Config, db: Db) {
   // ---- The web app -------------------------------------------------------------------------------------------------
 
   if (existsSync(WEB)) {
-    await app.register(staticFiles, { root: WEB, wildcard: false, preCompressed: true, cacheControl: false, setHeaders: (reply, path) => { reply.header('Cache-Control', /[\\/]assets[\\/]/.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache'); } });
+    await app.register(staticFiles, { root: WEB, wildcard: false, preCompressed: true, cacheControl: false, setHeaders: (reply, path) => { reply.header('Cache-Control', /[\\/]assets[\\/]/.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache');
+      // The program that reads words in scans is WebAssembly. Only its own worker may run that, not the pages of the app.
+      if (/[\\/]ocr[\\/].*worker[^\\/]*$/.test(path)) reply.header('Content-Security-Policy', `${SECURITY['Content-Security-Policy'].replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'")}`); } });
   }
   app.setNotFoundHandler((r, reply) => {
     if (r.method === 'GET' && !r.url.startsWith('/api/') && !/\.\w+$/.test(r.url.split('?')[0]!) && existsSync(WEB)) return reply.header('Cache-Control', 'no-cache').sendFile('index.html');

@@ -15,6 +15,8 @@ const mm = (n: number) => (Math.round(n * 10) / 10).toLocaleString(locale), PX =
 /** Labels and envelopes for a list of people, or the same label many times. What is printed stands ready in the page while this is open, so that Ctrl+P prints it too. */
 export function Labels({ list, font, onClose }: { list: MergeList | null; font: string; onClose: () => void }) {
   const [c, setC] = useState(FIRST), [words, setWords] = useState(list ? addressFrom(list.columns) : ''), [from, setFrom] = useState(1), [shown, setShown] = useState(0), [full, setFull] = useState<number[]>([]), area = useRef<HTMLTextAreaElement>(null), out = useRef<HTMLDivElement>(null), known = useRef(false);
+  // The list may still be read when this opens: its address goes in as long as nobody wrote anything.
+  useEffect(() => { if (list) setWords((was) => was || addressFrom(list.columns)); }, [list]);
   useEffect(() => { void (async () => { const kept = (await (await local()).get('meta', KEY)) as { value: Partial<Choice> } | undefined; known.current = true; if (kept?.value) setC({ ...FIRST, ...kept.value }); })(); }, []);
   const set = (part: Partial<Choice>) => { const next = { ...c, ...part }; setC(next); setShown(0); if (known.current) void local().then((d) => d.put('meta', { key: KEY, value: next })); };
   const labels = c.what === 'labels', sheet = c.sheet === 'own' ? c.own : LABELS[c.sheet] ?? LABELS['L7160']!, wrong = labels ? wrongSheet(sheet) : null, per = wrong ? 1 : sheet.cols * sheet.rows, [ew, eh] = ENVELOPES[c.envelope] ?? ENVELOPES.DL!, paper: [number, number] = labels ? sheet.page : [ew, eh], start = Math.min(Math.max(1, Math.round(from) || 1), per);

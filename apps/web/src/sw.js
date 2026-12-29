@@ -1,12 +1,14 @@
 /* The app itself is kept on the device; documents are kept by the app in IndexedDB. Requests to /api always go to the network. */
 const FILES = __FILES__;
+/** Large parts that only some people need. They stay on the device from one version of Baobab to the next, as long as their address is the same. */
+const PARTS = __PARTS__, KEPT = 'parts';
 const CACHE = 'baobab-__VERSION__';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES.map((f) => new Request(f, { cache: f.startsWith('/assets/') ? 'default' : 'reload' })))));
 });
 self.addEventListener('activate', (event) => {
-  event.waitUntil(caches.keys().then((names) => Promise.all(names.filter((n) => n.startsWith('baobab-') && n !== CACHE).map((n) => caches.delete(n)))).then(() => self.clients.claim()));
+  event.waitUntil(caches.keys().then((names) => Promise.all(names.filter((n) => n.startsWith('baobab-') && n !== CACHE).map((n) => caches.delete(n)))).then(() => caches.open(KEPT)).then((c) => c.keys().then((all) => Promise.all(all.filter((r) => !PARTS.some((p) => new URL(r.url).pathname.startsWith(p))).map((r) => c.delete(r))))).then(() => self.clients.claim()));
 });
 self.addEventListener('message', (event) => { if (event.data === 'update') self.skipWaiting(); });
 /* Things that another app shares with Baobab come as a form. They wait here until the page has asked what to do with them. */
@@ -22,12 +24,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method === 'POST' && url.origin === location.origin && url.pathname === '/share') { event.respondWith(arrive(event.request)); return; }
   if (event.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+  if (PARTS.some((p) => url.pathname.startsWith(p))) { event.respondWith(caches.open(KEPT).then((cache) => cache.match(event.request, { ignoreVary: true }).then((hit) => hit ?? fetch(event.request).then((answer) => { if (answer.ok) { const copy = answer.clone(); event.waitUntil(cache.put(event.request, copy)); } return answer; })))); return; }
   const key = event.request.mode === 'navigate' ? '/' : event.request;
-  event.respondWith(caches.open(CACHE).then((cache) => cache.match(key)).then((hit) => hit ?? fetch(event.request).then((answer) => {
-    // Fonts for PDF files stay here once one needed them.
-    if (url.pathname.startsWith('/pdf/') && answer.ok) { const copy = answer.clone(); event.waitUntil(caches.open(CACHE).then((cache) => cache.put(event.request, copy))); }
-    return answer;
-  })));
+  event.respondWith(caches.open(CACHE).then((cache) => cache.match(key)).then((hit) => hit ?? fetch(event.request)));
 });
 // A notice from the server, sealed for this browser. While somebody looks at Baobab the page itself tells.
 self.addEventListener('push', (event) => {

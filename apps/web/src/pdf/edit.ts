@@ -3,7 +3,7 @@
  * A mark stands at a point of the page in the page's own measure (points, upwards), turned by `angle`. Inside, it is drawn from its top left corner,
  * downwards, so the screen and the finished file use the same numbers.
  */
-import { forget } from './clean.ts';
+import { forget, UnseenFont, type Unseen } from './clean.ts';
 import { BlendMode, degrees, LineCapStyle, PDFDocument, PDFHexString, PDFName, PDFString, rgb, StandardFonts, type PDFFont, type PDFPage } from 'pdf-lib';
 
 interface Place { id: string; x: number; y: number; angle: number; w: number; h: number }
@@ -17,7 +17,7 @@ export type Mark = Place & (
   | { kind: 'picture'; asset: string }
   | { kind: 'note'; text: string; by: string });
 /** A page: the `n`th of one of the sources, turned by `turn` more than the page itself says. */
-export interface PageOf { id: string; src: number; n: number; turn: number; marks: Mark[] }
+export interface PageOf { id: string; src: number; n: number; turn: number; marks: Mark[]; /** Words that were read in a scan. */ words?: Unseen[] }
 export interface Work { pages: PageOf[]; /** What was filled in, by the name of the field in the first source. */ values: Record<string, string | boolean> }
 export interface Means { sources: Uint8Array[]; pictures: Map<string, Uint8Array>; /** Draws words in any script as a picture, for letters the built-in font does not have. */ words?: (m: Extract<Mark, { kind: 'text' }>) => Promise<Uint8Array> }
 
@@ -63,10 +63,11 @@ export async function writePdf(work: Work, { sources, pictures, words }: Means):
   }
   const same = final.length === first.length && final.every((p, n) => p === first[n]);
   if (!same) { for (let n = first.length - 1; n >= 0; n--) doc.removePage(n); for (const p of final) doc.addPage(p); await forget(doc, first.filter((p) => !final.includes(p))); }
-  const drawn = new Map<string, Awaited<ReturnType<PDFDocument['embedPng']>>>();
+  const unseen = new UnseenFont(doc), drawn = new Map<string, Awaited<ReturnType<PDFDocument['embedPng']>>>();
   const picture = async (id: string, bytes: Uint8Array) => { if (!drawn.has(id)) drawn.set(id, isPng(bytes) ? await doc.embedPng(bytes) : await doc.embedJpg(bytes)); return drawn.get(id)!; };
   for (const [n, p] of work.pages.entries()) {
     const page = final[n]!; if (p.turn) page.setRotation(degrees((((page.getRotation().angle + p.turn) % 360) + 360) % 360));
+    if (p.words?.length) unseen.write(page, p.words);
     for (const m of p.marks) {
       if (m.kind === 'black') continue;
       const at = { x: m.x, y: m.y, rotate: degrees(m.angle) }, [x, y] = spot(m, 0, m.h), box = { x, y, width: m.w, height: m.h, rotate: degrees(m.angle) };
@@ -83,7 +84,7 @@ export async function writePdf(work: Work, { sources, pictures, words }: Means):
       }
     }
   }
-  doc.setModificationDate(new Date()); doc.setProducer('Baobab Office');
+  unseen.finish(); doc.setModificationDate(new Date()); doc.setProducer('Baobab Office');
   return doc.save();
 }
 
