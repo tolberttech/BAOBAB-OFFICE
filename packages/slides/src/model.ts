@@ -2,6 +2,7 @@
  * The Baobab presentation: a plain description used for versions, templates and file conversion. The live, shared form is in deck.ts.
  * Places and sizes are in units of 1/96 inch, so a wide slide is 1280 by 720. Text sizes are in points.
  */
+import { cleanActing, STILL, type Acting } from './acts.ts';
 import { settle, SIDES, type Axes, type Side } from './lines.ts';
 import { cleanFont, isAssetId, safeLink } from '@baobab/docs';
 
@@ -26,9 +27,7 @@ export type ChartKind = (typeof CHART_KINDS)[number];
 /** The first row names the series, the first column the points. */
 export type ChartGrid = (string | number | null)[][];
 
-export const ENTERS = ['appear', 'fade', 'fly', 'zoom', 'wipe'] as const;
-export type Enter = (typeof ENTERS)[number];
-interface Box { id: string; x: number; y: number; w: number; h: number; /** Degrees, clockwise. */ rot?: number; flipH?: 1; flipV?: 1; role?: Role; /** What it shows, for people who cannot see it. */ alt?: string; /** Part of the background: it stays where it is until someone sets it free. */ fixed?: 1; /** How it comes in while presenting. Without this it is there from the start. */ enter?: Enter; /** At which click, from 1. Things with the same number come together. */ turn?: number; /** One paragraph at each click. */ each?: 1 }
+interface Box extends Acting { id: string; x: number; y: number; w: number; h: number; /** Degrees, clockwise. */ rot?: number; flipH?: 1; flipV?: 1; role?: Role; /** What it shows, for people who cannot see it. */ alt?: string; /** Part of the background: it stays where it is until someone sets it free. */ fixed?: 1; }
 /** A colour that slowly becomes another one. `dir` is where to, in degrees: 0 is to the right, 90 is down. */
 export interface Blend { to: Color; dir: number }
 /** `far` is how far the shadow falls, `dir` where to, in degrees as seen on the slide, `clear` how much shows through. */
@@ -56,8 +55,8 @@ export type Transition = (typeof TRANSITIONS)[number];
 /** `plain` leaves out the decoration of the theme. */
 /** A comment on a slide, on a thing on it, or an answer `to` another comment. */
 export interface Said { id: string; by: string; name: string; at: number; text: string; item?: string; to?: string; done?: 1 }
-export interface Slide { talk?: Said[]; id: string; layout: Layout; bg?: Color; blend?: Blend; plain?: 1; hidden?: 1; transition?: Transition; notes: string; items: Item[] }
-export interface Presentation { meta: { title: string }; size: { w: number; h: number }; theme: Theme; slides: Slide[]; /** Pages with fixed ids that stand behind the slides: see masters.ts. */ masters?: Slide[] }
+export interface Slide { talk?: Said[]; id: string; layout: Layout; bg?: Color; blend?: Blend; plain?: 1; hidden?: 1; transition?: Transition; /** In a show that runs by itself: how many seconds it stays. */ wait?: number; notes: string; items: Item[] }
+export interface Presentation { meta: { title: string; /** After the last slide it begins again. */ loop?: 1 }; size: { w: number; h: number }; theme: Theme; slides: Slide[]; /** Pages with fixed ids that stand behind the slides: see masters.ts. */ masters?: Slide[] }
 
 export const WIDE = { w: 1280, h: 720 }, OLD = { w: 960, h: 720 };
 export const MAX_SLIDES = 1000, MAX_ITEMS = 500, MAX_ROWS = 100, MAX_COLS = 26, MAX_CHART = 200;
@@ -150,15 +149,6 @@ export function slideName(s: Slide): string {
   const texts = s.items.filter((i): i is ShapeItem => i.kind === 'shape' && !isEmptyText(i.text));
   return plain((texts.find((i) => i.role === 'title') ?? texts[0])?.text ?? []).replace(/\s+/g, ' ').trim().slice(0, 100);
 }
-/** What happens at each click while presenting. `para` is one paragraph of the words of a thing. */
-export function stepsOf(s: Pick<Slide, 'items'>): { id: string; para?: number }[][] {
-  const turns = new Map<number, Item[]>(); for (const i of s.items) if (i.enter) turns.set(i.turn ?? 1, [...(turns.get(i.turn ?? 1) ?? []), i]);
-  return [...turns].sort((a, b) => a[0] - b[0]).flatMap(([, items]) => {
-    const steps: { id: string; para?: number }[][] = [[]], at = (n: number) => steps[n] ??= [];
-    for (const i of items) { const said = i.each && i.kind === 'shape' ? i.text.map((p, n) => (p.runs.length ? n : -1)).filter((n) => n >= 0) : []; if (said.length > 1) said.forEach((para, n) => at(n).push({ id: i.id, para })); else at(0).push({ id: i.id }); }
-    return steps;
-  });
-}
 /** How the cells of a table look: the heading in the first colour of the theme, every second row lightly filled. */
 export function cellLook(i: Pick<TableItem, 'head'>, r: number, s: Pick<Slide, 'bg' | 'blend'>, t: Theme): { fill?: Color; color: Color; b: boolean } {
   if (i.head && r === 0) return { fill: 'a1', color: inkOn(t.colors.a1, t), b: true };
@@ -233,7 +223,7 @@ export const assetsOf = (items: readonly Item[]): string[] => [...new Set(items.
 /** `text`, `cols` and `rows` are read by the caller when they live in a shared document. */
 export function cleanItem(raw: unknown): Item | null {
   const r = obj(raw), id = typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), far = 20_000;
-  const box = tidy({ id, x: num(r.x, -far, far, 0), y: num(r.y, -far, far, 0), w: num(r.w, 0, far, 100), h: num(r.h, 0, far, 100), rot: ((num(r.rot, -36_000, 36_000, 0) % 360) + 360) % 360 || undefined, flipH: flag(r.flipH), flipV: flag(r.flipV), role: one(r.role, ROLES), alt: str(r.alt, 1000) || undefined, fixed: flag(r.fixed), enter: one(r.enter, ENTERS), turn: r.enter && typeof r.turn === 'number' ? Math.round(num(r.turn, 1, 500, 1)) : undefined, each: r.enter ? flag(r.each) : undefined }) as Box, lineW = typeof r.lineW === 'number' ? num(r.lineW, 0, 100, 1) : undefined;
+  const box = tidy({ id, x: num(r.x, -far, far, 0), y: num(r.y, -far, far, 0), w: num(r.w, 0, far, 100), h: num(r.h, 0, far, 100), rot: ((num(r.rot, -36_000, 36_000, 0) % 360) + 360) % 360 || undefined, flipH: flag(r.flipH), flipV: flag(r.flipV), role: one(r.role, ROLES), alt: str(r.alt, 1000) || undefined, fixed: flag(r.fixed), ...cleanActing(r) }) as Box, lineW = typeof r.lineW === 'number' ? num(r.lineW, 0, 100, 1) : undefined;
   switch (r.kind) {
     case 'shape': {
       const pad = Array.isArray(r.pad) ? [num(r.pad[0], 0, 500, 10), num(r.pad[1], 0, 500, 5)] as [number, number] : undefined;
@@ -266,14 +256,14 @@ export function cleanTalk(raw: unknown): Said[] | undefined {
 export const threadsOf = (s: Pick<Slide, 'talk'>): Said[][] => (s.talk ?? []).filter((x) => !x.to).map((x) => [x, ...s.talk!.filter((y) => y.to === x.id)]);
 export function cleanSlide(raw: unknown): Slide {
   const r = obj(raw);
-  return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: one(r.layout, LAYOUTS) ?? 'blank', bg: cleanColor(r.bg), blend: cleanBlend(r.blend), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), notes: str(r.notes, 50_000), items: settle((Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null)), talk: cleanTalk(r.talk) }) as Slide;
+  return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: one(r.layout, LAYOUTS) ?? 'blank', bg: cleanColor(r.bg), blend: cleanBlend(r.blend), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), wait: typeof r.wait === 'number' && r.wait > 0 ? Math.round(num(r.wait, 0.5, 3600, 5) * 10) / 10 : undefined, notes: str(r.notes, 50_000), items: settle((Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null)), talk: cleanTalk(r.talk) }) as Slide;
 }
 export const cleanSize = (raw: unknown) => { const r = obj(raw); return { w: Math.round(num(r.w, 200, 6000, WIDE.w)), h: Math.round(num(r.h, 200, 6000, WIDE.h)) }; };
 /** A master page is a slide without notes, comments and movement. */
-export const cleanMaster = (raw: unknown): Slide => { const { id, layout, bg, blend, plain, items } = cleanSlide(raw), l = LAYOUTS.find((x) => id === `master-${x}`) ?? (id === 'master-all' ? 'blank' : layout); return tidy({ id, layout: l, bg, blend, plain, notes: '', items: items.map(({ enter: _a, turn: _b, each: _c, ...i }) => (id === 'master-all' ? tidy({ ...i, role: undefined }) : i) as Item) }) as Slide; };
+export const cleanMaster = (raw: unknown): Slide => { const { id, layout, bg, blend, plain, items } = cleanSlide(raw), l = LAYOUTS.find((x) => id === `master-${x}`) ?? (id === 'master-all' ? 'blank' : layout); return tidy({ id, layout: l, bg, blend, plain, notes: '', items: items.map((i) => tidy({ ...i, ...STILL, ...(id === 'master-all' ? { role: undefined } : {}) }) as Item) }) as Slide; };
 export const cleanMasters = (raw: unknown): Slide[] => ['all', ...LAYOUTS].flatMap((k) => { const s = (Array.isArray(raw) ? raw : []).slice(0, 50).find((x) => obj(x).id === `master-${k}`); return s ? [cleanMaster(s)] : []; });
 export function cleanPresentation(raw: unknown): Presentation {
   const r = obj(raw), theme = cleanTheme(r.theme), size = cleanSize(r.size), slides = (Array.isArray(r.slides) ? r.slides : []).slice(0, MAX_SLIDES).map(cleanSlide);
   for (const s of slides) if (/^master-/.test(s.id)) s.id = newId();
-  const masters = cleanMasters(r.masters); return { meta: { title: str(obj(r.meta).title, 200).trim() || 'Untitled presentation' }, size, theme, slides, ...(masters.length ? { masters } : {}) };
+  const masters = cleanMasters(r.masters); return { meta: { title: str(obj(r.meta).title, 200).trim() || 'Untitled presentation', ...(obj(r.meta).loop ? { loop: 1 as const } : {}) }, size, theme, slides, ...(masters.length ? { masters } : {}) };
 }

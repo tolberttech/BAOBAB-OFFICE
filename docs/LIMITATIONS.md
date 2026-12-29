@@ -18,7 +18,8 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - The table of contents has page numbers in Word after "Update field", but not in the PDF.
 - Footnotes are plain text. Browser printing puts them at the end; Word and PDF put them at the foot of the page.
 - To keep a title above the columns, start a part behind it on the same page. In a document with one part, columns on screen run the length of the document; in PDF, Word and print they run page by page.
-- Mail merge takes up to 2000 people, or 300 for separate files. The list is read from the first sheet and is not stored in the document. It does not send email. There are no labels, envelopes or conditions.
+- Mail merge takes up to 2000 people, or 300 for separate files. The list is read from the first sheet and is not stored in the document. It does not send email, and there are no conditions.
+- Labels and envelopes are printed, or saved as a PDF from the print window, not as a Word file. Eleven usual sheets and five envelopes are known, and any other sheet by its sizes. The positions were measured in the printed PDF, not on paper from a printer. The words of the labels are not kept, only the sheet, the letter size and the sender, on this device.
 - Citations follow five styles for books, articles, web pages and reports; check them against your school's own rules. In Word files they are ordinary text, not Word's own citations.
 - Headers and footers are plain text. When a document is printed from the browser, only the very first page can be a cover, a first number counts only when the first part has it, and left pages are the second, fourth and so on. In PDF and Word all of this works in every part, and pages with even numbers are left pages.
 
@@ -58,7 +59,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - Captions of a video stay in Baobab: they do not go into the PowerPoint file. Playing was checked in Chromium, and the file with python-pptx and LibreOffice, not in PowerPoint.
 - A line hangs on the middle of a side, not on every place PowerPoint offers. Lines with corners have one or two, and do not look for a way around other things.
 - Comments are for people who may change the presentation. Copies of slides leave their comments behind. PowerPoint files get comments in the older form, which every version opens; there a finished conversation comes back as an open one.
-- Things can come in one after the other in five ways. There is no moving along a path, no emphasis, no going out and no timing without a click.
+- A thing can come in, stand out and go away once each on a slide, in five ways each. There is no moving along a path, and things begin together, at a click or right after what came before, not after a pause. A slide that goes on by itself shares its time between its clicks. The PowerPoint form of all this was checked with our own reader, not in PowerPoint.
 - Table cells have one style. A colour can change into one other colour, in one direction. Shadows are for shapes and pictures.
 - The speaker's window works on the same device as the show. Opening it can end the full screen; a button brings it back.
 - Text that is too long for its box becomes smaller, as in PowerPoint, but not by exactly the same amount.
@@ -66,7 +67,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 ## PowerPoint files
 
 - Opens `.pptx`, `.pptm` (without its macros), `.ppsx` and `.potx` itself; `.ppt`, `.pps` and `.odp` by way of LibreOffice, as described under Word files.
-- These are changed or left out on opening, and the person is told each time: animations of other kinds, sound and video, effects other than shadows, colours that change more than once or in rings, SmartArt (it becomes shapes), chart and table styles, embedded files, equations and macros. The original file can always be downloaded again.
+- These are changed or left out on opening, and the person is told each time: animations of other kinds, along a path or with a pause, sound and video, effects other than shadows, colours that change more than once or in rings, SmartArt (it becomes shapes), chart and table styles, embedded files, equations and macros. The original file can always be downloaded again.
 - Tested with a file on PowerPoint's own template made by python-pptx, and by going through LibreOffice and back. **Not tested in Microsoft PowerPoint itself**, which was not available. Try it with your own files before relying on it.
 
 ## Drive
@@ -75,7 +76,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - Files over 400 KB show an icon instead of a small picture in the list, to save data.
 - Sharing, moving, copying and making folders need a connection. Uploading, renaming and making documents do not.
 - Files are in the database of the server. The limit is 1 GB for each person unless the operator changes it.
-- The words inside uploaded files are not searched, only their names.
+- Words are found inside uploaded PDF, Word, Excel, PowerPoint and text files up to 50 MB, and in each the first 200 000 letters. Not in pictures and scans, in files locked with a password, in older Office files (.doc, .xls, .ppt) and OpenDocument files. For uploads the search needs a connection, except for their names.
 
 ## PDF
 

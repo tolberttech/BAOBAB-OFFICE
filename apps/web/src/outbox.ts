@@ -79,10 +79,11 @@ function sendContents(): Promise<void> {
         follow(u.file, { sent });
         if (!complete) for (let n = 0; n * part < blob.size; n++) { if (done.has(n)) continue; if ((await d.get('uploads', u.key))?.hash !== u.hash) { stopped = true; break; } await request('PUT', `${at}/parts/${n}`, blob.slice(n * part, n * part + length(n))); follow(u.file, { sent: (sent += length(n)) }); }
         if (stopped) continue;
-        const [info] = await keepInfo([await api<FileInfo>('POST', `${at}/done`)]) as [FileInfo], kept = await d.get('kept', u.file);
-        // Unless this file is kept here, its room is given back. A newer state that was made meanwhile stays in the queue.
-        if (kept) { if (kept.content && kept.content !== u.hash) await d.delete('blobs', kept.content); await d.put('kept', { id: u.file, at: info.updatedAt, content: u.hash }); } else await d.delete('blobs', u.hash);
-        if ((await d.get('uploads', u.key))?.hash === u.hash) await d.delete('uploads', u.key);
+        const [info] = await keepInfo([await api<FileInfo>('POST', `${at}/done`)]) as [FileInfo], tx = d.transaction(['kept', 'blobs', 'uploads'], 'readwrite'), blobs = tx.objectStore('blobs'), queue = tx.objectStore('uploads'), kept = await tx.objectStore('kept').get(u.file);
+        // Unless this file is kept here, its room is given back. A newer state that was made meanwhile stays in the queue. All in one step, because "Keep on this device" may be pressed right now.
+        if (kept) { if (kept.content && kept.content !== u.hash) void blobs.delete(kept.content); void tx.objectStore('kept').put({ id: u.file, at: info.updatedAt, content: u.hash }); } else void blobs.delete(u.hash);
+        if ((await queue.get(u.key))?.hash === u.hash) void queue.delete(u.key);
+        await tx.done;
         follow(u.file, { sent: blob.size, state: 'done' });
       } catch (error) {
         if (!(error instanceof ApiError) || error.offline || error.status === 429 || error.status === 401 || error.status >= 500) { follow(u.file, { state: 'waiting' }); throw error; }

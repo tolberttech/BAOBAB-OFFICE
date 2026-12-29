@@ -31,7 +31,7 @@ File ids are UUIDs made by the client, so a request can be repeated safely. `→
 
 | Request | Notes |
 | --- | --- |
-| `GET /files?view=&q=&offset=&folder=&sort=` | `view`: recent, mine, shared, starred, trash. `q` searches names and text. With `view=mine`, `folder` is an id or `top`, and the answer has `folders`, `folder` and `path` too. `sort`: updated, name, size. |
+| `GET /files?view=&q=&offset=&folder=&sort=` | `view`: recent, mine, shared, starred, trash. `q` searches names and text, also in uploaded PDF, Office and text files; a file found by its text has `hit`, the words around it. With `view=mine`, `folder` is an id or `top`, and the answer has `folders`, `folder` and `path` too. `sort`: updated, name, size. |
 | `PUT /files/:id` | `{ title, kind?, folder? }`, `kind`: document, spreadsheet, presentation or file. Creates it, or answers with the one you already have. |
 | `GET /files/:id` | → viewer |
 | `PATCH /files/:id` | `{ starred?, trashed?, folder?, title? }`. Trash → owner. `title` only for uploaded files; others hold their own. |

@@ -80,9 +80,12 @@ export function pickFiles(folder = false): Promise<Picked[]> {
 async function fetchHere(f: FileInfo) {
   const d = await local(), at = f.updatedAt;
   if (f.kind === 'file') {
-    if (!f.content || (await d.get('uploads', `${f.id}/content`))) { await d.put('kept', { id: f.id, at, content: (await d.get('kept', f.id))?.content ?? null }); return; }
-    const old = await d.get('kept', f.id); if (old?.content === f.content) return; const blob = await (await request('GET', `/files/${f.id}/content`)).blob();
-    await d.put('blobs', { hash: f.content, blob }); await d.put('kept', { id: f.id, at, content: f.content }); if (old?.content) await d.delete('blobs', old.content); return;
+    // While it waits to be sent its bytes are here, and the queue leaves them when it is done. In one step, because it may be done right now.
+    const tx = d.transaction(['uploads', 'kept'], 'readwrite'), waits = await tx.objectStore('uploads').get(`${f.id}/content`), old = await tx.objectStore('kept').get(f.id); if (waits) void tx.objectStore('kept').put({ id: f.id, at, content: old?.content ?? null }); await tx.done; if (waits) return;
+    // The list may be from before the upload was finished.
+    const now = f.content ? f : (await keepInfo([await api<FileInfo>('GET', `/files/${f.id}`)]))[0]!; if (!now.content) throw new Error(t('This file could not be fetched. Try again when the connection is better.'));
+    if (old?.content === now.content) return; const blob = await (await request('GET', `/files/${f.id}/content`)).blob();
+    await d.put('blobs', { hash: now.content, blob }); await d.put('kept', { id: f.id, at: now.updatedAt, content: now.content }); if (old?.content) await d.delete('blobs', old.content); return;
   }
   const session = new DocSession(f.id);
   try {

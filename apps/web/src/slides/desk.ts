@@ -2,13 +2,17 @@
 import type { Editor } from '@tiptap/core';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
-import { assetsOf, cleanItem, cleanSlide, Deck, facing, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, pageOf, plain, plainMaster, usual, words, type Color, type Item, type Layout, type LineItem, type Look, type MasterPage, type Para, type Presentation, type Run, type ShapeItem, type Slide, type TableItem } from '@baobab/slides';
+import { assetsOf, cleanItem, cleanSlide, Deck, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, pageOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn } from '@baobab/slides';
 import { align, around, type Line } from './place.ts';
 
 export type RunKey = 'b' | 'i' | 'u' | 's';
 /** Things or slides on the clipboard. `file` is where their pictures can be found. */
 export interface Clip { file: string; items?: Item[]; slides?: Slide[] }
 const MARKS: Record<RunKey, string> = { b: 'bold', i: 'italic', u: 'underline', s: 'strike' };
+
+interface Order { self: boolean; keys: string[] }
+/** A thing and what it does. */
+export const keyOf = (p: Part) => `${p.item.id} ${p.does}`;
 
 export class SlideDesk {
   readonly deck: Deck; readonly file: string; editable = false;
@@ -110,21 +114,25 @@ export class SlideDesk {
 
   // ---- The order in which things come in ------------------------------------------------------------------------------------------
 
-  /** Writes the turns anew from a list of groups. */
-  private turns(groups: string[][], more: Record<string, object> = {}) { const parts: Record<string, object> = { ...more }; groups.filter((g) => g.length).forEach((g, n) => { for (const id of g) parts[id] = { ...parts[id], turn: n + 1 }; }); this.set(parts); }
-  get entering(): Item[][] { const m = new Map<number, Item[]>(); for (const i of this.s?.items ?? []) if (i.enter) m.set(i.turn ?? 1, [...(m.get(i.turn ?? 1) ?? []), i]); return [...m].sort((a, b) => a[0] - b[0]).map(([, l]) => l); }
-  enter(how: Item['enter'] | null) {
-    const ids = this.sel, groups = this.entering.map((g) => g.map((i) => i.id)), fresh = ids.filter((id) => !groups.flat().includes(id));
-    if (how === null || how === undefined) this.turns(groups.map((g) => g.filter((id) => !ids.includes(id))), Object.fromEntries(ids.map((id) => [id, { enter: undefined, turn: undefined, each: undefined }])));
-    else this.turns([...groups, ...fresh.map((id) => [id])], Object.fromEntries(ids.map((id) => [id, { enter: how }])));
+  /** What happens, in its order. A thing that comes in and later goes away stands here twice. */
+  get turns(): Turn[] { return turnsOf({ items: this.s?.items ?? [] }); }
+  private get order(): Order[] { return this.turns.map((t) => ({ self: t.self, keys: t.parts.map((p) => keyOf(p)) })); }
+  /** Writes the turns anew. */
+  private write(order: Order[], more: Record<string, object> = {}) { const parts: Record<string, object> = { ...more }; order.filter((g) => g.keys.length).forEach((g, n) => { for (const k of g.keys) { const [id, does] = k.split(' ') as [string, Does], [, turn, self] = FIELDS[does]; parts[id] = { ...parts[id], [turn]: n + 1, [self]: g.self ? 1 : undefined }; } }); this.set(parts); }
+  act(does: Does, how: Enter | Stress | null) {
+    const ids = this.sel, keys = ids.map((id) => `${id} ${does}`), order = this.order, there = order.flatMap((g) => g.keys);
+    if (!how) this.write(order.map((g) => ({ ...g, keys: g.keys.filter((k) => !keys.includes(k)) })), Object.fromEntries(ids.map((id) => [id, { ...Object.fromEntries(FIELDS[does].map((f) => [f, undefined])), ...(does === 'in' ? { each: undefined } : {}) }])));
+    else this.write([...order, ...keys.filter((k) => !there.includes(k)).map((k) => ({ self: false, keys: [k] }))], Object.fromEntries(ids.map((id) => [id, { [FIELDS[does][0]]: how }])));
   }
-  moveTurn(id: string, by: 1 | -1) {
-    const groups = this.entering.map((g) => g.map((i) => i.id)), at = groups.findIndex((g) => g.includes(id)); if (at < 0) return;
-    if (groups[at]!.length > 1) { groups[at] = groups[at]!.filter((x) => x !== id); groups.splice(by < 0 ? at : at + 1, 0, [id]); } else { const to = at + by; if (!groups[to]) return; [groups[at], groups[to]] = [groups[to]!, groups[at]!]; }
-    this.turns(groups);
+  moveTurn(key: string, by: 1 | -1) {
+    const order = this.order, at = order.findIndex((g) => g.keys.includes(key)); if (at < 0) return;
+    if (order[at]!.keys.length > 1) { order[at] = { ...order[at]!, keys: order[at]!.keys.filter((x) => x !== key) }; order.splice(by < 0 ? at : at + 1, 0, { self: false, keys: [key] }); } else { const to = at + by; if (!order[to]) return; [order[at], order[to]] = [order[to]!, order[at]!]; }
+    this.write(order);
   }
-  /** Lets a thing come together with the one before it, or on its own again. */
-  together(id: string) { const groups = this.entering.map((g) => g.map((i) => i.id)), at = groups.findIndex((g) => g.includes(id)); if (at < 0) return; if (groups[at]![0] !== id) { groups[at] = groups[at]!.filter((x) => x !== id); groups.splice(at + 1, 0, [id]); } else if (at) groups.splice(at - 1, 2, [...groups[at - 1]!, ...groups[at]!]); this.turns(groups); }
+  /** Lets a thing move together with the one before it, or on its own again. */
+  together(key: string) { const order = this.order, at = order.findIndex((g) => g.keys.includes(key)); if (at < 0) return; if (order[at]!.keys[0] !== key) { order[at] = { ...order[at]!, keys: order[at]!.keys.filter((x) => x !== key) }; order.splice(at + 1, 0, { self: false, keys: [key] }); } else if (at) order.splice(at - 1, 2, { self: order[at - 1]!.self, keys: [...order[at - 1]!.keys, ...order[at]!.keys] }); this.write(order); }
+  /** Whether a turn waits for a click, or follows by itself. */
+  alone(key: string) { this.write(this.order.map((g) => (g.keys.includes(key) ? { ...g, self: !g.self } : g))); }
 
   // ---- The look of words -----------------------------------------------------------------------------------------------------------
 

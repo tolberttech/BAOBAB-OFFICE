@@ -76,6 +76,12 @@ test('animations and changes between slides go to PowerPoint and come back', asy
     { ...base, id: newId(), transition: 'cover', items: [] }, { ...base, id: newId(), transition: 'zoom', items: [] }, { ...base, id: newId(), items: [] },
   ] });
   const bytes = await exportPptx(p, { asset: async () => null }), back = await importPptx(bytes); assert.deepEqual(back.warnings, []); assert.deepEqual(bare(back.presentation), bare(p));
+  // Coming in, standing out and going away, with a length of their own, by themselves or at a click, in a show that runs by itself.
+  const q = cleanPresentation({ meta: { title: 'Alone', loop: 1 }, size: WIDE, theme: THEMES[0], slides: [
+    { ...base, id: newId(), wait: 4.5, items: [shape({ enter: 'fade', turn: 1, enterSelf: 1, enterPace: 2, stress: 'spin', stressTurn: 3, out: 'fly', outTurn: 5, outPace: 1.5 }), shape({ enter: 'wipe', turn: 2, enterSelf: 1, stress: 'dim', stressTurn: 6 }), shape({ stress: 'grow', stressTurn: 3, stressPace: 0.4, out: 'appear', outTurn: 7, outSelf: 1 }), shape({ enter: 'zoom', turn: 4, enterSelf: 1, out: 'zoom', outTurn: 8 }), shape({ stress: 'pulse', stressTurn: 8, out: 'wipe', outTurn: 9 }), shape({ stress: 'shake', stressTurn: 9, out: 'fade', outTurn: 10, outSelf: 1 })] },
+    { ...base, id: newId(), wait: 2, transition: 'fade', items: [shape({ enter: 'fade', turn: 1, enterSelf: 1, each: 1, text: three, fill: 'a1' })] },
+  ] });
+  const moved = await exportPptx(q, { asset: async () => null }), again = await importPptx(moved); assert.deepEqual(again.warnings, []); assert.deepEqual(bare(again.presentation), bare(q)); const timing = strFromU8(unzipSync(moved)['ppt/slides/slide1.xml']!); for (const m of timing.matchAll(/ grpId="(\d)" nodeType="\w+"/g)) assert.ok(timing.includes(`grpId="${m[1]}"`)); assert.equal((timing.match(/<p:bldP /g) ?? []).length, 13);
   // Every number in the timing belongs to one thing only, and every shape it names is on the slide.
   const xml = strFromU8(unzipSync(bytes)['ppt/slides/slide1.xml']!), ids = [...xml.matchAll(/<p:cTn id="(\d+)"/g)].map((m) => m[1]); assert.equal(new Set(ids).size, ids.length); assert.equal((xml.match(/nodeType="clickEffect"/g) ?? []).length, 6);
   for (const m of xml.matchAll(/spid="(\d+)"/g)) assert.ok(xml.includes(`<p:cNvPr id="${m[1]}"`));

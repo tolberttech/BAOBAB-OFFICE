@@ -141,6 +141,7 @@ export function safeLink(href: unknown): string | null {
 export { compare } from './compare.ts';
 export { CITE_STYLES, cited, cleanSource, readBibtex, SOURCE_KINDS, sourcesOf, type Cited, type CiteStyle, type Run, type Source, type SourceKind } from './cite.ts';
 export { fieldsOf, letterFor, merge, peopleOf, valueOf, type Person } from './merge.ts';
+export { addressFrom, ENVELOPES, LABELS, linesFor, onSheets, wrongSheet, type LabelSheet } from './labels.ts';
 
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
 export type ImageType = (typeof IMAGE_TYPES)[number];

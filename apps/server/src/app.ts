@@ -34,6 +34,7 @@ import { Orgs } from './orgs.ts';
 import { orgRoutes } from './orgs-routes.ts';
 import { newKind } from './opener.ts';
 import { PdfMaker } from './pdf.ts';
+import { UploadWords } from './words.ts';
 import { SheetWorker } from './sheets.ts';
 import { Teams } from './teams.ts';
 import { teamsRoutes } from './teams-routes.ts';
@@ -57,7 +58,7 @@ const SECURITY = {
 };
 
 export async function createApp(config: Config, db: Db) {
-  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), calendars = new Calendars(db, teams, config.secretKey), follow = new Follow(db, calendars, config.secretKey, config.ownNetwork), forms = new Forms(db, files, live, config.secretKey), flows = new Flows(db, files, live, sheets), orgs = new Orgs(db, accounts, config.secretKey), hub = new Hub(), notices = new Notices(db, hub, config.secretKey, config.publicUrl?.startsWith('https:') ? config.publicUrl : 'https://baobab-office.invalid', config.push, (e) => app.log.error(e));
+  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), words = new UploadWords(db, drive), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), calendars = new Calendars(db, teams, config.secretKey), follow = new Follow(db, calendars, config.secretKey, config.ownNetwork), forms = new Forms(db, files, live, config.secretKey), flows = new Flows(db, files, live, sheets), orgs = new Orgs(db, accounts, config.secretKey), hub = new Hub(), notices = new Notices(db, hub, config.secretKey, config.publicUrl?.startsWith('https:') ? config.publicUrl : 'https://baobab-office.invalid', config.push, (e) => app.log.error(e));
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 1024 * 1024, logger: config.logLevel === 'silent' ? false : { level: config.logLevel, redact: ['req.headers.cookie', 'req.headers.authorization'] }, forceCloseConnections: true });
   const COOKIE = config.production ? '__Host-baobab' : 'baobab';
   await app.register(cookie);
@@ -208,7 +209,7 @@ export async function createApp(config: Config, db: Db) {
     return files.access(user.id, file, 'viewer');
   });
   app.delete('/api/files/:id', async (r) => { const { user } = await me(r), file = fileId(r); await files.remove(user.id, file); await live.kick(file, undefined, CLOSE.gone); return { ok: true }; });
-  app.post('/api/files/:id/copy', async (r) => { const { user } = await me(r), file = fileId(r); await files.access(user.id, file, 'viewer'); await live.flush(file); return files.copy(user.id, file); });
+  app.post('/api/files/:id/copy', async (r) => { const { user } = await me(r), file = fileId(r); await files.access(user.id, file, 'viewer'); await live.flush(file); const made = await files.copy(user.id, file); words.poke(); return made; });
 
   app.get('/api/files/:id/people', async (r) => files.people((await me(r)).user.id, fileId(r)));
   app.post('/api/files/:id/people', async (r) => {
@@ -275,9 +276,9 @@ export async function createApp(config: Config, db: Db) {
 
   app.put('/api/files/:id/uploads/:upload', async (r) => { const { user } = await me(r), b = z.object({ name: text(255), size: z.number().int().min(0).max(config.storageLimit) }).parse(r.body); return drive.begin(user.id, fileId(r), upload(r), b.name, b.size); });
   app.put('/api/files/:id/uploads/:upload/parts/:n', { bodyLimit: PART }, async (r) => { const { user } = await me(r); await drive.putPart(user.id, fileId(r), upload(r), z.coerce.number().int().min(0).max(100_000).parse((r.params as { n: string }).n), raw(r)); return { ok: true }; });
-  app.post('/api/files/:id/uploads/:upload/done', async (r) => { const { user } = await me(r), file = fileId(r); await drive.finish(user.id, file, upload(r)); return files.access(user.id, file, 'viewer'); });
+  app.post('/api/files/:id/uploads/:upload/done', async (r) => { const { user } = await me(r), file = fileId(r); await drive.finish(user.id, file, upload(r)); words.poke(); return files.access(user.id, file, 'viewer'); });
   app.get('/api/files/:id/uploads', async (r) => drive.uploads((await me(r)).user.id, fileId(r)));
-  app.post('/api/files/:id/uploads/:upload/use', async (r) => { const { user } = await me(r), file = fileId(r); await drive.useUpload(user.id, file, upload(r)); return files.access(user.id, file, 'viewer'); });
+  app.post('/api/files/:id/uploads/:upload/use', async (r) => { const { user } = await me(r), file = fileId(r); await drive.useUpload(user.id, file, upload(r)); words.poke(); return files.access(user.id, file, 'viewer'); });
   app.get('/api/files/:id/content', async (r, reply) => {
     const { user } = await me(r), f = await files.access(user.id, fileId(r), 'viewer'), c = await drive.content(f.id, z.object({ upload: id.optional() }).parse(r.query).upload);
     if (!c) throw new UserError(404, 'not_found', 'This file has not been uploaded completely yet.'); return sendContent(r, reply, c, f.title);
@@ -340,6 +341,8 @@ export async function createApp(config: Config, db: Db) {
   const sweep = async () => { const done = await orgs.sweep(); for (const f of done.files) await live.kick(f, undefined, CLOSE.gone); for (const c of done.chats) hub.tell(await teams.people(c), { t: 'chats' }); };
   const sweeping = setInterval(() => void sweep().catch((e) => app.log.error(e)), 3600_000).unref(); app.addHook('preClose', async () => { clearInterval(sweeping); clearInterval(bringing); await flows.close(); }); const bring = () => void flows.sweep().catch((e) => app.log.error(e)), bringing = setInterval(bring, 600_000).unref(); app.addHook('onReady', async () => bring());
   calendarRoutes(app, { me, limiter, calendars, follow, hub, notices });
+  // Uploads from before, and those that another server left behind.
+  const seek = setInterval(() => words.poke(), 600_000).unref(); app.addHook('onReady', async () => words.poke()); app.addHook('preClose', async () => { clearInterval(seek); await words.close(); });
   const reread = () => void follow.sweep(async (c) => hub.tell(await calendars.audience(c), { t: 'calendar' })).catch((e) => app.log.error(e)), rereading = setInterval(reread, 300_000).unref(); app.addHook('onReady', async () => reread()); app.addHook('preClose', async () => { clearInterval(rereading); await follow.close(); });
   formsRoutes(app, { me, maybe: async (r) => accounts.session(r.cookies[COOKIE]), limiter, forms, flows, hub, live, sheets, notices, download });
   teamsRoutes(app, { me, limiter, teams, hub, live, files, calls, notices });
@@ -375,7 +378,7 @@ export async function createApp(config: Config, db: Db) {
     return reply.status(404).send({ error: 'not_found', message: 'There is nothing at this address.' });
   });
   app.addHook('preClose', async () => { await live.close(); await notices.close(); hub.close(); limiter.close(); });
-  return { app, accounts, files, live, drive, teams, notices, orgs, flows, follow, sweep, config };
+  return { app, accounts, files, live, drive, teams, notices, orgs, flows, follow, words, sweep, config };
 }
 
 const safeName = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/^\.+/, '').replace(/\s+/g, ' ').trim().slice(0, 150) || 'Untitled';

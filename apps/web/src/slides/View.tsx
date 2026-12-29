@@ -1,7 +1,7 @@
 /** Draws a slide. The editor, the small pictures, the show, the speaker's window and printing all use this, so a slide looks the same everywhere. */
 import { ImagePlus } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useId, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
-import { backOf, behind, cellLook, chartOf, decoration, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, shapePath, SLOTS, usual, type Blend, type ChartItem, type Color, type Item, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
+import { backOf, behind, cellLook, chartOf, decoration, DIMMED, GROWN, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, shapePath, SLOTS, usual, type Blend, type ChartItem, type Color, type Item, type Moment, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
 import { assetUrl } from '../assets.ts';
 import { FALLBACK } from '../fonts.ts';
 import { locale, t } from '../i18n.ts';
@@ -13,6 +13,12 @@ export const css = (c: Color | undefined) => (!c ? 'none' : c.startsWith('#') ? 
 export const ground = (c: Color, blend?: Blend) => (blend ? `linear-gradient(${blend.dir + 90}deg, ${css(c)}, ${css(blend.to)})` : css(c));
 /** A shadow falls the same way however a thing is turned or mirrored. */
 const cast = (i: ShapeItem | PictureItem): string | undefined => { const s = i.shadow; if (!s) return undefined; const a = ((s.dir - (i.rot ?? 0)) * Math.PI) / 180, x = Math.cos(a) * s.far * (i.flipH ? -1 : 1), y = Math.sin(a) * s.far * (i.flipV ? -1 : 1); return `drop-shadow(${x.toFixed(2)}px ${y.toFixed(2)}px ${s.blur / 2}px color-mix(in srgb, ${css(s.color)} ${100 - s.clear}%, transparent))`; };
+/** How a thing looks at one moment of the show. Moves are only for people who have not asked their device for calm; for the others everything is at once as it will be. */
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+export function shown(m: Moment | undefined, style: CSSProperties): { style: CSSProperties; 'data-state'?: string } {
+  if (!m) return { style }; const still = calm.matches, moves = still ? [] : m.moves, hidden = m.hidden || (still && m.moves.at(-1)?.does === 'out');
+  return { 'data-state': hidden ? 'waiting' : m.moves.length ? 'coming' : undefined, style: { ...style, ...(m.grown && !moves.some((x) => x.how === 'grow') ? { scale: GROWN } : {}), ...(m.dimmed && !moves.some((x) => x.how === 'dim') ? { opacity: DIMMED } : {}), ...(moves.length ? { animation: moves.map((x) => `act-${x.does}-${x.how} ${x.how === 'appear' ? 0.01 : x.pace}s ${x.how === 'spin' ? 'linear' : x.does === 'out' ? 'ease-in' : 'cubic-bezier(.2,.8,.3,1)'} ${x.wait}s ${x.does === 'in' ? 'backwards' : 'forwards'}`).join(',') } : {}) } };
+}
 export const family = (f: string) => `"${f}", ${FALLBACK[f] ?? 'sans-serif'}`;
 export const themeVars = (theme: Theme) => Object.fromEntries(SLOTS.map((s) => [`--${s}`, theme.colors[s]])) as CSSProperties;
 export const HINTS: Record<Role, string> = { title: 'Title', subtitle: 'Subtitle', body: 'Text', body2: 'Text', caption: 'Caption', picture: 'Picture' };
@@ -31,9 +37,9 @@ const RunView = ({ r, live }: { r: Run; live?: boolean }) => {
   const style: CSSProperties = { ...lookStyle(r), fontWeight: r.b ? 700 : undefined, fontStyle: r.i ? 'italic' : undefined, textDecoration: [r.u && 'underline', r.s && 'line-through'].filter(Boolean).join(' ') || undefined };
   return r.link ? (live ? <a style={style} href={r.link} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>{r.text}</a> : <span className="link" style={style}>{r.text}</span>) : <span style={style}>{r.text}</span>;
 };
-export function Words({ i, slide, theme, live, state }: { i: ShapeItem; slide: Slide; theme: Theme; live?: boolean; state?: (n: number) => string | undefined }) {
+export function Words({ i, slide, theme, live, state }: { i: ShapeItem; slide: Slide; theme: Theme; live?: boolean; state?: (n: number) => Moment | undefined }) {
   const ref = useRef<HTMLDivElement>(null); useFit(ref, i, slide, theme);
-  return <div ref={ref} className="deck-words" style={wordsStyle(i, slide, theme)}>{i.text.map((p, n) => <p key={n} data-list={p.list} data-level={p.level ?? 0} data-state={state?.(n)} style={paraStyle(p)}>{p.runs.length ? p.runs.map((r, k) => <RunView key={k} r={r} live={live} />) : <br />}</p>)}</div>;
+  return <div ref={ref} className="deck-words" style={wordsStyle(i, slide, theme)}>{i.text.map((p, n) => <p key={n} data-list={p.list} data-level={p.level ?? 0} {...shown(state?.(n), paraStyle(p))}>{p.runs.length ? p.runs.map((r, k) => <RunView key={k} r={r} live={live} />) : <br />}</p>)}</div>;
 }
 /** Makes the words of a place smaller when there are too many of them, as PowerPoint does. */
 export function useFit(ref: React.RefObject<HTMLElement | null>, i: ShapeItem, slide: Pick<Slide, 'id' | 'bg' | 'blend'>, theme: Theme) {
@@ -50,11 +56,11 @@ export function useFit(ref: React.RefObject<HTMLElement | null>, i: ShapeItem, s
 // ---- Things -------------------------------------------------------------------------------------------------------------
 
 function useUrl(file: string, asset: string): string | null { const [url, setUrl] = useState<string | null>(null); useEffect(() => { let on = true; setUrl(null); if (asset) void assetUrl(file, asset).then((u) => { if (on) setUrl(u); }); return () => { on = false; }; }, [file, asset]); return url; }
-export function PictureView({ i, file, hints, whole, play, waiting }: { play?: 'try' | 'show'; waiting?: boolean; i: PictureItem; file: string; hints?: boolean; /** Shows the parts that are cut off too, lightly. */ whole?: boolean }) {
+export function PictureView({ i, file, hints, whole, play, waiting, delay }: { play?: 'try' | 'show'; waiting?: boolean; delay?: number; i: PictureItem; file: string; hints?: boolean; /** Shows the parts that are cut off too, lightly. */ whole?: boolean }) {
   const url = useUrl(file, i.asset), [l, tp, r, b] = i.crop ?? [0, 0, 0, 0], style: CSSProperties = { width: `${100 / (1 - l - r)}%`, height: `${100 / (1 - tp - b)}%`, left: `${(-100 * l) / (1 - l - r)}%`, top: `${(-100 * tp) / (1 - tp - b)}%` };
   if (!i.asset) return hints ? <div className="place"><ImagePlus /><span>{t('Click to add a picture')}</span></div> : null;
   const still = <>{whole && url && <img className="rest" src={url} alt="" style={style} draggable={false} />}<div className="cut" style={i.shadow ? { filter: cast(i), overflow: i.crop ? undefined : 'visible' } : undefined}>{url ? <img src={url} alt={i.alt ?? ''} style={style} draggable={false} /> : <div className="place" />}</div></>;
-  return i.media ? <MediaView key={i.media.asset} i={i} file={file} name={nameOf(i)} mode={whole ? undefined : play} waiting={waiting} style={style}>{still}</MediaView> : still;
+  return i.media ? <MediaView key={i.media.asset} i={i} file={file} name={nameOf(i)} mode={whole ? undefined : play} waiting={waiting} delay={delay} style={style}>{still}</MediaView> : still;
 }
 function TableView({ i, slide, theme }: { i: TableItem; slide: Slide; theme: Theme }) {
   const size = `${i.size ?? 16}pt`;
@@ -70,7 +76,7 @@ function LineView({ i }: { i: Extract<Item, { kind: 'line' }> }) {
 }
 /** The line along which the colour changes is as long as it is in CSS and PowerPoint: the corners get the pure colours. */
 function Gradient({ id, i }: { id: string; i: ShapeItem }) { const a = (i.blend!.dir * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), l = (Math.abs(i.w * c) + Math.abs(i.h * s)) / 2, x = i.w / 2, y = i.h / 2; return <defs><linearGradient id={id} gradientUnits="userSpaceOnUse" x1={x - c * l} y1={y - s * l} x2={x + c * l} y2={y + s * l}><stop offset="0" stopColor={css(i.fill)} /><stop offset="1" stopColor={css(i.blend!.to)} /></linearGradient></defs>; }
-function ShapeView({ i, slide, theme, live, hide, hints, state }: { i: ShapeItem; slide: Slide; theme: Theme; live?: boolean; hide?: boolean; hints?: boolean; state?: (n: number) => string | undefined }) {
+function ShapeView({ i, slide, theme, live, hide, hints, state }: { i: ShapeItem; slide: Slide; theme: Theme; live?: boolean; hide?: boolean; hints?: boolean; state?: (n: number) => Moment | undefined }) {
   const [px, py] = i.pad ?? [10, 5], drawn = !!i.fill || (!!i.line && i.lineW !== 0), id = useId(), hint = hints && !hide && i.role && isEmptyText(i.text);
   return <>
     {drawn && <svg className="shape" width={i.w} height={i.h} aria-hidden="true" style={{ filter: cast(i), transform: i.flipH || i.flipV ? `scale(${i.flipH ? -1 : 1}, ${i.flipV ? -1 : 1})` : undefined }}>{i.fill && i.blend && <Gradient id={id} i={i} />}<path d={shapePath(i)} fill={i.fill && i.blend ? `url(#${CSS.escape(id)})` : css(i.fill)} fillOpacity={i.clear ? 1 - i.clear / 100 : undefined} stroke={css(i.line)} strokeWidth={i.line ? i.lineW ?? 1 : undefined} strokeDasharray={i.dash && `${(i.lineW ?? 1) * 4} ${(i.lineW ?? 1) * 3}`} strokeLinejoin="round" /></svg>}
@@ -80,11 +86,11 @@ function ShapeView({ i, slide, theme, live, hide, hints, state }: { i: ShapeItem
 export const boxStyle = (i: Item): CSSProperties => ({ left: i.x, top: i.y, width: i.w, height: i.h, transform: i.rot ? `rotate(${i.rot}deg)` : undefined });
 interface Extra { hide?: string | null; hints?: boolean; live?: boolean; cropping?: string | null; /** Whether sounds and videos can be played here, and how. */ play?: 'try' | 'show' }
 /** Which things are not there yet in a show, and which just came. `n` is the number of a paragraph. */
-export type StateOf = (id: string, n?: number) => string | undefined;
+export type StateOf = (id: string, n?: number) => Moment | undefined;
 const ItemView = memo(function ItemView({ i, slide, theme, file, hide, hints, live, cropping, play, state, props }: Extra & { i: Item; slide: Slide; theme: Theme; file: string; state?: StateOf; props?: HTMLAttributes<HTMLDivElement> }) {
   const flip = i.kind === 'line' && (i.flipH || i.flipV) ? ` scale(${i.flipH ? -1 : 1}, ${i.flipV ? -1 : 1})` : i.kind === 'picture' && (i.flipH || i.flipV) ? ` scale(${i.flipH ? -1 : 1}, ${i.flipV ? -1 : 1})` : '', style = boxStyle(i);
-  return <div className="item" data-item={i.id} data-kind={i.kind} data-fixed={i.fixed} data-state={state?.(i.id)} data-enter={i.enter} {...props} style={{ ...style, transform: `${style.transform ?? ''}${flip}` || undefined }}>
-    {i.kind === 'shape' ? <ShapeView i={i} slide={slide} theme={theme} live={live} hide={hide === i.id} hints={hints} state={i.each && state ? (n) => state(i.id, n) : undefined} /> : i.kind === 'picture' ? <PictureView i={i} file={file} hints={hints} whole={cropping === i.id} play={play} waiting={state?.(i.id) === 'waiting'} /> : i.kind === 'line' ? <LineView i={i} /> : i.kind === 'table' ? <TableView i={i} slide={slide} theme={theme} /> : <ChartItemView i={i} />}
+  return <div className="item" data-item={i.id} data-kind={i.kind} data-fixed={i.fixed} {...props} {...shown(state?.(i.id), { ...style, transform: `${style.transform ?? ''}${flip}` || undefined })}>
+    {i.kind === 'shape' ? <ShapeView i={i} slide={slide} theme={theme} live={live} hide={hide === i.id} hints={hints} state={i.each && state ? (n) => state(i.id, n) : undefined} /> : i.kind === 'picture' ? <PictureView i={i} file={file} hints={hints} whole={cropping === i.id} play={play} waiting={state?.(i.id)?.hidden} delay={state?.(i.id)?.moves.find((x) => x.does === 'in')?.wait} /> : i.kind === 'line' ? <LineView i={i} /> : i.kind === 'table' ? <TableView i={i} slide={slide} theme={theme} /> : <ChartItemView i={i} />}
   </div>;
 });
 

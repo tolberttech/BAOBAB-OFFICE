@@ -88,7 +88,7 @@ class Reader {
     const master = links.find((l) => l.type === 'slideMaster')?.target; if (master) this.setTheme(master);
     await this.readMasters(paths); const slides: Slide[] = [];
     for (const path of paths.slice(0, 1000)) slides.push(await this.slide(path));
-    const presentation = cleanPresentation({ meta: { title }, size: this.size, theme: this.theme, slides, masters: this.masters }), masters = changedMasters(presentation); if (masters.length) presentation.masters = masters; else delete presentation.masters;
+    const presentation = cleanPresentation({ meta: { title, ...(find(this.part(this.links(main).find((l) => l.type === 'presProps')?.target ?? ''), 'showPr')?.attrs.loop === '1' ? { loop: 1 } : {}) }, size: this.size, theme: this.theme, slides, masters: this.masters }), masters = changedMasters(presentation); if (masters.length) presentation.masters = masters; else delete presentation.masters;
     return { presentation, assets: this.assets, warnings: [...this.warnings].map((code) => ({ code, message: WARNINGS[code] })) };
   }
 
@@ -192,7 +192,7 @@ class Reader {
     // Lines hang on a thing again when they end at the middle of one of its sides.
     for (const i of done) { const h = i.kind === 'line' && this.held.get(i.id); if (i.kind === 'line' && h) h.forEach((n, k) => { const at = ends(i)[k]!, on = done.find((x) => holds(x) && x.id === numbers.get(n ?? '')?.[0]), side = on && SIDES.find((s) => Math.hypot(sidePoint(on, s)[0] - at[0], sidePoint(on, s)[1] - at[1]) < 3); if (on && side !== undefined) i[k ? 'to' : 'from'] = { id: on.id, side }; }); }
     const talk = links.filter((l) => l.type === 'comments').flatMap((l) => this.talk(l.target, done, numbers));
-    return { ...(talk.length ? { talk } : {}), id: newId(), layout: LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && (back.blend || hex !== hexOf(this.theme.bg, this.theme)) ? (({ color, blend }) => ({ bg: color, ...(blend ? { blend } : {}) }))(this.both(back)) : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
+    const wait = Number(change?.attrs.advTm) / 1000; return { ...(talk.length ? { talk } : {}), ...(wait > 0 ? { wait: Math.min(3600, Math.max(0.5, Math.round(wait * 10) / 10)) } : {}), id: newId(), layout: LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && (back.blend || hex !== hexOf(this.theme.bg, this.theme)) ? (({ color, blend }) => ({ bg: color, ...(blend ? { blend } : {}) }))(this.both(back)) : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
   }
 
   private async tree(e: El | undefined, p: Page, o: { /** The places of a layout, not what is in them. */ places?: boolean; behind?: boolean; builtIn?: boolean; layout?: Page; master?: Page; roles?: { taken: Set<Role> }; /** Which things came from which numbered shape. */ numbers?: Map<string, string[]>; move?: Move; group?: Paint | null }): Promise<Item[]> {

@@ -1,4 +1,4 @@
-import { Building2, CalendarDays, FilePlus2, FileText, FileSpreadsheet, House, ListChecks, LogOut, MessagesSquare, Moon, Presentation, Settings, Upload } from 'lucide-react';
+import { Building2, CalendarDays, FilePlus2, FileSpreadsheet, House, ListChecks, LogOut, MessagesSquare, Moon, Presentation, Settings, Upload } from 'lucide-react';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { TEMPLATES } from '@baobab/docs/templates';
@@ -7,13 +7,22 @@ import { FORM_TEMPLATES } from '@baobab/forms/templates';
 import { SLIDE_TEMPLATES } from '@baobab/slides/templates';
 import { importPicked, newDocument, newForm, newPresentation, newSpreadsheet } from './actions.ts';
 import { api, pathOf, type FileInfo, type User } from './api.ts';
+import { KindIcon } from './Files.tsx';
 import { t } from './i18n.ts';
 import { local } from './local.ts';
 import { go } from './router.ts';
 import { teamStore } from './teams/store.ts';
 import { applyTheme } from './theme.ts';
 
-interface Item { id: string; icon: ReactNode; label: string; note?: string; run: () => void }
+interface Item { id: string; icon: ReactNode; label: string; note?: string | undefined; /** The words around what was found in a file. */ hit?: ReactNode; run: () => void }
+
+/** A line around the first place where the last word stands. Nothing when the title says it already. */
+function place(hit: string | undefined, title: string, query: string): ReactNode {
+  const word = query.match(/[\p{L}\p{N}]+/gu)?.at(-1)?.toLowerCase(); if (!hit || !word || title.toLowerCase().includes(word)) return null;
+  const line = hit.replace(/\s+/g, ' '), low = line.toLowerCase(), at = low.length === line.length ? low.indexOf(word) : -1; if (at < 0) return line;
+  const first = at > 38 ? line.indexOf(' ') + 1 : 0, from = first <= at ? first : 0;
+  return <>{from > 0 && '… '}{line.slice(from, at)}<mark>{line.slice(at, at + word.length)}</mark>{line.slice(at + word.length)}</>;
+}
 
 /** Ctrl+K from anywhere: find a file by any word in it, or start something. */
 export function CommandPalette({ user, onClose, onSignOut }: { user: User; onClose: () => void; onSignOut: () => void }) {
@@ -48,7 +57,7 @@ export function CommandPalette({ user, onClose, onSignOut }: { user: User; onClo
   ];
   const q = query.trim().toLowerCase(), shown = commands.filter((c) => c.label.toLowerCase().includes(q));
   const store = teamStore(user), chats = q ? store.chats.map((c) => ({ id: c.id, icon: <MessagesSquare />, label: store.nameOf(c), note: c.team ? store.team(c.team)?.name : t('Chat'), run: () => go(`/teams/${c.id}`) })).filter((c) => c.label.toLowerCase().includes(q)).slice(0, 5) : [];
-  const items: Item[] = [...chats, ...files.map((f) => ({ id: f.id, icon: f.kind === 'spreadsheet' ? <FileSpreadsheet /> : f.kind === 'presentation' ? <Presentation /> : f.kind === 'form' ? <ListChecks /> : <FileText />, label: f.title, note: f.role === 'owner' ? '' : f.owner, run: () => go(pathOf(f)) })), ...(q ? shown : shown.slice(0, 7))];
+  const items: Item[] = [...chats, ...files.map((f) => ({ id: f.id, icon: <KindIcon file={f} />, label: f.title, hit: place(f.hit, f.title, q), note: f.role === 'owner' ? '' : f.owner, run: () => go(pathOf(f)) })), ...(q ? shown : shown.slice(0, 7))];
   const chosen = Math.min(at, Math.max(0, items.length - 1));
   const choose = (i: Item | undefined) => { if (i) { onClose(); i.run(); } };
   return (
@@ -56,7 +65,7 @@ export function CommandPalette({ user, onClose, onSignOut }: { user: User; onClo
       <input autoFocus role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={items[chosen] && `palette-${items[chosen].id}`} placeholder={t('Find a file, or type what you want to do')} value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }}
         onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setAt((chosen + 1) % items.length); } else if (e.key === 'ArrowUp') { e.preventDefault(); setAt((chosen - 1 + items.length) % items.length); } else if (e.key === 'Enter') { e.preventDefault(); choose(items[chosen]); } }} />
       <ul id="palette-list" role="listbox">
-        {items.map((i, n) => <li key={i.id} id={`palette-${i.id}`} role="option" aria-selected={n === chosen} onMouseMove={() => setAt(n)} onClick={() => choose(i)}>{i.icon}<span>{i.label}</span>{i.note && <small>{i.note}</small>}</li>)}
+        {items.map((i, n) => <li key={i.id} id={`palette-${i.id}`} role="option" aria-selected={n === chosen} onMouseMove={() => setAt(n)} onClick={() => choose(i)}>{i.icon}<span>{i.label}{i.hit && <small>{i.hit}</small>}</span>{i.note && <small>{i.note}</small>}</li>)}
         {!items.length && <li className="none">{t('Nothing found.')}</li>}
       </ul>
     </dialog>

@@ -73,7 +73,7 @@ const useTrack = (words: string | undefined) => { const [url, set] = useState<st
 const clock = (n: number) => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2, '0')}`;
 
 /** `try` while editing: a small button plays it in its place. `show` while presenting: a click anywhere on it does. Without either it only looks like something that can be played. */
-export function MediaView({ i, file, name, mode, waiting, style, children }: { i: PictureItem; file: string; name: string; mode?: 'try' | 'show'; waiting?: boolean; style: CSSProperties; children: ReactNode }) {
+export function MediaView({ i, file, name, mode, waiting, delay, style, children }: { /** Seconds until it is there, when it comes in behind other things. */ delay?: number; i: PictureItem; file: string; name: string; mode?: 'try' | 'show'; waiting?: boolean; style: CSSProperties; children: ReactNode }) {
   const m = i.media!, stage = useContext(OnStage), [wanted, setWanted] = useState(mode === 'show'), [url, setUrl] = useState<string | null>(null), [el, setEl] = useState<HTMLMediaElement | null>(null), [run, setRun] = useState(false), [begun, setBegun] = useState(false), [at, setAt] = useState(0), first = useRef(false), track = useTrack(mode ? i.captions : undefined), said = JSON.stringify(m), live = mode === 'show';
   useEffect(() => { setUrl(null); setEl(null); setBegun(false); if (!wanted || !mode) return; let on = true; void assetUrl(file, m.asset).then((u) => { if (!on) return; if (u) setUrl(u); else { setWanted(false); if (!live) toast(t('This is not on this device yet. Connect to the internet once to fetch it.'), { error: true }); } }); return () => { on = false; }; }, [wanted, file, m.asset, mode, live]);
   // A sound has nothing to show, so it lives outside the page. One that goes on over the next slides may be playing already.
@@ -84,7 +84,7 @@ export function MediaView({ i, file, name, mode, waiting, style, children }: { i
   }, [el, said, stage, i.id, name]);
   useEffect(() => { if (!el) return; const f = () => { setRun(!el.paused); if (!el.paused) setBegun(true); setAt(el.currentTime); }, all = ['play', 'pause', 'timeupdate', 'seeked']; for (const e of all) el.addEventListener(e, f); return () => { for (const e of all) el.removeEventListener(e, f); }; }, [el]);
   // While editing it starts because the button was pressed; in a show when it says so and has come in.
-  useEffect(() => { if (!el || first.current || (live && (!m.auto || waiting))) return; first.current = true; if (el.paused) void el.play().catch(() => { /* Browsers may want a click first. The button is there. */ }); }, [el, live, m.auto, waiting]);
+  useEffect(() => { if (!el || first.current || (live && (!m.auto || waiting))) return; const go = () => { first.current = true; if (el.paused) void el.play().catch(() => { /* Browsers may want a click first. The button is there. */ }); }; if (!live || !delay) { go(); return; } const timer = setTimeout(go, delay * 1000); return () => clearTimeout(timer); }, [el, live, m.auto, waiting, delay]);
   if (!mode) return <>{children}{!m.sound && <span className="plays" aria-hidden="true"><Play /></span>}</>;
   const toggle = () => { if (el) startOrStop(el, m); else setWanted(true); }, from = m.from ?? 0, end = el ? endOf(el, m) : m.len ?? 0;
   return <div className="film" data-run={run} data-begun={begun} data-sound={m.sound} onClick={live ? toggle : undefined}>

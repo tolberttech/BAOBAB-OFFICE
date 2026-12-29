@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/core';
-import { ChevronLeft, ChevronRight, FileSpreadsheet, FileStack, FolderArchive, Table2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileSpreadsheet, FileStack, FolderArchive, Table2, Tags } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { fieldsOf, letterFor, merge, peopleOf, valueOf, type DocumentContent, type Person } from '@baobab/docs';
 import { pickFile } from '../actions.ts';
@@ -10,13 +10,14 @@ import { t } from '../i18n.ts';
 import { go } from '../router.ts';
 import { Button, Dialog, download, IconButton, toast } from '../ui/kit.tsx';
 import { useDocument } from '../Writer.tsx';
+import { Labels } from './Labels.tsx';
 
 export interface MergeList { name: string; columns: string[]; people: Person[] }
 const MOST = 2000, FILES = 300;
 
 /** Mail merge. The list of people stays in this window's memory: it is not stored in the document, because others may be able to open that. */
 export function Merge({ editor, file, user, content, list, onList, person, onPerson }: { editor: Editor; file: string; user: User; content: () => DocumentContent; list: MergeList | null; onList: (l: MergeList) => void; person: number | null; onPerson: (n: number | null) => void }) {
-  const used = useDocument(editor, fieldsOf), [sheets, setSheets] = useState<FileInfo[] | null>(null), [busy, setBusy] = useState(false), [own, setOwn] = useState('');
+  const used = useDocument(editor, fieldsOf), [sheets, setSheets] = useState<FileInfo[] | null>(null), [busy, setBusy] = useState(false), [own, setOwn] = useState(''), [labels, setLabels] = useState(false);
   const people = list?.people ?? [], unknown = list ? used.filter((f) => valueOf(Object.fromEntries(list.columns.map((c) => [c, ''])), f) === undefined) : [];
   useEffect(() => () => onPerson(null), []);
   const take = (name: string, rows: string[][]) => { const l = peopleOf(rows); if (!l.people.length) throw new Error(t('This list has no rows. The first row must hold the names of the columns, with one person in each row below.')); if (l.people.length > MOST) throw new Error(t('This list has more than {n} rows. Divide it into parts.', { n: MOST })); onList({ name, ...l }); onPerson(null); };
@@ -50,6 +51,8 @@ export function Merge({ editor, file, user, content, list, onList, person, onPer
         {now && <div className="row"><IconButton label={t('Previous person')} disabled={!person} onClick={() => onPerson(person! - 1)}><ChevronLeft /></IconButton><span>{t('{n} of {all}', { n: person! + 1, all: people.length })}: <b>{now[list.columns[0]!]}</b></span><IconButton label={t('Next person')} disabled={person === people.length - 1} onClick={() => onPerson(person! + 1)}><ChevronRight /></IconButton></div>}
         <Button look="primary" icon={<FileStack />} disabled={busy || !used.length} onClick={together}>{t('Make one document with all')}</Button><Button icon={<FolderArchive />} disabled={busy || !used.length} onClick={apart}>{t('Download a Word file for each')}</Button>
         {!used.length && <p className="hint">{t('Put at least one field in the text first.')}</p>}</section>}
+      <section><h3>{t('Labels and envelopes')}</h3><p className="hint">{list ? t('One for each person in the list, to the millimetre.') : t('A sheet of labels with the same words, or an envelope. With a list there is one for each person.')}</p><Button icon={<Tags />} onClick={() => setLabels(true)}>{t('Labels and envelopes…')}</Button></section>
+      {labels && <Labels list={list} font={content().meta.font} onClose={() => setLabels(false)} />}
       {sheets && <Dialog title={t('Choose a spreadsheet')} onClose={() => setSheets(null)}>{sheets.length ? <ul className="pick">{sheets.map((f) => <li key={f.id}><button type="button" onClick={() => fromBaobab(f)}><Table2 />{f.title}</button></li>)}</ul> : <p>{t('You have no spreadsheets in Baobab yet.')}</p>}<p className="hint">{t('The first sheet is used.')}</p></Dialog>}
     </div>
   );

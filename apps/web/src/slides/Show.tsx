@@ -1,7 +1,7 @@
 /** Presenting: the show for the room, and a window with notes, the next slide and a clock for the speaker. Both work without a connection. */
-import { ChevronLeft, ChevronRight, CirclePause, CirclePlay, Eraser, Maximize, Minus, MonitorUp, Moon, Pencil, Plus, Pointer, RotateCcw, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CirclePause, CirclePlay, Eraser, Maximize, Minus, MonitorUp, Moon, Pause, Pencil, Play, Plus, Pointer, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { assetsOf, Deck, slideName, stepsOf, type Presentation, type Slide } from '@baobab/slides';
+import { assetsOf, Deck, slideName, lengthOf, momentsAt, playOf, type Presentation, type Slide } from '@baobab/slides';
 import { OpenFile } from '../Frame.tsx';
 import { locale, t } from '../i18n.ts';
 import type { DocSession } from '../session.ts';
@@ -10,32 +10,29 @@ import { assetUrl } from '../assets.ts';
 import { OnStage, Stage, startOrStop } from './Media.tsx';
 import { SlideView, type StateOf } from './View.tsx';
 
-interface At { slide: string; step: number; black: boolean; since: number; over: boolean }
+interface At { slide: string; step: number; black: boolean; since: number; over: boolean; /** How often a show that runs by itself has begun again. */ round?: number }
 type Word = { at: At } | { ask: true } | { go: 'next' | 'back' | 'black' | 'end' } | { to: string } | { ended: true };
 const channel = (file: string) => new BroadcastChannel(`baobab-show-${file}`);
 let opened = 0;
 export const openSpeaker = (file: string) => { opened = Date.now(); if (!window.open(`/p/${file}/speaker`, `speaker-${file}`, 'popup,width=1100,height=760')) toast(t('The browser did not allow a second window. Allow pop-ups for this site and try again.'), { error: true }); };
 
-/** What has come in after `step` clicks. */
-export function stateAt(slide: Slide, step: number): StateOf {
-  const steps = stepsOf(slide), when = new Map<string, number>(); steps.forEach((l, n) => { for (const x of l) { const k = x.para === undefined ? x.id : `${x.id}:${x.para}`; when.set(k, n + 1); if (x.para !== undefined && !when.has(x.id)) when.set(x.id, n + 1); } });
-  return (id, n) => { const w = when.get(n === undefined ? id : `${id}:${n}`); return w === undefined ? undefined : w > step ? 'waiting' : w === step ? 'coming' : undefined; };
-}
+/** What there is to see after `step` clicks. */
+export function stateAt(slide: Slide, step: number): StateOf { const all = momentsAt(slide, step); return (id, n) => all.get(n === undefined ? id : `${id}:${n}`); }
 function useSize(): [number, number] { const [s, set] = useState<[number, number]>([innerWidth, innerHeight]); useEffect(() => { const f = () => set([innerWidth, innerHeight]); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []); return s; }
 
 export function Show({ deck, file, from, onClose, guest }: { /** Someone with a link, who has no speaker window. */ guest?: boolean; deck: Deck; file: string; from: string | null; onClose: (last: string) => void }) {
   useSyncExternalStore(deck.subscribe, () => deck.version);
   const show = deck.read(), slides = useMemo(() => { const l = show.slides.filter((s) => !s.hidden || s.id === from); return l.length ? l : show.slides; }, [show, from]), [at, setAt] = useState<At>(() => ({ slide: from ?? slides[0]?.id ?? '', step: 0, black: false, since: Date.now(), over: false })), [w, h] = useSize();
-  const [stage] = useState(() => new Stage()), root = useRef<HTMLDivElement>(null), now = useRef(at), typed = useRef(''), [before, setBefore] = useState<Slide | null>(null), [tool, setTool] = useState<'pen' | 'laser' | null>(null), [ink, setInk] = useState<Record<string, string[]>>({}), [dot, setDot] = useState<[number, number] | null>(null), [quiet, setQuiet] = useState(false), [isFull, setFull] = useState(true), air = useRef<BroadcastChannel | null>(null), leave = useRef(onClose); leave.current = onClose;
+  const [stage] = useState(() => new Stage()), root = useRef<HTMLDivElement>(null), now = useRef(at), typed = useRef(''), [before, setBefore] = useState<Slide | null>(null), [tool, setTool] = useState<'pen' | 'laser' | null>(null), [held, setHeld] = useState(false), [ink, setInk] = useState<Record<string, string[]>>({}), [dot, setDot] = useState<[number, number] | null>(null), [quiet, setQuiet] = useState(false), [isFull, setFull] = useState(true), air = useRef<BroadcastChannel | null>(null), leave = useRef(onClose); leave.current = onClose;
   const index = Math.max(0, slides.findIndex((s) => s.id === at.slide)), slide = slides[index], scale = Math.min(w / show.size.w, h / show.size.h), list = useRef(slides); list.current = slides; now.current = at;
 
   const move = useCallback((next: Partial<At>) => { const was = now.current; now.current = { ...was, ...next }; if (next.slide && next.slide !== was.slide) { const s = list.current.find((x) => x.id === next.slide); setBefore(s?.transition && !matchMedia('(prefers-reduced-motion: reduce)').matches ? list.current.find((x) => x.id === was.slide) ?? null : null); } setAt(now.current); }, []);
   const end = useCallback(() => { leave.current(now.current.slide); }, []);
   const next = useCallback(() => {
     const { slide: id, step, black, over } = now.current, l = list.current, i = l.findIndex((s) => s.id === id); if (over) return end(); if (black) return move({ black: false });
-    if (l[i] && step < stepsOf(l[i]).length) move({ step: step + 1 }); else if (l[i + 1]) move({ slide: l[i + 1]!.id, step: 0 }); else move({ over: true });
-  }, [move, end]);
-  const back = useCallback(() => { const { slide: id, step, over } = now.current, l = list.current, i = l.findIndex((s) => s.id === id); if (over) move({ over: false }); else if (step > 0) move({ step: step - 1 }); else if (l[i - 1]) move({ slide: l[i - 1]!.id, step: stepsOf(l[i - 1]!).length }); }, [move]);
+    if (l[i] && step < playOf(l[i]).clicks.length) move({ step: step + 1 }); else if (l[i + 1]) move({ slide: l[i + 1]!.id, step: 0 }); else if (deck.read().meta.loop) move({ slide: l[0]!.id, step: 0, round: (now.current.round ?? 0) + 1 }); else move({ over: true });
+  }, [move, end, deck]);
+  const back = useCallback(() => { const { slide: id, step, over } = now.current, l = list.current, i = l.findIndex((s) => s.id === id); if (over) move({ over: false }); else if (step > 0) move({ step: step - 1 }); else if (l[i - 1]) move({ slide: l[i - 1]!.id, step: playOf(l[i - 1]!).clicks.length }); }, [move]);
 
   useEffect(() => {
     root.current?.focus(); const el = root.current!; let gone = false; void el.requestFullscreen?.().catch(() => {});
@@ -46,6 +43,9 @@ export function Show({ deck, file, from, onClose, guest }: { /** Someone with a 
     return () => { gone = true; c.postMessage({ ended: true }); c.close(); document.removeEventListener('fullscreenchange', full); document.removeEventListener('visibilitychange', awake); void lock?.release(); if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); };
   }, [file, move, next, back, end]);
   useEffect(() => { air.current?.postMessage({ at }); }, [at]);
+  // A slide with a time of its own goes on by itself. Its clicks share the time, and what moves may come to its end first.
+  const own = slide?.wait;
+  useEffect(() => { if (!own || !slide || held || at.black || at.over) return; const { opening, clicks } = playOf(slide), moving = lengthOf(at.step ? clicks[at.step - 1] ?? [] : opening), timer = setTimeout(next, Math.max(own / (clicks.length + 1), moving + 0.2) * 1000); return () => clearTimeout(timer); }, [own, slide, held, at, next]);
   useSyncExternalStore(stage.subscribe, () => stage.version); useEffect(() => () => stage.end(), [stage]); useEffect(() => { if (at.over) stage.end(); }, [at.over, stage]);
   // What the next slide shows is fetched before it is needed.
   useEffect(() => { for (const a of assetsOf(slides[index + 1]?.items ?? [])) void assetUrl(file, a); }, [slides, index, file]);
@@ -59,7 +59,7 @@ export function Show({ deck, file, from, onClose, guest }: { /** Someone with a 
     if (/^\d$/.test(k)) { typed.current += k; return; } const n = Number(typed.current); typed.current = ''; e.preventDefault(); e.stopPropagation();
     if (k === 'Enter' && n) { const s = list.current[Math.min(n, list.current.length) - 1]; if (s) move({ slide: s.id, step: 0, over: false, black: false }); }
     else if (['ArrowRight', 'ArrowDown', ' ', 'Enter', 'PageDown', 'n', 'N'].includes(k)) { if ((e.target as HTMLElement).tagName === 'BUTTON' && (k === ' ' || k === 'Enter')) (e.target as HTMLElement).click(); else next(); } else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace', 'p', 'P'].includes(k)) back();
-    else if (k === 'Home') move({ slide: list.current[0]!.id, step: 0, over: false }); else if (k === 'End') move({ slide: list.current.at(-1)!.id, step: 0, over: false }); else if (k === 'b' || k === 'B' || k === '.') move({ black: !now.current.black }); else if (k === 'e' || k === 'E') setInk((o) => ({ ...o, [now.current.slide]: [] })); else if (k === 'Escape') { if (tool) setTool(null); else end(); }
+    else if (k === 'Home') move({ slide: list.current[0]!.id, step: 0, over: false }); else if (k === 'End') move({ slide: list.current.at(-1)!.id, step: 0, over: false }); else if (k === 'b' || k === 'B' || k === '.') move({ black: !now.current.black }); else if (own && (k === 's' || k === 'S')) setHeld((h) => !h); else if (k === 'e' || k === 'E') setInk((o) => ({ ...o, [now.current.slide]: [] })); else if (k === 'Escape') { if (tool) setTool(null); else end(); }
     else if (k === 'Tab') root.current?.querySelector<HTMLElement>('.show-tools button')?.focus();
   };
   const press = (e: React.PointerEvent) => {
@@ -72,7 +72,7 @@ export function Show({ deck, file, from, onClose, guest }: { /** Someone with a 
     <OnStage value={stage}><div ref={root} className={`show${quiet ? ' quiet' : ''}${tool ? ` with-${tool}` : ''}`} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t('Presentation')} onKeyDown={key} onPointerDown={press} onPointerMove={(e) => { if (tool === 'laser') setDot([e.clientX, e.clientY]); }} onContextMenu={(e) => { e.preventDefault(); back(); }}>
       {at.over ? <p className="show-end">{t('The end. Click to close.')}</p> : !at.black && <>
         {before && before.id !== slide.id && <div className={`show-slide leaving out-${slide.transition}`}><SlideView slide={before} show={show} file={file} scale={scale} /></div>}
-        <div key={slide.id} className={`show-slide${before ? ` in-${slide.transition}` : ''}`} onAnimationEnd={(e) => { if (e.target === e.currentTarget) setBefore(null); }}>
+        <div key={`${slide.id} ${at.round ?? 0}`} className={`show-slide${before ? ` in-${slide.transition}` : ''}`} onAnimationEnd={(e) => { if (e.target === e.currentTarget) setBefore(null); }}>
           <SlideView slide={slide} show={show} file={file} scale={scale} state={state} live play="show">{ink[slide.id]?.length ? <svg className="ink" width={show.size.w} height={show.size.h} aria-hidden="true">{ink[slide.id]!.map((d, n) => <path key={n} d={d} />)}</svg> : null}</SlideView>
         </div></>}
       {tool === 'laser' && dot && <span className="laser" style={{ left: dot[0], top: dot[1] }} />}
@@ -81,6 +81,7 @@ export function Show({ deck, file, from, onClose, guest }: { /** Someone with a 
         <IconButton label={t('Back')} onClick={back}><ChevronLeft /></IconButton><span>{index + 1} / {slides.length}</span><IconButton label={t('Next')} onClick={next}><ChevronRight /></IconButton>
         <IconButton label={t('Pen')} active={tool === 'pen'} onClick={() => setTool(tool === 'pen' ? null : 'pen')}><Pencil /></IconButton><IconButton label={t('Pointer')} active={tool === 'laser'} onClick={() => setTool(tool === 'laser' ? null : 'laser')}><Pointer /></IconButton>{!!ink[slide.id]?.length && <IconButton label={t('Wipe the drawing away')} onClick={() => setInk({ ...ink, [slide.id]: [] })}><Eraser /></IconButton>}
         {film && <IconButton label={film.el.paused ? t('Play {name}', { name: film.name }) : t('Pause {name}', { name: film.name })} onClick={() => startOrStop(film.el, film.media)}>{film.el.paused ? <CirclePlay /> : <CirclePause />}</IconButton>}
+        {!!own && <IconButton label={held ? t('Go on by itself') : t('Stay on this slide')} active={held} onClick={() => setHeld(!held)}>{held ? <Play /> : <Pause />}</IconButton>}
         <IconButton label={t('Black screen')} active={at.black} onClick={() => move({ black: !at.black })}><Moon /></IconButton>{!guest && <IconButton label={t('Speaker window')} onClick={() => openSpeaker(file)}><MonitorUp /></IconButton>}{!isFull && <IconButton label={t('Full screen')} onClick={() => void root.current?.requestFullscreen?.().catch(() => {})}><Maximize /></IconButton>}<IconButton label={t('Close')} onClick={end}><X /></IconButton>
       </div>
     </div></OnStage>
@@ -96,7 +97,7 @@ function SpeakerDesk({ session, file }: { session: DocSession; file: string }) {
   const say = (w: Word) => air.current?.postMessage(w);
   useEffect(() => { const key = (e: KeyboardEvent) => { if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).tagName === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) return; const go = ['ArrowRight', 'ArrowDown', ' ', 'Enter', 'PageDown'].includes(e.key) ? 'next' : ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key) ? 'back' : e.key === 'b' ? 'black' : null; if (go) { e.preventDefault(); say({ go }); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, []);
   if (!show) return null; const slides = show.slides.filter((s) => !s.hidden || s.id === at?.slide), i = Math.max(0, slides.findIndex((s) => s.id === at?.slide)), slide = slides[i]; if (!slide) return null;
-  const step = at?.step ?? 0, left = stepsOf(slide).length - step, next = left > 0 ? slide : slides[i + 1], wide = w > 860, main = Math.min((wide ? w * 0.6 : w) - 40, ((h * (wide ? 0.62 : 0.4)) * show.size.w) / show.size.h), side = Math.min((wide ? w * 0.36 : w * 0.45) - 40, 460), gone = Math.max(0, Math.floor(((paused ?? time) - (start ?? time)) / 1000)), two = (n: number) => String(n).padStart(2, '0');
+  const step = at?.step ?? 0, left = playOf(slide).clicks.length - step, next = left > 0 ? slide : slides[i + 1], wide = w > 860, main = Math.min((wide ? w * 0.6 : w) - 40, ((h * (wide ? 0.62 : 0.4)) * show.size.w) / show.size.h), side = Math.min((wide ? w * 0.36 : w * 0.45) - 40, 460), gone = Math.max(0, Math.floor(((paused ?? time) - (start ?? time)) / 1000)), two = (n: number) => String(n).padStart(2, '0');
   return (
     <main className="speaker">
       <header><b role="timer" aria-label={t('Time since the start')}>{Math.floor(gone / 3600) ? `${Math.floor(gone / 3600)}:` : ''}{two(Math.floor(gone / 60) % 60)}:{two(gone % 60)}</b><IconButton label={paused ? t('Go on') : t('Pause the clock')} onClick={() => { if (paused) { setStart((s) => (s ?? 0) + Date.now() - paused); setPaused(null); } else setPaused(Date.now()); }}>{paused ? <CirclePlay /> : <CirclePause />}</IconButton><IconButton label={t('Start the clock again')} onClick={() => { setStart(Date.now()); if (paused) setPaused(Date.now()); }}><RotateCcw /></IconButton><span className="space" /><span>{new Date(time).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</span></header>

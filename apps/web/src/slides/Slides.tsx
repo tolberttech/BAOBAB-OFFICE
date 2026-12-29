@@ -54,7 +54,7 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
   useEffect(() => { const el = area.current; if (!el) return; const o = new ResizeObserver(() => setRoom({ w: el.clientWidth, h: el.clientHeight })); o.observe(el); return () => o.disconnect(); }, [!!s]);
   useEffect(() => { session.awareness.setLocalState({ user: { name: user.name, color: colorOf(user.id) }, ...(s ? { at: { slide: s.id, items: desk.sel.slice(0, 50) } } : {}) }); }, [session, user, s?.id, desk.sel.join()]);
   useEffect(() => { const on = () => flushSync(() => setPaper(want.current)), off = () => { setPaper(null); want.current = 'slides'; }; addEventListener('beforeprint', on); addEventListener('afterprint', off); return () => { removeEventListener('beforeprint', on); removeEventListener('afterprint', off); }; }, []);
-  const pad = room.w < 700 ? 36 : 56, fit = Math.max(0.1, Math.min((room.w - pad) / show.size.w, (room.h - pad) / show.size.h)), scale = zoom ?? fit, was = useRef(false);
+  const pad = innerWidth <= 860 ? 36 : 56, fit = Math.max(0.1, Math.min((room.w - pad) / show.size.w, (room.h - pad) / show.size.h)), scale = zoom ?? fit, was = useRef(false);
   useEffect(() => { if (was.current && !desk.editing && !desk.cell && document.activeElement === document.body) back(); was.current = !!(desk.editing || desk.cell); });
 
   // What was just added or pasted answers to the keys at once.
@@ -62,6 +62,8 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
 
   const print = (p: Paper) => { want.current = p; window.print(); };
   const present = (from: string | null) => { desk.done(); desk.leaveMasters(); if (from && pageOf(from)) from = desk.s?.id ?? null; setShowing({ from }); };
+  // From wherever the focus is: the browser would load the page anew.
+  const begin = useRef(present); begin.current = present; useEffect(() => { const key = (e: globalThis.KeyboardEvent) => { if (e.key !== 'F5' || e.defaultPrevented || e.ctrlKey || e.metaKey) return; e.preventDefault(); if (!document.querySelector('.show')) begin.current(e.shiftKey ? desk.s?.id ?? null : null); }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, [desk]);
   const makePptx = async () => {
     setMaking(true);
     try { const { exportPptx } = await import('@baobab/slides/pptx'); download(new Blob([await exportPptx(desk.deck.read(), { asset: (h) => assetBytes(file, h), author: user.name, fit: (a, b) => fits.get(`${a}:${b}`) }) as Uint8Array<ArrayBuffer>], { type: PPTX }), `${meta.title}.pptx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }

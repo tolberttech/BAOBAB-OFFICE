@@ -48,7 +48,7 @@ function renamed(list: (Omit<Item, 'id'> & { id?: string })[]): Item[] {
 function slideMap(s: Slide, k: string): Map {
   const m: Map = new Y.Map(), items: Map = new Y.Map(), ks = keys(s.items.length);
   m.set('k', k); m.set('layout', s.layout);
-  for (const p of ['bg', 'blend', 'plain', 'hidden', 'transition'] as const) if (s[p]) m.set(p, s[p]);
+  for (const p of ['bg', 'blend', 'plain', 'hidden', 'transition', 'wait'] as const) if (s[p]) m.set(p, s[p]);
   m.set('notes', new Y.Text(s.notes)); m.set('items', items);
   s.items.forEach((i, n) => items.set(i.id, itemMap(i, ks[n]!)));
   // Each comment stands by itself, so that two people can write one at the same moment.
@@ -61,7 +61,7 @@ export function fillDeck(doc: Y.Doc, content: Presentation, origin: unknown = LO
   const c = cleanPresentation(content);
   doc.transact(() => {
     const meta = doc.getMap('meta'), slides = doc.getMap('slides');
-    meta.set('title', c.meta.title); meta.set('size', c.size); meta.set('theme', c.theme);
+    meta.set('title', c.meta.title); if (c.meta.loop) meta.set('loop', 1); else meta.delete('loop'); meta.set('size', c.size); meta.set('theme', c.theme);
     for (const id of [...slides.keys()]) slides.delete(id);
     const ks = keys(c.slides.length), seen = new Set<string>();
     c.slides.forEach((s, n) => { const id = seen.has(s.id) ? newId() : s.id; seen.add(id); slides.set(id, slideMap(s, ks[n]!)); });
@@ -102,7 +102,7 @@ export class Deck {
       if (pageOf(id)) masters.push(s); else slides.push(s);
     }
     const title = this.meta.get('title');
-    return this.now = { meta: { title: typeof title === 'string' && title.trim() ? title.slice(0, 200) : 'Untitled presentation' }, size: cleanSize(this.meta.get('size')), theme: cleanTheme(this.meta.get('theme')), slides, ...(masters.length ? { masters: MASTER_PAGES.flatMap((k) => masters.filter((s) => s.id === masterId(k))) } : {}) };
+    return this.now = { meta: { title: typeof title === 'string' && title.trim() ? title.slice(0, 200) : 'Untitled presentation', ...(this.meta.get('loop') ? { loop: 1 as const } : {}) }, size: cleanSize(this.meta.get('size')), theme: cleanTheme(this.meta.get('theme')), slides, ...(masters.length ? { masters: MASTER_PAGES.flatMap((k) => masters.filter((s) => s.id === masterId(k))) } : {}) };
   };
   slide(id: string): Slide | undefined { const p = this.read(); return (pageOf(id) ? p.masters : p.slides)?.find((s) => s.id === id); }
 
@@ -132,7 +132,7 @@ export class Deck {
     const moving = this.read().slides.filter((s) => ids.includes(s.id)), gone = new Set(ids); if (after !== null && gone.has(after)) return;
     this.run(() => { const [a, b] = this.spot(this.slides, after, gone), ks = keys(moving.length, a, b); moving.forEach((s, n) => this.s(s.id)?.set('k', ks[n])); });
   }
-  setSlide(ids: string[], part: Partial<Pick<Slide, 'bg' | 'blend' | 'plain' | 'hidden' | 'transition'>>) {
+  setSlide(ids: string[], part: Partial<Pick<Slide, 'bg' | 'blend' | 'plain' | 'hidden' | 'transition' | 'wait'>>) {
     // Slides with the background of a master page take its new one.
     const page = ids.length === 1 && pageOf(ids[0]!), more = page && ('bg' in part || 'blend' in part) ? backed(this.read(), page) : [], ground = Object.fromEntries(Object.entries(part).filter(([k]) => k === 'bg' || k === 'blend'));
     this.run(() => { this.put(ids, part); if (more.length) this.put(more, ground); });
@@ -159,6 +159,7 @@ export class Deck {
       for (const i of left) if (i.role && (i.kind === 'shape' ? isEmptyText(i.text) : i.kind === 'picture' && !i.asset)) items.delete(i.id);
     });
   }
+  setLoop(on: boolean) { this.run(() => { if (on) this.meta.set('loop', 1); else this.meta.delete('loop'); }); }
   setTheme(theme: Theme) { this.run(() => this.meta.set('theme', cleanTheme(theme))); }
   setSize(size: { w: number; h: number }) {
     const old = this.read().size, fx = size.w / old.w, fy = size.h / old.h, f = Math.min(fx, fy);

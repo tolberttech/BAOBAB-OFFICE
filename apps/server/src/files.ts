@@ -16,7 +16,7 @@ export type Role = 'owner' | 'editor' | 'viewer';
 export type Made = 'document' | 'spreadsheet' | 'presentation' | 'form';
 /** `file` is anything else: it is kept as it was uploaded. */
 export type Kind = Made | 'file';
-export interface FileInfo { /** The folder it is in, when this person can open that folder. */ folder: string | null; /** The bytes of an upload, and its name when it was uploaded. */ size: number | null; content: string | null; name: string | null; linked: boolean; id: string; kind: Kind; title: string; preview: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null }
+export interface FileInfo { /** The folder it is in, when this person can open that folder. */ folder: string | null; /** The bytes of an upload, and its name when it was uploaded. */ size: number | null; content: string | null; name: string | null; linked: boolean; id: string; kind: Kind; title: string; preview: string; /** The place where the words of a search stand. */ hit?: string; role: Role; owner: string; starred: boolean; shared: boolean; createdAt: string; updatedAt: string; openedAt: string | null; trashedAt: string | null; updatedBy: string | null; original: string | null }
 export type View = 'recent' | 'mine' | 'shared' | 'starred' | 'trash';
 
 export const MAX_ASSET = 15 * 1024 * 1024, /** A sound or a video in a presentation. */ MAX_MEDIA = 50 * 1024 * 1024, MAX_ORIGINAL = 50 * 1024 * 1024, MAX_STATE = 30 * 1024 * 1024;
@@ -28,7 +28,7 @@ const COLUMNS = `f.id, f.kind, f.title, left(f.body, 200) AS preview, f.owner_id
   least(s.role, d.role) AS share_role, CASE WHEN f.owner_id = $1 OR d.role IS NOT NULL THEN f.folder_id END AS folder, c.size::float8 AS size, c.id AS content, c.name AS content_name, EXISTS (SELECT 1 FROM links l WHERE l.file_id = f.id AND (l.expires_at IS NULL OR l.expires_at > now())) AS linked, coalesce(u.starred, false) AS starred, u.opened_at, (EXISTS (SELECT 1 FROM shares x WHERE x.file_id = f.id) OR EXISTS (SELECT 1 FROM message_files x WHERE x.file_id = f.id AND x.role IS NOT NULL) OR (f.folder_id IS NOT NULL AND EXISTS (SELECT 1 FROM folder_shares x WHERE x.folder_id IN (SELECT p.id FROM folder_path(f.folder_id) p)))) AS shared, (SELECT name FROM originals g WHERE g.file_id = f.id) AS original`;
 const FROM = `FROM files f JOIN users o ON o.id = f.owner_id LEFT JOIN users b ON b.id = f.updated_by LEFT JOIN shares_of($1) s ON s.file_id = f.id LEFT JOIN user_files u ON u.file_id = f.id AND u.user_id = $1 LEFT JOIN folders_of($1) d ON d.id = f.folder_id LEFT JOIN contents c ON c.id = f.content_id`;
 const info = (r: Row, me: string): FileInfo => ({
-  folder: r.folder, size: r.size, content: r.content, name: r.content_name, linked: r.linked, id: r.id, kind: r.kind, title: r.title, preview: r.preview, role: r.owner_id === me ? 'owner' : r.share_role, owner: r.owner, starred: r.starred, shared: r.shared,
+  folder: r.folder, size: r.size, content: r.content, name: r.content_name, linked: r.linked, id: r.id, kind: r.kind, title: r.title, preview: r.preview, ...(r.hit ? { hit: r.hit } : {}), role: r.owner_id === me ? 'owner' : r.share_role, owner: r.owner, starred: r.starred, shared: r.shared,
   createdAt: r.created_at, updatedAt: r.updated_at, openedAt: r.opened_at, trashedAt: r.trashed_at, updatedBy: r.updated_by, original: r.original,
 });
 
@@ -64,12 +64,12 @@ export class Files {
       starred: '(f.owner_id = $1 OR least(s.role, d.role) IS NOT NULL) AND u.starred AND f.trashed_at IS NULL', trash: 'f.owner_id = $1 AND f.trashed_at IS NOT NULL AND f.trashed_with IS NULL',
     }[view];
     const params: unknown[] = [user, offset];
-    let match = '', inside = ''; if (folder === null) inside = 'AND f.folder_id IS NULL'; else if (folder) { params.push(folder); inside = `AND f.folder_id = $${params.length}`; }
+    let match = '', inside = '', found = 0; if (folder === null) inside = 'AND f.folder_id IS NULL'; else if (folder) { params.push(folder); inside = `AND f.folder_id = $${params.length}`; }
     // The last word may be half typed, so it also matches the start of longer words.
     const words = search.match(/[\p{L}\p{N}]+/gu)?.slice(0, 12);
-    if (search.trim()) { if (!words) return { files: [], more: false }; params.push(words.map((w, i) => `'${w}'${i === words.length - 1 ? ':*' : ''}`).join(' & ')); match = `AND f.words @@ to_tsquery('simple', $${params.length})`; }
+    if (search.trim()) { if (!words) return { files: [], more: false }; found = params.push(words.at(-1)!.toLowerCase()); params.push(words.map((w, i) => `'${w}'${i === words.length - 1 ? ':*' : ''}`).join(' & ')); match = `AND f.words @@ to_tsquery('simple', $${params.length})`; }
     const order = sort === 'name' ? 'lower(f.title) ASC, f.updated_at' : sort === 'size' ? 'c.size' : view === 'recent' ? 'greatest(u.opened_at, CASE WHEN f.owner_id = $1 THEN f.updated_at END)' : view === 'trash' ? 'f.trashed_at' : 'f.updated_at';
-    const rows = await this.db.query(`SELECT ${COLUMNS} ${FROM} WHERE ${where} ${inside} ${match} ORDER BY ${order} DESC NULLS LAST, f.id LIMIT ${PAGE + 1} OFFSET $2`, params);
+    const rows = await this.db.query(`SELECT ${COLUMNS}${found ? `, (SELECT CASE WHEN n > 0 THEN substr(f.body, greatest(1, n - 40), 200) END FROM (SELECT position($${found} in lower(f.body)) AS n) x) AS hit` : ''} ${FROM} WHERE ${where} ${inside} ${match} ORDER BY ${order} DESC NULLS LAST, f.id LIMIT ${PAGE + 1} OFFSET $2`, params);
     return { files: rows.slice(0, PAGE).map((r) => info(r, user)), more: rows.length > PAGE };
   }
 

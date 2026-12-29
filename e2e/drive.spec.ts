@@ -73,3 +73,11 @@ test('PDFs and pictures are joined into one, and an uploaded Office file opens t
   await page.getByLabel('Choose Lease.pdf').check(); await page.getByLabel('Choose receipt.png').check(); await page.getByRole('button', { name: 'Join as one PDF' }).click(); await item(page, /\+ 1\.pdf/).click(); await expect(page.getByRole('option')).toHaveCount(3); await page.getByRole('button', { name: 'Back to the files' }).click();
   await more(page, 'prices.csv'); await page.getByRole('menuitem', { name: 'Open to edit' }).click(); await expect(page.locator('#cell-1-0')).toHaveText('Rice');
 });
+
+test('an uploaded file is found by the words in it, and the line around them is shown', async ({ page }) => {
+  await register(page); await my(page); await upload(page, [{ ...(await lease()), name: 'contract.pdf' }, text('notes.txt', `${'Many other things first. '.repeat(20)}The well by the baobab tree gives <b>clean</b> water.`)]); await sent(page);
+  const search = async (q: string) => { await page.keyboard.press('Control+k'); await page.getByRole('combobox').fill(q); };
+  await expect(async () => { await search('clean wat'); await expect(page.getByRole('option', { name: /notes\.txt/ })).toBeVisible({ timeout: 1000 }); }).toPass(); const found = page.getByRole('option', { name: /notes\.txt/ });
+  await expect(found.locator('mark')).toHaveText('wat'); await expect(found).toContainText('<b>clean</b> water.'); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/found.png` });
+  await expect(async () => { await page.getByRole('combobox').fill(''); await page.getByRole('combobox').fill('tenant'); await expect(page.getByRole('option', { name: /contract\.pdf/ })).toBeVisible({ timeout: 1000 }); }).toPass(); await page.keyboard.press('Enter'); await expect(page).toHaveURL(/\/f\//);
+});

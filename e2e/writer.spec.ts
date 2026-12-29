@@ -243,8 +243,8 @@ test('the keyboard command window finds words inside documents', async ({ page }
   await page.getByRole('button', { name: 'Home' }).click();
   await page.keyboard.press('Control+k');
   await page.keyboard.type('timetable');
-  await expect(page.getByRole('option', { name: 'Project proposal', exact: true })).toBeVisible();
-  await page.getByRole('option', { name: 'Project proposal', exact: true }).click();
+  const found = page.getByRole('option').filter({ has: page.locator('mark') }); await expect(found).toContainText('Project proposal'); await expect(found.locator('mark')).toHaveText(/timetable/i);
+  await found.click();
   await expect(text(page)).toContainText('timetable');
 });
 
@@ -290,7 +290,7 @@ test('typing with an input method works while changes are tracked', async ({ pag
 
 test('mail merge: a list of people becomes a letter for each', async ({ page }) => {
   await register(page); await blank(page); await title(page, 'Invitation'); await text(page).click(); await page.keyboard.type('Dear ');
-  await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: 'Mail merge…' }).click(); const panel = page.locator('.merge');
+  await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: 'Mail merge, labels, envelopes…' }).click(); const panel = page.locator('.merge');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), panel.getByRole('button', { name: 'From this device…' }).click()]); await chooser.setFiles({ name: 'guests.csv', mimeType: 'text/csv', buffer: Buffer.from('Name,Table\nAma,4\nKofi,7\nEsi,9\n') }); await expect(panel.getByText('3 rows')).toBeVisible();
   await panel.getByRole('button', { name: 'Name', exact: true }).click(); await page.keyboard.type(', you sit at table '); await panel.getByRole('button', { name: 'Table', exact: true }).click(); await expect(text(page)).toHaveText('Dear «Name», you sit at table «Table»');
   await panel.getByLabel('Show the text for one person').check(); await panel.getByRole('button', { name: 'Next person' }).click(); await expect(text(page)).toHaveText('Dear Kofi, you sit at table 7');
@@ -369,4 +369,23 @@ test('a cover without header, left pages with their own, and pages counted from 
     expect(pages).toHaveLength(3); expect(pages[0]).toContain('Accra 2027'); expect(pages[0]).not.toContain('My book'); expect(pages[0]).not.toMatch(/\b5\b/); const [left, right] = /Chapter one/.test(pages[1]!) ? [pages[1]!, pages[2]!] : [pages[2]!, pages[1]!];
     expect(left).toContain('Chapter one'); expect(left).not.toContain('My book'); expect(right).toContain('My book'); expect(pages[1]).toContain('6 / 3'); expect(pages[2]).toContain('7 / 3');
   }
+});
+
+test('labels and envelopes for a list of people stand on the paper to the millimetre', async ({ page }) => {
+  await register(page); await blank(page); await page.getByRole('button', { name: 'Page setup' }).click(); await page.locator('.page-setup').getByLabel('Header').fill('Not on labels'); await page.getByRole('button', { name: 'Insert', exact: true }).click(); await page.getByRole('menuitem', { name: 'Mail merge, labels, envelopes…' }).click(); const panel = page.locator('.merge');
+  const people = ['Ama Mensah,PO Box 7,Accra', 'Kofi Boateng,,Kumasi', ...Array.from({ length: 20 }, (_, i) => `Guest ${i + 1},Road ${i + 1},Tamale`)];
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), panel.getByRole('button', { name: 'From this device…' }).click()]); await chooser.setFiles({ name: 'guests.csv', mimeType: 'text/csv', buffer: Buffer.from(`Name,Address,City\n${people.join('\n')}\n`) }); await panel.getByRole('button', { name: 'Labels and envelopes…' }).click();
+  const d = page.getByRole('dialog', { name: 'Labels and envelopes' }), look = d.locator('.labels-page'); await expect(d.getByLabel('On each label')).toHaveValue('{Name}\n{Address}\n{City}'); await d.getByLabel('Begin at label').fill('3'); await expect(d.getByText('Page 1 of 2')).toBeVisible(); await d.getByLabel('First line in bold').check();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/labels.png` });
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs'), read = async () => { const pdf = await getDocument({ data: new Uint8Array(await page.pdf({ preferCSSPageSize: true })), verbosity: 0 }).promise, out: { w: number; h: number; words: { s: string; x: number; y: number }[] }[] = []; for (let n = 1; n <= pdf.numPages; n++) { const p = await pdf.getPage(n), [, , w, h] = p.view as [number, number, number, number], mm = (v: number) => (v * 25.4) / 72; out.push({ w: Math.round(mm(w)), h: Math.round(mm(h)), words: (await p.getTextContent()).items.flatMap((i) => ('str' in i && i.str.trim() ? [{ s: i.str, x: mm(i.transform[4]), y: mm(h - i.transform[5]) }] : [])) }); } return out; };
+  const sheets = await read(); expect(sheets.map((s) => [s.w, s.h])).toEqual([[210, 297], [210, 297]]); expect(sheets.flatMap((s) => s.words.map((w) => w.s)).join(' ')).not.toContain('Not on labels');
+  // The third place of the first row: 7.25 + 2 × 66 mm from the left, and 3 mm of room inside the label.
+  const ama = sheets[0]!.words.find((w) => w.s.startsWith('Ama'))!; expect(Math.abs(ama.x - 142.25)).toBeLessThan(0.6); expect(ama.y).toBeGreaterThan(15.2); expect(ama.y).toBeLessThan(53); const kofi = sheets[0]!.words.find((w) => w.s === 'Kumasi')!; expect(Math.abs(kofi.x - 10.25)).toBeLessThan(0.6); expect(kofi.y).toBeGreaterThan(53.2);
+  // What does not fit is told. Sizes of one's own are checked.
+  await d.getByLabel('Letter size').fill('40'); await expect(d.getByText(/Too much text/)).toBeVisible(); await d.getByLabel('Letter size').fill('11'); await expect(d.getByText(/Too much text/)).toBeHidden(); await d.getByLabel('Sheet of labels').selectOption('own'); await d.getByLabel('Across', { exact: true }).fill('9'); await expect(d.getByRole('alert')).toContainText('wider than the paper'); await d.getByLabel('Across', { exact: true }).fill('3');
+  await d.getByRole('button', { name: 'Envelopes' }).click(); await d.getByLabel('Sender').fill('Baobab School\nHo'); await expect(look).toContainText('Ama Mensah'); await d.getByRole('button', { name: 'Next page' }).click(); await expect(look.locator('.to p')).toHaveText(['Kofi Boateng', 'Kumasi']);
+  if (process.env.SHOTS) { await page.screenshot({ path: `${process.env.SHOTS}/envelope.png` }); await page.setViewportSize({ width: 390, height: 800 }); await page.waitForTimeout(300); await page.screenshot({ path: `${process.env.SHOTS}/envelope-phone.png` }); }
+  const letters = await read(); expect(letters).toHaveLength(22); expect([letters[0]!.w, letters[0]!.h]).toEqual([220, 110]); expect(letters[1]!.words.map((w) => w.s).join(' ').normalize('NFKC').replace(/ /g, '')).toBe('BaobabSchoolHoKofiBoatengKumasi');
+  // The sheet and the sender are remembered on this device, and the document prints as before.
+  await d.getByRole('button', { name: 'Close' }).first().click(); await expect(page.locator('.labels-paper')).toHaveCount(0); expect((await read()).map((s) => [s.w, s.h])).toEqual([[210, 297]]); await panel.getByRole('button', { name: 'Labels and envelopes…' }).click(); await expect(d.getByLabel('Sender')).toHaveValue('Baobab School\nHo');
 });
