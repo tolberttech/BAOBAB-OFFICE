@@ -24,7 +24,7 @@ import { SlicerView } from './Slicers.tsx';
 import { TimelineView } from './Timeline.tsx';
 import { choosePicture, pictureBytes, PicturePanel, PictureView, putPicture } from './Pictures.tsx';
 import { TableDialog, TablePanel } from './Tables.tsx';
-import { DuplicatesDialog, EntryDialog, LinkDialog, LockDialog, SeekDialog, SparkDialog, SplitDialog, TextsDialog, type Tool } from './Tools.tsx';
+import { AheadDialog, DuplicatesDialog, EntryDialog, LinkDialog, LockDialog, SeekDialog, SparkDialog, SplitDialog, TextsDialog, type Tool } from './Tools.tsx';
 const show = (v: number, nf?: string) => said(plainShow(v, nf), v, nf);
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -183,7 +183,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   }
   const cut = desk.marked; if (cut?.sheet === s.id) marks.push({ q: cut.q, color: '#1d7a46', dashed: true });
   const cells = <CellMenu desk={desk} s={s} onCopy={(c) => void copy(c)} onPaste={(o) => void paste(o)} onSize={setDialog} onComment={comment} />, y = desk.typing, toggle = (p: Panel) => setPanel(panel === p ? null : p);
-  const Asked = dialog && dialog !== 'rows' && dialog !== 'cols' ? { entry: EntryDialog, link: LinkDialog, spark: SparkDialog, duplicates: DuplicatesDialog, split: SplitDialog, seek: SeekDialog, table: TableDialog, lock: LockDialog, texts: TextsDialog }[dialog] : null;
+  const Asked = dialog && dialog !== 'rows' && dialog !== 'cols' ? { entry: EntryDialog, link: LinkDialog, spark: SparkDialog, duplicates: DuplicatesDialog, split: SplitDialog, seek: SeekDialog, table: TableDialog, lock: LockDialog, texts: TextsDialog, ahead: AheadDialog }[dialog] : null;
   const over = (p: Pane) => <>
     {book.charts(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={t('Change the chart {name}', { name: c.title || t(KIND_NAMES[c.kind]) })} least={[160, 120]} zoom={zoom} onOpen={() => setPanel('chart')} onChange={(x) => book.updateChart(s, c.id, x)} onFocusBack={back}>{(w, h) => <ChartView book={book} on={c.on} q={c.q} chart={c} w={w} h={h} />}</OnSheet>)}
     {book.picturesOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={c.alt ? t('Change the picture {name}', { name: c.alt }) : t('Change the picture')} ratio zoom={zoom} onOpen={() => setPanel('picture')} onChange={(x) => book.updatePicture(c.id, x)} onFocusBack={back}>{() => <PictureView file={file} p={c} />}</OnSheet>)}

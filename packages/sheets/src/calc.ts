@@ -5,11 +5,12 @@
 import { FUNCTIONS, attempt, compare, each, grid, isGrid, lookupKey, PLACES, power, spread, toNumber, toText, type Arg, type Context, type Grid } from './functions.ts';
 import { FormulaSyntax, parse, USED, visit, type Ast, type Ref } from './formula.ts';
 import { givesMany, originOf } from './arrays.ts';
-import './pivot.ts';
+import { fromPivot } from './pivot.ts';
 import './more/maths.ts';
 import './more/statistics.ts';
 import './more/money.ts';
 import './more/database.ts';
+import './more/forecast.ts';
 import { groupBy, pivotBy } from './more/groups.ts';
 import { inside, meets, type Rect, type Scalar, type Style } from './model.ts';
 import { writingAs, type Texts } from './texts.ts';
@@ -205,6 +206,8 @@ export class Calculator {
     if (f.kept !== undefined && this.unknown(f.ast)) return f.kept;
     const p = f.sheet.place(f.key); if (!p) return null;
     const v = attempt(() => this.evaluate(f.ast!, f.sheet, p));
+    // The pivot tables of an Excel file come as plain cells; what was read from them stays.
+    if (f.kept !== undefined && isError(v) && v.code === '#REF!' && [...visit(f.ast)].some((x) => x.t === 'call' && x.name === 'GETPIVOTDATA')) return f.kept;
     if (!isGrid(v)) return typeof v === 'number' ? (Number.isFinite(v) ? v + 0 : err('#NUM!')) : v ?? 0; // + 0: there is no “minus nothing”.
     if (v.rows === 1 && v.cols === 1) return v.at(0, 0) ?? 0;
     if (v.rows * v.cols > 200_000) return err('#NUM!');
@@ -322,6 +325,11 @@ export class Calculator {
       case 'GROUPBY': case 'PIVOTBY': {
         const at = name === 'GROUPBY' ? 2 : 3, how = args[at], f = this.lambda(how, s, p); if (!f) throw err('#VALUE!'); const both = how!.t === 'name' ? how!.name === 'PERCENTOF' : how!.t === 'call' && how!.args.length === 3;
         return (name === 'GROUPBY' ? groupBy : pivotBy)(args.map((x, i) => (i === at ? undefined : value(x))), (part, all) => { try { return single(attempt(() => f(both ? [part, all] : [part]))); } catch (e) { if (isError(e)) return e; throw e; } });
+      }
+      case 'GETPIVOTDATA': {
+        if (args.length % 2) return err('#VALUE!'); const at = value(args[1]!); if (!isGrid(at) || !at.on) return err('#REF!'); const t = this.sheets.get(at.on.sheet)!, { r1, c1 } = at.on.q; void at.at(0, 0);
+        const f = t.formulas.get(t.key(r1, c1)) ?? this.filled(t, r1, c1)?.f, ast = f?.ast, there = f && t.place(f.key); if (!f || !there || ast?.t !== 'call' || ast.name !== 'PIVOT') return err('#REF!');
+        return fromPivot(ast.args.map((x) => this.evaluate(x, t, there)), toText(single(value(args[0]!))), Array.from({ length: (args.length - 2) / 2 }, (_, i) => ({ field: toText(single(value(args[2 + i * 2]!))), item: single(value(args[3 + i * 2]!)) })));
       }
       default: return undefined;
     }

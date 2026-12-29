@@ -154,3 +154,14 @@ export function suggest(g: Grid, data: string, isDate: (c: number) => boolean): 
   const words = all.filter((x) => x.t > x.n && x.size > 1).sort((a, b) => a.size - b.size || a.c - b.c)[0], date = all.find((x) => isDate(x.c)), number = all.find((x) => x.n > x.t && !isDate(x.c) && !/\b(id|no|number|year)\b/i.test(names[x.c]!)) ?? all.find((x) => x.n > x.t && !isDate(x.c));
   return { data, rows: words ? [names[words.c]!] : date ? [`${names[date.c]!} (month)`] : [names[0]!], cols: [], values: [number ? { how: 'Sum', field: names[number.c]! } : { how: 'Count', field: names[0]! }], totals: true, subtotals: true, order: 'name', filters: [] };
 }
+
+/** One number of a pivot table: `args` are those of its formula, `wanted` is a value such as "Sales" or "Sum of Sales", and the pairs say of which rows. */
+export function fromPivot(args: Arg[], wanted: string, about: { field: string; item: Value }[]): Value {
+  const [data, rows, cols, values, , ...more] = args; if (!isGrid(data)) throw err('#REF!'); const fields = [...texts(rows), ...texts(cols)].map((f) => f.toLowerCase()), all = texts(values).map(wish), low = wanted.trim().toLowerCase();
+  const value = all.find((v) => (v.own === undefined ? `${v.how} of ${v.field}` : v.field).toLowerCase() === low) ?? all.find((v) => v.field.toLowerCase() === low) ?? (all.length ? undefined : { how: 'Count' as const, field: '' }); if (!value) throw err('#REF!');
+  const filters: { field: string; keep: Value[] }[] = []; for (let i = 0; i + 1 < more.length; i += 2) filters.push({ field: texts(more[i])[0] ?? '', keep: isGrid(more[i + 1]) ? [...each(more[i + 1]!)] : [more[i + 1] as Value] });
+  for (const { field, item } of about) { if (!fields.includes(field.trim().toLowerCase())) throw err('#REF!'); if (isError(item)) throw item; const m = /\((year|quarter|month|week)\)$/i.exec(field.trim()); let v = item; if (m?.[1]!.toLowerCase() === 'month' && typeof v === 'number' && v > 0) { const d = fromSerial(v); v = serial(d.y, d.m, 1); } filters.push({ field: field.trim(), keep: [v] }); }
+  // A share is one of the whole table, so it is the sum here by the sum there.
+  const share = value.how === 'Share', ask = (f: typeof filters) => { const g = pivot(data, [], [], [share ? { ...value, how: 'Sum' } : value], 'no totals', f); return g.at(g.rows - 1, g.cols - 1); }, names = headers(data), sieve = filters.map((f) => sift(data, names, f));
+  let some = false; for (let r = 1; r < data.rows && !some; r++) some = sieve.every((f) => f(r)); if (!some) throw err('#REF!'); const v = ask(filters); if (!share) return v; const whole = ask(filters.slice(0, filters.length - about.length)); return typeof v === 'number' && typeof whole === 'number' && whole ? v / whole : err('#DIV/0!');
+}

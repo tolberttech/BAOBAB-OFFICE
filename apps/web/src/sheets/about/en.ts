@@ -137,6 +137,10 @@ INTERCEPT|Where the line through the points crosses the axis.
 STEYX|How far the points lie from their line.
 FORECAST.LINEAR|What the line through the points says for a new x.
 TREND|Values on the straight line through the points.
+FORECAST.ETS|What comes next, going on with the slope and the seasons so far.
+FORECAST.ETS.CONFINT|How far the forecast may be off, up or down.
+FORECAST.ETS.SEASONALITY|After how many points the ups and downs repeat.
+FORECAST.ETS.STAT|A measure of how well the forecast fits.
 GROWTH|Values on the growth curve through the points.
 LINEST|The straight line that fits the points best, also with several causes, and how good it is.
 LOGEST|The growth curve that fits the points best, and how good it is.
@@ -220,6 +224,8 @@ YIELD|The yearly return of a bond.
 YIELDDISC|The yearly return of a bond sold below its value.
 YIELDMAT|The yearly return of a bond that pays its interest at the end.
 ODDLPRICE|The price of a bond whose last period is shorter or longer.
+ODDFPRICE|The price of a bond whose first period is shorter or longer.
+ODDFYIELD|What a bond with an odd first period earns a year.
 ODDLYIELD|The yearly return of a bond whose last period is shorter or longer.
 ACCRINT|The interest a bond has built up since it was issued.
 ACCRINTM|The interest of a bond that pays it at the end.
@@ -273,6 +279,10 @@ TEXTSPLIT|Splits a text into cells.
 TEXTBEFORE|The text before a word or sign.
 TEXTAFTER|The text after a word or sign.
 LEFT|The first letters of a text.
+BAHTTEXT|An amount written out in Thai words.
+ASC|Makes wide Japanese letters narrow.
+DBCS|Makes narrow Japanese letters wide.
+JIS|The same as DBCS.
 RIGHT|The last letters of a text.
 MID|Letters from the middle of a text.
 LEN|How many letters a text has.
@@ -345,6 +355,7 @@ UNIQUE|Each value once.
 GROUPBY|Adds up a list per group, with totals.
 PIVOTBY|Adds up a list per group, down and across, with totals.
 PIVOT|A pivot table that is always up to date.
+GETPIVOTDATA|One number out of a pivot table, found by its names.
 SEQUENCE|A row of numbers, such as 1, 2, 3.
 RANDARRAY|A range full of random numbers.
 TRANSPOSE|Turns rows into columns.
@@ -454,6 +465,7 @@ NA|The error #N/A, for what is not known.
 TYPE|Which kind of value it is, as a number.
 ERROR.TYPE|Which error it is, as a number.
 CELL|The row, column, name or kind of a cell.
+INFO|Something about the program, such as the number of sheets.
 SHEET|The number of a sheet.
 SHEETS|How many sheets the file has.
 # Older names

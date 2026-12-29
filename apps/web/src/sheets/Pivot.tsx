@@ -30,9 +30,11 @@ export function makePivot(desk: Desk): boolean {
   let alone = q.r1 === 0; for (let r = q.r2 + 1; alone && r <= from.used.r; r++) for (let c = q.c1; c <= q.c2; c++) if (book.has(from, r, c)) alone = false;
   const cols = rangeName({ ...q, r1: 0, r2: 0 }).replace(/\d+/g, ''), range = alone ? (cols.includes(':') ? cols : `${cols}:${cols}`) : rangeName(q), grid = book.calc.grid(from, q);
   const p = suggest(grid, `${quoteSheet(from.name)}!${range}`, (c) => isDateFormat(book.style(from, q.r1 + 1, q.c1 + c).nf) || isDateFormat(book.style(from, q.r1 + 2, q.c1 + c).nf));
-  let id = ''; if (!desk.run(() => book.change(() => { id = book.addSheet(); }))) return false;
+  let id = ''; const done = book.asOne(() => {
+  if (!desk.run(() => book.change(() => { id = book.addSheet(); }))) return false;
   const s = book.sheet(id)!; let n = 1, name = t('Pivot table'); while (book.places.sheetByName(name)) name = `${t('Pivot table')} ${++n}`;
-  book.undo.stopCapturing(); desk.run(() => { book.rename(s, name); book.type(s, 0, 0, `=${pivotText(p)}`); }); widen(desk, s, 0, 0); desk.show(id); desk.select(0, 0); return true;
+  desk.run(() => { book.rename(s, name); book.type(s, 0, 0, `=${pivotText(p)}`); }); widen(desk, s, 0, 0); return true;
+  }); if (!done) return false; desk.show(id); desk.select(0, 0); return true;
 }
 
 export function PivotPanel({ desk, onButtons }: { desk: Desk; onButtons: () => void }) {

@@ -137,6 +137,10 @@ INTERCEPT|L’endroit où la droite des points coupe l’axe.
 STEYX|À quelle distance de leur droite se trouvent les points.
 FORECAST.LINEAR|Ce que la droite des points annonce pour un nouveau x.
 TREND|Des valeurs sur la droite qui passe par les points.
+FORECAST.ETS|La suite probable, d’après la pente et les saisons observées.
+FORECAST.ETS.CONFINT|De combien la prévision peut s’écarter, vers le haut ou le bas.
+FORECAST.ETS.SEASONALITY|Après combien de points les hausses et les baisses se répètent.
+FORECAST.ETS.STAT|Une mesure de la qualité de la prévision.
 GROWTH|Des valeurs sur la courbe de croissance qui passe par les points.
 LINEST|La droite la plus proche des points, même avec plusieurs causes, et sa qualité.
 LOGEST|La courbe de croissance la plus proche des points, et sa qualité.
@@ -220,6 +224,8 @@ YIELD|Le rendement annuel d’une obligation.
 YIELDDISC|Le rendement annuel d’une obligation vendue au-dessous de sa valeur.
 YIELDMAT|Le rendement annuel d’une obligation qui paie ses intérêts à la fin.
 ODDLPRICE|Le prix d’une obligation dont la dernière période est plus courte ou plus longue.
+ODDFPRICE|Le prix d’une obligation dont la première période est plus courte ou plus longue.
+ODDFYIELD|Le rendement annuel d’une obligation dont la première période est irrégulière.
 ODDLYIELD|Le rendement annuel d’une obligation dont la dernière période est plus courte ou plus longue.
 ACCRINT|Les intérêts courus d’une obligation depuis son émission.
 ACCRINTM|Les intérêts d’une obligation qui les paie à la fin.
@@ -273,6 +279,10 @@ TEXTSPLIT|Répartit un texte dans des cellules.
 TEXTBEFORE|Le texte avant un mot ou un signe.
 TEXTAFTER|Le texte après un mot ou un signe.
 LEFT|Les premières lettres d’un texte.
+BAHTTEXT|Un montant écrit en toutes lettres en thaï.
+ASC|Rend étroites les lettres japonaises larges.
+DBCS|Rend larges les lettres japonaises étroites.
+JIS|Identique à DBCS.
 RIGHT|Les dernières lettres d’un texte.
 MID|Des lettres au milieu d’un texte.
 LEN|Le nombre de lettres d’un texte.
@@ -345,6 +355,7 @@ UNIQUE|Chaque valeur une seule fois.
 GROUPBY|Additionne une liste par groupe, avec des totaux.
 PIVOTBY|Additionne une liste par groupe, en lignes et en colonnes, avec des totaux.
 PIVOT|Un tableau croisé dynamique toujours à jour.
+GETPIVOTDATA|Un nombre d’un tableau croisé dynamique, trouvé par ses noms.
 SEQUENCE|Une suite de nombres, comme 1, 2, 3.
 RANDARRAY|Une plage remplie de nombres au hasard.
 TRANSPOSE|Change les lignes en colonnes.
@@ -454,6 +465,7 @@ NA|L’erreur #N/A, pour ce qu’on ne sait pas.
 TYPE|Le genre de valeur, sous forme de nombre.
 ERROR.TYPE|Le genre d’erreur, sous forme de nombre.
 CELL|La ligne, la colonne, le nom ou le genre d’une cellule.
+INFO|Un renseignement sur le programme, comme le nombre de feuilles.
 SHEET|Le numéro d’une feuille.
 SHEETS|Le nombre de feuilles du fichier.
 # Anciens noms

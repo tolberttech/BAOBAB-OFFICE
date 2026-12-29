@@ -6,6 +6,7 @@ export { ownFields, readOwn } from './ownvalue.ts';
 export { addSlicers, isTimeline, OPEN_END, periodsOf, pickSlicer, pickTimeline, slicerState, timelineState, timeUnits, type SlicerItem, type SlicerState, type TimelineState, type TimeUnit } from './slicers.ts';
 export { validName } from './names.ts';
 export { entryText, type Drawn } from './book.ts';
+export { aheadIn, lookAhead, type AheadList } from './ahead.ts';
 export { goalSeek, linkAt, linkFormula, partsOf, removeDuplicates, safeLink, SPARKS, splitText, tidyText, type Spark, type Tidy } from './tools.ts';
 export { FormulaSyntax, placesIn, shift, tokens } from './formula.ts';
 export { fromSerial, nowSerial, serial, CURRENCIES, currencyFormat, dayFirst, isDateFormat, isError, readInput, show, valueText, type Value } from './values.ts';

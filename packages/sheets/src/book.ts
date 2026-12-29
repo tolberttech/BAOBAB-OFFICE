@@ -198,6 +198,8 @@ export class Book {
   tableAt(s: SheetView, r: number, c: number): LiveTable | undefined { return this.tables.find((t) => t.sheet === s && inside(t.q, r, c)); }
   private namesIn(t: LiveTable): TableNames { let n = this.heads.get(t.id); if (!n) this.heads.set(t.id, n = { id: t.id, name: t.name, cols: columnNames(Array.from({ length: t.q.c2 - t.q.c1 + 1 }, (_, i) => this.text(t.sheet, t.q.r1, t.q.c1 + i))).map((name, i) => ({ id: t.sheet.cols[t.q.c1 + i]!, name })) }); return n; }
   /** Inside a larger change: takes in rows, columns and tables that were just added, before the change is finished. */
+  /** Several changes that one Undo takes back together. */
+  asOne<T>(work: () => T): T { const u = this.undo, was = u.captureTimeout; u.stopCapturing(); u.captureTimeout = Infinity; try { return work(); } finally { u.captureTimeout = was; u.stopCapturing(); } }
   flush() { for (const s of this.order) if ((s.y.get('rows') as Y.Array<string>).length !== s.rows.length || (s.y.get('cols') as Y.Array<string>).length !== s.cols.length) this.shape(s); this.readTables(); }
   private raw(y: YSheet, key: string): Raw | undefined {
     const v = map<unknown>(y, 'cells')?.get(key);

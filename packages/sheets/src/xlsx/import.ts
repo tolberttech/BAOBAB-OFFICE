@@ -248,7 +248,7 @@ class Reader {
       let source = textOf(f).trim(); const kind = f.attrs.t, si = f.attrs.si ?? '';
       if (kind === 'shared') { if (source) shared.set(si, { f: source, ...p }); else { const from = shared.get(si); if (from) try { source = shift(from.f, p.r - from.r, p.c - from.c); } catch { source = ''; } } }
       const many = kind === 'array' && (f.attrs.ref ?? '').includes(':'), state = source && kind !== 'dataTable' ? this.readable(source) : 'no';
-      if (state === 'yes' || (state === 'function' && !many)) { out.f = kind === 'array' ? plainer(source) : beside(plainer(source)); const q = many && parseRange(f.attrs.ref!); if (q) spread.push(q); if (state === 'function') { this.warn('functions'); if (value !== undefined) out.c = value; } return out; }
+      if (state === 'yes' || (state === 'function' && !many)) { out.f = kind === 'array' ? plainer(source) : beside(plainer(source)); const q = many && parseRange(f.attrs.ref!); if (q) spread.push(q); if (state === 'function') this.warn('functions'); if ((state === 'function' || /\bGETPIVOTDATA\(/i.test(source)) && value !== undefined) out.c = value; return out; }
       this.warn('formulas');
     }
     if (type === 'e' && typeof value === 'string') { const code = ERROR_CODES.find((e) => e === value); if (code) out.f = code; else out.v = value; } else if (value !== undefined) out.v = value;

@@ -1,13 +1,13 @@
 /** The dialogs for rules about typing, links, small charts, and help with lists and numbers. */
 import './look.css';
 import { useMemo, useState, type ReactNode } from 'react';
-import { address, ENTRY_TESTS, formatted, FormulaSyntax, nowSerial, goalSeek, inputIn, inputOut, limitOut, linkAt, linkFormula, parseAddress, parseRange, partsOf, quoteSheet, rangeName, removeDuplicates, safeLink, SheetError, SPARKS, splitText, writingAs, type EntryKind, type EntryTest, type Rect, type Spark, type Texts } from '@baobab/sheets';
+import { address, aheadIn, colName, ENTRY_TESTS, formatted, FormulaSyntax, nowSerial, goalSeek, inputIn, inputOut, limitOut, linkAt, linkFormula, lookAhead, parseAddress, parseRange, partsOf, quoteSheet, rangeName, removeDuplicates, safeLink, SheetError, SPARKS, splitText, writingAs, type EntryKind, type EntryTest, type Rect, type Spark, type Texts } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { Button, Dialog, Field, toast } from '../ui/kit.tsx';
 import { Drawing } from './Grid.tsx';
 import type { Desk } from './desk.ts';
 
-export type Tool = 'entry' | 'link' | 'spark' | 'duplicates' | 'split' | 'seek' | 'table' | 'lock' | 'texts';
+export type Tool = 'entry' | 'link' | 'spark' | 'duplicates' | 'split' | 'seek' | 'table' | 'lock' | 'texts' | 'ahead';
 interface Props { desk: Desk; onClose: () => void }
 /** Runs something that may be refused, and gives the reason in words. */
 const reason = (work: () => void): string => { try { work(); return ''; } catch (e) { if (!(e instanceof SheetError || e instanceof FormulaSyntax)) throw e; return t(e.message); } };
@@ -106,6 +106,25 @@ export function SeekDialog({ desk, onClose }: Props) {
   return <Form title={t('Find the right number')} onClose={onClose} onSave={save} action={t('Find')} wrong={wrong}>
     <p className="hint">{t('For example: how large may a loan be, if the payment is to be 250 a month?')}</p>
     <Field label={t('The cell with this formula')} autoFocus={!formula} required value={target} onChange={(e) => setTarget(e.target.value)} /><Field label={t('Should give')} autoFocus={formula} required value={want} inputMode="decimal" onChange={(e) => setWant(e.target.value)} /><Field label={t('By changing this cell')} required value={by} onChange={(e) => setBy(e.target.value)} />
+  </Form>;
+}
+
+/** Goes on with a list of numbers on a new sheet, with a chart. */
+export function AheadDialog({ desk, onClose }: Props) {
+  const s = desk.s!, { book } = desk, list = useMemo(() => aheadIn(book, s, desk.q.r1 === desk.q.r2 && desk.q.c1 === desk.q.c2 ? book.region(s, desk.sel.r, desk.sel.c) : book.trim(s, desk.q)), []), known = list ? list.q.r2 - list.q.r1 + (list.named ? 0 : 1) : 0;
+  const [time, setTime] = useState(list?.times[0] ?? 0), [value, setValue] = useState(list?.values[0] ?? 0), [steps, setSteps] = useState(String(Math.min(60, Math.max(3, Math.round(known / 3))))), [sure, setSure] = useState('95'), [wrong, setWrong] = useState('');
+  const name = (c: number) => (list?.named && book.said(s, list.q.r1, c).text) || t('Column {name}', { name: colName(c) }), columns = (label: string, now: number, all: number[], set: (c: number) => void) => <label className="field">{label}<select value={now} onChange={(e) => set(Number(e.target.value))}>{all.map((c) => <option key={c} value={c}>{name(c)}</option>)}</select></label>;
+  if (!list) return <Form title={t('Look ahead')} onClose={onClose} onSave={onClose} action={t('Close')} extra={<span />}><p>{t('Click in a list with dates in one column and numbers in the next, and at least three rows. Then choose this again.')}</p></Form>;
+  const save = () => {
+    const n = Number(steps), p = Number(sure); if (!Number.isInteger(n) || n < 1 || n > 500) { setWrong('Choose from 1 to 500 steps.'); return; } let id = '';
+    const w = time === value ? 'Choose two different columns.' : reason(() => { id = lookAhead(book, s, list, { time, value, steps: n, sure: p / 100 }, { sheet: t('Forecast'), time: t('Time'), value: t('Value'), forecast: t('Forecast'), low: t('At least'), high: t('At most') }); }); if (w) { setWrong(w); return; }
+    onClose(); desk.show(id); desk.select(0, 0);
+  };
+  return <Form title={t('Look ahead')} onClose={onClose} onSave={save} action={t('Make a sheet')} wrong={wrong}>
+    <p className="hint">{t('Makes a new sheet with a chart of what comes next, if the slope and the seasons go on as before. A forecast is not a promise.')}</p>
+    {columns(t('Times'), time, [...list.times], setTime)}{columns(t('Numbers to go on with'), value, [...new Set([...list.values, ...list.times])], setValue)}
+    <div className="pair"><Field label={t('How many steps')} type="number" min={1} max={500} required autoFocus value={steps} onChange={(e) => setSteps(e.target.value)} />
+      <label className="field">{t('How sure the limits are')}<select value={sure} onChange={(e) => setSure(e.target.value)}>{['80', '90', '95', '99'].map((x) => <option key={x} value={x}>{x} %</option>)}</select></label></div>
   </Form>;
 }
 

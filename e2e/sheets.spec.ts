@@ -231,7 +231,7 @@ test('a table: names in formulas, new rows by themselves, totals, and back from 
 test('a phone: tap a cell, tap again to type, and no sideways scrolling of the page', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 380, height: 740 }, hasTouch: true, isMobile: true }), page = await context.newPage(); page.on('pageerror', (e) => { throw e; });
   await register(page); await start(page, 'Shop stock');
-  await cell(page, 'A5').tap(); await expect(page.locator('.text-box.cell')).toHaveCount(0); await cell(page, 'A5').tap(); await page.keyboard.type('Rice'); await page.keyboard.press('Enter'); await expect(cell(page, 'A5')).toHaveText('Rice');
+  await cell(page, 'A5').tap(); await expect(page.locator('.cell-box.cell')).toHaveCount(0); await cell(page, 'A5').tap(); await page.keyboard.type('Rice'); await page.keyboard.press('Enter'); await expect(cell(page, 'A5')).toHaveText('Rice');
   await cell(page, 'B5').tap(); await bar(page).tap(); await page.keyboard.type('12'); await page.keyboard.press('Enter'); await expect(cell(page, 'B5')).toHaveText('12');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true); await context.close();
 });
@@ -350,4 +350,14 @@ test('functions are found by what they do, and the keys of Excel work', async ({
   await go(page, 'B5'); await page.keyboard.press("Control+'"); await expect(bar(page)).toHaveValue('30'); await page.keyboard.press('Enter'); await expect(cell(page, 'B5')).toHaveText('30'); await go(page, 'C1'); await page.keyboard.press('Control+Shift+Semicolon'); await expect(bar(page)).toHaveValue(/^\d\d:\d\d$/); await page.keyboard.press('Escape');
   await go(page, 'A2'); await page.keyboard.press('Control+Alt+Equal'); await expect(cell(page, 'A2')).toHaveText(''); await expect(cell(page, 'A3')).toHaveText('North'); await page.keyboard.press('Control+Alt+Minus'); await expect(cell(page, 'A2')).toHaveText('North'); await page.keyboard.press('Control+Shift+L'); await expect(page.getByRole('button', { name: /^Filter/ }).first()).toBeVisible();
   await page.keyboard.press('Control+g'); await expect(page.getByLabel('Place. Type one to go there')).toBeFocused();
+});
+test('look ahead: a new sheet with a chart goes on with the list', async ({ page }) => {
+  await register(page); await start(page);
+  const at = (i: number) => 200 + 4 * i + [0, 8, 20, 34, 18, 2, -8, -20, -30, -18, -8, 2][i % 12]!, rows = Array.from({ length: 36 }, (_, i) => `${2023 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}-01\t${at(i)}`);
+  await page.locator('.grid-focus').evaluate((el, text) => { const d = new DataTransfer(); d.setData('text/plain', text); el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, ['Month\tSales', ...rows].join('\n')); await go(page, 'A3');
+  const dialog = page.getByRole('dialog'), open = async () => { await page.getByRole('button', { name: 'Data tools', exact: true }).click(); await page.getByRole('menuitem', { name: 'Look ahead' }).click(); };
+  await open(); await expect(dialog.getByLabel('Times')).toHaveValue('0'); await expect(dialog.getByLabel('Numbers to go on with')).toHaveValue('1'); await expect(dialog.getByLabel('How many steps')).toHaveValue('12'); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ahead-1.png` }); await dialog.getByRole('button', { name: 'Make a sheet' }).click();
+  await expect(page.getByRole('tab', { name: 'Forecast' })).toHaveAttribute('aria-selected', 'true'); await expect(page.locator('.sheet-area figure')).toBeVisible(); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ahead-2.png` });
+  await go(page, 'C39'); await expect(cell(page, 'A39')).toHaveText('2026-02-01'); await expect(cell(page, 'C39')).toHaveText('356'); await saved(page);
+  await page.getByRole('tab', { name: 'Forecast' }).focus(); await go(page, 'J1'); await open(); await expect(dialog).toBeVisible();
 });

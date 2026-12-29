@@ -60,3 +60,16 @@ money('AMORDEGRC', 'cost, bought, first_period_end, left_over, period, rate, bas
   need(cost! > 0 && rate! > 0 && left! >= 0 && per! >= 0); per = int(per!); const life = 1 / rate!, r = rate! * (life < 3 ? 1 : life < 5 ? 1.5 : life <= 6 ? 2 : 2.5), near = (n: number) => Math.floor(n + 0.5); let value = cost!, lost = near(years(day(bought!), day(first!), wearing(b)) * r * value); value -= lost; let rest = value - left!;
   for (let n = 0; n < per; n++) { lost = near(r * value); rest -= lost; if (!lost) return 0; if (rest < 0) return per - n <= 1 ? near(value * 0.5) : 0; value -= lost; } return lost;
 });
+
+/** A bond whose first period is shorter or longer than the others. The periods are counted back from the first interest. */
+function oddFirst(settle: number, end: number, issue: number, first: number, r: number, red: number, f: number, k: number): (y: number) => number {
+  settle = day(settle); end = day(end); issue = day(issue); first = day(first); f = int(f); need([1, 2, 4].includes(f) && issue < settle && settle < first && first < end && r >= 0 && red > 0); const step = 12 / f, pay = (100 * r) / f;
+  let whole_ = 0, share = 0, gone = 0, part = 0; for (let n = 0; back(first, n * step) > issue; n++) {
+    const e = back(first, n * step), a = back(first, (n + 1) * step), E = k === 1 ? e - a : k === 3 ? 365 / f : 360 / f, held = (x: number, y: number) => (x <= a && y >= e ? 1 : x < y ? days(x, y, k) / E : 0);
+    share += held(Math.max(a, issue), e); gone += held(Math.max(a, issue), Math.min(e, settle)); if (settle <= a) whole_++; else if (settle < e) part = settle === a ? 1 : k === 0 || k === 4 ? (E - days(a, settle, k)) / E : days(settle, e, k) / E;
+  }
+  let later = 0; while (back(end, later * step) > first) later++; const t = whole_ + part;
+  return (y) => { const q = 1 + y / f; let p = (red + (later ? pay : 0)) / q ** (t + later) + (pay * share) / q ** t; for (let n = 1; n < later; n++) p += pay / q ** (t + n); return p - pay * gone; };
+}
+money('ODDFPRICE', 'settlement, maturity, issue, first_interest, rate, yield, redemption, per_year, basis', 8, 9, (s, m, i, c, r, y, red, f, b) => { need(y! >= 0); return oddFirst(s!, m!, i!, c!, r!, red!, f!, basis(b))(y!); });
+money('ODDFYIELD', 'settlement, maturity, issue, first_interest, rate, price, redemption, per_year, basis', 8, 9, (s, m, i, c, r, p, red, f, b) => { need(p! > 0); const at = oddFirst(s!, m!, i!, c!, r!, red!, f!, basis(b)); return solve((y) => -at(y), -p!, -0.999999 * int(f!), Infinity); });

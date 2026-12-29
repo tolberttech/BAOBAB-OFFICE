@@ -62,7 +62,7 @@ export function TextBox({ desk, where, style, shown }: { desk: Desk; where: 'cel
   };
   const value = typing ? typing.text : shown ?? '', hint = mine ? typing?.error ?? null : null, id = `${where}-hint`;
   return (
-    <div className={`text-box ${where === 'bar' ? 'top-box' : where}${up ? ' up' : ''}`} style={style} data-own>
+    <div className={`cell-box ${where === 'bar' ? 'top-box' : where}${up ? ' up' : ''}`} style={style} data-own>
       <textarea ref={ref} value={value} readOnly={!desk.editable} rows={1} spellCheck={false} autoCapitalize="off" autoComplete="off" aria-label={where === 'bar' ? t('Formula or value') : t('Edit cell')} aria-invalid={!!hint} aria-describedby={hint || inside ? id : undefined}
         {...(open ? { role: 'combobox', 'aria-expanded': true, 'aria-controls': `${where}-functions`, 'aria-activedescendant': `${where}-f-${at}` } : {})}
         onFocus={(e) => { if (typing) { if (!mine) desk.write(typing.text, e.currentTarget.selectionStart, where); } else if (desk.editable && desk.s) { const c = e.currentTarget.selectionStart; desk.begin(undefined, where); if (desk.typing) desk.typing = { ...desk.typing, caret: c }; } }}
