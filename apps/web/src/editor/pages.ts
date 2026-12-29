@@ -87,7 +87,8 @@ function plan(view: EditorView, { parts, meta, date, logo }: Look): { gaps: Gap[
   units.forEach((u, i) => {
     const name = u.node.type.name; if (name === 'pageBreak') { turn(u.pos + u.node.nodeSize, 'block', u.bottom); return; }
     if (name === 'sectionBreak') { part = Math.min(part + 1, parts.length - 1); if (!parts[part]!.here) turn(u.pos + u.node.nodeSize, 'block', u.bottom, true); return; }
-    if (fits(u.bottom)) return; const atTop = () => u.top - u.margin <= start + 1;
+    const atTop = () => u.top - u.margin <= start + 1, aside = u.node.isTextblock ? Math.max(0, ...[...u.el.querySelectorAll<HTMLElement>('.picture[data-side]')].map((p) => y(p).bottom)) : 0; if (aside && !fits(aside) && !atTop()) over(i);
+    if (fits(u.bottom)) return;
     if (!u.node.isTextblock || !u.node.content.size || u.whole) { if (!atTop()) over(i); return; }
     // A paragraph goes on across the pages, but no line of it stands alone.
     const lines = linesOf(u.el, down); let from0 = 0;
@@ -103,11 +104,14 @@ function plan(view: EditorView, { parts, meta, date, logo }: Look): { gaps: Gap[
   while (noteOn.length < marks.length) noteOn.push(page); return { gaps, last: now, first, room: size.room, noteOn };
 }
 const zoomOf = (dom: HTMLElement) => { const paper = dom.closest<HTMLElement>('.paper'); return paper ? paper.getBoundingClientRect().width / (parseFloat(getComputedStyle(paper).width) || 1) || 1 : 1; };
-/** Where the lines of a paragraph begin, from the top of the text. */
-function linesOf(el: HTMLElement, down: (v: number) => number): number[] {
-  const r = document.createRange(); r.selectNodeContents(el); const boxes = [...r.getClientRects()].filter((b) => b.height > 1).sort((a, b) => a.top - b.top), out: number[] = []; let floor = -Infinity;
-  for (const b of boxes) { if ((b.top + b.bottom) / 2 >= floor) { out.push(down(b.top)); floor = b.bottom; } else floor = Math.max(floor, Math.min(b.bottom, floor + 2)); } return out;
+/** The lines of a paragraph on the screen, without pictures that stand beside it and without the end of a page that lies in it. */
+export function linesIn(el: HTMLElement): { top: number; bottom: number }[] {
+  const r = document.createRange(); r.selectNodeContents(el); const aside = [...el.querySelectorAll('.picture[data-side]')].map((p) => p.getBoundingClientRect()), gaps = [...el.querySelectorAll('.page-gap')].map((p) => p.getBoundingClientRect()).filter((g) => g.height > 1), out: { top: number; bottom: number }[] = []; let floor = -Infinity;
+  const boxes = [...r.getClientRects()].filter((b) => b.height > 1 && !aside.some((a) => b.top >= a.top - 1 && b.bottom <= a.bottom + 1 && b.left >= a.left - 1 && b.right <= a.right + 1) && !gaps.some((g) => b.top >= g.top - 1 && b.bottom <= g.bottom + 1)).sort((a, b) => a.top - b.top);
+  for (const b of boxes) { if ((b.top + b.bottom) / 2 >= floor) { out.push({ top: b.top, bottom: b.bottom }); floor = b.bottom; } else floor = Math.max(floor, Math.min(b.bottom, floor + 2)); } if (!out.length) { const { top, bottom } = el.getBoundingClientRect(); out.push({ top, bottom }); } return out;
 }
+/** Where the lines of a paragraph begin, from the top of the text. */
+const linesOf = (el: HTMLElement, down: (v: number) => number): number[] => linesIn(el).map((l) => down(l.top));
 /** The first place on the line that begins at `top` on the screen. */
 function lineStart(view: EditorView, u: Unit, top: number): number {
   let lo = u.pos + 1, hi = u.pos + u.node.nodeSize - 1; while (lo < hi) { const m = (lo + hi) >> 1, c = view.coordsAtPos(m, 1); if ((c.top + c.bottom) / 2 >= top) hi = m; else lo = m + 1; } return lo;

@@ -4,6 +4,7 @@
  * Whatever cannot be represented is reported in `warnings`, so the person can decide before relying on the result.
  * The caller keeps the original file, so nothing is ever truly lost.
  */
+import { pictureAttrs } from '../picture.ts';
 import { bulletOf, HEADING_FORMS, type HeadingNumbers } from '../lists.ts';
 import { cleanStops, frameText } from '../frame.ts';
 import { unzipSync, strFromU8 } from 'fflate';
@@ -31,7 +32,7 @@ const WARNINGS = {
   chart: 'Some charts and diagrams could not be brought in.',
   chartStyle: 'Charts keep their numbers and kind, but not their colours and fonts.',
   picture: 'Some pictures use a format browsers cannot show (such as EMF or WMF) and were left out.',
-  floating: 'Pictures that floated beside text now sit in line with it.',
+  floating: 'Pictures that stood freely on the page now stand in the text or at its side.',
   equation: 'Some signs or frames in equations were left out.',
   columns: 'Some parts had more than three newspaper-style columns. They now have three.',
   endnote: 'Endnotes became footnotes.',
@@ -319,7 +320,7 @@ class Importer {
   private box(content: Node[], width: number, at: 'left' | 'right' | null, more: Partial<BoxAttrs>): Node { const part = (width / this.room) * 100, held = (n: Node): Node[] => (/^(paragraph|heading|bulletList|orderedList|blockquote|codeBlock|table|horizontalRule)$/.test(n.type) ? [n] : n.type === 'textBox' ? (n.content ?? []) : []), inner = content.flatMap(held); return { type: 'textBox', attrs: { ...cleanBox({ ...more, side: !at || !(part <= 85) ? 'full' : at, width: Math.max(15, part) }) }, content: inner.length ? inner : [{ type: 'paragraph' }] }; }
 
   private page(s: El, before: PartSettings): PartSettings {
-    const cols = Number(child(s, 'cols')?.attrs.num ?? 1), out: PartSettings = { ...before, columns: cols }; if (cols > 3) this.warn('columns');
+    const cols = Number(child(s, 'cols')?.attrs.num ?? 1), out: PartSettings = { ...before, columns: cols }; if (cols > 3) this.warn('columns'); const count = child(s, 'lnNumType')?.attrs; if (count && this.meta.lineNumbers === 'none') { this.meta.lineNumbers = count.restart === 'continuous' ? 'all' : 'page'; this.meta.lineEvery = Math.min(100, Math.max(1, Math.round(Number(count.countBy)) || 1)); }
     const size = child(s, 'pgSz')?.attrs, mar = child(s, 'pgMar')?.attrs;
     const w = points(size?.w) ?? 595, h = points(size?.h) ?? 842;
     out.landscape = w > h; this.room = Math.max(100, (w - (points(mar?.left) ?? 72) - (points(mar?.right) ?? 72)) / 0.75);
@@ -699,14 +700,18 @@ class Importer {
     if (find(d, 'OLEObject')) this.warn('embedded');
     const anchored = !!child(d, 'anchor'), extent = find(d, 'extent')?.attrs, alt = find(d, 'docPr')?.attrs.descr;
     const refs = [...findAll(d, 'blip').map((b) => b.attrs.embed), ...findAll(d, 'imagedata').map((i) => i.attrs.id)];
+    const pic = find(d, 'pic'), sp = child(pic, 'spPr'), form = child(sp, 'xfrm'), size = Number(child(form, 'ext')?.attrs.cx) || Number(extent?.cx), cut = find(pic, 'srcRect')?.attrs, edge = child(sp, 'ln'), prst = child(sp, 'prstGeom')?.attrs.prst, on = (v: string | undefined) => v === '1' || v === 'true';
+    const spot = find(d, 'positionH'), across = (Number(extent?.cx) || 0) / 9525, far = child(spot, 'posOffset'), from = far ? Number(textOf(far)) / 9525 - (spot!.attrs.relativeFrom === 'page' ? 96 : 0) : 0, how = child(spot, 'align') ? textOf(child(spot, 'align')!).trim() : null, wraps = ['wrapSquare', 'wrapTight', 'wrapThrough'].some((w) => find(d, w));
+    const side = !anchored || !wraps || across > this.room * 0.9 ? null : how === 'right' || how === 'outside' || (!how && from + across / 2 > this.room / 2) ? 'right' : 'left', placed = side && how !== 'center' && (how || Math.min(Math.abs(from), Math.abs(from + across - this.room)) < 20);
+    const look = pictureAttrs({ side, crop: cut && ['l', 't', 'r', 'b'].map((k) => Number(cut[k] ?? 0) / 100_000), turn: Number(form?.attrs.rot ?? 0) / 60_000, flip: `${on(form?.attrs.flipH) ? 'h' : ''}${on(form?.attrs.flipV) ? 'v' : ''}`, line: edge && !child(edge, 'noFill') ? this.paint(child(edge, 'solidFill')) : null, lineWidth: Math.round(((Number(edge?.attrs.w) || 9525) / 12700) * 100) / 100, form: prst === 'ellipse' ? 'oval' : prst === 'roundRect' ? 'round' : null });
     for (const ref of refs) {
       const rel = this.rels(ctx.part).get(ref ?? '');
       const picture = rel && !rel.external ? this.pictures.get(rel.target) : null;
       if (!picture) { this.warn('picture'); continue; }
-      if (anchored) this.warn('floating');
-      let width = extent?.cx ? Math.round(Number(extent.cx) / 9525) : undefined;
+      if (anchored && !placed) this.warn('floating');
+      let width = size ? Math.round(size / 9525) : undefined;
       if (!width) { const css = /width:([\d.]+)pt/.exec(find(d, 'shape')?.attrs.style ?? ''); if (css) width = Math.round(Number(css[1]) / 0.75); }
-      ctx.inline.push({ type: 'image', attrs: { asset: picture.asset, alt: alt ?? '', ...(width ? { width } : {}) } });
+      ctx.inline.push({ type: 'image', attrs: { asset: picture.asset, alt: alt ?? '', ...(width ? { width } : {}), ...look } });
     }
   }
 

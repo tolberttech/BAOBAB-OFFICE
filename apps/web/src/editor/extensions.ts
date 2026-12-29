@@ -1,3 +1,4 @@
+import { arrange } from './picture.ts';
 import { Numbers, numberStyle } from './numbers.ts';
 import { ParagraphLook } from './paragraph.ts';
 import { Extension, Mark, mergeAttributes, Node, type AnyExtension, type Editor } from '@tiptap/core';
@@ -9,7 +10,7 @@ import { TextAlign } from '@tiptap/extension-text-align';
 import { TextStyleKit } from '@tiptap/extension-text-style';
 import { Plugin, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
-import { cleanLabel, dropOf, isPlaceId, EDGES, outline, plainText, ROWS, safeLink, signed, type Node as DocNode } from '@baobab/docs';
+import { pictureAttrs, cleanLabel, dropOf, isPlaceId, EDGES, outline, plainText, ROWS, safeLink, signed, type Node as DocNode } from '@baobab/docs';
 import { t } from '../i18n.ts';
 import { Deletion, Insertion, Restyled } from './changes.ts';
 import { colorNumber } from './color.ts';
@@ -143,28 +144,29 @@ const Picture = Node.create<PictureOptions>({
   addAttributes: () => ({
     asset: { default: null, parseHTML: (e) => e.getAttribute('data-asset'), renderHTML: (a) => ({ 'data-asset': a.asset }) },
     alt: { default: '' }, width: { default: null, parseHTML: (e) => Number(e.getAttribute('width')) || null },
+    ...Object.fromEntries((['side', 'crop', 'turn', 'flip', 'line', 'lineWidth', 'form'] as const).map((k) => { const name = `data-${k.toLowerCase()}`, one = (v: unknown, a: Record<string, unknown>) => pictureAttrs({ ...a, [k]: v })[k] ?? null; return [k, { default: null, parseHTML: (e: HTMLElement) => one(e.getAttribute(name), k === 'lineWidth' ? { line: e.getAttribute('data-line') } : {}), renderHTML: (a: Record<string, unknown>) => { const v = one(a[k], a); return v === null ? {} : { [name]: Array.isArray(v) ? v.join(' ') : v }; } }]; })),
   }),
   // Only pictures Baobab holds. A picture linked from another website would tell that site who opened the document.
   parseHTML: () => [{ tag: 'img[data-asset]' }],
   renderHTML: ({ HTMLAttributes }) => ['img', HTMLAttributes],
   addNodeView() {
     return ({ node, editor, getPos }) => {
-      const dom = document.createElement('span'), img = document.createElement('img'), grip = document.createElement('span');
-      dom.className = 'picture'; grip.className = 'picture-grip'; dom.append(img, grip);
+      const dom = document.createElement('span'), img = document.createElement('img'), frame = document.createElement('span'), grip = document.createElement('span');
+      dom.className = 'picture'; grip.className = 'picture-grip'; frame.className = 'picture-frame'; frame.append(img); dom.append(frame, grip); let now = node.attrs; const place = (width?: number) => arrange(dom, frame, img, now, width ?? (Number(now.width) || null)); img.addEventListener('load', () => place());
       let asset = '', stopped = false, tries = 0;
       const load = async () => {
         const url = await this.options.load(asset);
         if (stopped) return;
         if (url) { img.src = url; dom.classList.remove('missing'); } else { dom.classList.add('missing'); if (tries++ < 8) setTimeout(load, 1500 * tries); }
       };
-      const draw = (n: typeof node) => { img.alt = n.attrs.alt ?? ''; img.style.width = n.attrs.width ? `${n.attrs.width}px` : ''; if (n.attrs.asset !== asset) { asset = n.attrs.asset; void load(); } };
+      const draw = (n: typeof node) => { img.alt = n.attrs.alt ?? ''; now = n.attrs; place(); if (n.attrs.asset !== asset) { asset = n.attrs.asset; void load(); } };
       draw(node);
       grip.addEventListener('pointerdown', (e) => {
         if (!editor.isEditable) return;
         e.preventDefault(); grip.setPointerCapture(e.pointerId);
-        const from = e.clientX, start = img.getBoundingClientRect().width, zoom = start / (img.offsetWidth || 1);
-        const width = (x: number) => Math.round(Math.max(24, (start + x - from) / zoom));
-        grip.onpointermove = (m) => { img.style.width = `${width(m.clientX)}px`; };
+        const from = e.clientX, room = dom.getBoundingClientRect().width, zoom = room / (dom.offsetWidth || 1), start = frame.offsetWidth * zoom, part = start / room, way = now.side === 'right' ? -1 : 1;
+        const width = (x: number) => Math.round(Math.max(24, (start + (x - from) * part * way) / zoom));
+        grip.onpointermove = (m) => place(width(m.clientX));
         grip.onpointerup = (u) => { grip.onpointermove = grip.onpointerup = null; const pos = getPos(); if (typeof pos === 'number') editor.view.dispatch(editor.state.tr.setNodeAttribute(pos, 'width', width(u.clientX))); };
       });
       return { dom, update: (n) => { if (n.type !== node.type) return false; draw(n as typeof node); return true; }, ignoreMutation: () => true, destroy: () => { stopped = true; } };

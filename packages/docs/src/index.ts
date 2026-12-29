@@ -7,6 +7,7 @@ export * from './captions.ts';
 export * from './sheet.ts';
 export * from './frame.ts';
 export * from './lists.ts';
+export * from './picture.ts';
 import { PAGE_BORDERS, type PageBorder } from './sheet.ts';
 import { cleanLabel, shownIn } from './captions.ts';
 export * from './math.ts';
@@ -52,6 +53,10 @@ export interface Meta {
   tracking: boolean;
   /** The text is finished: only its form fields can be filled in. */
   fillOnly: boolean;
+  /** Numbers beside the lines, beginning again on every page or counted through. */
+  lineNumbers: 'none' | 'page' | 'all';
+  /** Only every so many lines says its number. */
+  lineEvery: number;
   /** Newspaper columns. */
   columns: number;
   citationStyle: CiteStyle;
@@ -63,7 +68,7 @@ export interface Meta {
 export const DEFAULT_META: Meta = {
   title: 'Untitled document', pageSize: 'A4', landscape: false,
   marginTop: 25.4, marginRight: 25.4, marginBottom: 25.4, marginLeft: 25.4,
-  header: '', footer: '', pageNumbers: 'none', pageTotal: false, pageFrom: null, firstOwn: false, firstHeader: '', firstFooter: '', firstNumber: false, evenOwn: false, evenHeader: '', evenFooter: '', edgeBold: false, edgeItalic: false, edgeSize: 9, edgeColor: '#4a5568', edgeLine: false, logo: null, logoHeight: 15, watermark: '', watermarkFlat: false, watermarkColor: '#c0c0c0', pageBorder: 'none', pageBorderColor: '#14305c', headingNumbers: 'none', tracking: false, fillOnly: false, columns: 1, citationStyle: 'apa', font: 'Calibri', fontSize: 11,
+  header: '', footer: '', pageNumbers: 'none', pageTotal: false, pageFrom: null, firstOwn: false, firstHeader: '', firstFooter: '', firstNumber: false, evenOwn: false, evenHeader: '', evenFooter: '', edgeBold: false, edgeItalic: false, edgeSize: 9, edgeColor: '#4a5568', edgeLine: false, logo: null, logoHeight: 15, watermark: '', watermarkFlat: false, watermarkColor: '#c0c0c0', pageBorder: 'none', pageBorderColor: '#14305c', headingNumbers: 'none', lineNumbers: 'none', lineEvery: 1, tracking: false, fillOnly: false, columns: 1, citationStyle: 'apa', font: 'Calibri', fontSize: 11,
 };
 
 /** A comment, or a reply when `parent` is set. The commented text carries a `comment` mark with the same id. */
@@ -111,7 +116,7 @@ export function cleanMeta(raw: Record<string, unknown>): Meta {
     evenOwn: raw.evenOwn === true, evenHeader: str(raw.evenHeader, 500, ''), evenFooter: str(raw.evenFooter, 500, ''),
     edgeBold: raw.edgeBold === true, edgeItalic: raw.edgeItalic === true, edgeSize: num(raw.edgeSize, 6, 36, d.edgeSize), edgeColor: colorOf(raw.edgeColor, d.edgeColor), edgeLine: raw.edgeLine === true, logo: isAssetId(raw.logo) ? raw.logo : null, logoHeight: num(raw.logoHeight, 3, 80, d.logoHeight),
     watermark: str(raw.watermark, 60, '').replace(/\s+/g, ' '), watermarkFlat: raw.watermarkFlat === true, watermarkColor: colorOf(raw.watermarkColor, d.watermarkColor), pageBorder: PAGE_BORDERS.find((b) => b === raw.pageBorder) ?? 'none', pageBorderColor: colorOf(raw.pageBorderColor, d.pageBorderColor),
-    headingNumbers: HEADING_NUMBERS.find((s) => s === raw.headingNumbers) ?? 'none', tracking: raw.tracking === true, fillOnly: raw.fillOnly === true, columns: Math.round(num(raw.columns, 1, 3, 1)), citationStyle: CITE_STYLES.find((s) => s === raw.citationStyle) ?? 'apa',
+    headingNumbers: HEADING_NUMBERS.find((s) => s === raw.headingNumbers) ?? 'none', lineNumbers: raw.lineNumbers === 'page' || raw.lineNumbers === 'all' ? raw.lineNumbers : 'none', lineEvery: Math.round(num(raw.lineEvery, 1, 100, 1)), tracking: raw.tracking === true, fillOnly: raw.fillOnly === true, columns: Math.round(num(raw.columns, 1, 3, 1)), citationStyle: CITE_STYLES.find((s) => s === raw.citationStyle) ?? 'apa',
     font: cleanFont(raw.font) ?? d.font,
     fontSize: num(raw.fontSize, 6, 72, d.fontSize),
   };

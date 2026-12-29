@@ -14,6 +14,7 @@ import { assetBytes, assetUrl, claimAsset, keepAsset, loadAsset, preparePicture 
 import { createDocument } from './documents.ts';
 import { Changes, type View } from './editor/Changes.tsx';
 import { changesOf, TrackChanges } from './editor/changes.ts';
+import { LineNumbers } from './editor/LineNumbers.tsx';
 import { showNumbers } from './editor/numbers.ts';
 import { Ruler } from './editor/Ruler.tsx';
 import { chartIn, diagramIn, chartOut, diagramOut } from './documents.ts';
@@ -24,7 +25,7 @@ import { Choices } from './editor/Condition.tsx';
 import { ChartWindow, Equations } from './editor/Equation.tsx';
 import { openFields } from './editor/entries.ts';
 import { FormBar, FormFields } from './editor/Forms.tsx';
-import { goToPage, lookOf, numberOf, pageAt, Pages, showPages, type Logo, type PageInfo } from './editor/pages.ts';
+import { canPage, goToPage, lookOf, numberOf, pageAt, Pages, showPages, type Logo, type PageInfo } from './editor/pages.ts';
 import { breaksIn, pageNames, partAt, printParts, showParts, splitSettings, widest, type Break } from './editor/parts.ts';
 import { Merge, type MergeList } from './editor/Merge.tsx';
 import { Sources } from './editor/Sources.tsx';
@@ -61,6 +62,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
     }
   }, [file]);
 
+  const swapPicture = useCallback(async (f: File) => { try { return { asset: await keepAsset(file, (await preparePicture(f)).bytes) }; } catch (e) { toast(messageOf(e), { error: true }); return null; } }, [file]);
   const editor = useEditor({
     extensions: [
       ...documentExtensions({ load: (a) => assetUrl(file, a), add: (f, e, at) => { if (live.current.editable) void addPictures(f, e, at); }, claim: (a) => void claimAsset(file, a) }),
@@ -164,7 +166,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
         <MenuItem icon={<FileText />} onClick={saveDocx}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
       {editable && <><Equations editor={editor} /><ChartWindow editor={editor} /><Choices editor={editor} list={list} /><FormFields editor={editor} /></>}
-      {locked ? <FormBar editor={editor} onUnlock={() => session.setMeta({ fillOnly: false })} /> : editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => setFind(true)} onPanel={setPanel} onHeadings={(headingNumbers) => session.setMeta({ headingNumbers })} onLock={() => session.setMeta({ fillOnly: true })} /> : <ReadingNotice info={info} />}
+      {locked ? <FormBar editor={editor} onUnlock={() => session.setMeta({ fillOnly: false })} /> : editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => setFind(true)} onPanel={setPanel} onSwap={swapPicture} onHeadings={(headingNumbers) => session.setMeta({ headingNumbers })} onLock={() => session.setMeta({ fillOnly: true })} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} />
       <div className="desk">
         <div className="scroll">
@@ -172,7 +174,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
           {find && <FindBar editor={editor} editable={editable} onClose={() => { setFind(false); editor.commands.focus(); }} />}
           <article className={`paper show-${view}${meta.watermark.trim() || meta.pageBorder !== 'none' ? ' sheet' : ''}`} style={{ zoom }} onDoubleClick={(e) => { const edge = (e.target as Element).closest('.gap-head, .gap-foot, .page-head, .page-foot'); if (!edge || !writer) return; setPanel('page'); const box = /head/.test(edge.className) ? 'header' : 'footer'; setTimeout(() => document.querySelector<HTMLInputElement>(`.panel-side [name="${box}"]`)?.focus(), 60); }}>
             <div className="page-head"><EdgeLine zones={pages?.first.head ?? topOf(breaks[0]?.part ?? meta, meta.title)} logo={logo} margin={(breaks[0]?.part ?? meta).marginTop} /></div>
-            <EditorContent editor={editor} />
+            <EditorContent editor={editor} />{meta.lineNumbers !== 'none' && canPage(look.current) && <LineNumbers editor={editor} every={meta.lineEvery} fresh={meta.lineNumbers === 'page'} />}
             <Notes editor={editor} editable={editable} places={pages?.notes} />
             <div className="page-foot" title={pages ? undefined : t('Real page numbers appear in PDF and print')}><EdgeLine zones={pages?.last.foot ?? sayEdge(footZones(meta.footer, meta.pageNumbers, meta.pageTotal), meta.title)} logo={logo} margin={meta.marginBottom} /></div>
           </article>

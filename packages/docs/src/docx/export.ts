@@ -1,7 +1,8 @@
 /** Baobab document → DOCX. Runs in the browser (so exporting works offline) and on the server. */
+import { cleanPicture, roomOf } from '../picture.ts';
 import { bulletOf, closeOf, HEADING_FORMS, headingNumbers } from '../lists.ts';
 import {
-  SimpleField, AlignmentType, Bookmark, BorderStyle, CommentRangeEnd, CommentRangeStart, CommentReference, Document, ExternalHyperlink, DropCapType, Footer, FootnoteReferenceRun, FrameAnchorType, FrameWrap, Header, HeadingLevel, ImageRun, ImportedXmlComponent, InternalHyperlink,
+  SimpleField, AlignmentType, Bookmark, BorderStyle, CommentRangeEnd, CommentRangeStart, CommentReference, Document, ExternalHyperlink, DropCapType, Footer, FootnoteReferenceRun, FrameAnchorType, FrameWrap, Header, HeadingLevel, ImageRun, ImportedXmlComponent, LineNumberRestartFormat, HorizontalPositionRelativeFrom, HorizontalPositionAlign, VerticalPositionRelativeFrom, TextWrappingType, TextWrappingSide, InternalHyperlink,
   LeaderType, LevelSuffix, LevelFormat, LineRuleType, Packer, PageBorderDisplay, PageBorderOffsetFrom, PageBorderZOrder, PageBreak, PageNumber, PageOrientation, PageReference, Paragraph, RelativeHorizontalPosition, SectionType, ShadingType, Tab, Table, TableAnchorType, TableCell, TableLayoutType, TableOfContents, TableRow, TabStopType, TextRun,
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
@@ -79,7 +80,7 @@ interface Around { list?: { reference: string; level: number; chain?: boolean };
 export async function exportDocx({ doc, meta, comments }: DocumentContent, options: ExportOptions): Promise<Uint8Array> {
   const numbering: { reference: string; levels: ILevelsOptions[] }[] = [];
   if (meta.headingNumbers !== 'none') { const { forms, chain } = HEADING_FORMS[meta.headingNumbers]; numbering.push({ reference: 'headings', levels: forms.map((f, i) => ({ level: i, format: NUMBERS[f], text: chain ? forms.slice(0, i + 1).map((_, k) => `%${k + 1}`).join('.') : `%${i + 1}.`, alignment: AlignmentType.LEFT, suffix: LevelSuffix.SPACE, style: { paragraph: { indent: { left: 0, hanging: 0 } } } })) }); }
-  const charts: { xml: string; workbook: Uint8Array }[] = [];
+  const charts: { xml: string; workbook: Uint8Array }[] = []; let formed = false;
   const footnotes: Record<string, { children: Paragraph[] }> = {};
   const pictures = new Map<string, Uint8Array | null>();
   const threads = comments.filter((c) => !c.parent), number = new Map(threads.map((c, i) => [c.id, i]));
@@ -174,8 +175,9 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         // Word cannot be relied on to show WebP. The editor turns WebP into PNG when a picture is added.
         if (!data || !kind) { out.push(new TextRun({ text: `[Picture: ${printable(n.attrs?.alt || 'not available')}]`, italics: true })); continue; }
         const [w, h] = imageSize(data) ?? [400, 300];
-        const width = Math.min(Number(n.attrs?.width) || w, around.width);
-        out.push(tracked(n, new ImageRun({ type: kind, data, transformation: { width: Math.round(width), height: Math.round((width * h) / w) }, altText: { name: 'Picture', title: '', description: printable(String(n.attrs?.alt ?? '')) } })));
+        const look = cleanPicture(n.attrs), [l, t, r, b] = look.crop ?? [0, 0, 0, 0], seen = (h * (1 - t - b)) / (w * (1 - l - r)), wanted = Number(n.attrs?.width) || w, width = wanted * Math.min(1, around.width / roomOf(wanted, wanted * seen, look.turn)[0]); if (look.form) formed = true;
+        out.push(tracked(n, new ImageRun({ type: kind, data, transformation: { width: Math.round(width), height: Math.round(width * seen), ...(look.turn ? { rotation: look.turn } : {}), ...(look.flip ? { flip: { horizontal: look.flip.includes('h'), vertical: look.flip.includes('v') } } : {}) }, ...(look.crop ? { crop: { left: l * 100, top: t * 100, right: r * 100, bottom: b * 100 } } : {}), ...(look.line ? { outline: { type: 'solidFill', solidFillType: 'rgb', value: bare(look.line)!, width: Math.round(look.lineWidth * 12700) } as const } : {}),
+          ...(look.side ? { floating: { horizontalPosition: { relative: HorizontalPositionRelativeFrom.COLUMN, align: look.side === 'left' ? HorizontalPositionAlign.LEFT : HorizontalPositionAlign.RIGHT }, verticalPosition: { relative: VerticalPositionRelativeFrom.PARAGRAPH, offset: 0 }, wrap: { type: TextWrappingType.SQUARE, side: TextWrappingSide.BOTH_SIDES }, margins: { top: 3 * 9525, bottom: 6 * 9525, left: look.side === 'right' ? 15 * 9525 : 0, right: look.side === 'left' ? 15 * 9525 : 0 }, layoutInCell: true, allowOverlap: false } } : {}), altText: { name: look.form ? `Picture ${look.form}` : 'Picture', title: '', description: printable(String(n.attrs?.alt ?? '')) } })));
       }
       for (const id of ids) if (lastText.get(id) === n) { out.push(new CommentRangeEnd(number.get(id)!), new TextRun({ children: [new CommentReference(number.get(id)!)] })); }
     }
@@ -370,7 +372,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         margin: { top: mm(p.marginTop), right: mm(p.marginRight), bottom: mm(p.marginBottom), left: mm(p.marginLeft), header: away(p, false), footer: away(p, true) },
         ...(frame ? { borders: { pageBorders: { display: PageBorderDisplay.ALL_PAGES, offsetFrom: PageBorderOffsetFrom.PAGE, zOrder: PageBorderZOrder.FRONT }, pageBorderTop: frame, pageBorderLeft: frame, pageBorderBottom: frame, pageBorderRight: frame } } : {}),
         ...(p.pageFrom !== null ? { pageNumbers: { start: p.pageFrom } } : {}),
-      }, ...(p.firstOwn ? { titlePage: true } : {}), ...(p.columns > 1 ? { column: { count: p.columns, space: 720, equalWidth: true } } : {}) },
+      }, ...(meta.lineNumbers !== 'none' ? { lineNumbers: { countBy: meta.lineEvery, restart: meta.lineNumbers === 'page' ? LineNumberRestartFormat.NEW_PAGE : LineNumberRestartFormat.CONTINUOUS } } : {}), ...(p.firstOwn ? { titlePage: true } : {}), ...(p.columns > 1 ? { column: { count: p.columns, space: 720, equalWidth: true } } : {}) },
       ...(heads ? { headers: { default: top(p, p.header), ...(firsts ? { first: top(p, p.firstOwn ? p.firstHeader : p.header) } : {}), ...(even ? { even: top(p, p.evenOwn ? p.evenHeader : p.header) } : {}) } } : {}),
       ...(feet ? { footers: { default: bottom(p, p.footer, p.pageNumbers), ...(firsts ? { first: p.firstOwn ? bottom(p, p.firstFooter, p.firstNumber ? p.pageNumbers : 'none') : bottom(p, p.footer, p.pageNumbers) } : {}), ...(even ? { even: p.evenOwn ? bottom(p, p.evenFooter, otherSide(p.pageNumbers)) : bottom(p, p.footer, p.pageNumbers) } : {}) } } : {}),
       children,
@@ -401,7 +403,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     ...(threads.length ? { comments: { children: threads.map((c, i) => ({ id: i, author: printable(c.author), date: new Date(c.at), initials: c.author.slice(0, 2).toUpperCase(), children: [c.text, ...replies(c.id).map((r) => `${r.author}: ${r.text}`)].flatMap((t) => t.split('\n')).map((t) => new Paragraph({ children: [new TextRun(printable(t))] })) })) } } : {}),
     sections,
   });
-  const bytes = new Uint8Array(await Packer.toArrayBuffer(file)), locked = meta.fillOnly && !options.pdf; const counted = nos.size > 0; if (!locked && !charts.length && !counted) return bytes;
+  const bytes = new Uint8Array(await Packer.toArrayBuffer(file)), locked = meta.fillOnly && !options.pdf; const counted = nos.size > 0; if (!locked && !charts.length && !counted && !formed) return bytes;
   const files = unzipSync(bytes), change = (at: string, from: string, to: string) => { files[at] = strToU8(strFromU8(files[at]!).replace(from, () => to)); };
   // The library has no way to say that only the form may be filled in, and none to hold charts.
   if (locked) change('word/settings.xml', '<w:defaultTabStop', '<w:documentProtection w:edit="forms" w:enforcement="1"/><w:defaultTabStop');
@@ -413,6 +415,8 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
       files['word/styles.xml'] = strToU8(strFromU8(files['word/styles.xml']!).replace(/(<w:style [^>]*w:styleId="Heading([1-6])"[^>]*>.*?<w:pPr>)(.*?)(<\/w:pPr>)/g, (_, a: string, n: string, held: string, z: string) => { const put = `<w:numPr><w:ilvl w:val="${Number(n) - 1}"/><w:numId w:val="${id}"/></w:numPr>`, after = /<w:(spacing|ind|jc|outlineLvl)\b/.exec(held); return a + (after ? held.slice(0, after.index) + put + held.slice(after.index) : held + put) + z; }));
     }
   }
+  // Nor can it give a picture another outline than a square one.
+  if (formed) files['word/document.xml'] = strToU8(strFromU8(files['word/document.xml']!).replace(/<w:drawing>(?:(?!<\/w:drawing>).)*? name="Picture (round|oval)"(?:(?!<\/w:drawing>).)*<\/w:drawing>/gs, (d, f: string) => d.replace('prst="rect"', `prst="${f === 'oval' ? 'ellipse' : 'roundRect'}"`)));
   if (charts.length) {
     const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', KIND = 'application/vnd.openxmlformats-officedocument';
     charts.forEach(({ xml, workbook }, i) => { files[`word/charts/chart${i + 1}.xml`] = strToU8(HEAD + xml); files[`word/embeddings/chart${i + 1}.xlsx`] = new Uint8Array(workbook); files[`word/charts/_rels/chart${i + 1}.xml.rels`] = strToU8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/package" Target="../embeddings/chart${i + 1}.xlsx"/></Relationships>`); });
