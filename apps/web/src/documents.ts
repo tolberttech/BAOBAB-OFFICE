@@ -1,5 +1,3 @@
-import { getSchema } from '@tiptap/core';
-import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
 import { DEFAULT_META, emptyDoc, sha256Hex, type DocumentContent } from '@baobab/docs';
 import type { Workbook } from '@baobab/sheets';
@@ -8,7 +6,6 @@ import type { Presentation } from '@baobab/slides';
 import type { FileInfo, Made } from './api.ts';
 import { keepAsset } from './assets.ts';
 import { LocalCopy } from './copy.ts';
-import { documentExtensions } from './editor/extensions.ts';
 import { docStore, local } from './local.ts';
 import { countPending, sendAll } from './outbox.ts';
 
@@ -16,6 +13,8 @@ export interface More { assets?: Map<string, Uint8Array>; original?: File; owner
 
 /** Makes a document on this device, with or without a connection, and queues it for the server. */
 export async function createDocument(content: Partial<DocumentContent>, more: More): Promise<string> {
+  // The editor is large, so the home page does not wait for it.
+  const [{ getSchema }, { prosemirrorJSONToYXmlFragment }, { documentExtensions }] = await Promise.all([import('@tiptap/core'), import('@tiptap/y-tiptap'), import('./editor/extensions.ts')]);
   const id = crypto.randomUUID(), meta = { ...DEFAULT_META, ...content.meta };
   const doc = new Y.Doc(), copy = new LocalCopy(docStore(id), doc);
   prosemirrorJSONToYXmlFragment(getSchema(documentExtensions()), content.doc ?? emptyDoc(), doc.getXmlFragment('body'));

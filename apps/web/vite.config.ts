@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 
@@ -27,9 +29,21 @@ const pdfParts = (): Plugin => {
   };
 };
 
+/** Every file of text also small, once and for all: people pay for each megabyte. The server sends the smallest one a browser reads. */
+const small = (): Plugin => ({
+  name: 'baobab-small', apply: 'build', enforce: 'post',
+  closeBundle() {
+    const home = new URL('./dist/', import.meta.url); if (!existsSync(home)) return;
+    for (const f of readdirSync(home, { recursive: true, encoding: 'utf8' })) if (/\.(js|mjs|css|html|svg|json|webmanifest)$/.test(f)) {
+      const at = join(fileURLToPath(home), f), whole = readFileSync(at); if (whole.length < 1024) continue;
+      writeFileSync(`${at}.br`, brotliCompressSync(whole, { params: { [constants.BROTLI_PARAM_QUALITY]: 9, [constants.BROTLI_PARAM_SIZE_HINT]: whole.length } })); writeFileSync(`${at}.gz`, gzipSync(whole, { level: 9 }));
+    }
+  },
+});
+
 export default defineConfig({
   define: { __PDF_PARTS__: JSON.stringify(`/${PDF}`) },
-  plugins: [react(), pdfParts(), serviceWorker()],
+  plugins: [react(), pdfParts(), serviceWorker(), small()],
   server: { port: 5173, proxy: { '/api': { target: 'http://127.0.0.1:4100', ws: true } } },
   build: { target: 'es2022', chunkSizeWarningLimit: 900 },
 });

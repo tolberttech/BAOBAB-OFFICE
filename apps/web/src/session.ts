@@ -7,8 +7,7 @@ import * as encoding from 'lib0/encoding';
 import * as awareness from 'y-protocols/awareness';
 import * as sync from 'y-protocols/sync';
 import * as Y from 'yjs';
-import { yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap';
-import { cleanMeta, plainText, type Meta, type Node } from '@baobab/docs';
+import { cleanMeta, plainText, type Meta } from '@baobab/docs';
 import { formText, readForm } from '@baobab/forms';
 import { typedText } from '@baobab/sheets/text';
 import { deckText } from '@baobab/slides/text';
@@ -16,6 +15,7 @@ import { api, ApiError, type FileInfo, type Role } from './api.ts';
 import { LocalCopy } from './copy.ts';
 import { docStore, keepInfo, local } from './local.ts';
 import { countPending, sendCreates } from './outbox.ts';
+import { bodyOf } from './body.ts';
 
 export type Phase = 'loading' | 'ready' | 'unavailable' | 'denied' | 'deleted';
 export interface SessionState { phase: Phase; connected: boolean; saved: boolean; /** Everything is written to this device's disk. */ kept: boolean; /** This device refuses to store more. */ full: boolean; role: Role; info: FileInfo | null; meta: Meta }
@@ -73,7 +73,7 @@ export class DocSession {
     this.listTimer = 0;
     const title = this.readMeta().title, changed = this.marked;
     const tx = (await local()).transaction('files', 'readwrite'), info = await tx.store.get(this.file);
-    const preview = info?.kind === 'form' ? formText(readForm(this.doc)).slice(0, 200) : info?.kind === 'spreadsheet' ? typedText(this.doc, 200) : info?.kind === 'presentation' ? deckText(this.doc, 200) : plainText(yXmlFragmentToProsemirrorJSON(this.doc.getXmlFragment('body')) as Node).slice(0, 200);
+    const preview = info?.kind === 'form' ? formText(readForm(this.doc)).slice(0, 200) : info?.kind === 'spreadsheet' ? typedText(this.doc, 200) : info?.kind === 'presentation' ? deckText(this.doc, 200) : plainText(bodyOf(this.doc.getXmlFragment('body'))).slice(0, 200);
     if (info) await tx.store.put({ ...info, title, preview, ...(changed ? { updatedAt: new Date().toISOString() } : {}) });
     await tx.done;
   }

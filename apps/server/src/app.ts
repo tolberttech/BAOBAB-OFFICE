@@ -355,7 +355,7 @@ export async function createApp(config: Config, db: Db) {
   // ---- The web app -------------------------------------------------------------------------------------------------
 
   if (existsSync(WEB)) {
-    await app.register(staticFiles, { root: WEB, wildcard: false, cacheControl: false, setHeaders: (reply, path) => { reply.header('Cache-Control', /[\\/]assets[\\/]/.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache'); } });
+    await app.register(staticFiles, { root: WEB, wildcard: false, preCompressed: true, cacheControl: false, setHeaders: (reply, path) => { reply.header('Cache-Control', /[\\/]assets[\\/]/.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache'); } });
   }
   app.setNotFoundHandler((r, reply) => {
     if (r.method === 'GET' && !r.url.startsWith('/api/') && !/\.\w+$/.test(r.url.split('?')[0]!) && existsSync(WEB)) return reply.header('Cache-Control', 'no-cache').sendFile('index.html');

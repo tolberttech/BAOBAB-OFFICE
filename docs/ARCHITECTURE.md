@@ -112,3 +112,7 @@ Sentences are written in English where they are used, inside `t()`. A language i
 - The server speaks English only and does not need to know who reads. The browser translates its messages; `{0}` in the table stands for a name or number in them.
 - Ready-made files have a table of their own (`files.fr.json`) and are translated once, when they are made.
 - To add a language: add it to `LANGUAGES` in `i18n.ts`, write both tables, and run the tour in `e2e/languages.spec.ts` for it. Set `checked` once a native speaker has read it.
+
+## Weight
+
+The first page travels as about 230 KB. The build keeps each file of text also compressed (`small` in `vite.config.ts`), and the server sends the smallest form the browser reads. The editors come when a file is opened; after the first visit the service worker keeps all of them for work offline. `e2e/weight.spec.ts` fails when the first page grows past 300 KB.
