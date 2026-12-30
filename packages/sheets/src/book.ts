@@ -18,6 +18,7 @@ import {
 import { writeCsv } from './csv.ts';
 import { validName } from './names.ts';
 import { sparkAt, type Spark } from './tools.ts';
+import { cleanPaper, layOut, type PaperLayout, type SheetPaper, type Span } from './paper.ts';
 import { completing, growing, inserted, resizeTable, tableLook, wholeColumn } from './tables.ts';
 import { inputIn, inputOut, limitOut, numberSigns, said, writing } from './writing.ts';
 import { cleanTexts, type Texts } from './texts.ts';
@@ -38,6 +39,12 @@ const map = <T>(s: YSheet, k: string) => s.get(k) as Y.Map<T>;
 
 /** The names of the rows or columns a chart leaves out, so that they stay left out when others come before them. */
 const skipIds = (s: { rows: readonly string[]; cols: readonly string[] }, q: Rect, c: Pick<Chart, 'byRow' | 'skip'>) => (c.skip ?? []).flatMap((n) => { const i = n + (c.byRow ? q.r1 : q.c1), id = i <= (c.byRow ? q.r2 : q.c2) ? (c.byRow ? s.rows : s.cols)[i] : undefined; return id ? [id] : []; });
+/** Settings for paper with the names of rows and columns in place of their numbers, so that they stay with their cells. */
+function paperOut(s: { rows: readonly string[]; cols: readonly string[] }, p: SheetPaper): Record<string, unknown> {
+  const { area, rows, cols, rowBreaks, colBreaks, ...plain } = p, q = area ? parseRange(area) : null, ids = (l: number[] | undefined, of: readonly string[]) => (l ?? []).flatMap((i) => of[i] ?? []), a = ids(rowBreaks, s.rows), b = ids(colBreaks, s.cols);
+  const span = (l: (number | undefined)[], of: readonly string[]) => { const [x, y] = l.map((i) => (i === undefined ? undefined : of[i])); return x && y ? `${x}:${y}` : undefined; }, r = rows && span(rows.split(':').map((x) => Number(x) - 1), s.rows), c = cols && span(cols.split(':').map((x) => parseAddress(`${x}1`)?.c), s.cols);
+  return { ...plain, ...(q && s.rows[q.r2] && s.cols[q.c2] ? { area: `${s.rows[q.r1]}:${s.cols[q.c1]}|${s.rows[q.r2]}:${s.cols[q.c2]}` } : {}), ...(r ? { rows: r } : {}), ...(c ? { cols: c } : {}), ...(a.length ? { rowBreaks: a } : {}), ...(b.length ? { colBreaks: b } : {}) };
+}
 const PARTS = ['cells', 'look', 'rowInfo', 'colInfo', 'merges', 'charts', 'rules', 'lists', 'set'] as const;
 interface SavedLine { size?: number; hidden?: 1; level?: number; look?: string }
 /** Rows or columns that fold away together. */
@@ -88,7 +95,7 @@ export function fillDoc(doc: Y.Doc, w: Workbook) {
       const formula = (text: string | undefined) => { if (!text?.startsWith('=')) return text; try { return `=${encode(text.slice(1), places, id)}`; } catch { return undefined; } };
       const merges = new Y.Map<string>(); for (const m of s.merges) { const q = saved(m); if (q) { const [a, b] = q.split('|') as [string, string]; if (a !== b) merges.set(a, b); } }
       const set = new Y.Map<unknown>([['name', s.name], ['order', made.findIndex((x) => x.id === id)], ['frozen', { rows: s.frozen.rows, cols: s.frozen.cols }]]);
-      if (s.protect) set.set('protect', { open: s.protect.open.map(saved).filter(Boolean) }); if (s.color) set.set('color', s.color); if (s.hidden) set.set('hidden', 1);
+      if (s.protect) set.set('protect', { open: s.protect.open.map(saved).filter(Boolean) }); if (s.color) set.set('color', s.color); if (s.hidden) set.set('hidden', 1); if (s.paper) { const x = paperOut({ rows, cols }, cleanPaper(s.paper)); if (Object.keys(x).length) set.set('paper', x); }
       if (s.filter) { const q = saved(s.filter.range), first = parseRange(s.filter.range); if (q && first) set.set('filter', { range: q, keep: Object.fromEntries(Object.entries(s.filter.keep).map(([i, v]) => [cols[first.c1 + Number(i)], v])) }); }
       const parts: Record<(typeof PARTS)[number], Y.Map<any>> = {
         cells, look: lk, rowInfo: line(rows, s.rowInfo), colInfo: line(cols, s.colInfo), merges, set,
@@ -126,7 +133,7 @@ export interface SheetView extends SheetData {
   y: YSheet; order: number; hiddenSheet: boolean; color?: string; frozen: { rows: number; cols: number };
   groups: { rows: Group[]; cols: Group[] };
   /** The cells that may be filled in when the sheet is locked, or null when it is not. */
-  protect: Rect[] | null;
+  protect: Rect[] | null; /** How it is printed. */ paper: SheetPaper;
   merges: Rect[]; filter: { q: Rect; keep: Map<number, Set<string>>; } | null; filteredOut: Set<number>;
   /** The top or left edge of each row and column, with one more for the end. */
   tops: Float64Array; lefts: Float64Array;
@@ -141,6 +148,8 @@ export type { Raw };
 export class Book {
   /** Set by the screen, which can measure letters: how high a row must be for its text. */
   heightOf: ((s: SheetView, r: number, cols: number[]) => number) | null = null;
+  /** Set by the screen too: how wide a text is. Without it the width is a guess. */
+  wideOf: ((text: string, st: Style) => number) | null = null;
   readonly doc: Y.Doc; readonly calc = new Calculator(); readonly undo: Y.UndoManager;
   order: SheetView[] = []; version = 0;
   private sheets: Y.Map<YSheet>; private styles: Y.Map<Style>; private names: Y.Map<string>; private notes: Y.Map<SavedNote>; readonly tableMap: Y.Map<SavedTable>; private pictures: Y.Map<SavedPicture>; private slicers: Y.Map<SavedSlicer>; private shapes: Y.Map<SavedShape>; tables: LiveTable[] = []; private heads = new Map<string, TableNames>(); private listeners = new Set<() => void>(); private looks = new Map<string, Style>(); private rules = new Map<string, LiveRule[]>(); private entries = new Map<string, { rule: ListRule; q: Rect; list: string[] | null; set?: Set<string> }[]>(); 
@@ -220,7 +229,7 @@ export class Book {
     for (const [id, y] of this.sheets) {
       if (!(y instanceof Y.Map) || !(y.get('rows') instanceof Y.Array) || !(y.get('cols') instanceof Y.Array) || PARTS.some((p) => !(y.get(p) instanceof Y.Map))) continue;
       const old = before.get(id); old?.empty();
-      const s = old?.y === y ? old : Object.assign(new SheetData(id, ''), { y, order: 0, hiddenSheet: false, frozen: { rows: 0, cols: 0 }, groups: { rows: [], cols: [] }, protect: null, merges: [], filter: null, filteredOut: new Set<number>(), tops: new Float64Array(1), lefts: new Float64Array(1), bandOf: () => false, tall: new Map<number, number[]>() }) as SheetView;
+      const s = old?.y === y ? old : Object.assign(new SheetData(id, ''), { y, order: 0, hiddenSheet: false, frozen: { rows: 0, cols: 0 }, groups: { rows: [], cols: [] }, protect: null, paper: {}, merges: [], filter: null, filteredOut: new Set<number>(), tops: new Float64Array(1), lefts: new Float64Array(1), bandOf: () => false, tall: new Map<number, number[]>() }) as SheetView;
       s.hidden = (r) => (s.filteredOut.has(r) ? 'filter' : this.line(s, 'rowInfo', r).hidden ? 'hand' : null);
       this.calc.sheets.set(id, s); this.order.push(s);
       this.shape(s);
@@ -246,7 +255,7 @@ export class Book {
     const colour = set.get('color'); if (typeof colour === 'string' && /^#[0-9a-f]{6}$/i.test(colour)) s.color = colour; else delete s.color;
     s.frozen = { rows: count(f?.rows, Math.min(50, s.rows.length - 1)), cols: count(f?.cols, Math.min(20, s.cols.length - 1)) };
     const lock = set.get('protect') as { open?: unknown } | undefined; s.protect = lock && typeof lock === 'object' ? (Array.isArray(lock.open) ? lock.open : []).slice(0, 2000).flatMap((x) => this.whereIs(s, String(x)) ?? []) : null;
-    s.merges = [];
+    s.paper = this.paperIn(s, set.get('paper')); s.merges = [];
     for (const [a, b] of map<string>(s.y, 'merges')) { const q = this.whereIs(s, `${a}|${b}`); if (q && (q.r1 !== q.r2 || q.c1 !== q.c2) && !s.merges.some((m) => meets(m, q))) s.merges.push(q); }
     const saved = set.get('filter') as SavedFilter | undefined, q = saved && this.whereIs(s, String(saved.range));
     s.filteredOut = new Set();
@@ -396,6 +405,35 @@ export class Book {
   // ---- Locked sheets ---------------------------------------------------------------------------------------------------------
 
   /** A lock guards against mistakes. It is no secret: whoever may change the file may also take it off. */
+  // Paper
+  private paperIn(s: SheetView, raw: unknown): SheetPaper {
+    if (!raw || typeof raw !== 'object') return {}; const x = raw as Record<string, unknown>, q = typeof x.area === 'string' ? this.whereIs(s, x.area) : null, list = (v: unknown, at: Map<string, number>) => (Array.isArray(v) ? v.slice(0, 1000).flatMap((k) => at.get(String(k)) ?? []) : []);
+    const span = (v: unknown, at: Map<string, number>, name: (i: number) => string) => { const [a, b] = String(v ?? '').split(':').map((k) => at.get(k)); return a !== undefined && b !== undefined ? `${name(Math.min(a, b))}:${name(Math.max(a, b))}` : undefined; };
+    return cleanPaper({ ...x, area: q ? rangeName(q) : undefined, rows: span(x.rows, s.rowAt, (i) => String(i + 1)), cols: span(x.cols, s.colAt, colName), rowBreaks: list(x.rowBreaks, s.rowAt), colBreaks: list(x.colBreaks, s.colAt) });
+  }
+  setPaper(s: SheetView, part: Partial<SheetPaper>) { this.allow(s); const x = paperOut(s, cleanPaper({ ...s.paper, ...part })); this.change(() => { if (Object.keys(x).length) map(s.y, 'set').set('paper', x); else map(s.y, 'set').delete('paper'); }); }
+  /** Everything there is to print on a sheet: what is written, drawn or filled in, and what lies over the cells. Null for an empty sheet. */
+  written(s: SheetView): Rect | null {
+    let { r, c } = s.used; const see = (y: number, x: number) => { r = Math.max(r, y); c = Math.max(c, x); };
+    for (const f of s.arrays) { const p = s.place(f.key), q = p && this.fills(s, p.r, p.c); if (q) see(q.r2, q.c2); }
+    // Coloured or framed cells count too, but not whole rows or columns of them.
+    for (const [key, id] of map<string>(s.y, 'look')) { const st = this.look(id), p = st && (st.fill || st.bt || st.bb || st.bl || st.br) ? s.place(key) : null; if (p) see(p.r, p.c); }
+    for (const m of s.merges) if (m.r1 <= r && m.c1 <= c) see(m.r2, m.c2);
+    // Text that is wider than its cell reaches over the next ones, and is not cut off at the edge of the paper.
+    const last = new Map<number, number>(); for (const key of s.raw.keys()) { const p = s.place(key); if (p && p.r < 5000 && p.c > (last.get(p.r) ?? -1)) last.set(p.r, p.c); }
+    for (const [y, x] of last) { const st = this.seen(s, y, x); if (st.wrap || st.h === 'right' || typeof this.value(s, y, x) !== 'string' || this.mergeAt(s, y, x)) continue; const text = this.text(s, y, x), end = s.lefts[x]! + 8 + (this.wideOf?.(text, st) ?? text.length * 0.6 * (st.size ?? 11)); while (c < s.cols.length - 1 && end > s.lefts[c + 1]!) c++; }
+    const at = (edges: Float64Array, v: number) => { let lo = 0, hi = edges.length - 2; while (lo < hi) { const m = (lo + hi) >> 1; if (edges[m + 1]! >= v) hi = m; else lo = m + 1; } return Math.max(0, lo); };
+    for (const o of [...this.charts(s), ...this.picturesOf(s), ...this.shapesOf(s)]) see(at(s.tops, o.y + o.h), at(s.lefts, o.x + o.w));
+    return r < 0 || c < 0 ? null : { r1: 0, c1: 0, r2: Math.min(r, s.rows.length - 1), c2: Math.min(c, s.cols.length - 1) };
+  }
+  /** A page that begins at a row or column, or no longer does. */
+  breakAt(s: SheetView, axis: 'rows' | 'cols', i: number) { const key = axis === 'rows' ? 'rowBreaks' : 'colBreaks', now = s.paper[key] ?? []; this.setPaper(s, { [key]: now.includes(i) ? now.filter((n) => n !== i) : [...now, i] }); }
+  /** The pages of a sheet. Null when there is nothing on it. */
+  pages(s: SheetView, paper: SheetPaper = s.paper): PaperLayout | null {
+    const own = paper.area ? parseRange(paper.area) : null, q = own ? { ...own, r2: Math.min(own.r2, s.rows.length - 1), c2: Math.min(own.c2, s.cols.length - 1) } : this.written(s); if (!q || q.r1 > q.r2 || q.c1 > q.c2) return null;
+    const rows = paper.rows?.split(':').map((x) => Number(x) - 1) as Span | undefined, cols = paper.cols?.split(':').map((x) => parseAddress(`${x}1`)!.c) as Span | undefined;
+    return layOut(s, paper, q, { rows: rows && rows[1] < s.rows.length ? rows : null, cols: cols && cols[1] < s.cols.length ? cols : null });
+  }
   protect(s: SheetView, open: Rect[] | null) { this.change(() => { const set = map(s.y, 'set'); if (open) { for (const q of open) this.ensure(s, q.r2, q.c2); this.flush(); set.set('protect', { open: open.filter((q) => q.r2 < s.rows.length && q.c2 < s.cols.length).slice(0, 2000).map((q) => this.save(s, q)) }); } else set.delete('protect'); }); }
   locked(s: SheetView, r: number, c: number): boolean { return !!s.protect && !s.protect.some((q) => inside(q, r, c)); }
   /** Set for what the server brings by itself, such as new answers of a form: a lock is there against the mistakes of people. */
@@ -921,7 +959,7 @@ export class Book {
     this.change(() => {
       for (const [axis, info] of [['rowInfo', from.rowInfo], ['colInfo', from.colInfo]] as const) for (const [i, l] of Object.entries(info)) { const look = this.lookFor(l.s), at = (axis === 'rowInfo' ? t.rows : t.cols)[Number(i)]; if (at) map<SavedLine>(t.y, axis).set(at, { ...(l.size !== undefined ? { size: l.size } : {}), ...(l.hidden ? { hidden: 1 as const } : {}), ...(l.level ? { level: l.level } : {}), ...(look ? { look } : {}) }); }
       for (const m of from.merges) { const q = parseRange(m)!; map(t.y, 'merges').set(t.key(q.r1, q.c1), t.key(q.r2, q.c2)); }
-      map(t.y, 'set').set('frozen', from.frozen);
+      map(t.y, 'set').set('frozen', from.frozen); if (from.paper) this.setPaper(t, from.paper);
       const names = new Set(this.tables.map((y) => y.name.toLowerCase())); for (const { x, id } of tables) { const q = parseRange(x.range), base = x.name.replace(/\d+$/, '') || 'Table'; let n = 2; while (names.has(`${base}${n}`.toLowerCase())) n++; names.add(`${base}${n}`.toLowerCase()); if (q) this.tableMap.set(id, { sheet: t.id, range: this.save(t, q), name: `${base}${n}`, look: x.look, ...(x.bands ? { bands: 1 as const } : {}), ...(x.totals ? { totals: 1 as const } : {}) }); }
       for (const c of from.charts) { const { range, sheet, id: _id, ...rest } = c, q = parseRange(range); if (q && !sheet) this.setChart(t, { ...rest, q }); }
       for (const { id: _i, ...p } of from.pictures ?? []) this.addPicture(t, p);
@@ -956,7 +994,7 @@ export class Book {
         ...emptySheet(s.name, s.id), rows: s.rows.length, cols: s.cols.length, cells, rowInfo: lines('rowInfo', s.rows.length), colInfo: lines('colInfo', s.cols.length), merges: s.merges.map(rangeName), frozen: s.frozen,
         charts: this.charts(s).flatMap(({ q, on, sheet: _s, ...c }) => (q ? [{ ...c, range: rangeName(q), ...(on !== s ? { sheet: on.name } : {}) }] : [])),
         rules: this.rulesOf(s).map(({ q, ...r }) => ({ ...r, range: rangeName(q) })), lists: [...map<ListRule>(s.y, 'lists').values()].flatMap((l) => { const q = l && this.whereIs(s, String(l.range)); return q ? [{ ...this.readable(s, l), range: rangeName(q) }] : []; }),
-        ...(f ? { filter: { range: rangeName(f.q), keep: Object.fromEntries([...f.keep].map(([c, v]) => [c - f.q.c1, [...v]])) } satisfies Filter } : {}), ...(s.color ? { color: s.color } : {}), ...(s.hiddenSheet ? { hidden: 1 as const } : {}), ...(this.notes.size ? { notes: this.notesOf(s).flatMap((x) => x.list) } : {}), ...(s.protect ? { protect: { open: s.protect.map(rangeName) } } : {}),
+        ...(f ? { filter: { range: rangeName(f.q), keep: Object.fromEntries([...f.keep].map(([c, v]) => [c - f.q.c1, [...v]])) } satisfies Filter } : {}), ...(s.color ? { color: s.color } : {}), ...(s.hiddenSheet ? { hidden: 1 as const } : {}), ...(Object.keys(s.paper).length ? { paper: s.paper } : {}), ...(this.notes.size ? { notes: this.notesOf(s).flatMap((x) => x.list) } : {}), ...(s.protect ? { protect: { open: s.protect.map(rangeName) } } : {}),
         ...(this.pictures.size && this.picturesOf(s).length ? { pictures: this.picturesOf(s) } : {}),
         ...(this.shapes.size && this.shapesOf(s).length ? { shapes: this.shapesOf(s) } : {}),
         ...(this.slicers.size && this.slicersOf(s).length ? { slicers: this.slicersOf(s).flatMap((x) => { if (x.pivot === undefined) return x.column! >= 0 ? [x] : []; const cut = x.pivot.lastIndexOf('!'), t = this.sheet(x.pivot.slice(0, cut)); return t ? [{ ...x, pivot: `${t.name}${x.pivot.slice(cut)}` }] : []; }) } : {}),

@@ -25,6 +25,7 @@ export interface Cell { v?: Scalar; f?: string; c?: Scalar; s?: Style }
 /** `level` is how deep the row or column lies in groups that fold away, 1 to 7. */
 export interface Line { size?: number; hidden?: 1; level?: number; s?: Style }
 
+import type { SheetPaper } from './paper.ts';
 import { cleanFont, facing, SHAPES, SIDES, spotOf, type Axes, type PictureLook, type Point, type ShapeName, type Side } from '@baobab/docs';
 import type { ChartKind, ChartLook } from './look.ts';
 export * from './look.ts';
@@ -128,6 +129,7 @@ export interface Sheet {
   colInfo: Record<number, Line>; rowInfo: Record<number, Line>;
   merges: string[]; frozen: { rows: number; cols: number };
   charts: Chart[]; rules: Rule[]; lists: ListRule[]; filter?: Filter; color?: string; hidden?: 1; notes?: Note[]; tables?: Table[]; pictures?: Picture[]; slicers?: Slicer[]; /** Those further on stand in front. */ shapes?: Shape[];
+  /** How it is printed. */ paper?: SheetPaper;
   /** Set when the sheet is locked. `open` are the cells that people may still fill in. */ protect?: { open: string[] };
 }
 export interface Workbook { meta: { title: string; /** How its formulas write numbers and dates in text. */ texts?: Texts }; sheets: Sheet[]; names: Record<string, string> }

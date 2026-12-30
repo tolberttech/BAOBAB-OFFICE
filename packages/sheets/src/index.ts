@@ -1,4 +1,5 @@
 export * from './model.ts';
+export * from './paper.ts';
 export { addRow, changeTable, completing, dataOf, dropTable, makeTable, resizeTable, setTotal, setTotals, totalOf, TOTALS, type Total } from './tables.ts';
 export { Book, bookOf, cleanTitle, fillDoc, FUNCTIONS, HERE, SheetError, type Edit, type Raw, type LiveTable, type Group, type SheetView } from './book.ts';
 export { HOWS, PERIODS, betweenField, betweenOf, headers, pivotItems, pivotText, readPivot, suggest, type How, type Pivot, type PivotValue } from './pivot.ts';

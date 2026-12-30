@@ -11,8 +11,9 @@ import type { DocSession, SessionState } from '../session.ts';
 import { colorOf, download, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 import { ChartView, KIND_NAMES } from './Chart.tsx';
 import { Desk } from './desk.ts';
-import { box, Grid, PrintSheet, type Mark, type Pane } from './Grid.tsx';
-import { forgetWidths, heightOf } from './measure.ts';
+import { PaperDialog, PrintPages } from './Paper.tsx';
+import { box, Grid, type Mark, type Pane } from './Grid.tsx';
+import { fontOf, forgetWidths, heightOf, widthOf } from './measure.ts';
 import { ChartPanel, FilterMenu, FindBar, FunctionsPanel, Preview, RulesPanel, SizeDialog } from './Panels.tsx';
 import { TextBox } from './TextBox.tsx';
 import { Incoming } from './Incoming.tsx';
@@ -22,7 +23,7 @@ import { makePivot, pivotHere, PivotPanel, showBehind } from './Pivot.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { SlicerView } from './Slicers.tsx';
 import { TimelineView } from './Timeline.tsx';
-import { fetchWords, isRod, putShape, ShapePanel, ShapeView } from './Shapes.tsx';
+import { fetchWords, isRod, putShape, ShapePanel } from './Shapes.tsx';
 import { OnSheet, overlaps, scaled, ShapeLayer } from './OnSheet.tsx';
 import { choosePicture, pictureBytes, PicturePanel, PictureView, putPicture } from './Pictures.tsx';
 import { TableDialog, TablePanel } from './Tables.tsx';
@@ -44,7 +45,7 @@ function Loaded({ session, state, user }: { session: DocSession; state: SessionS
   const [desk, setDesk] = useState<Desk | null>(null);
   useEffect(() => {
     const book = new Book(session.doc), d = new Desk(book, { say: (text) => toast(text) });
-    book.heightOf = (s, r, cols) => heightOf(book, s, r, cols); book.remeasure();
+    book.wideOf = (text, st) => widthOf(text, fontOf(st)); book.heightOf = (s, r, cols) => heightOf(book, s, r, cols); book.remeasure();
     // Letters are measured again when a font arrives late.
     let on = true; const fonts = () => { if (on) { forgetWidths(); book.remeasure(); } }; document.fonts.addEventListener('loadingdone', fonts);
     setDesk(d);
@@ -62,7 +63,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   const { book } = desk, { file } = session, { meta, role, info } = state, editable = role !== 'viewer';
   useSyncExternalStore(book.subscribe, book.snapshot); useSyncExternalStore(desk.subscribe, desk.snapshot);
   desk.editable = editable;
-  const [panel, setPanel] = useState<Panel>(null), [writing, setWriting] = useState(false), [find, setFind] = useState(false), [zoom, setZoom] = useState(1), [making, setMaking] = useState(false), [menu, setMenu] = useState<Spot | null>(null), [filter, setFilter] = useState<{ c: number; at: Spot } | null>(null), [list, setList] = useState<Spot | null>(null), [dialog, setDialog] = useState<Tool | 'rows' | 'cols' | null>(null), [printing, setPrinting] = useState(false), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), asValues = useRef(false);
+  const [panel, setPanel] = useState<Panel>(null), [writing, setWriting] = useState(false), [find, setFind] = useState(false), [zoom, setZoom] = useState(1), [making, setMaking] = useState(false), [menu, setMenu] = useState<Spot | null>(null), [filter, setFilter] = useState<{ c: number; at: Spot } | null>(null), [list, setList] = useState<Spot | null>(null), [dialog, setDialog] = useState<Tool | 'rows' | 'cols' | 'paper' | null>(null), [printing, setPrinting] = useState(false), [allSheets, setAllSheets] = useState(false), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), asValues = useRef(false);
   const s = desk.s, others = useOthers(session, desk, book.version);
   useEffect(() => { document.title = `${meta.title} · Baobab Sheets`; }, [meta.title]);
   const back = useCallback(() => focus.current?.focus({ preventScroll: true }), []);
@@ -90,11 +91,11 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     try { const { exportXlsx } = await import('@baobab/sheets/xlsx'); download(new Blob([exportXlsx(book, { results: true, assets: await pictureBytes(book, file) }) as Uint8Array<ArrayBuffer>], { type: XLSX }), `${meta.title}.xlsx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
   };
   const makeCsv = () => download(new Blob([book.csv(s, true)], { type: 'text/csv;charset=utf-8' }), book.shown.length > 1 ? `${meta.title} – ${s.name}.csv` : `${meta.title}.csv`);
-  const makePdf = async () => {
+  const makePdf = async (/** One sheet instead of all. */ only?: string) => {
     setMaking(true);
     try {
       if (!(await session.whenSaved(state.connected ? 8000 : 0))) throw new ApiError(0, 'offline', t('Making a PDF needs a connection. You can also use Print and choose “Save as PDF”.'));
-      download(await (await request('GET', `/files/${file}/export?format=pdf`)).blob(), `${meta.title}.pdf`);
+      download(await (await request('GET', `/files/${file}/export?format=pdf${only ? `&sheet=${only}` : ''}`)).blob(), `${meta.title}.pdf`);
     } catch (e) { toast(messageOf(e), { error: true, action: { label: t('Print'), run: () => print() } }); } finally { setMaking(false); }
   };
   const addChart = () => {
@@ -153,7 +154,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     if (k === 'ContextMenu' || (k === 'F10' && e.shiftKey)) return take(() => { const b = document.getElementById(`cell-${sel.r}-${sel.c}`)?.getBoundingClientRect(); setMenu({ x: b?.left ?? 200, y: b?.bottom ?? 200 }); });
     if (ctrl && !e.altKey) {
       const letter = k.toLowerCase();
-      if (letter === 'a') return take(() => desk.selectAll()); if (letter === 'f' || letter === 'h') return take(() => setFind(true));
+      if (letter === 'a') return take(() => desk.selectAll()); if (letter === 'p' && !e.shiftKey) return take(() => setDialog('paper')); if (letter === 'f' || letter === 'h') return take(() => setFind(true));
       // Digits by their key, because with Shift every keyboard writes another sign there.
       const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1];
       if ((e.shiftKey && digit === '8') || k === '*') return take(() => desk.selectAll()); if (k === '`' || e.code === 'Backquote') return take(() => desk.showFormulas()); if (k === 'Backspace') return take(() => desk.back());
@@ -192,8 +193,9 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   }
   const cut = desk.marked; if (cut?.sheet === s.id) marks.push({ q: cut.q, color: '#1d7a46', dashed: true });
   const cells = <CellMenu desk={desk} s={s} onCopy={(c) => void copy(c)} onPaste={(o) => void paste(o)} onSize={setDialog} onComment={comment} />, y = desk.typing, toggle = (p: Panel) => setPanel(panel === p ? null : p);
-  const Asked = dialog && dialog !== 'rows' && dialog !== 'cols' ? { entry: EntryDialog, link: LinkDialog, spark: SparkDialog, duplicates: DuplicatesDialog, split: SplitDialog, seek: SeekDialog, table: TableDialog, lock: LockDialog, texts: TextsDialog, ahead: AheadDialog }[dialog] : null;
+  const Asked = dialog && dialog !== 'rows' && dialog !== 'cols' && dialog !== 'paper' ? { entry: EntryDialog, link: LinkDialog, spark: SparkDialog, duplicates: DuplicatesDialog, split: SplitDialog, seek: SeekDialog, table: TableDialog, lock: LockDialog, texts: TextsDialog, ahead: AheadDialog }[dialog] : null;
   const over = (p: Pane) => <>
+    {s.paper.rowBreaks?.map((r) => (r < s.rows.length && r >= p.r1 && r <= p.r2 + 1 ? <i key={`r${r}`} className="page-line" style={{ top: s.tops[r]!, left: 0, width: s.lefts[s.cols.length]! }} /> : null))}{s.paper.colBreaks?.map((c) => (c < s.cols.length && c >= p.c1 && c <= p.c2 + 1 ? <i key={`c${c}`} className="page-line up" style={{ left: s.lefts[c]!, top: 0, height: s.tops[s.rows.length]! }} /> : null))}
     {book.charts(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={t('Change the chart {name}', { name: c.title || t(KIND_NAMES[c.kind]) })} least={[160, 120]} zoom={zoom} onOpen={() => setPanel('chart')} onChange={(x) => book.updateChart(s, c.id, x)} onFocusBack={back}>{(w, h) => <ChartView book={book} on={c.on} q={c.q} chart={c} w={w} h={h} />}</OnSheet>)}
     {book.picturesOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={c.alt ? t('Change the picture {name}', { name: c.alt }) : t('Change the picture')} ratio zoom={zoom} onOpen={() => setPanel('picture')} onChange={(x) => book.updatePicture(c.id, x)} onFocusBack={back}>{() => <PictureView file={file} p={c} />}</OnSheet>)}
     <ShapeLayer desk={desk} s={s} p={p} zoom={zoom} writing={wordsIn} onWrite={setWordsOf} onPanel={() => setPanel('shape')} onFocusBack={back} />
@@ -203,7 +205,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   return (
     <div className="writer sheets">
       <FileBar session={session} state={state} user={user} usual="Untitled spreadsheet" making={making} downloads={<>
-        <MenuItem icon={<FileSpreadsheet />} onClick={makeXlsx}>{t('Excel spreadsheet (.xlsx)')}</MenuItem><MenuItem icon={<Download />} onClick={makePdf}>{t('PDF')}</MenuItem><MenuItem icon={<FileText />} onClick={makeCsv}>{t('This sheet as text (.csv)')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print this sheet')}</MenuItem>
+        <MenuItem icon={<FileSpreadsheet />} onClick={makeXlsx}>{t('Excel spreadsheet (.xlsx)')}</MenuItem><MenuItem icon={<Download />} onClick={() => void makePdf()}>{t('PDF')}</MenuItem><MenuItem icon={<FileText />} onClick={makeCsv}>{t('This sheet as text (.csv)')}</MenuItem><MenuItem icon={<Printer />} onClick={() => setDialog('paper')} hint="Ctrl P">{t('Print and paper…')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
       {editable ? <Toolbar desk={desk} onShape={(n, box) => { const id = putShape(desk, n, box); if (id) { if (isRod(n)) { setPanel('shape'); back(); } else setTimeout(() => setWordsOf(id)); reveal(); } }} onPicture={() => void picture()} onChart={addChart} onTable={() => (book.tableAt(s, sel.r, sel.c) ? setPanel('table') : desk.alone() && setDialog('table'))} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={(x) => { if (['entry', 'link', 'lock'].includes(x) || desk.alone()) setDialog(x); }} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} /><Incoming file={file} book={book} s={s} editable={editable} connected={state.connected} />
@@ -230,7 +232,8 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       {filter && <Floating at={filter.at} label={t('Filter')} onClose={() => { setFilter(null); back(); }}><FilterMenu desk={desk} c={filter.c} onButtons={reveal} onClose={() => { setFilter(null); back(); }} /></Floating>}
       {list && <Floating at={list} label={t('Choices')} menu onClose={() => { setList(null); back(); }}>{(book.listAt(s, sel.r, sel.c) ?? []).map((x) => <MenuItem key={x} onClick={() => desk.run(() => book.type(s, sel.r, sel.c, x))}>{x}</MenuItem>)}</Floating>}
       {Asked && <Asked desk={desk} onClose={() => { setDialog(null); back(); }} />}{(dialog === 'rows' || dialog === 'cols') && <SizeDialog desk={desk} axis={dialog} onClose={() => { setDialog(null); back(); }} />}
-      {printing && <div className="print-area"><PrintSheet book={book} s={s} />{book.charts(s).map((c) => <ChartView key={c.id} book={book} on={c.on} q={c.q} chart={c} w={Math.min(c.w, 680)} h={c.h} />)}{book.picturesOf(s).map((p) => <div key={p.id} className="print-picture" style={{ width: Math.min(p.w, 680) }}><PictureView file={file} p={p} /></div>)}{book.shapesOf(s).map((x) => <div key={x.id} className="print-picture" style={{ width: Math.min(x.w, 680), height: x.h }}><ShapeView desk={desk} s={s} x={x} w={Math.min(x.w, 680)} /></div>)}</div>}
+      {dialog === 'paper' && <PaperDialog desk={desk} file={file} title={meta.title} all={allSheets} onAll={setAllSheets} making={making} onPdf={() => void makePdf(allSheets ? undefined : s.id)} onClose={() => { setDialog(null); back(); }} />}
+      {printing && <div className="print-area"><PrintPages desk={desk} sheets={allSheets ? book.order.filter((x) => !x.hiddenSheet) : [s]} file={file} title={meta.title} /></div>}
     </div>
   );
 }
@@ -276,6 +279,7 @@ function CellMenu({ desk, s, onCopy, onPaste, onSize, onComment }: { desk: Desk;
     <Item icon={<MessageSquarePlus />} hint="Shift F2" onClick={onComment}>{t('Comment')}</Item>
     <Item hint="Del" onClick={() => desk.clear()}>{t('Clear the contents')}</Item><hr />
     {!desk.wholeCols && <Item icon={<MoveVertical />} onClick={() => onSize('rows')}>{t('Row height…')}</Item>}{!desk.wholeRows && <Item icon={<MoveHorizontal />} onClick={() => onSize('cols')}>{t('Column width…')}</Item>}
+    {!desk.wholeCols && q.r1 > 0 && <Item icon={<Printer />} onClick={() => desk.run(() => desk.book.breakAt(s, 'rows', q.r1))}>{s.paper.rowBreaks?.includes(q.r1) ? t('No new page at this row') : t('New page from this row')}</Item>}{!desk.wholeRows && q.c1 > 0 && <Item icon={<Printer />} onClick={() => desk.run(() => desk.book.breakAt(s, 'cols', q.c1))}>{s.paper.colBreaks?.includes(q.c1) ? t('No new page at this column') : t('New page from this column')}</Item>}
     {!desk.wholeCols && <Item icon={<EyeOff />} onClick={() => desk.eachLine('rows', (a, b) => desk.book.hide(s, 'rows', a, b, true))}>{many('Hide the row', 'Hide {n} rows', rows)}</Item>}{!desk.wholeRows && <Item icon={<EyeOff />} onClick={() => desk.eachLine('cols', (a, b) => desk.book.hide(s, 'cols', a, b, true))}>{many('Hide the column', 'Hide {n} columns', cols)}</Item>}
     {hidden('rows') && <Item icon={<Eye />} onClick={() => unhide('rows')}>{t('Show hidden rows here')}</Item>}{hidden('cols') && <Item icon={<Eye />} onClick={() => unhide('cols')}>{t('Show hidden columns here')}</Item>}
   </>;

@@ -17,5 +17,5 @@ function arrive(j: FlowJob): FlowResult {
 }
 if (format === 'flow') parentPort!.postMessage(arrive(job!)); else {
   const first = book.sheet(sheet) ?? book.shown[0];
-  parentPort!.postMessage(format === 'csv' ? new TextEncoder().encode(first ? book.csv(first) : '') : exportXlsx(book, { values: format === 'pdf', ...(assets ? { assets } : {}) }));
+  parentPort!.postMessage(format === 'csv' ? new TextEncoder().encode(first ? book.csv(first) : '') : exportXlsx(book, { values: format === 'pdf', ...(sheet && format === 'pdf' ? { only: sheet } : {}), ...(assets ? { assets } : {}) }));
 }

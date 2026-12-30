@@ -12,6 +12,7 @@ import { address, columnNames, TABLE_LOOKS, chartCan, cleanLook, type ChartLook,
 import { ERROR_CODES, isDateFormat, show } from '../values.ts';
 import { validName } from '../names.ts';
 import { safeLink } from '../tools.ts';
+import { cleanPaper, MARGINS, PAPERS, PX, zonesIn, type Margins, type SheetPaper } from '../paper.ts';
 
 export class XlsxError extends Error {}
 /** Takes away the marks Excel puts before newer functions and the names inside LET, and writes A1# and @ the way people type them. */
@@ -39,6 +40,7 @@ const WARNINGS = {
   filter: 'Some filter conditions were left out. The rows they hid are still hidden.',
   protection: 'The password of a locked sheet or file was left out. Locked sheets stay locked, but anyone who may change the file can unlock them.',
   macros: 'Macros were left out.',
+  paper: 'Some settings for printing were made simpler.',
   links: 'Some links could not be kept. The cells they were on keep their text.',
   large: 'Colours and lines beyond row 100 000 or column 1000 were left out. There was nothing written there.',
 } as const;
@@ -97,6 +99,8 @@ class Reader {
     for (const n of listed) if (/^(?:_xlfn\.)?LAMBDA\(/i.test(textOf(n)) && n.attrs.name) this.called.add(n.attrs.name.toUpperCase());
     for (const p of links) if (p.type === 'person') for (const x of all(this.part(p.target), 'person')) this.people.set(x.attrs.id ?? '', x.attrs.displayName ?? '');
     for (const n of listed) if (n.attrs.name && !/^_xlnm\./.test(n.attrs.name) && !on(n.attrs.hidden) && n.attrs.localSheetId === undefined && this.readable(textOf(n)) === 'yes') names[n.attrs.name] = plainer(textOf(n));
+    // What is printed, and what stands again on every page.
+    for (const n of listed) { const what = /^_xlnm\.(Print_Area|Print_Titles)$/.exec(n.attrs.name ?? '')?.[1], sheet = this.names[Number(n.attrs.localSheetId)]; if (!what || !sheet) continue; const parts = textOf(n).split(/,(?=(?:[^']*'[^']*')*[^']*$)/).map((x) => x.slice(x.lastIndexOf('!') + 1).replaceAll('$', '')), now = this.printed.get(sheet) ?? {}; if (what === 'Print_Area') { if (parts.length > 1) this.warn('paper'); now.area = parts[0]; } else for (const x of parts) if (/^\d+:\d+$/.test(x)) now.rows = x; else if (/^[A-Z]+:[A-Z]+$/.test(x)) now.cols = x; this.printed.set(sheet, now); }
     let left = MAX_CELLS;
     const sheets = list.map(({ s, link }, i) => { const sheet = this.sheet(link!.target, s.attrs.name ?? `Sheet${i + 1}`, `s${i + 1}`, left); left -= Object.values(sheet.cells).filter((c) => c.v !== undefined || c.f !== undefined).length; if (s.attrs.state && s.attrs.state !== 'visible') sheet.hidden = 1; return sheet; });
     if (sheets.every((s) => s.hidden)) delete sheets[0]!.hidden;
@@ -244,8 +248,20 @@ class Reader {
     this.conditions(root, sheet); this.validation(root, sheet); this.filter(child(root, 'autoFilter') ?? child(this.part(links.find((l) => l.type === 'table')?.target ?? ''), 'autoFilter'), sheet);
     for (const c of sheet.charts) { const q = parseRange(c.range); if (q && !c.sheet) { rows = Math.max(rows, q.r2 + 1); cols = Math.max(cols, q.c2 + 1); } }
     sheet.rows = Math.min(MAX_ROWS, Math.max(DEFAULT_ROWS, rows + 50)); sheet.cols = Math.min(MAX_COLS, Math.max(DEFAULT_COLS, cols + 2));
+    const paper = this.paper(root, sheet); if (paper) sheet.paper = paper;
     return sheet;
   }
+  /** How the sheet is printed. A file that says nothing about it gets what Baobab does by itself. */
+  private paper(root: El | undefined, sheet: Sheet): SheetPaper | undefined {
+    const setup = child(root, 'pageSetup'), a = setup?.attrs ?? {}, own = this.printed.get(sheet.name), edges = child(root, 'pageMargins')?.attrs, opts = child(root, 'printOptions')?.attrs ?? {}, hf = child(root, 'headerFooter'), fit = on(child(child(root, 'sheetPr'), 'pageSetUpPr')?.attrs.fitToPage), words = (n: string) => { const e = child(hf, n); if (!e) return undefined; const { zones, lost } = zonesIn(textOf(e)); if (lost) this.warn('paper'); return zones; };
+    const stops = (n: string) => all(child(root, n), 'brk').filter((b) => on(b.attrs.man)).map((b) => Number(b.attrs.id)), size = ({ 1: 'Letter', 5: 'Legal', 8: 'A3', 9: 'A4', 11: 'A5' } as Record<string, keyof typeof PAPERS>)[a.paperSize ?? (setup ? '1' : '9')], mm = ['top', 'right', 'bottom', 'left'].map((k) => Number(edges?.[k]) * 25.4), margins = edges && mm.every(Number.isFinite) ? mm as Margins : undefined;
+    if (!size || on(hf?.attrs.differentFirst) || on(hf?.attrs.differentOddEven) || (fit && (Number(a.fitToWidth ?? 1) !== 1 || Number(a.fitToHeight ?? 1) > 1)) || a.pageOrder === 'overThenDown') this.warn('paper');
+    // The way the paper lies is kept only when Baobab would not choose it anyway.
+    const side = a.orientation === 'landscape', used = Math.max(-1, ...Object.keys(sheet.cells).map((k) => parseAddress(k)!.c)), wide = Math.max(Array.from({ length: used + 1 }, (_, i) => (sheet.colInfo[i]?.hidden ? 0 : sheet.colInfo[i]?.size ?? COL_WIDTH)).reduce((x, y) => x + y, 0), ...[...sheet.charts, ...(sheet.pictures ?? []), ...(sheet.shapes ?? [])].map((o) => o.x + o.w)), room = PAPERS[size ?? 'A4'][0] * PX - ((margins?.[1] ?? MARGINS.usual[1]) + (margins?.[3] ?? MARGINS.usual[3])) * PX, near = (m: Margins) => (['narrow', 'wide'] as const).find((k) => MARGINS[k].every((n, i) => Math.abs(n - m[i]!) < 0.02)) ?? m;
+    const page = fit && Number(a.fitToHeight ?? 1) === 1, out = cleanPaper({ ...own, size, margins: margins && near(margins), ...(setup ? { turn: a.orientation && a.orientation !== 'default' && (!fit || page || side !== wide > room + 1) ? (side ? 'side' : 'upright') : undefined, fit: page ? 'page' : fit ? undefined : 'none', scale: Number(a.scale ?? 100) } : {}), grid: on(opts.gridLines) ? 1 : undefined, heads: on(opts.headings) ? 1 : undefined, middle: on(opts.horizontalCentered) ? 1 : undefined, header: words('oddHeader'), footer: words('oddFooter'), rowBreaks: stops('rowBreaks'), colBreaks: stops('colBreaks') });
+    return Object.keys(out).length ? out : undefined;
+  }
+  private printed = new Map<string, { area?: string; rows?: string; cols?: string }>();
   private cell(c: El, p: { r: number; c: number }, shared: Map<string, { f: string; r: number; c: number }>, spread: Rect[]): Cell {
     const type = c.attrs.t ?? 'n', v = child(c, 'v'), text = v ? textOf(v) : '', look = this.looks[Number(c.attrs.s ?? 0)], out: Cell = {};
     if (look && Object.keys(look).length) out.s = look;

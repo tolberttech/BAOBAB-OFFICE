@@ -45,7 +45,7 @@ File ids are UUIDs made by the client, so a request can be repeated safely. `→
 | `GET /files/:id/activity` | Who did what |
 | `PUT` and `GET /files/:id/assets/:hash` | Pictures (15 MB), and sounds and videos of presentations (50 MB). The name is the SHA-256 of the bytes, and the type is read from them. |
 | `PUT /files/:id/original?name=`, `GET /files/:id/original` | The file it was imported from. 50 MB. |
-| `GET /files/:id/export?format=&sheet=` | → viewer. Documents: docx, pdf. Spreadsheets: xlsx, pdf, or csv for one `sheet` id. Presentations: pptx, pdf. PDF 60 an hour. |
+| `GET /files/:id/export?format=&sheet=` | → viewer. Documents: docx, pdf. Spreadsheets: xlsx, pdf of all sheets or of one `sheet` id, or csv for one. Presentations: pptx, pdf. PDF 60 an hour. |
 
 ## Guests in calls
 

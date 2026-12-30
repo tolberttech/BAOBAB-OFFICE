@@ -1,0 +1,74 @@
+/** How a sheet lies on paper: the settings, and which cells come on which page. Used by the preview, by printing and by Excel files. No drawing and no state. */
+import type { Rect } from './model.ts';
+
+/** Millimetres, upright. */
+export const PAPERS = { A3: [297, 420], A4: [210, 297], A5: [148, 210], Letter: [215.9, 279.4], Legal: [215.9, 355.6] } as const;
+export type PaperSize = keyof typeof PAPERS;
+export type Margins = [top: number, right: number, bottom: number, left: number];
+/** Millimetres. The usual ones are those Baobab has always written into Excel files. */
+export const MARGINS: Record<'usual' | 'narrow' | 'wide', Margins> = { usual: [15.24, 12.7, 15.24, 12.7], narrow: [12, 6.4, 12, 6.4], wide: [25.4, 25.4, 25.4, 25.4] };
+export type Zones = [left: string, middle: string, right: string];
+export interface SheetPaper {
+  /** A4 when it is missing. */ size?: PaperSize; /** The way the sheet needs when it is missing. */ turn?: 'upright' | 'side'; margins?: 'narrow' | 'wide' | Margins;
+  /** As wide as one page when it is missing. */ fit?: 'page' | 'none'; /** Percent, when nothing is fitted. */ scale?: number;
+  /** Only these cells, such as A1:D20. */ area?: string; /** Rows and columns that stand again on every page: 1:2, A:A. */ rows?: string; cols?: string;
+  /** Lines between the cells, the numbers and letters beside them, and in the middle of the page. */ grid?: 1; heads?: 1; middle?: 1;
+  header?: Zones; footer?: Zones; /** Rows and columns that begin a new page, counted from 0. */ rowBreaks?: number[]; colBreaks?: number[];
+}
+export const PX = 96 / 25.4;
+/** What stands for something in a header or footer. */
+export const PAGE_WORDS = ['page', 'pages', 'date', 'file', 'sheet'] as const;
+
+const zones = (v: unknown): Zones | undefined => { if (!Array.isArray(v)) return undefined; const z = [0, 1, 2].map((i) => (typeof v[i] === 'string' ? v[i].replace(/\s*\n\s*/g, ' ').slice(0, 200) : '')) as Zones; return z.some((x) => x.trim()) ? z : undefined; };
+const breaks = (v: unknown): number[] | undefined => { const l = Array.isArray(v) ? [...new Set(v.filter((n): n is number => Number.isInteger(n) && n > 0))].sort((a, b) => a - b).slice(0, 1000) : []; return l.length ? l : undefined; };
+/** Settings come from other people's browsers and from files, so every part is checked. */
+export function cleanPaper(raw: unknown): SheetPaper {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>, m = r.margins, own = Array.isArray(m) && m.length === 4 && m.every((n) => typeof n === 'number' && n >= 0 && n <= 100) ? (m as number[]).map((n) => Math.round(n * 100) / 100) as Margins : undefined, text = (v: unknown, form: RegExp) => (typeof v === 'string' && form.test(v) ? v : undefined);
+  const out: SheetPaper = {
+    size: typeof r.size === 'string' && r.size !== 'A4' && Object.hasOwn(PAPERS, r.size) ? r.size as PaperSize : undefined, turn: r.turn === 'upright' || r.turn === 'side' ? r.turn : undefined, margins: m === 'narrow' || m === 'wide' ? m : own?.some((n, i) => Math.abs(n - MARGINS.usual[i]!) > 0.02) ? own : undefined,
+    fit: r.fit === 'page' || r.fit === 'none' ? r.fit : undefined, scale: r.fit === 'none' && typeof r.scale === 'number' && r.scale >= 10 && r.scale <= 400 && Math.round(r.scale) !== 100 ? Math.round(r.scale) : undefined,
+    area: text(r.area, /^[A-Z]{1,3}\d+(:[A-Z]{1,3}\d+)?$/), rows: text(r.rows, /^\d+:\d+$/), cols: text(r.cols, /^[A-Z]{1,3}:[A-Z]{1,3}$/), grid: r.grid === 1 ? 1 : undefined, heads: r.heads === 1 ? 1 : undefined, middle: r.middle === 1 ? 1 : undefined,
+    header: zones(r.header), footer: zones(r.footer), rowBreaks: breaks(r.rowBreaks), colBreaks: breaks(r.colBreaks),
+  };
+  for (const k of Object.keys(out) as (keyof SheetPaper)[]) if (out[k] === undefined) delete out[k]; return out;
+}
+
+/** From 0, both ends counted. */
+export type Span = [from: number, to: number];
+export interface PaperPage { rows: Span; cols: Span; /** Repeated before them on this page. */ topRows: Span | null; sideCols: Span | null }
+export interface PaperLayout { /** Pixels. */ w: number; h: number; margins: Margins; side: boolean; scale: number; pages: PaperPage[]; /** Room for the numbers and letters beside the cells. */ heads: { w: number; h: number }; /** The first rows and columns of the pages after the first. */ rowStarts: number[]; colStarts: number[] }
+/** More pages than anybody prints by accident. */
+export const MAX_PAGES = 1000;
+
+/** Cuts lines of these sizes into pieces that fit. `extra` is the room something repeated takes on a page that begins at a line. */
+function cut(edges: Float64Array, [from, to]: Span, room: number, forced: readonly number[], extra: (start: number) => number): Span[] {
+  const out: Span[] = [], must = new Set(forced); let start = from;
+  const seen = (a: number, b: number) => edges[b + 1]! > edges[a]!;
+  for (let i = from; i <= to; i++) if (i > start && (must.has(i) || edges[i + 1]! - edges[start]! + extra(start) > room + 0.5) && seen(i, i)) { if (seen(start, i - 1)) out.push([start, i - 1]); start = i; }
+  if (seen(start, to) || !out.length) out.push([start, to]); return out;
+}
+/** Which cells come on which page. `used` is what there is to print, and `s` tells where the lines between rows and columns are, in pixels. */
+export function layOut(s: { lefts: Float64Array; tops: Float64Array }, p: SheetPaper, used: Rect, titles: { rows: Span | null; cols: Span | null } = { rows: null, cols: null }): PaperLayout {
+  const [short, long] = PAPERS[p.size ?? 'A4'].map((n) => n * PX) as [number, number], margins = (Array.isArray(p.margins) ? p.margins : MARGINS[p.margins ?? 'usual']).map((n) => n * PX) as Margins, wide = s.lefts[used.c2 + 1]! - s.lefts[used.c1]!, high = s.tops[used.r2 + 1]! - s.tops[used.r1]!;
+  const heads = p.heads ? { w: 12 + 8 * String(used.r2 + 1).length, h: 20 } : { w: 0, h: 0 }, side = p.turn ? p.turn === 'side' : wide + heads.w > short - margins[1] - margins[3] + 1, w = side ? long : short, h = side ? short : long, roomW = Math.max(40, w - margins[1] - margins[3]), roomH = Math.max(40, h - margins[0] - margins[2]);
+  // What is repeated takes room only on the pages that come after it.
+  const repeat = (edges: Float64Array, t: Span | null) => (start: number) => (t && start > t[1] ? edges[t[1] + 1]! - edges[t[0]]! : 0), repW = repeat(s.lefts, titles.cols), repH = repeat(s.tops, titles.rows), all = { rows: [used.r1, used.r2] as Span, cols: [used.c1, used.c2] as Span };
+  // Pages that somebody begins by hand are fitted one by one.
+  const widest = Math.max(1, ...cut(s.lefts, all.cols, Infinity, p.colBreaks ?? [], repW).map(([a, b]) => s.lefts[b + 1]! - s.lefts[a]! + repW(a))), scale = p.fit === 'none' ? (p.scale ?? 100) / 100 : Math.max(0.1, Math.min(1, roomW / ((p.fit === 'page' ? wide + repW(used.c1) : widest) + heads.w), p.fit === 'page' ? roomH / (high + repH(used.r1) + heads.h) : 1));
+  const whole = p.fit === 'page', cols = whole ? [all.cols] : cut(s.lefts, all.cols, Math.max(20, roomW / scale - heads.w), p.colBreaks ?? [], repW), rows = whole ? [all.rows] : cut(s.tops, all.rows, Math.max(20, roomH / scale - heads.h), p.rowBreaks ?? [], repH);
+  // Down first and then across, as Excel does.
+  const pages = cols.slice(0, MAX_PAGES).flatMap((c) => rows.slice(0, Math.ceil(MAX_PAGES / cols.length)).map((r): PaperPage => ({ rows: r, cols: c, topRows: repH(r[0]) ? titles.rows : null, sideCols: repW(c[0]) ? titles.cols : null })));
+  return { w, h, margins, side, scale, pages, heads, rowStarts: rows.slice(1).map((r) => r[0]), colStarts: cols.slice(1).map((c) => c[0]) };
+}
+
+// ---- Headers and footers in Excel files ---------------------------------------------------------------------------------
+const CODES: Record<(typeof PAGE_WORDS)[number], string> = { page: '&P', pages: '&N', date: '&D', file: '&F', sheet: '&A' };
+export const zonesOut = (z: Zones): string => z.map((x, i) => (x.trim() ? `&${'LCR'[i]}${x.replaceAll('&', '&&').replace(/\{(page|pages|date|file|sheet)\}/g, (_m, k: (typeof PAGE_WORDS)[number]) => CODES[k])}` : '')).join('');
+/** `lost` when it had a picture or a look of its own. */
+export function zonesIn(text: string): { zones: Zones; lost: boolean } {
+  const z: Zones = ['', '', '']; let at = 1, lost = false;
+  for (const m of text.matchAll(/&([LCRPNDFA&])|&"([^"]*)"|&(\d{1,3})|&K(?:[0-9A-Fa-f]{6}|\d\d[+-]\d{3})|&(.)|([^&]+)/gs)) {
+    const code = m[1]; if (m[5] !== undefined) z[at] += m[5]; else if (code === '&') z[at] += '&'; else if (code && 'LCR'.includes(code)) at = 'LCR'.indexOf(code); else if (code) z[at] += `{${PAGE_WORDS.find((k) => CODES[k] === `&${code}`)}}`; else lost ||= !!m[4] && 'GTZ'.includes(m[4]);
+  }
+  return { zones: z.map((x) => x.replace(/\s*\n\s*/g, ' ').trim().slice(0, 200)) as Zones, lost };
+}

@@ -242,7 +242,7 @@ const lineCss = (b: string) => { const [kind, color] = b.split(' ') as [string, 
 const on = (fill: string) => { const n = parseInt(fill.slice(1), 16), l = (v: number) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * l(n >> 16) + 0.7152 * l((n >> 8) & 255) + 0.0722 * l(n & 255) > 0.18 ? undefined : '#ffffff'; };
 
 /** The cells of one pane. Drawn again only when the workbook changes or other cells come into view. */
-export const Cells = memo(function Cells({ book, s, id, low, r1, r2, c1, c2, formulas = false }: { book: Book; s: SheetView; version: number; /** Show the formulas instead of their results. */ formulas?: boolean; id: string; /** The first column whose text may reach into this pane: once it is scrolled, not what stands in the held columns. */ low: number; r1: number; r2: number; c1: number; c2: number }) {
+export const Cells = memo(function Cells({ book, s, id, low, r1, r2, c1, c2, formulas = false, paper = false }: { book: Book; s: SheetView; version: number; /** Only what belongs on paper: no signs for comments and mistakes. */ paper?: boolean; /** Show the formulas instead of their results. */ formulas?: boolean; id: string; /** The first column whose text may reach into this pane: once it is scrolled, not what stands in the held columns. */ low: number; r1: number; r2: number; c1: number; c2: number }) {
   const rows: ReactNode[] = [], merges = s.merges.filter((m) => meets(m, { r1, r2, c1, c2 }));
   for (let r = r1; r <= r2; r++) {
     const top = s.tops[r]!, height = s.tops[r + 1]! - top; if (!height) continue;
@@ -252,13 +252,13 @@ export const Cells = memo(function Cells({ book, s, id, low, r1, r2, c1, c2, for
     for (let c = first; c <= c2; c++) {
       if (s.lefts[c + 1] === s.lefts[c] || (c < c1 && c !== first)) continue;
       const m = merges.find((x) => inside(x, r, c)); if (m && (m.r1 !== r || m.c1 !== c)) continue;
-      cells.push(cell(book, s, r, c, m, covered, c >= c1, formulas));
+      cells.push(cell(book, s, r, c, m, covered, c >= c1 && !paper, formulas, paper));
     }
     rows.push(<div key={s.rows[r]} role="row" aria-rowindex={r + 1} className="row" style={{ transform: `translateY(${top}px)`, height }}>{cells}</div>);
   }
   // Merged cells that begin outside the view.
-  for (const m of merges) if (m.r1 < r1 || m.c1 < c1) rows.push(<div key={`m${m.r1}-${m.c1}`} role="row" aria-rowindex={m.r1 + 1} className="row" style={{ transform: `translateY(${s.tops[m.r1]!}px)`, height: 0 }}>{cell(book, s, m.r1, m.c1, m, new Set(), false, formulas)}</div>);
-  return <div id={`pane-${id}`} role="rowgroup">{rows}</div>;
+  for (const m of merges) if (m.r1 < r1 || m.c1 < c1) rows.push(<div key={`m${m.r1}-${m.c1}`} role="row" aria-rowindex={m.r1 + 1} className="row" style={{ transform: `translateY(${s.tops[m.r1]!}px)`, height: 0 }}>{cell(book, s, m.r1, m.c1, m, new Set(), false, formulas, paper)}</div>);
+  return <div {...(paper ? {} : { id: `pane-${id}` })} role="rowgroup">{rows}</div>;
 });
 
 /** A small chart that fills its cell. The lines keep their thickness whatever the size of the cell. */
@@ -277,7 +277,7 @@ export function Drawing({ d }: { d: Drawn }) {
       : icon.set === 'signs' ? <path d={['M3.4 1.8 8 6.4l4.6-4.6 1.6 1.6L9.6 8l4.6 4.6-1.6 1.6L8 9.6l-4.6 4.6-1.6-1.6L6.4 8 1.8 3.4z', 'M6.8 1.5h2.4L8.9 10H7.1zM6.7 11.8h2.6v2.6H6.7z', 'M6 13.4.9 8.3l1.7-1.7L6 10l7.4-7.4 1.7 1.7z'][icon.level]} /> : icon.level === 0 ? <path d="M5 1.5h6L14.5 5v6L11 14.5H5L1.5 11V5z" /> : icon.level === 1 ? <path d="M8 1.5 15 14.2H1z" /> : <circle cx="8" cy="8" r="6.5" />}</svg>}</>;
 }
 
-function cell(book: Book, s: SheetView, r: number, c: number, m: Rect | undefined, covered: Set<number>, here: boolean, formulas: boolean): ReactNode {
+function cell(book: Book, s: SheetView, r: number, c: number, m: Rect | undefined, covered: Set<number>, here: boolean, formulas: boolean, paper: boolean): ReactNode {
   const own = book.style(s, r, c), st: Style = book.seen(s, r, c, own), full = book.has(s, r, c), left = s.lefts[c]!, width = s.lefts[(m?.c2 ?? c) + 1]! - left, height = s.tops[(m?.r2 ?? r) + 1]! - s.tops[r]!;
   let text = '', color = st.color ?? (st.fill ? on(st.fill) : undefined), room = width, h = st.h, shift = 0;
   if (full) {
@@ -298,11 +298,11 @@ function cell(book: Book, s: SheetView, r: number, c: number, m: Rect | undefine
       }
     }
   }
-  const drawn = full && height && !(formulas && book.isFormula(s, r, c)) ? book.drawnIn(s, r, c) : null, notes = book.notesAt(s, r, c), open = notes.length > 0 && !notes[0]!.done;
+  const drawn = full && height && !(formulas && book.isFormula(s, r, c)) ? book.drawnIn(s, r, c) : null, notes = paper ? [] : book.notesAt(s, r, c), open = notes.length > 0 && !notes[0]!.done;
   const link = full && text ? linkAt(book, s, r, c) : null; if (link && !own.color) color = '#0b57a4';
   const css: CSSProperties = { left, width, ...(m ? { height, zIndex: 1 } : {}), ...(st.fill ? { background: st.fill } : {}), ...(covered.has(c) ? { borderRightColor: 'transparent' } : {}) };
   const words: CSSProperties = full ? { ...(drawn?.icon ? { paddingLeft: 21 } : {}), font: fontOf(st), fontFamily: family(st), lineHeight: LINE, justifyContent: H[h ?? 'left'], alignItems: V[st.v ?? 'bottom'], textAlign: h, left: -shift, width: room + shift - 1, ...(color ? { color } : {}), ...(st.indent ? { [h === 'right' ? 'paddingRight' : 'paddingLeft']: PAD + st.indent * 9 } : {}), ...(st.wrap ? { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } : {}), ...(st.u || st.s || link ? { textDecoration: `${st.u || link ? 'underline ' : ''}${st.s ? 'line-through' : ''}` } : {}) } : {};
-  const why = full ? t(book.explain(s, r, c) ?? '') || null : null;
+  const why = full && !paper ? t(book.explain(s, r, c) ?? '') || null : null;
   return (
     <div key={s.cols[c]} {...(here ? { id: `cell-${r}-${c}` } : {})} role="gridcell" aria-colindex={c + 1} aria-label={`${address(r, c)}${text ? ` ${text.startsWith('#') && !why ? book.said(s, r, c).text : text}` : ''}${why ? `. ${why}` : book.isFormula(s, r, c) ? `, ${t('formula')}` : ''}${link ? `, ${t('link')}` : ''}${drawn?.spark ? `, ${t('small chart')}` : ''}${open ? `, ${t('has a comment')}` : ''}`} className="cell" style={css}>
       {drawn && <Drawing d={drawn} />}
@@ -313,12 +313,3 @@ function cell(book: Book, s: SheetView, r: number, c: number, m: Rect | undefine
   );
 }
 const said = (text: string, st: Style): ReactNode => { const parts = st.runs ? partsOfText(st, text) : null; return parts ? <Parts parts={parts} base={st} /> : text; };
-/** For print: the grid keeps only what is in view, so paper gets a plain table of everything. */
-export function PrintSheet({ book, s }: { book: Book; s: SheetView }) {
-  const cols = Array.from({ length: s.used.c + 1 }, (_, c) => c).filter((c) => s.lefts[c + 1]! > s.lefts[c]!), rows = Array.from({ length: Math.min(s.used.r + 1, 5000) }, (_, r) => r).filter((r) => s.tops[r + 1]! > s.tops[r]!);
-  return <table className="print-sheet"><colgroup>{cols.map((c) => <col key={c} style={{ width: s.lefts[c + 1]! - s.lefts[c]! }} />)}</colgroup><tbody>{rows.map((r) => <tr key={r} style={{ height: s.tops[r + 1]! - s.tops[r]! }}>{cols.map((c) => {
-    const m = book.mergeAt(s, r, c); if (m && (m.r1 !== r || m.c1 !== c)) return null;
-    const st = book.seen(s, r, c), v = book.value(s, r, c), shown = book.said(s, r, c), drawn = book.drawnIn(s, r, c), fill = st.fill && on(st.fill);
-    return <td key={c} {...(m ? { colSpan: cols.filter((x) => x >= m.c1 && x <= m.c2).length, rowSpan: rows.filter((x) => x >= m.r1 && x <= m.r2).length } : {})} style={{ font: fontOf(st), color: shown.color ?? st.color ?? fill, background: st.fill, textAlign: st.h ?? (typeof v === 'number' ? 'right' : undefined), verticalAlign: st.v ?? 'bottom', whiteSpace: st.wrap ? 'pre-wrap' : 'pre', ...(st.bt ? { borderTop: lineCss(st.bt) } : {}), ...(st.bb ? { borderBottom: lineCss(st.bb) } : {}), ...(st.bl ? { borderLeft: lineCss(st.bl) } : {}), ...(st.br ? { borderRight: lineCss(st.br) } : {}) }}>{drawn ? <div className="drawn"><Drawing d={drawn} /><span>{said(shown.text, st)}</span></div> : said(shown.text, st)}</td>;
-  })}</tr>)}</tbody></table>;
-}
