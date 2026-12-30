@@ -9,10 +9,12 @@ import { toast } from '../ui/kit.tsx';
 
 export type Answer = 'none' | 'yes' | 'no' | 'maybe';
 export interface Calendar { id: string; name: string; color: string; role: 'viewer' | 'editor' | 'owner'; main: boolean; team: string | null; owner: Someone | null; hidden: boolean; rev: number; people: (Someone & { role: 'viewer' | 'editor' })[] | null; feed: boolean; /** Set for one that follows an address on the internet. */ source?: { at: string | null; trouble: string | null } | null; /** Up to here its events are on this device. */ have?: number }
-export interface Event extends Fields { id: string; calendar: string | null; by: Someone | null; updatedAt: string; guests: (Someone & { answer: Answer })[] }
-export type Part = Partial<Omit<Fields, 'changes'>> & { changes?: Record<string, Change | null>; guests?: string[]; calendar?: string };
+/** A room or thing of the organisation in an event. `missing` are the days on which somebody else had it already. */
+export interface Booked { id: string; name: string; kind: 'room' | 'thing'; missing: string[] }
+export interface Event extends Fields { /** Not there in what a device kept from before there were rooms. */ rooms?: Booked[]; id: string; calendar: string | null; by: Someone | null; updatedAt: string; guests: (Someone & { answer: Answer })[] }
+export type Part = Partial<Omit<Fields, 'changes'>> & { changes?: Record<string, Change | null>; guests?: string[]; rooms?: string[]; calendar?: string };
 /** A change made here that the server does not have yet. */
-export interface Plan { id: string; n: number; event: string; do: 'put' | 'patch' | 'delete' | 'answer'; calendar?: string; body?: any; /** The names behind the numbers of guests, and the addresses of new ones. */ people?: Guest[] }
+export interface Plan { id: string; n: number; event: string; do: 'put' | 'patch' | 'delete' | 'answer'; calendar?: string; body?: any; /** The names behind the numbers of guests, and the addresses of new ones. */ people?: Guest[]; rooms?: Booked[] }
 export type Guest = Someone & { email?: string };
 /** Somebody one does not work with yet is found only by the complete address. */
 export const wayTo = (p: Guest) => p.email ?? p.id;
@@ -30,7 +32,7 @@ export class CalendarStore {
   private teams: TeamStore; private base = new Map<string, Event>(); private invited = new Map<string, Event>(); private plans: Plan[] = []; private listeners = new Set<() => void>(); private asking: Promise<void> | null = null; private again = false; private ended = false; private all: Map<string, Event> | null = null; private clock = 0; private soon = 0; private coming: Reminder[] = []; private comingUntil = 0; private n = 0;
   onRemind: (r: Reminder) => void = () => {};
   /** Whether people of the same teams may see when this person is busy. */
-  showsBusy = false;
+  showsBusy = false; /** Whether there is something to book in the organisation. */ hasRooms = false;
   async showBusy(on: boolean) { const set = (x: boolean) => { this.showsBusy = x; this.tell(); }; set(on); try { await api('PUT', '/calendars/busy', { on }); } catch (e) { set(!on); throw e; } }
   constructor(me: Someone, teams: TeamStore) { this.me = me; this.teams = teams; this.ready = this.begin(); /* The connection may be there before this device has read what it kept. */ teams.onCalendar = () => void this.refresh().catch(() => {}); if (teams.online) teams.onCalendar(); }
   private ready: Promise<void>;
@@ -48,7 +50,7 @@ export class CalendarStore {
     return (this.asking = (async () => {
       await this.ready;
       do {
-        this.again = false; const o = await api<{ calendars: Calendar[]; invited: Event[]; showsBusy: boolean }>('GET', '/calendars'), had = new Map(this.calendars.map((c) => [c.id, c.have])); if (this.ended) return; this.showsBusy = o.showsBusy; const d = await local().catch(() => null), kept: Event[] = [], lost: string[] = [];
+        this.again = false; const o = await api<{ calendars: Calendar[]; invited: Event[]; showsBusy: boolean; rooms: boolean }>('GET', '/calendars'), had = new Map(this.calendars.map((c) => [c.id, c.have])); if (this.ended) return; this.showsBusy = o.showsBusy; this.hasRooms = o.rooms; const d = await local().catch(() => null), kept: Event[] = [], lost: string[] = [];
         for (const c of o.calendars) { c.have = had.get(c.id); if (c.have === c.rev) continue; const news = await api<{ rev: number; events: Event[]; gone: string[] }>('GET', `/calendars/${c.id}/events?since=${c.have ?? 0}`); if (this.ended) return; for (const e of news.events) { this.base.set(e.id, e); kept.push(e); } for (const id of news.gone) if (this.base.get(id)?.calendar === c.id) { this.base.delete(id); lost.push(id); } c.have = news.rev; }
         const open = new Set(o.calendars.map((c) => c.id)); for (const e of this.base.values()) if (!open.has(e.calendar!)) { this.base.delete(e.id); lost.push(e.id); }
         this.calendars = o.calendars; this.invited = new Map(o.invited.map((e) => [e.id, e])); this.loaded = true;
@@ -63,9 +65,9 @@ export class CalendarStore {
   get events(): Map<string, Event> {
     if (this.all) return this.all; const all = new Map([...this.invited, ...this.base]);
     for (const p of this.plans) {
-      const e = all.get(p.event); if (p.do === 'put') { const { guests, ...f } = p.body as Fields & { guests: string[] }; all.set(p.event, { ...f, id: p.event, calendar: p.calendar!, by: this.me, updatedAt: '', guests: this.named(guests, p.people, []) }); continue; } if (!e) continue;
+      const e = all.get(p.event); if (p.do === 'put') { const { guests, rooms: _r, ...f } = p.body as Fields & { guests: string[]; rooms?: string[] }; all.set(p.event, { ...f, id: p.event, calendar: p.calendar!, by: this.me, updatedAt: '', guests: this.named(guests, p.people, []), rooms: p.rooms ?? [] }); continue; } if (!e) continue;
       if (p.do === 'delete') all.delete(p.event); else if (p.do === 'answer') all.set(p.event, { ...e, guests: e.guests.map((g) => (g.id === this.me.id ? { ...g, answer: p.body.answer } : g)) });
-      else { const { changes, guests, ...f } = p.body as Part, c = { ...e.changes }; for (const [k, v] of Object.entries(changes ?? {})) if (v && !Object.keys(v).length) delete c[k]; else c[k] = v; all.set(p.event, { ...e, ...f, changes: c, ...(guests ? { guests: this.named(guests, p.people, e.guests) } : {}) }); }
+      else { const { changes, guests, rooms, ...f } = p.body as Part, c = { ...e.changes }; for (const [k, v] of Object.entries(changes ?? {})) if (v && !Object.keys(v).length) delete c[k]; else c[k] = v; all.set(p.event, { ...e, ...f, changes: c, ...(guests ? { guests: this.named(guests, p.people, e.guests) } : {}), ...(rooms ? { rooms: p.rooms ?? [] } : {}) }); }
     } return (this.all = all);
   }
   private named(ids: string[], people: Someone[] = [], old: Event['guests']) { return ids.map((id) => old.find((g) => g.id === id) ?? { id, name: people.find((p) => p.id === id)?.name ?? '…', answer: 'none' as const }); }
@@ -93,8 +95,10 @@ export class CalendarStore {
   // ---- Changing ------------------------------------------------------------------------------------------------------------------
 
   async plan(p: Omit<Plan, 'id' | 'n'>) { const x: Plan = { ...p, id: crypto.randomUUID(), n: ++this.n }; this.plans = [...this.plans, x]; this.tell(); await local().then((d) => d.put('plans', x)).catch(() => {}); await countPending(); void sendMessages(); }
-  add(calendar: string, f: Fields, guests: Guest[] = []): Promise<void> { return this.plan({ event: crypto.randomUUID(), do: 'put', calendar: calendar || this.main?.id || '', body: { ...f, guests: guests.map((g) => g.id) }, people: guests }); }
-  edit(event: string, body: Part, people?: Guest[]) { return this.plan({ event, do: 'patch', body, ...(people ? { people } : {}) }); }
+  add(calendar: string, f: Fields, guests: Guest[] = [], rooms: Booked[] = []): Promise<void> { return this.plan({ event: crypto.randomUUID(), do: 'put', calendar: calendar || this.main?.id || '', body: { ...f, guests: guests.map((g) => g.id), rooms: rooms.map((r) => r.id) }, people: guests, rooms: rooms.map((r) => ({ ...r, missing: [] })) }); }
+  edit(event: string, body: Part, people?: Guest[], rooms?: Booked[]) { return this.plan({ event, do: 'patch', body, ...(people ? { people } : {}), ...(rooms ? { rooms } : {}) }); }
+  /** Somebody else had the room already, perhaps while this device had no connection. */
+  private tellTaken(e: Event, was?: Event) { const title = e.title || t('Event'); for (const r of e.rooms ?? []) if (r.missing.length && was?.rooms?.find((x) => x.id === r.id)?.missing.length !== r.missing.length) toast(e.rule ? t('“{title}”: {room} is taken by others on {n} of the days.', { title, room: r.name, n: r.missing.length }) : t('“{title}”: {room} is taken by somebody else at this time.', { title, room: r.name }), { error: true, stay: true }); }
   private sending: Promise<void> | null = null;
   private send = (): Promise<void> => (this.sending ??= this.sendEach().finally(() => { this.sending = null; }));
   private async sendEach() {
@@ -105,7 +109,7 @@ export class CalendarStore {
       try {
         const body = p.body?.guests ? { ...p.body, guests: p.body.guests.map((id: string) => { const x = p.people?.find((g) => g.id === id); return x ? wayTo(x) : id; }) } : p.body;
         const now = p.do === 'put' ? await api<Event>('PUT', `/calendars/${p.calendar}/events/${p.event}`, body) : p.do === 'patch' ? await api<Event>('PATCH', `/events/${p.event}`, body) : p.do === 'delete' ? (await api('DELETE', `/events/${p.event}`), null) : (await api('POST', `/events/${p.event}/answer`, p.body), undefined);
-        if (now) { this.base.set(now.id, now); await local().then((d) => d.put('events', now)).catch(() => {}); } else if (now === null) { this.base.delete(p.event); void local().then((d) => d.delete('events', p.event)).catch(() => {}); } else { const e = this.invited.get(p.event) ?? this.base.get(p.event); if (e) { const map = this.invited.has(p.event) ? this.invited : this.base; map.set(e.id, { ...e, guests: e.guests.map((g) => (g.id === this.me.id ? { ...g, answer: p.body.answer } : g)) }); } } await done();
+        if (now) { this.tellTaken(now, this.base.get(now.id)); this.base.set(now.id, now); await local().then((d) => d.put('events', now)).catch(() => {}); } else if (now === null) { this.base.delete(p.event); void local().then((d) => d.delete('events', p.event)).catch(() => {}); } else { const e = this.invited.get(p.event) ?? this.base.get(p.event); if (e) { const map = this.invited.has(p.event) ? this.invited : this.base; map.set(e.id, { ...e, guests: e.guests.map((g) => (g.id === this.me.id ? { ...g, answer: p.body.answer } : g)) }); } } await done();
       } catch (e) {
         if (!(e instanceof ApiError) || e.offline || e.status === 429 || e.status === 401 || e.status >= 500) throw e; const main = this.main, title = this.event(p.event)?.title || t('Event');
         // The calendar was closed to this person meanwhile. What they wrote is not lost: it goes to their own.

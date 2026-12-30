@@ -39,6 +39,7 @@ import { isZone } from '@baobab/calendar';
 import { Notices } from './notices.ts';
 import { Planned, Statuses } from './planned.ts';
 import { Orgs } from './orgs.ts';
+import { Rooms } from './rooms.ts';
 import { orgRoutes } from './orgs-routes.ts';
 import { newKind } from './opener.ts';
 import { PdfMaker } from './pdf.ts';
@@ -356,7 +357,7 @@ export async function createApp(config: Config, db: Db) {
   orgRoutes(app, { me, limiter, orgs, accounts, client, setCookie, account: z.object({ email, name: text(100), password }), tidy: () => teams.tidy(), out: async (user) => { await live.kickUser(user); hub.kick(user); }, closed: async (list, gone) => { for (const f of list) await live.kick(f, undefined, gone ? CLOSE.gone : undefined); } });
   const sweep = async () => { const done = await orgs.sweep(); for (const f of done.files) await live.kick(f, undefined, CLOSE.gone); for (const c of done.chats) hub.tell(await teams.people(c), { t: 'chats' }); };
   const sweeping = setInterval(() => void sweep().catch((e) => app.log.error(e)), 3600_000).unref(); app.addHook('preClose', async () => { clearInterval(sweeping); clearInterval(bringing); await flows.close(); }); const bring = () => void flows.sweep().catch((e) => app.log.error(e)), bringing = setInterval(bring, 600_000).unref(); app.addHook('onReady', async () => bring());
-  calendarRoutes(app, { me, limiter, calendars, follow, hub, notices });
+  calendarRoutes(app, { me, limiter, calendars, follow, rooms: new Rooms(db), hub, notices });
   // Uploads from before, and those that another server left behind.
   const seek = setInterval(() => words.poke(), 600_000).unref(); app.addHook('onReady', async () => words.poke()); app.addHook('preClose', async () => { clearInterval(seek); await words.close(); });
   const reread = () => void follow.sweep(async (c) => hub.tell(await calendars.audience(c), { t: 'calendar' })).catch((e) => app.log.error(e)), rereading = setInterval(reread, 300_000).unref(); app.addHook('onReady', async () => reread()); app.addHook('preClose', async () => { clearInterval(rereading); await follow.close(); });

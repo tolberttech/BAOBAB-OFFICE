@@ -145,6 +145,17 @@ Times are written as people say them, `2027-01-05T09:00`, with a `zone` such as 
 
 The live connection says `{ t: "calendar" }` when something is new.
 
+## Rooms and things to book
+
+They belong to an organisation. An event takes them with `rooms`, a list of ids, in `PUT` and `PATCH`. It comes back with `rooms: [{ id, name, kind, missing }]`: `missing` are the days, by the start they have in the event, on which somebody else had the room already. Such an event is kept all the same.
+
+| Request | Notes |
+| --- | --- |
+| `GET /rooms` | → `{ rooms: [{ id, name, kind: room or thing, place, seats, note }] }` |
+| `GET /rooms/times?from=&to=` | At most 8 days, in milliseconds → each room with `taken: [{ from, to, who, mine }]`. Never with what for. |
+| `POST /rooms/free` | The time of an event as above, with `not`, an event that does not count → each room with `days`, `missing` and `who` has it first |
+| `PUT`, `DELETE /rooms/:id` | `{ name, kind, place, seats, note }` → administrators |
+
 ## When people are busy
 
 | Request | Notes |

@@ -1,13 +1,14 @@
 /** The addresses of the calendar. */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { isZone } from '@baobab/calendar';
+import { isZone, wrong } from '@baobab/calendar';
 import type { Session } from './accounts.ts';
 import type { Calendars, EventInfo } from './calendar.ts';
-import { notFound } from './errors.ts';
+import { notFound, UserError } from './errors.ts';
 import type { Follow } from './follow.ts';
 import type { Hub } from './hub.ts';
 import type { Notices } from './notices.ts';
+import type { Rooms } from './rooms.ts';
 import type { Limiter } from './limits.ts';
 
 export const COLORS = ['green', 'blue', 'gold', 'red', 'purple', 'teal', 'brown', 'pink'] as const;
@@ -17,9 +18,9 @@ const parts = {
   title: z.string().max(300, 'A title can have 300 letters.'), place: z.string().max(500), notes: z.string().max(10_000, 'Notes can have 10,000 letters.'), allDay: z.boolean(), start: stamp, end: stamp, zone: z.string().max(60),
   rule: z.object({ every: z.enum(['day', 'week', 'month', 'year']), step: z.number().int(), days: z.array(z.number().int()).max(7).optional(), nth: z.number().int().optional(), until: z.string().max(10).optional(), count: z.number().int().optional() }).strict().nullable(),
   changes: z.record(stamp, change.nullable()).refine((c) => Object.keys(c).length <= 2000, 'This event has too many changed days.'), remind: z.array(z.number().int().min(-1440).max(40_320)).max(3), busy: z.boolean(), chat: id.nullable(),
-}, whole = z.object(parts), guests = z.array(person).max(200);
+}, whole = z.object(parts), guests = z.array(person).max(200), rooms = z.array(id).max(20, 'An event can have 20 rooms and things.');
 
-export function calendarRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) => Promise<Session>; limiter: Limiter; calendars: Calendars; follow: Follow; hub: Hub; notices: Notices }) {
+export function calendarRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest) => Promise<Session>; limiter: Limiter; calendars: Calendars; follow: Follow; rooms: Rooms; hub: Hub; notices: Notices }) {
   const { me, limiter, calendars, follow, hub, notices } = o, at = (r: FastifyRequest, key: string) => { const p = id.safeParse((r.params as Record<string, string>)[key]); if (!p.success) throw notFound(); return p.data; };
   const tell = async (calendar: string, event?: string, also: string[] = []) => hub.tell([...await calendars.audience(calendar, event), ...also], { t: 'calendar' }), write = (user: string) => limiter.hit(`calendar:${user}`, 600, 600);
 
@@ -45,13 +46,20 @@ export function calendarRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest
   app.put('/api/calendars/:id/feed', async (r) => { const { user } = await me(r); limiter.hit(`share:${user.id}`, 60, 3600); return { token: await calendars.feed(user.id, at(r, 'id'), z.object({ on: z.boolean() }).parse(r.body).on) }; });
   app.post('/api/calendars/:id/import', { bodyLimit: 8 * 1024 * 1024 }, async (r) => { const { user } = await me(r), b = z.object({ events: z.array(whole.extend({ id })).min(1).max(500) }).parse(r.body); limiter.hit(`import:${user.id}`, 60, 3600); const n = await calendars.import(user.id, at(r, 'id'), b.events); await tell(at(r, 'id')); return { n }; });
 
-  app.put('/api/calendars/:id/events/:event', async (r) => { const { user } = await me(r), b = whole.extend({ guests: guests.default([]) }).parse(r.body); write(user.id); if (b.guests.length) limiter.hit(`invite:${user.id}`, 200, 3600); const { guests: people, ...f } = b, had = await calendars.guests(at(r, 'event')), e = await calendars.put(user.id, at(r, 'id'), at(r, 'event'), f, people); await tell(at(r, 'id'), e.id); invite(user, e, had); return e; });
+  app.put('/api/calendars/:id/events/:event', async (r) => { const { user } = await me(r), b = whole.extend({ guests: guests.default([]), rooms: rooms.default([]) }).parse(r.body); write(user.id); if (b.guests.length) limiter.hit(`invite:${user.id}`, 200, 3600); const { guests: people, rooms: held, ...f } = b, had = await calendars.guests(at(r, 'event')), e = await calendars.put(user.id, at(r, 'id'), at(r, 'event'), f, people, held); await tell(at(r, 'id'), e.id); invite(user, e, had); return e; });
   app.patch('/api/events/:event', async (r) => {
-    const { user } = await me(r), b = z.object({ ...parts, guests, calendar: id }).partial().parse(r.body), event = at(r, 'event'); write(user.id); if (b.guests?.length) limiter.hit(`invite:${user.id}`, 200, 3600);
+    const { user } = await me(r), b = z.object({ ...parts, guests, rooms, calendar: id }).partial().parse(r.body), event = at(r, 'event'); write(user.id); if (b.guests?.length) limiter.hit(`invite:${user.id}`, 200, 3600);
     const was = await calendars.guests(event), done = await calendars.edit(user.id, event, b); await tell(done.event.calendar!, event, was); if (done.before !== done.event.calendar) await tell(done.before); invite(user, done.event, was); return done.event;
   });
   app.delete('/api/events/:event', async (r) => { const { user } = await me(r); write(user.id); hub.tell(await calendars.delete(user.id, at(r, 'event')), { t: 'calendar' }); return { ok: true }; });
   app.post('/api/events/:event/answer', async (r) => { const { user } = await me(r), event = at(r, 'event'); write(user.id); await tell(await calendars.answer(user.id, event, z.object({ answer: z.enum(['yes', 'no', 'maybe', 'none']) }).parse(r.body).answer), event); return { ok: true }; });
+
+  // Rooms and things to book. Members look and book; administrators say what there is.
+  app.get('/api/rooms', async (r) => ({ rooms: await o.rooms.list((await me(r)).user) }));
+  app.get('/api/rooms/times', async (r) => { const { user } = await me(r), b = z.object({ from: z.coerce.number().int(), to: z.coerce.number().int() }).refine((x) => x.to > x.from && x.to - x.from <= 8 * 86_400_000, 'Ask for a week at most.').parse(r.query); limiter.hit(`busy:${user.id}`, 300, 600); return { rooms: await o.rooms.times(user, b.from, b.to) }; });
+  app.post('/api/rooms/free', async (r) => { const { user } = await me(r), { not, ...f } = whole.extend({ not: id.nullable().default(null) }).parse(r.body), why = wrong(f); if (why) throw new UserError(400, 'event', why); limiter.hit(`busy:${user.id}`, 300, 600); return { rooms: await o.rooms.look(user, f, not) }; });
+  app.put('/api/rooms/:id', async (r) => { const { user } = await me(r), b = z.object({ name: name.min(1, 'Give it a name.'), kind: z.enum(['room', 'thing']), place: z.string().trim().max(200).default(''), seats: z.number().int().min(1).max(100_000).nullable().default(null), note: z.string().trim().max(500).default('') }).parse(r.body); write(user.id); for (const c of await o.rooms.set(user, at(r, 'id'), b)) await tell(c); hub.tell([user.id], { t: 'calendar' }); return { ok: true }; });
+  app.delete('/api/rooms/:id', async (r) => { const { user } = await me(r); write(user.id); for (const c of await o.rooms.remove(user, at(r, 'id'))) await tell(c); hub.tell([user.id], { t: 'calendar' }); return { ok: true }; });
 
   // Read by programs that cannot sign in. The address itself is the secret.
   app.get('/api/ics/:file', async (r, reply) => { limiter.hit(`ics:${r.ip}`, 300, 600); const m = /^([\w-]{20,100})\.ics$/.exec((r.params as { file: string }).file); if (!m) throw notFound(); return reply.header('Content-Type', 'text/calendar; charset=utf-8').header('Cache-Control', 'private, max-age=300').send(await calendars.published(m[1]!)); });

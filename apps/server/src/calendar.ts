@@ -9,18 +9,20 @@ import type { Db, Queryable, Row } from './db.ts';
 import { forbidden, notFound, UserError } from './errors.ts';
 import { clean } from './files.ts';
 import { decrypt, encrypt, hashToken, newToken } from './secrets.ts';
+import { book, type Booked } from './rooms.ts';
 import type { Teams } from './teams.ts';
 
 export type CalendarRole = 'viewer' | 'editor' | 'owner';
 export type Answer = 'none' | 'yes' | 'no' | 'maybe';
 export interface CalendarInfo { id: string; name: string; color: string; role: CalendarRole; main: boolean; team: string | null; owner: { id: string; name: string } | null; hidden: boolean; rev: number; /** Only told to its owner. */ people: { id: string; name: string; role: 'viewer' | 'editor' }[] | null; feed: boolean; /** Set for one that follows an address on the internet: when it was last read, and what is wrong since. */ source: { at: string | null; trouble: string | null } | null }
-export interface EventInfo extends Fields { id: string; /** Empty for someone who was only invited. */ calendar: string | null; by: { id: string; name: string } | null; updatedAt: string; guests: { id: string; name: string; answer: Answer }[] }
+export interface EventInfo extends Fields { id: string; /** Empty for someone who was only invited. */ calendar: string | null; by: { id: string; name: string } | null; updatedAt: string; guests: { id: string; name: string; answer: Answer }[]; rooms: Booked[] }
 /** A change to some parts. Days of a repeating event are given one by one; an empty one is as the others again. */
-export type EventPart = Partial<Omit<Fields, 'changes'>> & { changes?: Record<string, Change | null>; guests?: string[]; calendar?: string };
+export type EventPart = Partial<Omit<Fields, 'changes'>> & { changes?: Record<string, Change | null>; guests?: string[]; rooms?: string[]; calendar?: string };
 
 const EVENT = `SELECT e.id, e.calendar_id, e.data, e.rev::float8 AS rev, e.created_by, u.name AS by_name, e.updated_at, e.deleted_at,
-  (SELECT json_agg(json_build_object('id', g.user_id, 'name', x.name, 'answer', g.answer) ORDER BY x.name) FROM guests g JOIN users x ON x.id = g.user_id WHERE g.event_id = e.id) AS guests FROM events e LEFT JOIN users u ON u.id = e.created_by`;
-const event = (r: Row, mine = true): EventInfo => ({ ...(r.data as Fields), id: r.id, calendar: mine ? r.calendar_id : null, by: r.created_by ? { id: r.created_by, name: r.by_name } : null, updatedAt: r.updated_at, guests: r.guests ?? [] });
+  (SELECT json_agg(json_build_object('id', g.user_id, 'name', x.name, 'answer', g.answer) ORDER BY x.name) FROM guests g JOIN users x ON x.id = g.user_id WHERE g.event_id = e.id) AS guests,
+  (SELECT json_agg(json_build_object('id', r.id, 'name', r.name, 'kind', r.kind, 'missing', k.missing) ORDER BY r.kind, lower(r.name)) FROM event_rooms k JOIN rooms r ON r.id = k.room_id WHERE k.event_id = e.id) AS rooms FROM events e LEFT JOIN users u ON u.id = e.created_by`;
+const event = (r: Row, mine = true): EventInfo => ({ ...(r.data as Fields), id: r.id, calendar: mine ? r.calendar_id : null, by: r.created_by ? { id: r.created_by, name: r.by_name } : null, updatedAt: r.updated_at, guests: r.guests ?? [], rooms: r.rooms ?? [] });
 const gone = () => notFound('This calendar does not exist, or you cannot open it.'), noEvent = () => notFound('This event does not exist any more.');
 const tidy = (f: Fields): Fields => ({ title: clean(f.title), place: clean(f.place), notes: clean(f.notes), allDay: f.allDay, start: f.start, end: f.end, zone: f.zone, rule: f.rule, changes: f.rule ? f.changes : {}, remind: [...new Set(f.remind)].sort((a, b) => a - b), busy: f.busy, chat: f.chat });
 const MOST = 20_000;
@@ -40,14 +42,14 @@ export class Calendars {
   async guests(event: string): Promise<string[]> { return (await this.db.query('SELECT user_id FROM guests WHERE event_id = $1', [event])).map((r) => r.user_id); }
 
   /** All calendars of a person, the first one made when it is first needed, and the events of others they were invited to. */
-  async overview(user: string): Promise<{ calendars: CalendarInfo[]; invited: EventInfo[]; showsBusy: boolean }> {
+  async overview(user: string): Promise<{ calendars: CalendarInfo[]; invited: EventInfo[]; showsBusy: boolean; /** Whether the organisation has rooms to book. */ rooms: boolean }> {
     await this.db.query(`INSERT INTO calendars (id, owner_id, name, color, main) VALUES ($1, $2, '', 'green', true) ON CONFLICT DO NOTHING`, [randomUUID(), user]);
     const rows = await this.db.query(`SELECT c.id, coalesce(t.name, c.name) AS name, coalesce(s.color, c.color) AS color, a.role, c.main, c.team_id, c.owner_id, u.name AS owner_name, coalesce(s.hidden, false) AS hidden, c.rev::float8 AS rev, c.feed_hash IS NOT NULL AS feed, c.source IS NOT NULL AS follows, c.source_read_at, c.source_trouble,
         CASE WHEN a.role = 'owner' THEN (SELECT json_agg(json_build_object('id', p.user_id, 'name', x.name, 'role', p.role) ORDER BY x.name) FROM calendar_people p JOIN users x ON x.id = p.user_id WHERE p.calendar_id = c.id) END AS people
       FROM (SELECT id, max(CASE role WHEN 'owner' THEN 3 WHEN 'editor' THEN 2 ELSE 1 END) AS best FROM calendars_of($1) GROUP BY id) b JOIN LATERAL (SELECT (ARRAY['viewer', 'editor', 'owner'])[b.best] AS role) a ON true JOIN calendars c ON c.id = b.id
       LEFT JOIN teams t ON t.id = c.team_id LEFT JOIN users u ON u.id = c.owner_id LEFT JOIN calendar_state s ON s.calendar_id = c.id AND s.user_id = $1 ORDER BY c.main AND c.owner_id = $1 DESC, c.owner_id = $1 DESC NULLS LAST, name`, [user]);
     const invited = await this.db.query(`${EVENT} WHERE e.id IN (SELECT event_id FROM guests WHERE user_id = $1) AND e.deleted_at IS NULL AND e.calendar_id NOT IN (SELECT id FROM calendars_of($1)) ORDER BY e.updated_at DESC LIMIT 2000`, [user]);
-    return { calendars: rows.map((r) => ({ id: r.id, name: r.name, color: r.color, role: r.role, main: r.main && r.owner_id === user, team: r.team_id, owner: r.owner_id ? { id: r.owner_id, name: r.owner_name } : null, hidden: r.hidden, rev: r.rev, people: r.role === 'owner' ? r.people ?? [] : null, feed: r.role === 'owner' && r.feed, source: r.follows ? { at: r.source_read_at && new Date(r.source_read_at).toISOString(), trouble: r.source_trouble } : null })), invited: invited.map((r) => event(r, false)), showsBusy: (await this.db.query('SELECT shows_busy FROM users WHERE id = $1', [user]))[0]?.shows_busy ?? false };
+    return { calendars: rows.map((r) => ({ id: r.id, name: r.name, color: r.color, role: r.role, main: r.main && r.owner_id === user, team: r.team_id, owner: r.owner_id ? { id: r.owner_id, name: r.owner_name } : null, hidden: r.hidden, rev: r.rev, people: r.role === 'owner' ? r.people ?? [] : null, feed: r.role === 'owner' && r.feed, source: r.follows ? { at: r.source_read_at && new Date(r.source_read_at).toISOString(), trouble: r.source_trouble } : null })), invited: invited.map((r) => event(r, false)), showsBusy: (await this.db.query('SELECT shows_busy FROM users WHERE id = $1', [user]))[0]?.shows_busy ?? false, rooms: (await this.db.query('SELECT 1 FROM rooms r JOIN users u ON u.org_id = r.org_id WHERE u.id = $1 LIMIT 1', [user])).length > 0 };
   }
   async events(user: string, calendar: string, since: number): Promise<{ rev: number; events: EventInfo[]; gone: string[] }> {
     const c = await this.access(this.db, user, calendar), rows = await this.db.query(`${EVENT} WHERE e.calendar_id = $1 AND e.rev > $2 AND e.rev <= $3 AND ($2 > 0 OR e.deleted_at IS NULL)`, [calendar, since, Number(c.rev)]), left = since ? await this.db.query('SELECT event_id AS id FROM events_left WHERE calendar_id = $1 AND rev > $2', [calendar, since]) : []; return { rev: Number(c.rev), events: rows.filter((r) => !r.deleted_at).map((r) => event(r)), gone: [...rows.filter((r) => r.deleted_at), ...left].map((r) => r.id) };
@@ -106,25 +108,25 @@ export class Calendars {
   private async one(id: string): Promise<EventInfo> { return event((await this.db.query(`${EVENT} WHERE e.id = $1`, [id]))[0]!); }
 
   /** Made on the device with its own number, so sending it twice is harmless. */
-  async put(user: string, calendar: string, id: string, f: Fields, guests: string[]): Promise<EventInfo> {
+  async put(user: string, calendar: string, id: string, f: Fields, guests: string[], rooms: string[] = []): Promise<EventInfo> {
     const data = this.check(f); await this.db.tx(async (q) => {
       await this.access(q, user, calendar, 'editor'); const rev = await this.step(q, calendar), [there] = await q.query('SELECT calendar_id, created_by FROM events WHERE id = $1', [id]); if (there) { if (there.created_by !== user) throw new UserError(409, 'id_taken', 'This event could not be made. Try again.'); return; }
-      await this.room(q, calendar, 1); await q.query('INSERT INTO events (id, calendar_id, data, rev, created_by) VALUES ($1, $2, $3::jsonb, $4, $5)', [id, calendar, JSON.stringify(data), rev, user]); await this.invite(q, user, id, guests);
+      await this.room(q, calendar, 1); await q.query('INSERT INTO events (id, calendar_id, data, rev, created_by) VALUES ($1, $2, $3::jsonb, $4, $5)', [id, calendar, JSON.stringify(data), rev, user]); await this.invite(q, user, id, guests); await book(q, user, id, data, rooms);
     }); return this.one(id);
   }
   async edit(user: string, id: string, b: EventPart): Promise<{ event: EventInfo; before: string }> {
     const before = await this.db.tx(async (q) => {
       const [e] = await q.query('SELECT * FROM events WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]); if (!e) throw noEvent(); await this.access(q, user, e.calendar_id, 'editor').catch((x) => { throw x.status === 404 ? noEvent() : x; });
-      const { changes, guests, calendar, ...part } = b, old = e.data as Fields, all = { ...old.changes }; for (const [k, c] of Object.entries(changes ?? {})) if (c && !Object.keys(c).length) delete all[k]; else all[k] = c; const data = this.check({ ...old, ...part, changes: all }), moved = (['start', 'end', 'zone', 'allDay'] as const).some((k) => data[k] !== old[k]) || JSON.stringify(data.rule) !== JSON.stringify(old.rule) || Object.values(changes ?? {}).some((c) => c?.start);
+      const { changes, guests, rooms, calendar, ...part } = b, old = e.data as Fields, all = { ...old.changes }; for (const [k, c] of Object.entries(changes ?? {})) if (c && !Object.keys(c).length) delete all[k]; else all[k] = c; const data = this.check({ ...old, ...part, changes: all }), moved = (['start', 'end', 'zone', 'allDay'] as const).some((k) => data[k] !== old[k]) || JSON.stringify(data.rule) !== JSON.stringify(old.rule) || Object.values(changes ?? {}).some((c) => c?.start);
       let home = e.calendar_id as string; if (calendar && calendar !== home) { await this.access(q, user, calendar, 'editor'); await this.room(q, calendar, 1); const rev = await this.step(q, home); await q.query('INSERT INTO events_left (calendar_id, event_id, rev) VALUES ($1, $2, $3) ON CONFLICT (calendar_id, event_id) DO UPDATE SET rev = $3', [home, id, rev]); await q.query('DELETE FROM events_left WHERE calendar_id = $1 AND event_id = $2', [calendar, id]); home = calendar; }
-      await q.query('UPDATE events SET data = $2::jsonb, rev = $3, calendar_id = $4, updated_at = now() WHERE id = $1', [id, JSON.stringify(data), await this.step(q, home), home]); if (guests) await this.invite(q, user, id, guests);
+      await q.query('UPDATE events SET data = $2::jsonb, rev = $3, calendar_id = $4, updated_at = now() WHERE id = $1', [id, JSON.stringify(data), await this.step(q, home), home]); if (guests) await this.invite(q, user, id, guests); if (rooms || moved || changes) await book(q, user, id, data, rooms);
       // At another time the answers no longer hold.
       if (moved) await q.query(`UPDATE guests SET answer = 'none', asked_at = now() WHERE event_id = $1 AND user_id <> $2`, [id, user]); return e.calendar_id as string;
     }); return { event: await this.one(id), before };
   }
   async delete(user: string, id: string): Promise<string[]> {
     const [e] = await this.db.query('SELECT calendar_id FROM events WHERE id = $1 AND deleted_at IS NULL', [id]); if (!e) return []; const all = await this.audience(e.calendar_id, id);
-    await this.db.tx(async (q) => { await this.access(q, user, e.calendar_id, 'editor').catch((x) => { throw x.status === 404 ? noEvent() : x; }); await q.query(`UPDATE events SET deleted_at = now(), data = '{}', rev = $2 WHERE id = $1`, [id, await this.step(q, e.calendar_id)]); await q.query('DELETE FROM guests WHERE event_id = $1', [id]); }); return all;
+    await this.db.tx(async (q) => { await this.access(q, user, e.calendar_id, 'editor').catch((x) => { throw x.status === 404 ? noEvent() : x; }); await q.query(`UPDATE events SET deleted_at = now(), data = '{}', rev = $2 WHERE id = $1`, [id, await this.step(q, e.calendar_id)]); await q.query('DELETE FROM guests WHERE event_id = $1', [id]); await q.query('DELETE FROM event_rooms WHERE event_id = $1', [id]); }); return all;
   }
   async answer(user: string, id: string, answer: Answer): Promise<string> {
     return this.db.tx(async (q) => { const [e] = await q.query('SELECT e.calendar_id FROM events e JOIN guests g ON g.event_id = e.id AND g.user_id = $2 WHERE e.id = $1 AND e.deleted_at IS NULL', [id, user]); if (!e) throw noEvent(); const rev = await this.step(q, e.calendar_id); await q.query('UPDATE guests SET answer = $3 WHERE event_id = $1 AND user_id = $2', [id, user, answer]); await q.query('UPDATE events SET rev = $2 WHERE id = $1', [id, rev]); return e.calendar_id; });
@@ -141,6 +143,6 @@ export class Calendars {
   }
   /** Many at once, from a file. Those that are there already are brought up to date. */
   async import(user: string, calendar: string, all: (Fields & { id: string })[]): Promise<number> {
-    const list = all.map((e) => ({ id: e.id, data: this.check(e) })); return this.db.tx(async (q) => { await this.access(q, user, calendar, 'editor'); const rev = await this.step(q, calendar); await this.room(q, calendar, list.length); let n = 0; for (const e of list) n += (await q.query('INSERT INTO events (id, calendar_id, data, rev, created_by) VALUES ($1, $2, $3::jsonb, $4, $5) ON CONFLICT (id) DO UPDATE SET data = excluded.data, rev = excluded.rev, updated_at = now(), deleted_at = NULL WHERE events.calendar_id = excluded.calendar_id RETURNING id', [e.id, calendar, JSON.stringify(e.data), rev, user])).length; return n; });
+    const list = all.map((e) => ({ id: e.id, data: this.check(e) })); return this.db.tx(async (q) => { await this.access(q, user, calendar, 'editor'); const rev = await this.step(q, calendar); await this.room(q, calendar, list.length); let n = 0; for (const e of list) n += (await q.query('INSERT INTO events (id, calendar_id, data, rev, created_by) VALUES ($1, $2, $3::jsonb, $4, $5) ON CONFLICT (id) DO UPDATE SET data = excluded.data, rev = excluded.rev, updated_at = now(), deleted_at = NULL WHERE events.calendar_id = excluded.calendar_id RETURNING id', [e.id, calendar, JSON.stringify(e.data), rev, user])).length; const held = new Set((await q.query('SELECT x.event_id FROM event_rooms x JOIN events e ON e.id = x.event_id WHERE e.calendar_id = $1', [calendar])).map((r) => r.event_id)); for (const e of list) if (held.has(e.id)) await book(q, user, e.id, e.data); return n; });
   }
 }
