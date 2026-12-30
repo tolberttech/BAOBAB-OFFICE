@@ -49,6 +49,13 @@ function localCurrency(): string | undefined {
   return region && ({ NG: '₦', GH: 'GH₵', KE: 'KSh', UG: 'USh', TZ: 'TSh', ZA: 'R', RW: 'FRw', ZM: 'ZK', EG: 'E£', ET: 'Br', ER: 'Nfk', LR: 'L$', SL: 'Le', ...Object.fromEntries(['CI', 'SN', 'ML', 'BF', 'NE', 'TG', 'BJ', 'GW', 'CM', 'GA', 'CG', 'TD', 'CF', 'GQ'].map((c) => [c, 'FCFA'])), GB: '£', US: '$' } as Record<string, string>)[region];
 }
 
+/** What is inside a chosen file. One that is locked asks for its password first; null when nobody knows it. */
+export async function officeBytes(file: File): Promise<Uint8Array<ArrayBuffer> | null> { const b = new Uint8Array(await file.arrayBuffer()); return b[0] === 0xd0 && b[1] === 0xcf ? (await import('./Locked.tsx')).opened(b, file.name) as Promise<Uint8Array<ArrayBuffer> | null> : b; }
+/** Turns the bytes of a finished file into those that are saved. */
+export type Seal = (b: Uint8Array) => Uint8Array | Promise<Uint8Array>;
+/** Asks for a new password, and saves the file locked with it. */
+export async function withPassword(save: (seal: Seal) => Promise<void>) { try { const { choosePassword, lock } = await import('./Locked.tsx'), p = await choosePassword(); if (p) await save((b) => lock(b, p)); } catch (e) { toast(messageOf(e), { error: true }); } }
+
 /** What an import could not keep, shown once when the file opens. */
 export const importNotes = new Map<string, { code: string; message: string }[]>();
 /** Files of older and other programs. The server turns them into new ones first. */
@@ -63,8 +70,8 @@ export async function importFile(user: User, file: File, folder = here, /** Only
     if (!old && !DIRECT.includes(type) && type !== 'pdf') throw new Error(t('Baobab opens files of Word, Excel, PowerPoint and LibreOffice, PDF files, and tables of text (.csv).'));
     if (file.size > 50 * 1024 * 1024) throw new Error(t('This file is larger than 50 MB.'));
     opened = toast(t('Opening {name}…', { name: file.name }), { stay: true });
-    let bytes = new Uint8Array(await file.arrayBuffer()), name = file.name; if (old) { const made = await request('POST', `/newer?from=${type}`, new Blob([bytes])).catch((e) => { throw e instanceof ApiError && e.offline ? new Error(t('Files of older programs need a connection to be opened.')) : e; }); type = made.headers.get('content-type')!.includes('wordprocessing') ? 'docx' : made.headers.get('content-type')!.includes('spreadsheet') ? 'xlsx' : 'pptx'; bytes = new Uint8Array(await made.arrayBuffer()); name = name.replace(/\.[^.]+$/, `.${type}`); }
-    const done = (id: string, path: string, warnings: { code: string; message: string }[]) => { if (old) warnings = [{ code: 'older', message: 'This file came from an older or another program and was turned into a new one first. Look through it once.' }, ...warnings]; if (warnings.length) importNotes.set(id, warnings); go(path); };
+    const inside = await officeBytes(file); if (!inside) return; const locked = inside.length !== file.size; let bytes = inside, name = file.name; if (old) { const made = await request('POST', `/newer?from=${type}`, new Blob([bytes])).catch((e) => { throw e instanceof ApiError && e.offline ? new Error(t('Files of older programs need a connection to be opened.')) : e; }); type = made.headers.get('content-type')!.includes('wordprocessing') ? 'docx' : made.headers.get('content-type')!.includes('spreadsheet') ? 'xlsx' : 'pptx'; bytes = new Uint8Array(await made.arrayBuffer()); name = name.replace(/\.[^.]+$/, `.${type}`); }
+    const done = (id: string, path: string, warnings: { code: string; message: string }[]) => { if (locked) warnings = [{ code: 'password', message: 'This file was locked with a password. Here it opens without one, for you and for those you share it with.' }, ...warnings]; if (old) warnings = [{ code: 'older', message: 'This file came from an older or another program and was turned into a new one first. Look through it once.' }, ...warnings]; if (warnings.length) importNotes.set(id, warnings); go(path); };
     if (type === 'pdf' && tables) { const { tablesFrom } = await import('./pdf/words.ts'), { workbook, warnings } = await tablesFrom(bytes, name.replace(/\.pdf$/i, '')), id = await createSpreadsheet(workbook, { original: file, owner: user.name, folder }); return done(id, `/s/${id}`, warnings); }
     if (type === 'pdf') { const { documentFrom } = await import('./pdf/words.ts'), { warnings, assets, ...content } = await documentFrom(bytes, name.replace(/\.pdf$/i, '')), id = await createDocument(content, { assets, original: file, owner: user.name, folder }); return done(id, `/d/${id}`, warnings); }
     if (type === 'docx') {

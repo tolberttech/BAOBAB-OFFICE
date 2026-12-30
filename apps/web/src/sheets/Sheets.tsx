@@ -1,5 +1,5 @@
 import './look.css';
-import { Shapes, FoldHorizontal, FoldVertical, Lock, LockOpen, Rows3, Image as ImageIcon, Sheet as SheetIcon, ExternalLink, Link, MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
+import { Shapes, FoldHorizontal, FoldVertical, Lock, LockKeyhole, LockOpen, Rows3, Image as ImageIcon, Sheet as SheetIcon, ExternalLink, Link, MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { isTimeline, aroundThings, movedThings, sizedThings, Book, colName, fillDoc, inside, linkAt, parseRange, placesIn, rangeName, said, show as plainShow, wayAt, type Shape, type SheetView, type Workbook } from '@baobab/sheets';
@@ -9,6 +9,7 @@ import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Splash, Ve
 import { t } from '../i18n.ts';
 import type { DocSession, SessionState } from '../session.ts';
 import { colorOf, download, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
+import { withPassword, type Seal } from '../actions.ts';
 import { ChartView, KIND_NAMES } from './Chart.tsx';
 import { Desk } from './desk.ts';
 import { PaperDialog, PrintPages } from './Paper.tsx';
@@ -87,9 +88,9 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     if (desk.clip) { desk.paste(desk.clip.text, '', only); return; }
     try { desk.paste(await navigator.clipboard.readText(), '', only); } catch { toast(t('The browser does not allow this button to read the clipboard. Press Ctrl+V instead.')); }
   };
-  const makeXlsx = async () => {
+  const makeXlsx = async (seal: Seal = (b) => b) => {
     setMaking(true);
-    try { const { exportXlsx } = await import('@baobab/sheets/xlsx'); download(new Blob([exportXlsx(book, { results: true, assets: await pictureBytes(book, file) }) as Uint8Array<ArrayBuffer>], { type: XLSX }), `${meta.title}.xlsx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
+    try { const { exportXlsx } = await import('@baobab/sheets/xlsx'); download(new Blob([await seal(exportXlsx(book, { results: true, assets: await pictureBytes(book, file) })) as Uint8Array<ArrayBuffer>], { type: XLSX }), `${meta.title}.xlsx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
   };
   const makeCsv = () => download(new Blob([book.csv(s, true)], { type: 'text/csv;charset=utf-8' }), book.shown.length > 1 ? `${meta.title} – ${s.name}.csv` : `${meta.title}.csv`);
   const makePdf = async (/** One sheet instead of all. */ only?: string) => {
@@ -211,7 +212,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   return (
     <div className="writer sheets">
       <FileBar session={session} state={state} user={user} usual="Untitled spreadsheet" making={making} downloads={<>
-        <MenuItem icon={<FileSpreadsheet />} onClick={makeXlsx}>{t('Excel spreadsheet (.xlsx)')}</MenuItem><MenuItem icon={<Download />} onClick={() => void makePdf()}>{t('PDF')}</MenuItem><MenuItem icon={<FileText />} onClick={makeCsv}>{t('This sheet as text (.csv)')}</MenuItem><MenuItem icon={<Printer />} onClick={() => setDialog('paper')} hint="Ctrl P">{t('Print and paper…')}</MenuItem>
+        <MenuItem icon={<FileSpreadsheet />} onClick={() => void makeXlsx()}>{t('Excel spreadsheet (.xlsx)')}</MenuItem><MenuItem icon={<LockKeyhole />} onClick={() => void withPassword(makeXlsx)}>{t('Locked with a password…')}</MenuItem><MenuItem icon={<Download />} onClick={() => void makePdf()}>{t('PDF')}</MenuItem><MenuItem icon={<FileText />} onClick={makeCsv}>{t('This sheet as text (.csv)')}</MenuItem><MenuItem icon={<Printer />} onClick={() => setDialog('paper')} hint="Ctrl P">{t('Print and paper…')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
       {editable ? <Toolbar desk={desk} onShape={(n, box) => { const id = putShape(desk, n, box); if (id) { if (isRod(n)) { setPanel('shape'); back(); } else setTimeout(() => setWordsOf(id)); reveal(); } }} onPicture={() => void picture()} onChart={addChart} onTable={() => (book.tableAt(s, sel.r, sel.c) ? setPanel('table') : desk.alone() && setDialog('table'))} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={(x) => { if (['entry', 'link', 'lock'].includes(x) || desk.alone()) setDialog(x); }} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} /><Incoming file={file} book={book} s={s} editable={editable} connected={state.connected} />

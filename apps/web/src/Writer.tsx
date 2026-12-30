@@ -5,10 +5,10 @@ import type { Editor } from '@tiptap/core';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import type { Transaction } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import { Download, FilePenLine, FileText, History, ListTree, MessageSquare, Printer, Settings2, SpellCheck, Volume2, Speech, X } from 'lucide-react';
+import { Download, FilePenLine, FileText, History, ListTree, LockKeyhole, MessageSquare, Printer, Settings2, SpellCheck, Volume2, Speech, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { assetsOf, compare, LOGO, logoHeight, logoPlace, placeLogo, DEFAULT_META, edgePieces, edgeWords, footZones, type Zones, zonesOf, HEADINGS, otherSide, paperOf, sheetSvg, PARAGRAPH, partOf, type PartSettings, plainText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
-import { pickFile } from './actions.ts';
+import { officeBytes, pickFile, withPassword, type Seal } from './actions.ts';
 import { ApiError, messageOf, request, type User } from './api.ts';
 import { assetBytes, assetUrl, claimAsset, keepAsset, loadAsset, preparePicture } from './assets.ts';
 import { createDocument } from './documents.ts';
@@ -131,13 +131,13 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
   }, [session, addComment]);
 
   const content = (): DocumentContent => ({ doc: editor.getJSON() as Node, meta, comments });
-  const saveDocx = async () => {
+  const saveDocx = async (seal: Seal = (b) => b) => {
     setMaking(true);
     try {
       const { exportDocx } = await import('@baobab/docs/docx');
       let missing = 0;
       const bytes = await exportDocx(content(), { asset: async (h) => { const b = await assetBytes(file, h); if (!b) missing++; return b; }, chart: chartOut, diagram: diagramOut, author: user.name });
-      download(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${meta.title}.docx`);
+      download(new Blob([await seal(bytes) as Uint8Array<ArrayBuffer>], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${meta.title}.docx`);
       if (missing) toast(t('{n} pictures are not on this device, so the file has a note in their place. Download it again when you are online.', { n: missing }), { error: true });
     } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
   };
@@ -162,7 +162,8 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
   const compareWith = async () => {
     const f = await pickFile('.docx'); if (!f) return;
     try {
-      const { importDocx } = await import('@baobab/docs/docx'), old = await importDocx(new Uint8Array(await f.arrayBuffer()), f.name, { chart: chartIn, diagram: diagramIn }), assets = new Map(old.assets);
+      const inside = await officeBytes(f); if (!inside) return;
+      const { importDocx } = await import('@baobab/docs/docx'), old = await importDocx(inside, f.name, { chart: chartIn, diagram: diagramIn }), assets = new Map(old.assets);
       for (const a of assetsOf(editor.getJSON() as Node, meta)) { const b = await assetBytes(file, a); if (b) assets.set(a, b); }
       go(`/d/${await createDocument({ doc: compare(old.doc, editor.getJSON() as Node, { author: user.name, at: new Date().toISOString() }), meta: { ...meta, title: t('{title}, compared with {other}', { title: meta.title, other: f.name.replace(/\.docx$/i, '') }).slice(0, 200) } }, { assets, owner: user.name })}`);
     } catch (e) { toast(messageOf(e), { error: true }); }
@@ -174,7 +175,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
     <div className="writer">
       <PaperStyle meta={meta} breaks={breaks} logo={mark} under={under} resolved={comments.filter((c) => c.resolved).map((c) => c.id)} />
       <FileBar session={session} state={state} user={user} usual={DEFAULT_META.title} making={making} downloads={<>
-        <MenuItem icon={<FileText />} onClick={saveDocx}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
+        <MenuItem icon={<FileText />} onClick={() => void saveDocx()}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<LockKeyhole />} onClick={() => void withPassword(saveDocx)}>{t('Locked with a password…')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
       {editable && <><Equations editor={editor} /><ChartWindow editor={editor} /><Choices editor={editor} list={list} /><FormFields editor={editor} /></>}
       {locked ? <FormBar editor={editor} onUnlock={() => session.setMeta({ fillOnly: false })} /> : editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => { setAloud(false); setFind(true); }} onPanel={setPanel} onSwap={swapPicture} onHeadings={(headingNumbers) => session.setMeta({ headingNumbers })} onLock={() => session.setMeta({ fillOnly: true })} /> : <ReadingNotice info={info} />}

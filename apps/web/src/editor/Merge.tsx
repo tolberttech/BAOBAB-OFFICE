@@ -3,7 +3,7 @@ import type { Editor } from '@tiptap/core';
 import { ChevronLeft, ChevronRight, FileSpreadsheet, FileStack, FolderArchive, Plus, Split, Table2, Tags, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { fieldsOf, letterFor, merge, peopleOf, picks, valueOf, type RowPick, type DocumentContent, type Person } from '@baobab/docs';
-import { pickFile } from '../actions.ts';
+import { officeBytes, pickFile } from '../actions.ts';
 import { api, messageOf, request, type FileInfo, type User } from '../api.ts';
 import { assetBytes } from '../assets.ts';
 import { chartOut, diagramOut, createDocument } from '../documents.ts';
@@ -25,7 +25,7 @@ export function Merge({ editor, file, user, content, list, onList, person, onPer
   const take = (name: string, rows: string[][]) => { const l = peopleOf(rows); if (!l.people.length) throw new Error(t('This list has no rows. The first row must hold the names of the columns, with one person in each row below.')); if (l.people.length > MOST) throw new Error(t('This list has more than {n} rows. Divide it into parts.', { n: MOST })); onList({ name, ...l, all: l.people, only: null }); onPerson(null); };
   const only = (c: RowPick | null) => { onList({ ...list!, only: c, people: c ? list!.all.filter((p) => picks(p, c)) : list!.all }); onPerson(null); };
   const work = async (f: () => Promise<void>) => { setBusy(true); try { await f(); } catch (e) { toast(messageOf(e), { error: true }); } finally { setBusy(false); } };
-  const fromDevice = async () => { const f = await pickFile('.xlsx,.xlsm,.csv,.tsv'); if (f) await work(async () => { const { bookOf, readCsv } = await import('@baobab/sheets'); if (/\.[ct]sv$/i.test(f.name)) take(f.name, readCsv(await f.text())); else { const { importXlsx } = await import('@baobab/sheets/xlsx'), book = bookOf((await importXlsx(new Uint8Array(await f.arrayBuffer()), f.name)).workbook); take(f.name, readCsv(book.csv(book.shown[0]!), ',')); } }); };
+  const fromDevice = async () => { const f = await pickFile('.xlsx,.xlsm,.csv,.tsv'); if (f) await work(async () => { const { bookOf, readCsv } = await import('@baobab/sheets'); if (/\.[ct]sv$/i.test(f.name)) take(f.name, readCsv(await f.text())); else { const inside = await officeBytes(f); if (!inside) return; const { importXlsx } = await import('@baobab/sheets/xlsx'), book = bookOf((await importXlsx(inside, f.name)).workbook); take(f.name, readCsv(book.csv(book.shown[0]!), ',')); } }); };
   const choose = () => work(async () => { setSheets((await api<{ files: FileInfo[] }>('GET', '/files?view=recent')).files.filter((f) => f.kind === 'spreadsheet')); });
   const fromBaobab = (f: FileInfo) => work(async () => { setSheets(null); const { readCsv } = await import('@baobab/sheets'); take(f.title, readCsv(await (await request('GET', `/files/${f.id}/export?format=csv`)).text(), ',')); });
   // The text gets the keyboard at once. Left to the editor it would come a moment later, and lose a quick first letter.

@@ -1,9 +1,9 @@
 import './look.css';
-import { Clapperboard, ClipboardPaste, Copy, Download, EyeOff, FileImage, FileText, Film, History, Mic, MicOff, MonitorUp, Paintbrush, PanelsTopLeft, Play, Plus, Presentation as Icon, Printer, Scissors, Speech, SlidersHorizontal, SquarePlus, Trash2, Eye, ArrowUp, ArrowDown, X, MessageSquare, MessageSquarePlus, Workflow } from 'lucide-react';
+import { Clapperboard, ClipboardPaste, Copy, Download, EyeOff, FileImage, FileText, Film, History, LockKeyhole, Mic, MicOff, MonitorUp, Paintbrush, PanelsTopLeft, Play, Plus, Presentation as Icon, Printer, Scissors, Speech, SlidersHorizontal, SquarePlus, Trash2, Eye, ArrowUp, ArrowDown, X, MessageSquare, MessageSquarePlus, Workflow } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { cleanDiagram, wordDiagramOf, assetsOf, allMasters, cleanPresentation, masterOf, pageOf, readDeck, slideName, type Presentation, type Slide } from '@baobab/slides';
-import { pickFile } from '../actions.ts';
+import { pickFile, withPassword, type Seal } from '../actions.ts';
 import { ApiError, messageOf, request, type User } from '../api.ts';
 import { assetBytes, claimAsset, keepAsset, loadAsset, preparePicture } from '../assets.ts';
 import { createPresentation } from '../documents.ts';
@@ -72,9 +72,9 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
   const present = (from: string | null) => { desk.done(); desk.leaveMasters(); if (from && pageOf(from)) from = desk.s?.id ?? null; setShowing({ from }); };
   // From wherever the focus is: the browser would load the page anew.
   const begin = useRef(present); begin.current = present; useEffect(() => { const key = (e: globalThis.KeyboardEvent) => { if (e.key !== 'F5' || e.defaultPrevented || e.ctrlKey || e.metaKey) return; e.preventDefault(); if (!document.querySelector('.show')) begin.current(e.shiftKey ? desk.s?.id ?? null : null); }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, [desk]);
-  const makePptx = async () => {
+  const makePptx = async (seal: Seal = (b) => b) => {
     setMaking(true);
-    try { const { exportPptx } = await import('@baobab/slides/pptx'); download(new Blob([await exportPptx(desk.deck.read(), { asset: (h) => assetBytes(file, h), author: user.name, fit: (a, b) => fits.get(`${a}:${b}`) }) as Uint8Array<ArrayBuffer>], { type: PPTX }), `${meta.title}.pptx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
+    try { const { exportPptx } = await import('@baobab/slides/pptx'); download(new Blob([await seal(await exportPptx(desk.deck.read(), { asset: (h) => assetBytes(file, h), author: user.name, fit: (a, b) => fits.get(`${a}:${b}`) })) as Uint8Array<ArrayBuffer>], { type: PPTX }), `${meta.title}.pptx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
   };
   const makePdf = async () => {
     setMaking(true);
@@ -147,7 +147,7 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
     <div className="writer slides" onCopy={(e) => onCopy(e, false)} onCut={(e) => onCopy(e, true)} onPaste={onPaste} onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { const f = [...e.dataTransfer.files]; if (!f.length) return; e.preventDefault(); if (editable) takeIn('', '', f); }}>
       <FileBar session={session} state={state} user={user} usual="Untitled presentation" making={making}
         extra={<span className="present"><Button look="gold" icon={<Play />} onClick={() => present(null)} title={t('Present from the first slide (F5)')}>{t('Present')}</Button><Popover menu align="right" label={t('Ways to present')} button={<Icon />}>{() => <><MenuItem icon={<Play />} hint="F5" onClick={() => present(null)}>{t('From the first slide')}</MenuItem><MenuItem icon={<Play />} hint="Shift F5" onClick={() => present(s?.id ?? null)}>{t('From this slide')}</MenuItem><MenuItem icon={<MonitorUp />} onClick={() => openSpeaker(file)}>{t('Open the speaker window')}</MenuItem><hr /><MenuItem icon={<Clapperboard />} onClick={() => { desk.done(); desk.leaveMasters(); setFilming(true); }}>{t('Save the show as a film')}</MenuItem>{editable && <><MenuItem icon={<Mic />} onClick={() => { desk.done(); desk.leaveMasters(); setAsking(true); }}>{t('Record the show')}</MenuItem>{isRecorded(desk.slides) && <MenuItem icon={<MicOff />} onClick={() => { forget(desk.deck); toast(t('The recording and the times are gone.'), { action: { label: t('Undo'), run: () => desk.deck.undoer.undo() } }); }}>{t('Take the recording away')}</MenuItem>}</>}</>}</Popover></span>}
-        downloads={<><MenuItem icon={<Icon />} onClick={makePptx}>{t('PowerPoint presentation (.pptx)')}</MenuItem><MenuItem icon={<Download />} onClick={makePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('slides')} hint="Ctrl P">{t('Print the slides')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('notes')}>{t('Print with notes')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('six')}>{t('Print handouts, six on a page')}</MenuItem>
+        downloads={<><MenuItem icon={<Icon />} onClick={() => void makePptx()}>{t('PowerPoint presentation (.pptx)')}</MenuItem><MenuItem icon={<LockKeyhole />} onClick={() => void withPassword(makePptx)}>{t('Locked with a password…')}</MenuItem><MenuItem icon={<Download />} onClick={makePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('slides')} hint="Ctrl P">{t('Print the slides')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('notes')}>{t('Print with notes')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('six')}>{t('Print handouts, six on a page')}</MenuItem>
           {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
       {editable ? <Toolbar desk={desk} onPicture={() => void pickPicture()} onMedia={() => void pickMedia()} onRecord={() => setVoice(true)} onLink={() => setLink(true)} onDiagram={diagram} onTable={() => { setPanel('format'); setTimeout(() => document.querySelector<HTMLElement>('.skins [aria-pressed=true]')?.focus(), 60); }} /> : <ReadingNotice info={info} />}
       {desk.master && <MasterBar desk={desk} />}
