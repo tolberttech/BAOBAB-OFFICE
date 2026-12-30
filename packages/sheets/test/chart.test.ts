@@ -7,15 +7,17 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { bookOf, chartData, cleanLook, emptySheet, type Chart, type ChartLook, fitOf, fitText, type Trend, type Workbook } from '../src/index.ts';
+import { bookOf, chartData, cleanLook, emptySheet, type Chart, type ChartLook, binName, binsOf, stepsOf, fitOf, fitText, type Trend, type Workbook } from '../src/index.ts';
 import { exportXlsx, importXlsx } from '../src/xlsx/index.ts';
 
+const binName2 = (b: Parameters<typeof binName>[0]) => binName(b);
 const soffice = process.env.SOFFICE_PATH ?? ['/usr/bin/soffice', '/usr/bin/libreoffice'].find((p) => existsSync(p));
 const chart = (n: number, kind: Chart['kind'], look: ChartLook, range = 'A1:D5'): Chart => ({ id: `c${n}`, kind, title: `Chart ${n}`, range, x: 400, y: n * 300, w: 460, h: 280, ...look });
 const charts = [
   chart(1, 'column', { labels: 1, lines: [1], xTitle: 'Month', yTitle: 'Naira <1000>', min: 0, max: 50 }), chart(2, 'bar', { stacked: 1, full: 1, labels: 1, xTitle: 'Month' }), chart(3, 'line', { trend: 1, min: -5 }), chart(4, 'area', { stacked: 1 }),
   chart(5, 'doughnut', { labels: 1 }, 'A1:B5'), chart(6, 'radar', {}), chart(7, 'scatter', { trend: 1, xTitle: 'Rain', yTitle: 'Harvest', max: 90 }, 'B1:C5'), chart(8, 'column', { stacked: 1, lines: [0, 2] }), chart(9, 'pie', { labels: 1 }, 'A1:B5'), chart(10, 'column', { trend: 1 }),
   chart(11, 'line', { trend: 'poly3', trendText: 1, ahead: 2 }), chart(12, 'column', { trend: 'avg2' }), chart(13, 'scatter', { trend: 'power', ahead: 5 }, 'B1:C5'), chart(14, 'bar', { trend: 'exp', trendText: 1 }), chart(15, 'line', { trend: 'log' }),
+  chart(16, 'waterfall', { totals: [0, 3], labels: 1, colors: [[1, '#aa2200']], yTitle: 'Naira', max: 90 }, 'A1:B5'), chart(17, 'funnel', {}, 'A1:B5'), chart(18, 'histogram', { bins: 4, xTitle: 'Bags' }, 'A1:B5'),
 ];
 const cells = Object.fromEntries([['Month', 'Rice', 'Maize', 'Beans'], ['Jan', 10, 14, 9], ['Feb', 20, 18, 12], ['Mar', 15, 30, 14], ['Apr', 32, 28, 20]].flatMap((r, i) => r.map((v, c) => [`${'ABCD'[c]}${i + 1}`, { v }])));
 const farm: Workbook = { meta: { title: 'Farm' }, names: {}, sheets: [{ ...emptySheet('Farm', 's1'), cells, charts }] }, bare = (c: Chart[]) => c.map((x) => ({ ...x, id: '' }));
@@ -23,6 +25,14 @@ const farm: Workbook = { meta: { title: 'Farm' }, names: {}, sheets: [{ ...empty
 test('only what a look can be is kept', () => {
   assert.deepEqual(cleanLook({ stacked: 1, full: true, labels: 1, lines: [3, 1, 1, -2, 'x', 2.5], xTitle: '  Month ', yTitle: ' ', min: 5, max: 5, title: 'no' }), { stacked: 1, labels: 1, lines: [1, 3], xTitle: 'Month', min: 5 });
   assert.deepEqual(cleanLook(null), {}); assert.deepEqual(cleanLook({ min: NaN, max: Infinity, lines: [] }), {}); assert.equal(cleanLook({ yTitle: 'x'.repeat(500) }).yTitle!.length, 100);
+});
+test('waterfall: each step begins where the last one ended, and a total stands on the ground', () => {
+  assert.deepEqual(stepsOf([10, 5, null, -20, -5, 3], [4]), [{ from: 0, to: 10, way: 0 }, { from: 10, to: 15, way: 0 }, null, { from: 15, to: -5, way: 1 }, { from: 0, to: -5, way: 2 }, { from: -5, to: -2, way: 0 }]);
+});
+test('histogram: every number is counted once, in round steps or in as many as wished', () => {
+  const v = [42, 48, 50, 55, 57, 58, 60, 62, 64, 66, 67, 71, 73, 78, 86, null], own = binsOf(v); assert.equal(own.reduce((a, b) => a + b.n, 0), 15); assert.deepEqual(own.map(binName2), ['40 – 50', '50 – 60', '60 – 70', '70 – 80', '80 – 90']); assert.deepEqual(own.map((b) => b.n), [3, 4, 4, 3, 1]);
+  const four = binsOf(v, 4); assert.equal(four.length, 4); assert.equal(four[0]!.from, 42); assert.equal(four[3]!.to, 86); assert.equal(four.reduce((a, b) => a + b.n, 0), 15); assert.deepEqual(binsOf([5, 5, 5]), [{ from: 5, to: 5, n: 3 }]); assert.deepEqual(binsOf([null]), []);
+  assert.deepEqual(binsOf([0.1, 0.2, 0.3, 0.4], 3).map((b) => b.n), [2, 1, 1]); const wide = binsOf([0, ...Array.from({ length: 500 }, () => 1), 1e6]); assert.ok(wide.length <= 101); assert.equal(wide.reduce((a, b) => a + b.n, 0), 502);
 });
 test('trends: only real ones are kept, each finds the curve its points were made of, and none is invented', () => {
   assert.deepEqual([1, 'exp', 'poly2', 'avg50', 'poly7', 'poly1', 'avg1', 'avg51', 'line', 2, null].map((trend) => cleanLook({ trend }).trend), [1, 'exp', 'poly2', 'avg50', undefined, undefined, undefined, undefined, undefined, undefined, undefined]); assert.deepEqual(cleanLook({ ahead: -2, trendText: true }), {}); assert.equal(cleanLook({ ahead: 3 }).ahead, 3);
@@ -43,7 +53,7 @@ test('through LibreOffice: looks of charts survive another program', { skip: !so
   const dir = mkdtempSync(join(tmpdir(), 'baobab-charts-'));
   try {
     writeFileSync(join(dir, 'in.xlsx'), exportXlsx(bookOf(farm))); execFileSync(soffice!, [`-env:UserInstallation=${pathToFileURL(join(dir, 'profile'))}`, '--headless', '--convert-to', 'xlsx:Calc MS Excel 2007 XML', '--outdir', join(dir, 'out'), join(dir, 'in.xlsx')], { stdio: 'pipe', timeout: 120_000 });
-    const { workbook } = await importXlsx(new Uint8Array(readFileSync(join(dir, 'out/in.xlsx')))), look = (c: Chart) => ({ kind: c.kind, title: c.title, range: c.range, ...cleanLook(c) }); assert.deepEqual(workbook.sheets[0]!.charts.map(look), charts.map(look));
+    const { workbook } = await importXlsx(new Uint8Array(readFileSync(join(dir, 'out/in.xlsx')))), ours = (c: Chart) => !['waterfall', 'funnel', 'histogram'].includes(c.kind), look = (c: Chart) => ({ kind: c.kind, title: c.title, range: c.range, ...cleanLook(c) }); assert.deepEqual(workbook.sheets[0]!.charts.filter(ours).map(look), charts.filter(ours).map(look));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test('a chart leaves columns out, keeps doing so when others come before them, and goes to Excel and back', async () => {
@@ -85,4 +95,16 @@ test('colours of a chart: only real ones are kept, Excel gets them, and those of
   const got = readCharts(parseXml(parts.join('<c:ser>')), theme), colors = got.made[0]!.colors!; assert.equal(got.plain, false); assert.deepEqual([colors[0], colors[2]], [[0, '#ed7d31'], [2, '#a5a5a5']]); assert.match(colors[1]![1], /^#2[0-9a-f]3[0-9a-f]6[0-9a-f]$/);
   // Fonts, and columns that cannot be seen, are left out, and that is said.
   for (const more of ['<c:dPt><c:idx val="1"/><c:spPr><a:noFill/></c:spPr></c:dPt>', '<c:txPr/>']) assert.equal(readCharts(parseXml(xml.replace('<c:invertIfNegative val="0"/>', more))).plain, true);
+});
+test('waterfall, funnel and histogram keep all their numbers in Word and PowerPoint files, also the series that are not drawn', async () => {
+  const { chartPart, readCharts, wordChart } = await import('../src/xlsx/index.ts'), { cleanGridChart } = await import('../src/gridchart.ts'), { parseXml } = await import('@baobab/docs/xml'), grid = [[null, 'This year', 'Last year'], ['a', 5, 4], ['b', -8, 7], ['c', null, 1]];
+  for (const more of [{ chart: 'waterfall', totals: [2], colors: [[1, '#aa0000']] }, { chart: 'funnel' }, { chart: 'histogram', bins: 2, yTitle: 'How many' }]) { const one = cleanGridChart({ title: 'T', grid, ...more }), root = parseXml(chartPart(one).xml), { made, lost, plain } = readCharts(root); assert.deepEqual([lost, plain], [false, false]); assert.deepEqual(cleanGridChart(made[0]), cleanGridChart({ ...one, grid: made[0]!.grid })); assert.deepEqual(made[0]!.grid.slice(1), grid.slice(1)); assert.equal(wordChart.read(root).charts.length, 1); }
+});
+test('charts of the newer kinds of Excel are read, also through the names Excel hides', async () => {
+  const cells = Object.fromEntries([['Step', 'Money'], ['Start', 100], ['Sales', 40], ['Rent', -30], ['End', 110]].flatMap((r, i) => r.map((v, c) => [`${'AB'[c]}${i + 1}`, { v }]))), files = unzipSync(exportXlsx(bookOf({ meta: { title: 'x' }, names: {}, sheets: [{ ...emptySheet('Plan', 's1'), cells, charts: [chart(1, 'column', {}, 'A1:B5')] }] })));
+  const cx = (layout: string, more = '') => `<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><cx:chartData><cx:data id="0"><cx:strDim type="cat"><cx:f>_xlchart.v1.0</cx:f></cx:strDim><cx:numDim type="val"><cx:f>_xlchart.v1.2</cx:f></cx:numDim></cx:data></cx:chartData><cx:chart><cx:title><cx:tx><cx:txData><cx:v>Our year</cx:v></cx:txData></cx:tx></cx:title><cx:plotArea><cx:plotAreaRegion><cx:series layoutId="${layout}"><cx:tx><cx:txData><cx:f>_xlchart.v1.1</cx:f><cx:v>Money</cx:v></cx:txData></cx:tx><cx:dataLabels><cx:visibility seriesName="0" categoryName="0" value="1"/></cx:dataLabels><cx:dataId val="0"/>${more}</cx:series></cx:plotAreaRegion><cx:axis id="0"/></cx:plotArea></cx:chart></cx:chartSpace>`;
+  files['xl/workbook.xml'] = strToU8(strFromU8(files['xl/workbook.xml']!).replace(/<\/sheets>/, '</sheets><definedNames><definedName name="_xlchart.v1.0" hidden="1">Plan!$A$2:$A$5</definedName><definedName name="_xlchart.v1.1" hidden="1">Plan!$B$1</definedName><definedName name="_xlchart.v1.2" hidden="1">Plan!$B$2:$B$5</definedName></definedNames>'));
+  const read = async (xml: string) => { files['xl/charts/chart1.xml'] = strToU8(xml); const { workbook, warnings } = await importXlsx(zipSync(files)), c = workbook.sheets[0]!.charts[0]; return [c && { kind: c.kind, title: c.title, range: c.range, ...cleanLook(c) }, warnings.map((w) => w.code)]; }, all = { title: 'Our year', range: 'A1:B5' };
+  assert.deepEqual(await read(cx('waterfall', '<cx:layoutPr><cx:subtotals><cx:idx val="0"/><cx:idx val="3"/></cx:subtotals></cx:layoutPr>')), [{ kind: 'waterfall', ...all, labels: 1, totals: [0, 3] }, []]); assert.deepEqual(await read(cx('funnel')), [{ kind: 'funnel', ...all, labels: 1 }, []]);
+  assert.deepEqual(await read(cx('clusteredColumn', '<cx:layoutPr><cx:binning intervalClosed="r"><cx:binCount val="3"/></cx:binning></cx:layoutPr>')), [{ kind: 'histogram', ...all, labels: 1, bins: 3 }, []]); assert.deepEqual(await read(cx('sunburst')), [undefined, ['charts']]);
 });

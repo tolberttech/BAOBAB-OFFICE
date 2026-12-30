@@ -12,6 +12,7 @@ export { goalSeek, linkAt, linkFormula, partsOf, removeDuplicates, safeLink, SPA
 export { FormulaSyntax, placesIn, shift, tokens } from './formula.ts';
 export { fromSerial, nowSerial, serial, CURRENCIES, currencyFormat, dayFirst, isDateFormat, isError, readInput, show, valueText, type Value } from './values.ts';
 export { CHART_COLORS, chartData, ownColors, type ChartData } from './chart.ts';
+export * from './special.ts';
 export { inputIn, inputOut, limitOut, numberSigns, said, setWriting, writing, type Writing } from './writing.ts';
 export { csvWorkbook, readCsv, writeCsv, writeTsv } from './csv.ts';
 export { tablesWorkbook } from './taken.ts';

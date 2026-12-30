@@ -19,7 +19,7 @@ export function chartData(book: Book, s: SheetView, q: Rect, chart: Pick<Chart, 
   const skip = new Set(chart.skip), js = Array.from({ length: cols }, (_, j) => j).filter((j) => !skip.has(j)), head = rows > 1 && js.some((j) => typeof value(0, j) === 'string') && js.every((j) => typeof value(0, j) !== 'number' || isDateFormat(book.style(s, at(0, j).r, at(0, j).c).nf) || j === 0) ? 1 : 0;
   const first = at(head, 0), dates = isDateFormat(book.style(s, first.r, first.c).nf), scatter = chart.kind === 'scatter' && cols > 1;
   const own = cols > 1 && chart.first === 'names', side = cols > 1 && (scatter || own || (chart.first !== 'series' && (dates || Array.from({ length: rows - head }, (_, i) => value(i + head, 0)).some((v) => typeof v === 'string')))) ? 1 : 0;
-  const n = Math.min(rows - head, 2000), end = head + n - 1, shown = js.filter((j) => j >= side), one = at(head, shown[0] ?? side);
+  const n = Math.min(rows - head, chart.kind === 'histogram' ? 20_000 : 2000), end = head + n - 1, shown = js.filter((j) => j >= side), one = at(head, shown[0] ?? side);
   return {
     labels: Array.from({ length: n }, (_, i) => (side ? text(i + head, 0) : String(i + 1))), xs: scatter ? Array.from({ length: n }, (_, i) => { const v = value(i + head, 0); return typeof v === 'number' ? v : null; }) : null,
     ...((dates || own) && side && !scatter && Array.from({ length: n }, (_, i) => value(i + head, 0)).every((v) => v === null || typeof v === 'number') ? { dates: { nf: book.style(s, first.r, first.c).nf ?? 'General', values: Array.from({ length: n }, (_, i) => { const v = value(i + head, 0); return typeof v === 'number' ? v : null; }) } } : {}),

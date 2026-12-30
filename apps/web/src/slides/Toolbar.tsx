@@ -9,7 +9,7 @@ import { t } from '../i18n.ts';
 import { SHAPE_NAMES } from '../shapes.ts';
 import { pageName } from './names.ts';
 import { KIND_NAMES } from '../sheets/Chart.tsx';
-import { examples } from '../sheets/GridEdit.tsx';
+import { exampleLook, examples } from '../sheets/GridEdit.tsx';
 import { Button, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 import type { SlideDesk } from './desk.ts';
 import { addDiagram, DiagramPick } from './Diagram.tsx';
@@ -54,7 +54,7 @@ export function Toolbar({ desk, onPicture, onMedia, onRecord, onLink, onDiagram,
         {plain(t('Picture'), <Image />, onPicture, none)}
         <Popover menu label={t('Sound and video')} disabled={none} button={<Film />}>{() => <><MenuItem icon={<Film />} onClick={onMedia}>{t('Sound or video from this device')}</MenuItem><MenuItem icon={<Mic />} onClick={onRecord}>{t('Record your voice')}</MenuItem></>}</Popover>
         <Popover label={t('Table')} disabled={none} button={<Table />}>{(close) => <TablePick onPick={(r, c) => { close(); desk.addTable(r, c); }} />}</Popover>
-        <Popover menu label={t('Chart')} disabled={none} button={<ChartColumn />}>{() => <>{CHART_KINDS.map((k) => <MenuItem key={k} onClick={() => desk.add([{ kind: 'chart', chart: k, title: '', grid: examples[k], ...desk.place(720, 420) } as Omit<ChartItem, 'id'>])}>{t(KIND_NAMES[k])}</MenuItem>)}</>}</Popover>
+        <Popover menu label={t('Chart')} disabled={none} button={<ChartColumn />}>{() => <>{CHART_KINDS.map((k) => <MenuItem key={k} onClick={() => desk.add([{ kind: 'chart', chart: k, title: '', grid: examples[k], ...exampleLook(k), ...desk.place(720, 420) } as Omit<ChartItem, 'id'>])}>{t(KIND_NAMES[k])}</MenuItem>)}</>}</Popover>
         <Popover label={t('Diagram')} disabled={none} button={<Network />}>{(close) => <DiagramPick theme={theme} onPick={(form) => { close(); addDiagram(desk, form); onDiagram(); }} />}</Popover>
       </span>
       {now && <>

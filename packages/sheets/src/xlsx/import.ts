@@ -10,7 +10,7 @@ import '../arrays.ts';
 import { FUNCTIONS } from '../functions.ts';
 import { encode, parse, plainPlaces, shift, tokens, visit } from '../formula.ts';
 import type { Thing } from '../things.ts';
-import { address, columnNames, TABLE_LOOKS, chartCan, cleanLook, type ChartLook, type Table, type TableLook, cleanStyle, COL_WIDTH, colName, quoteSheet, type EntryKind, type EntryTest, type ListRule, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, rodEnds, dockOn, sideOf, type Post, type BorderKind, type Cell, type Chart, type ChartKind, type IconSet, type Line, type Rect, type Rule, type RuleKind, type Scalar, type Shape, type Sheet, type Style, type Workbook } from '../model.ts';
+import { address, columnNames, TABLE_LOOKS, chartCan, CHART_KINDS, cleanLook, type ChartLook, type Table, type TableLook, cleanStyle, COL_WIDTH, colName, quoteSheet, type EntryKind, type EntryTest, type ListRule, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, rodEnds, dockOn, sideOf, type Post, type BorderKind, type Cell, type Chart, type ChartKind, type IconSet, type Line, type Rect, type Rule, type RuleKind, type Scalar, type Shape, type Sheet, type Style, type Workbook } from '../model.ts';
 import { ERROR_CODES, isDateFormat, show } from '../values.ts';
 import { validName } from '../names.ts';
 import { safeLink } from '../tools.ts';
@@ -76,6 +76,9 @@ const unescape = (s: string) => s.replace(/_x([0-9A-Fa-f]{4})_/g, (_m, h: string
 class Reader {
   private files: Record<string, Uint8Array>; private warnings = new Set<Code>(); private theme: string[] = []; private shared: Said[] = []; private looks: Style[] = []; private diffs: Style[] = []; private base1904 = false; private names: string[] = []; private digit = 7;
   constructor(files: Record<string, Uint8Array>) { this.files = files; }
+  private places = new Map<string, string>();
+  /** The cells behind a name Excel hides, which its newer charts use. */
+  private hidden(name: string) { return this.places.get(name); }
   private warn(c: Code) { this.warnings.add(c); }
   private part(path: string): El | undefined { const f = this.files[path] ?? this.files[Object.keys(this.files).find((k) => k.toLowerCase() === path.toLowerCase()) ?? '']; return f && parseXml(strFromU8(f)); }
   private links(path: string): { id: string; type: string; target: string; outside?: string }[] {
@@ -100,6 +103,7 @@ class Reader {
     for (const n of listed) if (/^(?:_xlfn\.)?LAMBDA\(/i.test(textOf(n)) && n.attrs.name) this.called.add(n.attrs.name.toUpperCase());
     for (const p of links) if (p.type === 'person') for (const x of all(this.part(p.target), 'person')) this.people.set(x.attrs.id ?? '', x.attrs.displayName ?? '');
     for (const n of listed) if (n.attrs.name && !/^_xlnm\./.test(n.attrs.name) && !on(n.attrs.hidden) && n.attrs.localSheetId === undefined && this.readable(textOf(n)) === 'yes') names[n.attrs.name] = plainer(textOf(n));
+    for (const n of listed) if (/^_xlchart\./.test(n.attrs.name ?? '')) this.places.set(n.attrs.name!, textOf(n));
     // What is printed, and what stands again on every page.
     for (const n of listed) { const what = /^_xlnm\.(Print_Area|Print_Titles)$/.exec(n.attrs.name ?? '')?.[1], sheet = this.names[Number(n.attrs.localSheetId)]; if (!what || !sheet) continue; const parts = textOf(n).split(/,(?=(?:[^']*'[^']*')*[^']*$)/).map((x) => x.slice(x.lastIndexOf('!') + 1).replaceAll('$', '')), now = this.printed.get(sheet) ?? {}; if (what === 'Print_Area') { if (parts.length > 1) this.warn('paper'); now.area = parts[0]; } else for (const x of parts) if (/^\d+:\d+$/.test(x)) now.rows = x; else if (/^[A-Z]+:[A-Z]+$/.test(x)) now.cols = x; this.printed.set(sheet, now); }
     let left = MAX_CELLS;
@@ -413,12 +417,14 @@ class Reader {
     // Lines hang on their shapes again: where they touch its edge, or else on the side Excel names.
     for (const [x, from, to] of rods) { const ends = rodEnds(x); [from, to].forEach((h, k) => { const on = h && numbered.get(h.id ?? ''); if (!on) return; const [px, py] = ends[k]!, far = (s: (typeof SIDES)[number]) => { const p = sideOf(on, s); return Math.hypot(p[0] - px, p[1] - py); }; const side = spotSide(on.shape, Number(h.idx)) ?? [...SIDES].sort((a, b) => far(a) - far(b))[0]!, own = far(side) > 3 ? dockOn(on, [px, py], 3) : null; x[k ? 'to' : 'from'] = own ? { id: on.id, side: own.side, ...(own.at === undefined ? {} : { at: own.at }) } : { id: on.id, side }; }); }
   }
-  private charts(path: string, home: string) { const root = this.part(path), { looks, lost } = readLooks(root, this.theme), made = looks.flatMap((x) => this.chart(root, x, home, looks.length > 1) ?? []); return { made, plain: dressed(root), lost: lost || made.length < looks.length }; }
+  private charts(path: string, home: string) { const root = modern(this.part(path), (n) => this.hidden(n)), { looks, lost } = readLooks(root, this.theme), made = looks.flatMap((x) => this.chart(root, x, home, looks.length > 1) ?? []); return { made, plain: dressed(root), lost: lost || made.length < looks.length }; }
   private chart(root: El | undefined, { kind, series, look, paint }: Read, home: string, one: boolean): Pick<Chart, 'kind' | 'title' | 'range' | 'sheet' | 'byRow' | 'skip' | 'first' | keyof ChartLook> | null {
     const refs: string[] = [];
     const f = (e: El | undefined) => { const x = find(e, 'f'); return x && textOf(x); };
     for (const s of series) for (const n of ['tx', 'cat', 'val', 'xVal', 'yVal']) { const r = f(child(s, n)); if (r) refs.push(r); }
     const places = refs.map((r) => { const m = /^(?:(?:'((?:[^']|'')+)'|([^'!]+))!)?(\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?)$/.exec(r); return m ? { sheet: m[1]?.replaceAll("''", "'") ?? m[2] ?? home, q: parseRange(m[3]!)! } : null; });
+    // Numbers that stand in no cell cannot be shown.
+    if (series.some((s) => !f(child(s, 'val') ?? child(s, 'yVal')))) return null;
     if (!places.length || places.some((p) => !p || p.sheet !== places[0]!.sheet)) return null;
     const q = places.reduce((a, p) => ({ r1: Math.min(a.r1, p!.q.r1), c1: Math.min(a.c1, p!.q.c1), r2: Math.max(a.r2, p!.q.r2), c2: Math.max(a.c2, p!.q.c2) }), places[0]!.q);
     const values = series.map((s) => f(child(s, 'val') ?? child(s, 'yVal'))).map((r) => r && parseRange(r.slice(r.lastIndexOf('!') + 1))), across = values.length > 0 && values.every((v) => v && v.r1 === v.r2 && v.c2 > v.c1);
@@ -453,8 +459,19 @@ export function readLooks(root: El | undefined, theme: string[] = []): { looks: 
   const looks = [...by.values()].flatMap((g) => { const x = readLook(root, theme, g); return x ? [x] : g.map((k) => readLook(root, theme, [k])); }), fine = looks.filter((x) => x !== null); return { looks: fine, lost: fine.length < looks.length };
 }
 const axesOf = (e: El) => all(e, 'axId').map((x) => x.attrs.val).sort().join();
+/** Charts of the newer kinds of Excel are kept in another way. Those Baobab knows are told in the older one; others stay as they are, and are then not found. `where` tells the cells behind a hidden name. */
+export function modern(root: El | undefined, where: (name: string) => string | undefined = () => undefined): El | undefined {
+  const region = find(root, 'plotAreaRegion'); if (!root || !region) return root; const s = all(region, 'series').find((x) => x.attrs.hidden !== '1'), form = s?.attrs.layoutId, binning = find(s, 'binning'), kind = form === 'waterfall' || form === 'funnel' ? form : form === 'clusteredColumn' ? (binning ? 'histogram' : 'column') : null; if (!s || !kind) return root;
+  const el = (name: string, attrs: Record<string, string> = {}, children: El[] = [], text = ''): El => ({ name, attrs, children: text ? [...children, { name: '#text', attrs: {}, children: [], text }] : children, text: '' }), words = (e: El | undefined) => (e ? textOf(e) : ''), data = all(find(root, 'chartData'), 'data').find((x) => x.attrs.id === (val(s, 'dataId') ?? '0'));
+  const ref = (e: El | undefined) => { const f = words(child(e, 'f')).replace(/^=/, ''); return el('f', {}, [], where(f) ?? f); }, cache = (name: string, e: El | undefined) => { const l = child(e, 'lvl'); return el(name, {}, l ? [...(l.attrs.formatCode ? [el('formatCode', {}, [], l.attrs.formatCode)] : []), ...all(l, 'pt').map((p) => el('pt', { idx: p.attrs.idx ?? '0' }, [el('v', {}, [], words(p))]))] : []); };
+  const cats = all(data, 'strDim').find((x) => x.attrs.type === 'cat') ?? all(data, 'numDim').find((x) => x.attrs.type === 'cat'), vals = all(data, 'numDim').find((x) => x.attrs.type === 'val'); if (!vals) return root; const tx = child(child(s, 'tx'), 'txData');
+  const ser = el('ser', {}, [...(tx ? [el('tx', {}, [el('strRef', {}, [...(child(tx, 'f') ? [ref(tx)] : []), el('strCache', {}, [el('pt', { idx: '0' }, [el('v', {}, [], words(child(tx, 'v')))])])])])] : []), ...(cats ? [el('cat', {}, [cats.name === 'strDim' ? el('strRef', {}, [ref(cats), cache('strCache', cats)]) : el('numRef', {}, [ref(cats), cache('numCache', cats)])])] : []), el('val', {}, [el('numRef', {}, [ref(vals), cache('numCache', vals)])])]);
+  const title = child(find(root, 'chart'), 'title'), said = title ? findAll(title, 't').map(textOf).join('') || words(find(title, 'v')) : '', labels = child(s, 'dataLabels') && find(child(s, 'dataLabels'), 'visibility')?.attrs.value !== '0', totals = all(find(s, 'subtotals'), 'idx').map((x) => x.attrs.val ?? '').join(' '), bins = val(binning, 'binCount');
+  const chart = el('chart', {}, [...(said ? [el('title', {}, [el('t', {}, [], said)])] : []), el('autoTitleDeleted', { val: '1' }), el('plotArea', {}, kind === 'column' ? [el('barChart', {}, [el('barDir', { val: 'col' }), ser])] : [])]);
+  return el('chartSpace', {}, [chart, ...(kind === 'column' ? [] : [el('source', { kind, ...(labels ? { labels: '1' } : {}), ...(totals ? { totals } : {}), ...(bins ? { bins } : {}) }, [ser])])]);
+}
 /** Whether a chart has a look that Baobab leaves out. */
-export const dressed = (root: El | undefined): boolean => ['txPr', 'latin', 'gradFill', 'pattFill', 'blipFill', 'outerShdw', 'sp3d'].some((n) => find(root, n)) || findAll(root ?? { name: '', attrs: {}, children: [], text: '' }, 'ser').some((s) => child(child(s, 'spPr'), 'noFill') && findAll(root!, 'barChart').some((p) => p.children.includes(s)) || child(s, 'dPt') && !['pieChart', 'pie3DChart', 'doughnutChart'].some((k) => findAll(root!, k).some((p) => p.children.includes(s))) && (['areaChart', 'area3DChart', 'radarChart'].some((k) => findAll(root!, k).some((p) => p.children.includes(s))) || all(s, 'dPt').some((d) => (['lineChart', 'line3DChart', 'scatterChart'].some((k) => findAll(root!, k).some((p) => p.children.includes(s))) ? child(d, 'spPr') && !child(d, 'marker') : find(child(d, 'spPr'), 'noFill')))));
+export const dressed = (root: El | undefined): boolean => !find(root, 'source') && ( ['txPr', 'latin', 'gradFill', 'pattFill', 'blipFill', 'outerShdw', 'sp3d'].some((n) => find(root, n)) || findAll(root ?? { name: '', attrs: {}, children: [], text: '' }, 'ser').some((s) => child(child(s, 'spPr'), 'noFill') && findAll(root!, 'barChart').some((p) => p.children.includes(s)) || child(s, 'dPt') && !['pieChart', 'pie3DChart', 'doughnutChart'].some((k) => findAll(root!, k).some((p) => p.children.includes(s))) && (['areaChart', 'area3DChart', 'radarChart'].some((k) => findAll(root!, k).some((p) => p.children.includes(s))) || all(s, 'dPt').some((d) => (['lineChart', 'line3DChart', 'scatterChart'].some((k) => findAll(root!, k).some((p) => p.children.includes(s))) ? child(d, 'spPr') && !child(d, 'marker') : find(child(d, 'spPr'), 'noFill'))))));
 /** Single columns and points that differ from their series. A chart with one series may give each column the next colour of the theme. */
 function spotsOf(kind: ChartKind, series: El[], lined: Set<El>, paint: (string | undefined)[], theme: string[], varied: boolean): [number, number, string][] {
   if (!chartCan(kind).spots) return []; const fill = (e: El | undefined) => colorIn(child(e, 'solidFill'), theme) ?? colorIn(find(child(e, 'gradFill'), 'gs'), theme), out: [number, number, string][] = [], bar = kind === 'column' || kind === 'bar';
@@ -475,6 +492,11 @@ function trendOf(series: El[]): ChartLook {
   const trend = type === 'poly' ? `poly${val(x, 'order') ?? 2}` : type === 'movingAvg' ? `avg${val(x, 'period') ?? 2}` : { linear: 1, exp: 'exp', log: 'log', power: 'power' }[type]; return { trend: trend as ChartLook['trend'], ...(on('dispEq') || on('dispRSqr') ? { trendText: 1 } : {}), ahead: Number(val(x, 'forward') ?? 0) };
 }
 export function readLook(root: El | undefined, theme: string[] = [], only?: El[]): Read | null {
+  // A kind of its own, which the drawing itself only looks like.
+  const source = find(root, 'source'), kept = all(source, 'ser'), own = CHART_KINDS.find((k) => k === source?.attrs.kind); if (source && kept.length && own && chartCan(own).single) {
+    const ends = find(root, 'valAx'), end = (k: string) => { const v = val(child(ends, 'scaling'), k); return v === undefined ? undefined : Number(v); }, title = (n: string) => { const x = child(find(root, n), 'title'); return x ? findAll(x, 't').map(textOf).join('') : undefined; }, paint = (source.attrs.colors ?? '').split(' ').map((c) => (/^#[0-9a-f]{6}$/i.test(c) ? c : undefined));
+    return { kind: own, series: kept, paint, look: cleanLook({ ...(source.attrs.labels ? { labels: 1 } : {}), ...(source.attrs.totals ? { totals: source.attrs.totals.split(' ').map(Number) } : {}), ...(source.attrs.bins ? { bins: Number(source.attrs.bins) } : {}), ...ownColors(paint), ...(chartCan(own).axes ? { xTitle: title('catAx'), yTitle: title('valAx'), min: end('min'), max: end('max') } : {}) }) };
+  }
   const plot = find(root, 'plotArea'), kinds = only ?? (plot?.children ?? []).filter((c) => /Chart$/.test(c.name)), one = kinds[0]; if (!one) return null;
   const kindOf = (e: El) => (/^bar/.test(e.name) ? (val(e, 'barDir') === 'bar' ? 'bar' : 'column') : ({ lineChart: 'line', line3DChart: 'line', areaChart: 'area', area3DChart: 'area', pieChart: 'pie', pie3DChart: 'pie', doughnutChart: 'doughnut', scatterChart: 'scatter', radarChart: 'radar' } as Record<string, ChartKind>)[e.name]);
   // Columns with lines among them share their two axes. The columns may come second in the file.

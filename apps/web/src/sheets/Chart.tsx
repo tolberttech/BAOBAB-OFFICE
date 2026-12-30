@@ -2,7 +2,7 @@ import './look.css';
 import './signs.ts';
 /** Draws a chart from cells. The sheet it reads from is its table of values, so every number shown on hover can also be read there. */
 import { useId, useState, type ReactNode } from 'react';
-import { chartCan, chartData, fitOf, fitText, CHART_COLORS, cleanLook, said, show as plainShow, numberSigns, type Book, type Chart as Saved, type ChartLook, type ChartData, type Rect, type SheetView } from '@baobab/sheets';
+import { chartCan, chartData, turned, type Step, fitOf, fitText, CHART_COLORS, cleanLook, said, show as plainShow, numberSigns, type Book, type Chart as Saved, type ChartLook, type ChartData, type Rect, type SheetView } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { widthOf } from './measure.ts';
 
@@ -38,19 +38,30 @@ export function ChartView({ book, on, q, chart, w, h }: { book: Book; on: SheetV
 }
 /** Draws a chart from its numbers, wherever they come from. */
 export function DataChart({ data: given, chart, w, h, none }: { data: ChartData | null; chart: Pick<Saved, 'kind' | 'title'> & ChartLook; w: number; h: number; none: string }) {
+  if (chartCan(chart.kind).single && given) return <Special data={given} chart={chart} w={w} h={h} none={none} />;
+  return <Plain data={given} chart={chart} w={w} h={h} none={none} />;
+}
+/** The three ways of a step in a waterfall. */
+export const WAYS = ['Increase', 'Decrease', 'Total'];
+/** Waterfalls and histograms are columns whose numbers were worked out first. A funnel is drawn by itself. */
+function Special({ data, chart, w, h, none }: { data: ChartData; chart: Pick<Saved, 'kind' | 'title'> & ChartLook; w: number; h: number; none: string }) {
+  const made = turned(data, chart.kind, chart, WAYS.map((n) => t(n)), (n) => compact(Number(n.toPrecision(4)), Math.abs(n) >= 100_000)), { labels, xTitle, yTitle, min, max, colors } = cleanLook(chart);
+  return <Plain data={made.data} steps={made.steps} form={chart.kind} more={data.series.length - 1} chart={{ kind: chart.kind === 'funnel' ? 'funnel' : 'column', title: chart.title || (chart.kind === 'histogram' ? data.series[0]?.name ?? '' : ''), labels, xTitle, yTitle, min, max, colors }} w={w} h={h} none={none} />;
+}
+function Plain({ data: given, chart, w, h, none, steps, form = chart.kind, more: unseen = 0 }: { data: ChartData | null; chart: Pick<Saved, 'kind' | 'title'> & ChartLook; w: number; h: number; none: string; steps?: (Step | null)[]; /** The kind it is called. */ form?: Saved['kind']; /** Series that are not drawn. */ more?: number }) {
   const [at, setAt] = useState<{ i: number; k?: number } | null>(null), id = useId();
   // A trend that goes on needs places behind the last name.
   const goes = given && chart.trend && !String(chart.trend).startsWith('avg') && chart.ahead && chartCan(chart.kind).trend && !(chartCan(chart.kind).stack && chart.stacked) ? chart.ahead : 0, more = chart.kind === 'scatter' ? 0 : Math.min(60, Math.ceil(goes)), blank = new Array<null>(more).fill(null), data = given && more ? { ...given, labels: [...given.labels, ...blank.map(() => '')], series: given.series.map((s) => ({ ...s, values: [...s.values, ...blank] })) } : given;
   if (!data || !data.series.length || !data.labels.length) return <figure className="chart-view"><figcaption>{chart.title}</figcaption><p className="chart-none">{none}</p></figure>;
   const { kind } = chart, can = chartCan(kind), look = cleanLook(chart), stacked = can.stack && !!look.stacked, full = stacked && !!look.full, money = (v: number | null | undefined) => (v == null ? '–' : show(v, data.nf).text);
-  const n = data.labels.length, { series, left } = can.round ? { series: data.series.slice(0, 1), left: data.series.length - 1 } : fold(data, stacked), one = series.length === 1, title = chart.title || (one ? series[0]!.name : '');
+  const n = data.labels.length, { series, left } = can.round ? { series: data.series.slice(0, 1), left: data.series.length - 1 } : steps || unseen ? { series: data.series, left: unseen } : fold(data, stacked), tight = form === 'histogram', one = series.length === 1, title = chart.title || (one ? series[0]!.name : '');
   const slices = can.round ? pieces(data) : [], key = can.round ? slices.map((s) => s.name) : one ? [] : series.map((s) => s.name), own = new Map(look.colors), gathered = !can.round && series.length < data.series.length && stacked ? series.length - 1 : -1;
   const paint = can.round ? slices.map((s, i) => own.get(s.at) ?? COLORS[i]!) : series.map((_, i) => (i === gathered ? undefined : own.get(i)) ?? COLORS[i]!);
   const spots = new Map(can.spots ? look.spots?.map(([k, i, c]) => [`${k} ${i}`, c]) : []), dye = (k: number, i: number) => (k === gathered ? undefined : spots.get(`${k} ${i}`)) ?? paint[k]!;
   const trends = look.trend && can.trend && !stacked ? series.flatMap((s, k) => { const pts = s.values.flatMap((v, i): [number, number][] => (v === null || (kind === 'scatter' && data.xs![i] == null) ? [] : [[kind === 'scatter' ? data.xs![i]! : i + 1, v]])), f = fitOf(look.trend!, pts); if (!f) return []; const from = Math.min(...pts.map((q) => q[0])), to = Math.max(...pts.map((q) => q[0])) + (goes && (kind === 'scatter' ? goes : more)), average = String(look.trend).startsWith('avg'), xs = average ? pts.map((q) => q[0]).sort((a, b) => a - b) : look.trend === 1 ? [from, to] : Array.from({ length: 81 }, (_, i) => from + ((to - from) * i) / 80);
     return [{ k, line: xs.flatMap((x): [number, number][] => { const y = f.at(x); return y === null || !Number.isFinite(y) ? [] : [[x, y]]; }), text: look.trendText && !average ? `${one ? '' : `${cut(s.name, 90)}: `}${fitText(look.trend!, f, part)},  R² = ${part(Math.round(f.r2 * 1e4) / 1e4)}` : '' }]; }) : [], formulas = trends.filter((x) => x.text).slice(0, 4);
   const top = title ? 30 : 10, legend: { x: number; y: number; name: string; i: number }[] = []; let lx = 12, ly = top + 8;
-  key.forEach((name, i) => { const text = cut(name, 160), len = widthOf(text, FONT) + 30; if (lx + len > w - 8 && lx > 12) { lx = 12; ly += 18; } legend.push({ x: lx, y: ly, name: text, i }); lx += len; });
+  key.forEach((name, i) => { if (steps && series[i]!.values.every((v) => v === null)) return; const text = cut(name, 160), len = widthOf(text, FONT) + 30; if (lx + len > w - 8 && lx > 12) { lx = 12; ly += 18; } legend.push({ x: lx, y: ly, name: text, i }); lx += len; });
   const fy = key.length ? ly + 22 : top + 10, y0 = (key.length ? ly + 16 : top + 6) + (formulas.length && formulas.length * 17 + 5) + (look.labels && !can.round ? 12 : 0), note = left ? t('{n} more series are not drawn.', { n: left }) : '';
   let body: ReactNode = null, hit: ((x: number, y: number) => { i: number; k?: number } | null) = () => null, tip: { x: number; y: number } | null = null, cut0: { x: number; y: number; w: number; h: number } | null = null;
   // Values beside the marks. One that would lie over another is left out; hovering still shows it.
@@ -65,6 +76,10 @@ export function DataChart({ data: given, chart, w, h, none }: { data: ChartData 
     if (hole > 34) body = <>{body}<text x={cx} y={cy + 6} textAnchor="middle" className="middle">{cut(said(total), hole * 1.6)}</text></>;
     hit = (x, y) => { const d = Math.hypot(x - cx, y - cy); if (d > R + 6 || d < hole - 6) return null; let g = Math.atan2(y - cy, x - cx); if (g < -Math.PI / 2) g += Math.PI * 2; const i = arcs.findIndex((s) => g >= s.from && g <= s.to); return i < 0 ? null : { i }; };
     if (at && arcs[at.i]) tip = { x: cx + R * 0.7 * Math.cos(arcs[at.i]!.mid), y: cy + R * 0.7 * Math.sin(arcs[at.i]!.mid) };
+  } else if (kind === 'funnel') {
+    const v = series[0]!.values.map((x) => Math.max(0, x ?? 0)), most = Math.max(...v) || 1, names = Math.min(w * 0.3, Math.max(...data.labels.map((l) => widthOf(l, FONT)))), left = 14 + names + 10, mid = (left + w - 14) / 2, slot = (h - y0 - 10) / n, thick = Math.max(1, slot - 3), skip = Math.ceil(14 / slot);
+    body = v.map((x, i) => { const len = Math.max(x ? 2 : 0, (x / most) * (w - 14 - left)), y = y0 + i * slot, r = Math.min(4, len / 2, thick / 2), text = `${said(x)}${i && v[0] ? ` (${Math.round((x / v[0]) * 100)}%)` : ''}`, room = len > widthOf(text, FONT) + 10; return <g key={i} opacity={at && at.i !== i ? 0.55 : 1}>{i % skip ? null : <text x={14 + names} y={y + thick / 2 + 4} textAnchor="end">{cut(data.labels[i]!, names)}</text>}<rect x={mid - len / 2} y={y} width={len} height={thick} rx={r} className="funnel" fill={paint[0]} />{thick >= 13 && <text x={room ? mid : mid + len / 2 + 5} y={y + thick / 2 + 4} textAnchor={room ? 'middle' : 'start'} className={room ? 'value on' : 'value'} style={room ? { fill: inkOn(paint[0]!) } : undefined}>{text}</text>}</g>; });
+    hit = (x, y) => { const i = Math.floor((y - y0) / slot); return i < 0 || i >= n || x < 4 ? null : { i }; }; if (at && at.i < n) tip = { x: mid, y: y0 + at.i * slot };
   } else if (kind === 'radar') {
     const all = series.flatMap((s) => s.values.filter((v): v is number => v !== null)), vt = ticks(all.reduce((a, b) => Math.min(a, b), 0), all.reduce((a, b) => Math.max(a, b), 0), 4), lo = vt[0]!, hi = vt.at(-1)!, cx = w / 2, cy = (y0 + h) / 2 + 2, R = Math.max(10, Math.min(w / 2 - 70, (h - y0) / 2 - 24)), angle = (i: number) => (i / n) * Math.PI * 2 - Math.PI / 2, far = (v: number) => ((v - lo) / (hi - lo)) * R, p = (i: number, r: number): [number, number] => [cx + r * Math.cos(angle(i)), cy + r * Math.sin(angle(i))], round = (r: number[]) => `M${r.map((x, i) => p(i, x).join(' ')).join('L')}Z`, skip = Math.ceil(n / 24), big = Math.max(Math.abs(lo), Math.abs(hi)) >= 10_000;
     body = <><g className="lines">{vt.slice(1).map((v) => <path key={v} d={round(data.labels.map(() => far(v)))} />)}{data.labels.map((l, i) => { const [x, y] = p(i, R), [a, b] = p(i, R + 12), c = Math.cos(angle(i)); return <g key={i}><line x1={cx} y1={cy} x2={x} y2={y} />{i % skip ? null : <text x={a} y={b + 4} textAnchor={c > 0.2 ? 'start' : c < -0.2 ? 'end' : 'middle'}>{cut(l, Math.max(30, c > 0.2 ? w - a - 6 : c < -0.2 ? a - 6 : 120))}</text>}</g>; })}{!look.labels && vt.slice(1).map((v) => <text key={`v${v}`} x={cx + 4} y={cy - far(v) + 12} className="value">{compact(v, big)}</text>)}</g>
@@ -74,7 +89,7 @@ export function DataChart({ data: given, chart, w, h, none }: { data: ChartData 
     if (at && at.i < n) { const [x, y] = p(at.i, R * 0.8); tip = { x, y }; }
   } else {
     const lined = new Set(can.lines && !full ? look.lines?.filter((k) => k < series.length) : []), whole = data.labels.map((_, i) => series.reduce((a, s) => a + Math.abs(s.values[i] ?? 0), 0)), valueOf = (k: number, i: number) => { const v = series[k]!.values[i] ?? null; return v === null || !full ? v : whole[i] ? v / whole[i]! : 0; };
-    const sums = (sign: 1 | -1) => data.labels.map((_, i) => series.reduce((a, _s, k) => (lined.has(k) ? a : a + Math.max(0, sign * (valueOf(k, i) ?? 0)) * sign), 0)), all = stacked ? [...sums(1), ...sums(-1), ...series.flatMap((s, k) => (lined.has(k) ? s.values.filter((v): v is number => v !== null) : []))] : series.flatMap((s) => s.values.filter((v): v is number => v !== null)), flat = kind === 'bar', least = Math.min(...all), most = Math.max(...all), zero = kind !== 'line' && kind !== 'scatter';
+    const sums = (sign: 1 | -1) => data.labels.map((_, i) => series.reduce((a, _s, k) => (lined.has(k) ? a : a + Math.max(0, sign * (valueOf(k, i) ?? 0)) * sign), 0)), all = stacked ? [...sums(1), ...sums(-1), ...series.flatMap((s, k) => (lined.has(k) ? s.values.filter((v): v is number => v !== null) : []))] : steps ? steps.flatMap((s) => (s ? [s.from, s.to] : [])) : series.flatMap((s) => s.values.filter((v): v is number => v !== null)), flat = kind === 'bar', least = Math.min(...all), most = Math.max(...all), zero = kind !== 'line' && kind !== 'scatter';
     // A curve that runs far away does not make the numbers themselves small.
     for (const x of trends) for (const [, y] of x.line) all.push(Math.max(least - (most - least), Math.min(most + 2 * (most - least), y)));
     let lo = all.reduce((a, b) => Math.min(a, b), Infinity), hi = all.reduce((a, b) => Math.max(a, b), -Infinity); if (zero || lo > 0 && lo < hi * 0.5) lo = Math.min(0, lo); if (zero || hi < 0) hi = Math.max(0, hi); if (lo === hi) { lo = Math.min(0, lo); hi = Math.max(lo + 1, hi); }
@@ -88,14 +103,16 @@ export function DataChart({ data: given, chart, w, h, none }: { data: ChartData 
     else if (flat) { const skip = Math.ceil(15 / slot); names = data.labels.map((l, i) => (i % skip ? null : <text key={i} x={x0 - 7} y={mid(i) + 4} textAnchor="end">{cut(l, lw)}</text>)); }
     else { const longest = Math.max(...data.labels.map((l) => widthOf(l, FONT))), skip = Math.max(1, Math.ceil(Math.min(longest + 10, 90) / slot)); names = data.labels.map((l, i) => (i % skip ? null : <text key={i} x={mid(i)} y={y1 + 17} textAnchor="middle">{cut(l, slot * skip - 6)}</text>)); }
     if (kind === 'column' || kind === 'bar') {
-      const bars = series.map((_, k) => k).filter((k) => !lined.has(k)), g = stacked ? 1 : Math.max(1, bars.length), thick = Math.max(1, Math.min(look.labels ? 56 : 24, (slot * 0.76 - 2 * (g - 1)) / g)), ups = new Array<number>(n).fill(0), downs = new Array<number>(n).fill(0);
+      const bars = series.map((_, k) => k).filter((k) => !lined.has(k)), g = stacked || steps ? 1 : Math.max(1, bars.length), thick = tight ? Math.max(1, slot - 2) : Math.max(1, Math.min(look.labels || steps ? 56 : 24, (slot * 0.76 - 2 * (g - 1)) / g)), ups = new Array<number>(n).fill(0), downs = new Array<number>(n).fill(0);
       body = data.labels.map((_, i) => <g key={i} opacity={at && at.i !== i ? 0.55 : 1}>{bars.map((k, nth) => {
         const v = valueOf(k, i); if (v == null || v === 0) return null;
-        const from = stacked ? (v > 0 ? ups[i]! : downs[i]!) : 0, to = from + v; if (stacked) { if (v > 0) ups[i] = to; else downs[i] = to; }
-        const last = !stacked || !bars.slice(nth + 1).some((z) => (valueOf(z, i) ?? 0) * v > 0), across = mid(i) - (g * thick + 2 * (g - 1)) / 2 + (stacked ? 0 : nth * (thick + 2)), a = V(from), b = V(to) + (last ? 0 : flat ? -2 * Math.sign(v) : 2 * Math.sign(v)), len = Math.abs(b - a), r = last ? Math.min(4, len, thick / 2) : 0, sg = Math.sign(b - a) || 1;
+        const from = steps ? steps[i]!.from : stacked ? (v > 0 ? ups[i]! : downs[i]!) : 0, to = steps ? steps[i]!.to : from + v; if (stacked) { if (v > 0) ups[i] = to; else downs[i] = to; }
+        const last = !stacked || !bars.slice(nth + 1).some((z) => (valueOf(z, i) ?? 0) * v > 0), across = mid(i) - (g * thick + 2 * (g - 1)) / 2 + (stacked || steps ? 0 : nth * (thick + 2)), a = V(from), b = V(to) + (last ? 0 : flat ? -2 * Math.sign(v) : 2 * Math.sign(v)), len = Math.abs(b - a), r = last ? Math.min(4, len, thick / 2) : 0, sg = Math.sign(b - a) || 1;
         if (look.labels && b >= (flat ? x0 : y0) - 1) { const text = full ? `${Math.round(v * 100)}%` : said(v); if (!stacked) { if (flat) tag(b + 5 * sg, across + thick / 2 + 4, text, sg > 0 ? 'start' : 'end'); else tag(across + thick / 2, sg < 0 ? b - 5 : b + 14, text); } else if (flat ? len > widthOf(text, FONT) + 6 && thick >= 14 : len >= 16 && thick > widthOf(text, FONT) + 4) tag(flat ? (a + b) / 2 : across + thick / 2, flat ? across + thick / 2 + 4 : (a + b) / 2 + 4, text, 'middle', dye(k, i)); }
         return <path key={k} fill={dye(k, i)} d={flat ? `M${a} ${across}H${b - r * sg}q${r * sg} 0 ${r * sg} ${r}V${across + thick - r}q0 ${r} ${-r * sg} ${r}H${a}Z` : `M${across} ${a}V${b - r * sg}q0 ${r * sg} ${r} ${r * sg}H${across + thick - r}q${r} 0 ${r} ${-r * sg}V${a}Z`} />;
       })}</g>);
+      // Thin lines lead from each step to the next.
+      if (steps) body = <>{body}{steps.map((s, i) => { const next = steps[i + 1]; return s && next && next.way !== 2 ? <line key={`s${i}`} className="step" x1={mid(i) + thick / 2} x2={mid(i + 1) - thick / 2} y1={V(s.to)} y2={V(s.to)} /> : null; })}</>;
       if (lined.size) body = <>{body}{series.map((s, k) => { if (!lined.has(k)) return null; const pts = s.values.map((v, i) => (v === null ? null : [mid(i), V(v)] as const)); if (look.labels) s.values.forEach((v, i) => { if (v !== null) tag(mid(i), V(v) - 9, said(v)); }); return <g key={`l${k}`}><path d={pts.map((p, i) => (p ? `${i && pts[i - 1] ? 'L' : 'M'}${p[0]} ${p[1]}` : '')).join('')} fill="none" stroke={paint[k]} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />{pts.map((p, i) => p && <circle key={i} cx={p[0]} cy={p[1]} r={at?.i === i ? 5 : 4} fill={dye(k, i)} stroke="#fff" strokeWidth="2" />)}</g>; })}</>;
     } else if (kind === 'scatter') {
       if (look.labels) series.forEach((s) => s.values.forEach((v, i) => { if (v !== null && data.xs![i] != null) tag(X(data.xs![i]!), V(v) - 8, said(v)); }));
@@ -119,8 +136,8 @@ export function DataChart({ data: given, chart, w, h, none }: { data: ChartData 
     if (at && at.i < n) tip = kind === 'scatter' ? { x: X(data.xs![at.i]!), y: V(series[at.k ?? 0]!.values[at.i]!) } : flat ? { x: Math.min(x1, V(Math.max(0, ...series.map((s) => s.values[at.i] ?? 0)))), y: mid(at.i) } : { x: mid(at.i), y: y0 + 8 };
     body = <><g className="lines">{lines}{names}</g>{at && (kind === 'line' || kind === 'area') && <line className="cross" x1={mid(at.i)} x2={mid(at.i)} y1={y0} y2={y1} />}{body}{beside && <text className="axis" textAnchor="middle" transform={`translate(14 ${(y0 + y1) / 2}) rotate(-90)`}>{cut(beside, y1 - y0)}</text>}{below && <text className="axis" textAnchor="middle" x={(x0 + x1) / 2} y={h - 8}>{cut(below, x1 - x0)}</text>}</>;
   }
-  const total = slices.reduce((a, s) => a + s.value, 0), rows = !at ? [] : can.round ? (slices[at.i] ? [{ name: slices[at.i]!.name, value: `${money(slices[at.i]!.value)} (${show(slices[at.i]!.value / total, '0.0%').text})`, i: at.i }] : []) : series.map((s, i) => ({ name: s.name, value: full && s.values[at.i] != null ? `${money(s.values[at.i])} (${((Math.abs(s.values[at.i]!) / (series.reduce((a, x) => a + Math.abs(x.values[at.i] ?? 0), 0) || 1)) * 100).toFixed(1)}%)` : money(s.values[at.i]), i })).filter((r) => at.k === undefined || r.i === at.k);
-  const sum = t('{kind} chart, {n} series, {m} points', { kind: KIND_NAMES[kind], n: series.length, m: n - more });
+  const total = slices.reduce((a, s) => a + s.value, 0), rows = !at ? [] : can.round ? (slices[at.i] ? [{ name: slices[at.i]!.name, value: `${money(slices[at.i]!.value)} (${show(slices[at.i]!.value / total, '0.0%').text})`, i: at.i }] : []) : series.map((s, i) => ({ name: s.name, value: full && s.values[at.i] != null ? `${money(s.values[at.i])} (${((Math.abs(s.values[at.i]!) / (series.reduce((a, x) => a + Math.abs(x.values[at.i] ?? 0), 0) || 1)) * 100).toFixed(1)}%)` : money(s.values[at.i]), i })).filter((r) => (at.k === undefined || r.i === at.k) && (!steps || series[r.i]!.values[at.i] !== null));
+  const sum = t('{kind} chart, {n} series, {m} points', { kind: KIND_NAMES[form], n: form === kind ? series.length : 1, m: n - more });
   return (
     <figure className="chart-view" aria-labelledby={id} onPointerMove={(e) => { const b = e.currentTarget.getBoundingClientRect(), z = b.width / w, next = hit((e.clientX - b.left) / z, (e.clientY - b.top) / z); if (next?.i !== at?.i || next?.k !== at?.k) setAt(next); }} onPointerLeave={() => setAt(null)}>
       <figcaption id={id}><span className="sr">{sum}. {formulas.map((x) => `${x.text}. `)}</span>{title}</figcaption>
@@ -133,7 +150,7 @@ export function DataChart({ data: given, chart, w, h, none }: { data: ChartData 
     </figure>
   );
 }
-export const KIND_NAMES: Record<Saved['kind'], string> = { column: 'Column', bar: 'Bar', line: 'Line', area: 'Area', pie: 'Pie', doughnut: 'Doughnut', scatter: 'Scatter', radar: 'Radar' };
+export const KIND_NAMES: Record<Saved['kind'], string> = { column: 'Column', bar: 'Bar', line: 'Line', area: 'Area', pie: 'Pie', doughnut: 'Doughnut', scatter: 'Scatter', radar: 'Radar', waterfall: 'Waterfall', funnel: 'Funnel', histogram: 'Histogram' };
 
 /** Slices from large to small in the order of the sheet; the smallest go together when there are too many. */
 export function pieces(d: ChartData): { name: string; value: number; /** Its place among all the names, or -1 for the rest together. */ at: number }[] {

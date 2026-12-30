@@ -30,7 +30,7 @@ export { SHAPES, type ShapeName } from '@baobab/docs';
 /** What a part of a layout is for. Changing the layout moves the parts with the same role. */
 export const ROLES = ['title', 'subtitle', 'body', 'body2', 'caption', 'picture'] as const;
 export type Role = (typeof ROLES)[number];
-export const CHART_KINDS = ['column', 'bar', 'line', 'area', 'pie', 'doughnut', 'scatter', 'radar'] as const;
+export const CHART_KINDS = ['column', 'bar', 'line', 'area', 'pie', 'doughnut', 'scatter', 'radar', 'waterfall', 'funnel', 'histogram'] as const;
 export type ChartKind = (typeof CHART_KINDS)[number];
 
 interface Box extends Acting { id: string; x: number; y: number; w: number; h: number; /** Degrees, clockwise. */ rot?: number; flipH?: 1; flipV?: 1; role?: Role; /** What it shows, for people who cannot see it. */ alt?: string; /** Part of the background: it stays where it is until someone sets it free. */ fixed?: 1; /** Things with the same name here belong together: one click chooses all of them. */ group?: string }

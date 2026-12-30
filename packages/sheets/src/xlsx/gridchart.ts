@@ -7,7 +7,7 @@ import { bookOf } from '../book.ts';
 import { emptySheet, type Cell } from '../model.ts';
 import { isDateFormat, show } from '../values.ts';
 import { chartXml, exportXlsx } from './export.ts';
-import { dressed, readLooks } from './import.ts';
+import { dressed, modern, readLooks } from './import.ts';
 
 /** The parts of a file for one chart. `rId1` in the drawing is the workbook. */
 export function chartPart(i: GridChart): { xml: string; workbook: Uint8Array } {
@@ -18,7 +18,7 @@ export function chartPart(i: GridChart): { xml: string; workbook: Uint8Array } {
 const on = (v: string | undefined) => v !== undefined && !/^(0|false|off)$/.test(v);
 type Made = { chart: ChartKind; title: string; grid: ChartGrid } & ChartLook;
 /** Reads the drawing of a chart. None when it is of a kind Baobab does not have, and several when it has two scales. */
-export function readCharts(root: El | undefined, /** The colours of the file, in the order of Excel: the four of background and words, then the accents. */ theme: string[] = []): { made: Made[]; lost: boolean; /** Some of its look was left out. */ plain: boolean } { const { looks, lost } = readLooks(root, theme), made = looks.flatMap((x) => readOne(root, x, looks.length > 1) ?? []); return { made, plain: dressed(root), lost: lost || made.length < looks.length }; }
+export function readCharts(given: El | undefined, /** The colours of the file, in the order of Excel: the four of background and words, then the accents. */ theme: string[] = []): { made: Made[]; lost: boolean; /** Some of its look was left out. */ plain: boolean } { const root = modern(given), { looks, lost } = readLooks(root, theme), made = looks.flatMap((x) => readOne(root, x, looks.length > 1) ?? []); return { made, plain: dressed(root), lost: lost || made.length < looks.length }; }
 function readOne(root: El | undefined, { kind, series, look, paint }: ReturnType<typeof readLooks>['looks'][number], split: boolean): Made | null {
   if (!series.length) return null;
   const points = (e: El | undefined): (string | number | null)[] => { const c = find(e, 'numCache') ?? find(e, 'strCache') ?? find(e, 'numLit') ?? find(e, 'strLit') ?? find(find(e, 'multiLvlStrCache'), 'lvl'), out: (string | number | null)[] = []; if (!c) return out; const nf = child(c, 'formatCode'), dates = nf && isDateFormat(textOf(nf)); for (const x of all(c, 'pt')) { const i = Number(x.attrs.idx); if (!(i >= 0 && i < 199)) continue; const v = textOf(child(x, 'v') ?? x), n = Number(v); out[i] = /^num/.test(c.name) && Number.isFinite(n) ? (dates ? show(n, textOf(nf!)).text : n) : v; } return Array.from(out, (v) => v ?? null); };
