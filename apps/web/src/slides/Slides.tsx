@@ -1,8 +1,8 @@
 import './look.css';
-import { Clapperboard, ClipboardPaste, Copy, Download, EyeOff, FileImage, FileText, Film, History, LockKeyhole, Mic, MicOff, MonitorUp, Paintbrush, PanelsTopLeft, Play, Plus, Presentation as Icon, Printer, Scissors, Speech, SlidersHorizontal, SquarePlus, Trash2, Eye, ArrowUp, ArrowDown, X, MessageSquare, MessageSquarePlus, Workflow } from 'lucide-react';
+import { Clapperboard, ClipboardPaste, Copy, Download, EyeOff, FileImage, FileText, Film, History, LockKeyhole, Mic, MicOff, MonitorUp, Paintbrush, PanelsTopLeft, ListVideo, Play, Plus, Presentation as Icon, Printer, Scissors, Speech, SlidersHorizontal, SquarePlus, Trash2, Eye, ArrowUp, ArrowDown, X, MessageSquare, MessageSquarePlus, Workflow } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { cleanDiagram, wordDiagramOf, assetsOf, allMasters, cleanPresentation, masterOf, pageOf, readDeck, slideName, type Presentation, type Slide } from '@baobab/slides';
+import { cleanDiagram, wordDiagramOf, assetsOf, allMasters, cleanPresentation, masterOf, onlyShow, pageOf, readDeck, slideName, type Presentation, type Slide } from '@baobab/slides';
 import { pickFile, withPassword, type Seal } from '../actions.ts';
 import { ApiError, messageOf, request, type User } from '../api.ts';
 import { assetBytes, claimAsset, keepAsset, loadAsset, preparePicture } from '../assets.ts';
@@ -56,14 +56,14 @@ interface Spot { x: number; y: number }
 function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: DocSession; state: SessionState; user: User }) {
   useSyncExternalStore(desk.subscribe, desk.snapshot);
   const { file } = session, { meta, role, info } = state, editable = role !== 'viewer', show = desk.deck.read(), s = desk.s; desk.editable = editable;
-  const [panel, setPanel] = useState<Panel>(null), [making, setMaking] = useState(false), [zoom, setZoom] = useState<number | null>(null), [menu, setMenu] = useState<Spot | null>(null), [link, setLink] = useState(false), [voice, setVoice] = useState(false), [showing, setShowing] = useState<{ from: string | null; take?: Take; film?: Reeling } | null>(null), [filming, setFilming] = useState(false), [reel, setReel] = useState<Reel | null>(null), [asking, setAsking] = useState(false), [taken, setTaken] = useState<Part[] | null>(null), [paper, setPaper] = useState<Paper | null>(null), want = useRef<Paper>('slides'), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), area = useRef<HTMLDivElement>(null), [room, setRoom] = useState({ w: 800, h: 450 }), others = useOthers(session);
+  const [panel, setPanel] = useState<Panel>(null), [making, setMaking] = useState(false), [zoom, setZoom] = useState<number | null>(null), [menu, setMenu] = useState<Spot | null>(null), [link, setLink] = useState(false), [voice, setVoice] = useState(false), [showing, setShowing] = useState<{ from: string | null; own?: string; take?: Take; film?: Reeling } | null>(null), [filming, setFilming] = useState<{ own?: string } | null>(null), [choosing, setChoosing] = useState(false), [part, setPart] = useState<string | null>(null), [reel, setReel] = useState<Reel | null>(null), [asking, setAsking] = useState(false), [taken, setTaken] = useState<Part[] | null>(null), [paper, setPaper] = useState<Paper | null>(null), want = useRef<Paper>('slides'), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), area = useRef<HTMLDivElement>(null), [room, setRoom] = useState({ w: 800, h: 450 }), others = useOthers(session);
   const [writing, setWriting] = useState(false), [hears, setHears] = useState<'notes' | 'slide' | null>(null);
   const back = useCallback(() => focus.current?.focus({ preventScroll: true }), []);
   useDictateKey(editable && s && !desk.master && !showing ? () => { const where = document.activeElement?.closest('.notes-side') ? 'notes' : 'slide'; setHears((x) => (x ? null : where)); } : null);
   useEffect(() => { document.title = `${meta.title} · Baobab Slides`; }, [meta.title]);
   useEffect(() => { const el = area.current; if (!el) return; const o = new ResizeObserver(() => setRoom({ w: el.clientWidth, h: el.clientHeight })); o.observe(el); return () => o.disconnect(); }, [!!s]);
   useEffect(() => { session.awareness.setLocalState({ user: { name: user.name, color: colorOf(user.id) }, ...(s ? { at: { slide: s.id, items: desk.sel.slice(0, 50) } } : {}) }); }, [session, user, s?.id, desk.sel.join()]);
-  useEffect(() => { const on = () => flushSync(() => setPaper(want.current)), off = () => { setPaper(null); want.current = 'slides'; }; addEventListener('beforeprint', on); addEventListener('afterprint', off); return () => { removeEventListener('beforeprint', on); removeEventListener('afterprint', off); }; }, []);
+  useEffect(() => { const on = () => flushSync(() => setPaper(want.current)), off = () => { setPaper(null); setPart(null); want.current = 'slides'; }; addEventListener('beforeprint', on); addEventListener('afterprint', off); return () => { removeEventListener('beforeprint', on); removeEventListener('afterprint', off); }; }, []);
   const pad = innerWidth <= 860 ? 36 : 56, fit = Math.max(0.1, Math.min((room.w - pad) / show.size.w, (room.h - pad) / show.size.h)), scale = zoom ?? fit, was = useRef(false);
   useEffect(() => { if (was.current && !desk.editing && !desk.cell && document.activeElement === document.body) back(); was.current = !!(desk.editing || desk.cell); });
 
@@ -71,12 +71,14 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
   const held = desk.sel.join(); useEffect(() => { if (!held) return; const timer = setTimeout(() => { if (document.activeElement === document.body && !desk.editing) back(); }); return () => clearTimeout(timer); }, [held]);
 
   const print = (p: Paper) => { want.current = p; window.print(); };
-  const present = (from: string | null) => { desk.done(); desk.leaveMasters(); if (from && pageOf(from)) from = desk.s?.id ?? null; setShowing({ from }); };
+  /** An own show on paper: first it is drawn, then the browser asks. */
+  const printShow = (id: string) => { want.current = 'slides'; setPart(id); setTimeout(() => window.print()); };
+  const present = (from: string | null, own?: string) => { desk.done(); desk.leaveMasters(); if (from && pageOf(from)) from = desk.s?.id ?? null; setShowing({ from, own }); };
   // From wherever the focus is: the browser would load the page anew.
   const begin = useRef(present); begin.current = present; useEffect(() => { const key = (e: globalThis.KeyboardEvent) => { if (e.key !== 'F5' || e.defaultPrevented || e.ctrlKey || e.metaKey) return; e.preventDefault(); if (!document.querySelector('.show')) begin.current(e.shiftKey ? desk.s?.id ?? null : null); }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, [desk]);
-  const makePptx = async (seal: Seal = (b) => b) => {
-    setMaking(true);
-    try { const { exportPptx } = await import('@baobab/slides/pptx'); download(new Blob([await seal(await exportPptx(desk.deck.read(), { asset: (h) => assetBytes(file, h), author: user.name, fit: (a, b) => fits.get(`${a}:${b}`) })) as Uint8Array<ArrayBuffer>], { type: PPTX }), `${meta.title}.pptx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
+  const makePptx = async (seal: Seal = (b) => b, only?: string) => {
+    setMaking(true); const whole = desk.deck.read(), what = only ? onlyShow(whole, only) : whole;
+    try { const { exportPptx } = await import('@baobab/slides/pptx'); download(new Blob([await seal(await exportPptx(what, { asset: (h) => assetBytes(file, h), author: user.name, fit: (a, b) => fits.get(`${a}:${b}`) })) as Uint8Array<ArrayBuffer>], { type: PPTX }), `${only ? what.meta.title.replace(/[\\/:*?"<>|]/g, ' ') : meta.title}.pptx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
   };
   const makePdf = async (seal: Seal = (b) => b) => {
     setMaking(true);
@@ -148,7 +150,7 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
   return (
     <div className="writer slides" onCopy={(e) => onCopy(e, false)} onCut={(e) => onCopy(e, true)} onPaste={onPaste} onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { const f = [...e.dataTransfer.files]; if (!f.length) return; e.preventDefault(); if (editable) takeIn('', '', f); }}>
       <FileBar session={session} state={state} user={user} usual="Untitled presentation" making={making}
-        extra={<span className="present"><Button look="gold" icon={<Play />} onClick={() => present(null)} title={t('Present from the first slide (F5)')}>{t('Present')}</Button><Popover menu align="right" label={t('Ways to present')} button={<Icon />}>{() => <><MenuItem icon={<Play />} hint="F5" onClick={() => present(null)}>{t('From the first slide')}</MenuItem><MenuItem icon={<Play />} hint="Shift F5" onClick={() => present(s?.id ?? null)}>{t('From this slide')}</MenuItem><MenuItem icon={<MonitorUp />} onClick={() => openSpeaker(file)}>{t('Open the speaker window')}</MenuItem><hr /><MenuItem icon={<Clapperboard />} onClick={() => { desk.done(); desk.leaveMasters(); setFilming(true); }}>{t('Save the show as a film')}</MenuItem>{editable && <><MenuItem icon={<Mic />} onClick={() => { desk.done(); desk.leaveMasters(); setAsking(true); }}>{t('Record the show')}</MenuItem>{isRecorded(desk.slides) && <MenuItem icon={<MicOff />} onClick={() => { forget(desk.deck); toast(t('The recording and the times are gone.'), { action: { label: t('Undo'), run: () => desk.deck.undoer.undo() } }); }}>{t('Take the recording away')}</MenuItem>}</>}</>}</Popover></span>}
+        extra={<span className="present"><Button look="gold" icon={<Play />} onClick={() => present(null)} title={t('Present from the first slide (F5)')}>{t('Present')}</Button><Popover menu align="right" label={t('Ways to present')} button={<Icon />}>{() => <><MenuItem icon={<Play />} hint="F5" onClick={() => present(null)}>{t('From the first slide')}</MenuItem><MenuItem icon={<Play />} hint="Shift F5" onClick={() => present(s?.id ?? null)}>{t('From this slide')}</MenuItem><MenuItem icon={<MonitorUp />} onClick={() => openSpeaker(file)}>{t('Open the speaker window')}</MenuItem><hr />{(show.shows ?? []).filter((w) => w.slides.length).map((w) => <MenuItem key={w.id} icon={<Play />} hint={String(w.slides.length)} onClick={() => present(null, w.id)}>{w.name}</MenuItem>)}{(editable || !!show.shows?.length) && <><MenuItem icon={<ListVideo />} onClick={() => { desk.done(); desk.leaveMasters(); setChoosing(true); }}>{t('Shows with some of the slides')}</MenuItem><hr /></>}<MenuItem icon={<Clapperboard />} onClick={() => { desk.done(); desk.leaveMasters(); setFilming({}); }}>{t('Save the show as a film')}</MenuItem>{editable && <><MenuItem icon={<Mic />} onClick={() => { desk.done(); desk.leaveMasters(); setAsking(true); }}>{t('Record the show')}</MenuItem>{isRecorded(desk.slides) && <MenuItem icon={<MicOff />} onClick={() => { forget(desk.deck); toast(t('The recording and the times are gone.'), { action: { label: t('Undo'), run: () => desk.deck.undoer.undo() } }); }}>{t('Take the recording away')}</MenuItem>}</>}</>}</Popover></span>}
         downloads={<><MenuItem icon={<Icon />} onClick={() => void makePptx()}>{t('PowerPoint presentation (.pptx)')}</MenuItem><MenuItem icon={<LockKeyhole />} onClick={() => void withPassword({ name: t('PowerPoint presentation (.pptx)'), save: makePptx }, makePdf)}>{t('Locked with a password…')}</MenuItem><MenuItem icon={<Download />} onClick={() => void makePdf()}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('slides')} hint="Ctrl P">{t('Print the slides')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('notes')}>{t('Print with notes')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print('six')}>{t('Print handouts, six on a page')}</MenuItem>
           {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
       {editable ? <Toolbar desk={desk} onPicture={() => void pickPicture()} onMedia={() => void pickMedia()} onRecord={() => setVoice(true)} onLink={() => setLink(true)} onDiagram={diagram} onTable={() => { setPanel('format'); setTimeout(() => document.querySelector<HTMLElement>('.skins [aria-pressed=true]')?.focus(), 60); }} /> : <ReadingNotice info={info} />}
@@ -175,11 +177,12 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
       {voice && <Recorder onClose={() => setVoice(false)} onDone={(b) => { setVoice(false); void putMedia(b); }} />}
       {link && <LinkDialog desk={desk} onClose={() => setLink(false)} />}
       {asking && <TakeStart deck={desk.deck} here={desk.s?.id ?? null} onClose={() => setAsking(false)} onStart={(take, from) => { setAsking(false); setShowing({ from, take }); }} />}
-      {filming && <FilmStart slides={desk.slides} onClose={() => setFilming(false)} onStart={(film) => { setFilming(false); setShowing({ from: filmed(desk.slides)[0]?.id ?? null, film }); }} />}
+      {choosing && <Suspense fallback={null}><OwnShows desk={desk} onClose={() => { setChoosing(false); back(); }} onPlay={(id) => { setChoosing(false); present(null, id); }} onPrint={printShow} onSave={(id) => void makePptx(undefined, id)} onFilm={(own) => { setChoosing(false); setFilming({ own }); }} /></Suspense>}
+      {filming && <FilmStart slides={filming.own ? onlyShow(show, filming.own).slides : desk.slides} onClose={() => setFilming(null)} onStart={(film) => { const { own } = filming; setFilming(null); setShowing({ from: own ? null : filmed(desk.slides)[0]?.id ?? null, own, film }); }} />}
       {reel && <FilmDone reel={reel} name={meta.title} owner={user.id} onClose={() => setReel(null)} />}
       {taken && <TakeDone deck={desk.deck} file={file} parts={taken} onClose={() => setTaken(null)} onPlay={() => present(taken[0]?.slide ?? null)} />}
-      {showing && <Show deck={desk.deck} file={file} from={showing.from} take={showing.take} film={showing.film} onClose={(last) => { setShowing(null); void showing.take?.end().then((l) => { if (l.length) setTaken(l); }); void showing.film?.end().then((r) => { if (r) setReel(r); }); if (last !== desk.s?.id && desk.slides.some((x) => x.id === last)) desk.go(last); setTimeout(back); }} />}
-      {paper && <Printed show={show} file={file} paper={paper} />}
+      {showing && <Show deck={desk.deck} file={file} from={showing.from} own={showing.own} take={showing.take} film={showing.film} onClose={(last) => { setShowing(null); void showing.take?.end().then((l) => { if (l.length) setTaken(l); }); void showing.film?.end().then((r) => { if (r) setReel(r); }); if (last !== desk.s?.id && desk.slides.some((x) => x.id === last)) desk.go(last); setTimeout(back); }} />}
+      {paper && <Printed show={part ? onlyShow(show, part) : show} file={file} paper={paper} />}
     </div>
   );
 }
@@ -225,7 +228,7 @@ function Thumbs({ desk, show, others, onKey }: { desk: SlideDesk; show: Presenta
   );
 }
 
-const Dictate = lazy(() => import('./Dictate.tsx'));
+const Dictate = lazy(() => import('./Dictate.tsx')), OwnShows = lazy(() => import('./OwnShows.tsx'));
 const DictateField = lazy(() => import('../aloud/Field.tsx'));
 /** What the speaker sees while presenting. Dictation stays open from slide to slide. */
 function Notes({ value, editable, hears, onHears, onChange }: { value: string; editable: boolean; hears: boolean; onHears: (on: boolean) => void; onChange: (s: string) => void }) {

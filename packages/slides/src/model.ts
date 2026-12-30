@@ -64,7 +64,7 @@ export type OwnLayout = `own-${string}`;
 export type Layout = (typeof LAYOUTS)[number] | OwnLayout;
 /** Layouts that people made. Their places are those of their master page, which also has their name. */
 export const isOwn = (l: unknown): l is OwnLayout => typeof l === 'string' && /^own-[\w-]{1,40}$/.test(l);
-export const MAX_OWN = 60, MAX_DESIGNS = 20;
+export const MAX_SHOWS = 50, MAX_OWN = 60, MAX_DESIGNS = 20;
 /** The design and the page that an id of a master page stands for. */
 export function partsOfPage(id: string): [design: string, page: string] | null { const m = /^(?:in-([a-z0-9]{1,12})-)?master-(.+)$/.exec(id); return m ? [m[1] ?? '', m[2]!] : null; }
 const pageIn = (masters: Slide[] | undefined, k: string) => masters?.find((s) => partsOfPage(s.id)?.[1] === k);
@@ -77,7 +77,9 @@ export interface Said { id: string; by: string; name: string; at: number; text: 
 export interface Slide { talk?: Said[]; id: string; layout: Layout; /** Only on the master page of an own layout. */ name?: string; /** Which of the other designs it has. Without it, or when that is gone, the main one. */ design?: string; bg?: Color; blend?: Blend; plain?: 1; hidden?: 1; transition?: Transition; /** In a show that runs by itself: how many seconds it stays. */ wait?: number; /** At which second each click comes, when the show was recorded. Without them the clicks share the time. */ beats?: number[]; notes: string; items: Item[] }
 /** Another theme with master pages of its own, for some of the slides. */
 export interface Design { id: string; name: string; theme: Theme; masters?: Slide[] }
-export interface Presentation { meta: { title: string; /** After the last slide it begins again. */ loop?: 1 }; size: { w: number; h: number }; theme: Theme; slides: Slide[]; /** Pages with fixed ids that stand behind the slides: see masters.ts. */ masters?: Slide[]; designs?: Design[]; /** Only while looking through the eyes of one design (see `designOf`): which one. Theme and masters are then its own. */ design?: string }
+/** A show with only some of the slides, in an order of its own: the short one for the board, the long one for the class. */
+export interface OwnShow { id: string; name: string; /** Each slide at most once. Slides that are gone are left out. */ slides: string[] }
+export interface Presentation { shows?: OwnShow[]; meta: { title: string; /** After the last slide it begins again. */ loop?: 1 }; size: { w: number; h: number }; theme: Theme; slides: Slide[]; /** Pages with fixed ids that stand behind the slides: see masters.ts. */ masters?: Slide[]; designs?: Design[]; /** Only while looking through the eyes of one design (see `designOf`): which one. Theme and masters are then its own. */ design?: string }
 
 export const WIDE = { w: 1280, h: 720 }, OLD = { w: 960, h: 720 };
 export const MAX_SLIDES = 1000, MAX_ITEMS = 500, MAX_ROWS = 100, MAX_COLS = 26;
@@ -311,9 +313,22 @@ export const cleanDesign = (raw: unknown): Omit<Design, 'masters'> => { const r 
 function cleanDesigns(raw: unknown): Design[] {
   const had = new Set<string>(); return (Array.isArray(raw) ? raw : []).slice(0, MAX_DESIGNS).flatMap((x) => { const d = cleanDesign(x), masters = cleanMasters(obj(x).masters, d.id); if (had.has(d.id)) return []; had.add(d.id); return [{ ...d, ...(masters.length ? { masters } : {}) }]; });
 }
+/** Shows with the slides that are really there. Two never have the same name, because PowerPoint finds them by it. */
+export function cleanShows(raw: unknown, slides: readonly { id: string }[]): OwnShow[] {
+  const there = new Set(slides.map((s) => s.id)), had = new Set<string>(), names = new Set<string>();
+  return (Array.isArray(raw) ? raw : []).slice(0, MAX_SHOWS).flatMap((x) => {
+    const r = obj(x), id = typeof r.id === 'string' && DESIGN.test(r.id) ? r.id : newId(), base = str(r.name, 80).trim() || 'Show'; if (had.has(id)) return []; had.add(id);
+    let name = base; for (let n = 2; names.has(name.toLowerCase()); n++) name = `${base} ${n}`; names.add(name.toLowerCase());
+    return [{ id, name, slides: [...new Set(Array.isArray(r.slides) ? r.slides : [])].filter((s): s is string => there.has(s as string)) }];
+  });
+}
+/** The slides of an own show in its order, also those that the whole show skips: someone chose them on purpose. */
+export const slidesOfShow = (p: Presentation, id: string | undefined): Slide[] | null => { const w = p.shows?.find((s) => s.id === id); return w ? w.slides.flatMap((s) => p.slides.find((x) => x.id === s) ?? []) : null; };
+/** A presentation that is only this show. */
+export const onlyShow = (p: Presentation, id: string): Presentation => { const { shows, ...rest } = p; return { ...rest, meta: { ...p.meta, title: `${p.meta.title} - ${shows?.find((s) => s.id === id)?.name ?? ''}`.slice(0, 200) }, slides: (slidesOfShow(p, id) ?? []).map(({ hidden: _, ...s }) => s) }; };
 export function cleanPresentation(raw: unknown): Presentation {
   const r = obj(raw), theme = cleanTheme(r.theme), size = cleanSize(r.size), slides = (Array.isArray(r.slides) ? r.slides : []).slice(0, MAX_SLIDES).map(cleanSlide);
   for (const s of slides) if (partsOfPage(s.id)) s.id = newId();
-  const masters = cleanMasters(r.masters), designs = cleanDesigns(r.designs); for (const s of slides) if (s.design && !designs.some((d) => d.id === s.design)) delete s.design;
-  return { meta: { title: str(obj(r.meta).title, 200).trim() || 'Untitled presentation', ...(obj(r.meta).loop ? { loop: 1 as const } : {}) }, size, theme, slides, ...(masters.length ? { masters } : {}), ...(designs.length ? { designs } : {}) };
+  const masters = cleanMasters(r.masters), designs = cleanDesigns(r.designs); for (const s of slides) if (s.design && !designs.some((d) => d.id === s.design)) delete s.design; const shows = cleanShows(r.shows, slides);
+  return { meta: { title: str(obj(r.meta).title, 200).trim() || 'Untitled presentation', ...(obj(r.meta).loop ? { loop: 1 as const } : {}) }, size, theme, slides, ...(masters.length ? { masters } : {}), ...(designs.length ? { designs } : {}), ...(shows.length ? { shows } : {}) };
 }

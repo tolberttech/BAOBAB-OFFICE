@@ -89,7 +89,8 @@ class Reader {
     const paths = ids.map((id) => links.find((l) => l.id === id)).filter((l): l is Link => l?.type === 'slide' && !!this.files[l.target]).map((l) => l.target);
     await this.readDesigns(paths, links.filter((l) => l.type === 'slideMaster' && this.files[l.target]).map((l) => l.target)); const slides: Slide[] = [];
     for (const path of paths.slice(0, 1000)) slides.push(await this.slide(path));
-    const presentation = cleanPresentation({ meta: { title, ...(find(this.part(this.links(main).find((l) => l.type === 'presProps')?.target ?? ''), 'showPr')?.attrs.loop === '1' ? { loop: 1 } : {}) }, size: this.size, theme: this.designs[0]?.theme ?? this.theme, slides, masters: this.designs[0]?.masters, designs: this.designs.slice(1) });
+    const shows = findAll(root, 'custShow').map((w) => ({ name: w.attrs.name ?? '', slides: findAll(w, 'sld').flatMap((x) => slides[paths.indexOf(links.find((l) => l.id === x.attrs.id)?.target ?? '')]?.id ?? []) })).filter((w) => w.slides.length);
+    const presentation = cleanPresentation({ shows, meta: { title, ...(find(this.part(this.links(main).find((l) => l.type === 'presProps')?.target ?? ''), 'showPr')?.attrs.loop === '1' ? { loop: 1 } : {}) }, size: this.size, theme: this.designs[0]?.theme ?? this.theme, slides, masters: this.designs[0]?.masters, designs: this.designs.slice(1) });
     const slim = (p: Presentation, on: { masters?: Slide[] }) => { const l = changedMasters(p); if (l.length) on.masters = l; else delete on.masters; }; for (const d of presentation.designs ?? []) slim(designOf(presentation, d.id), d); slim({ ...presentation }, presentation);
     return { presentation, assets: this.assets, warnings: [...this.warnings].map((code) => ({ code, message: WARNINGS[code] })) };
   }

@@ -110,3 +110,9 @@ test('sounds and videos go to PowerPoint and back, with how they start and which
 test('captions are read from both kinds of files, and nothing else is', () => {
   assert.equal(cleanCaptions('\uFEFF1\r\n00:00:01,000 --> 00:00:02,500\r\nGood morning'), 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500\nGood morning'); assert.equal(cleanCaptions('WEBVTT\n\n00:01.000 --> 00:02.000\nHi')?.slice(0, 6), 'WEBVTT'); assert.equal(cleanCaptions('Only words'), undefined);
 });
+
+test('own shows go to PowerPoint and come back', async () => {
+  const p = cleanPresentation({ ...emptyPresentation('Plan'), slides: ['one', 'two', 'three'].map((id) => ({ ...newSlide('content', WIDE, THEMES[0]!), id })), shows: [{ id: 'a', name: 'Board & "bank"', slides: ['three', 'one'] }, { id: 'b', name: 'Nothing', slides: [] }] });
+  const bytes = await exportPptx(p, { asset: async () => null }), xml = strFromU8(unzipSync(bytes)['ppt/presentation.xml']!); assert.ok(xml.indexOf('<p:notesSz') < xml.indexOf('<p:custShowLst>')); assert.equal((xml.match(/<p:custShow /g) ?? []).length, 1);
+  const { presentation: q } = await importPptx(bytes); assert.deepEqual(q.shows!.map((w) => [w.name, w.slides.map((s) => q.slides.findIndex((x) => x.id === s))]), [['Board & "bank"', [2, 0]]]);
+});

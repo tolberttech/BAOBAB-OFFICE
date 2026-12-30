@@ -5,7 +5,7 @@
 import * as Y from 'yjs';
 import { chained, movedRuns, without, type Runs } from '@baobab/sheets/runs';
 import type { Style } from '@baobab/sheets';
-import { cleanCell, cleanDesign, movedParas, type CellPara, type CellStyle, cleanItem, cleanMaster, cleanPresentation, cleanSize, cleanSlide, cleanTalk, cleanTheme, isOwn, MAX_DESIGNS, MAX_OWN, partsOfPage, type Design, type OwnLayout, joinAt, layoutBack, layoutItems, isEmptyText, MAX_COLS, MAX_ITEMS, MAX_ROWS, MAX_SLIDES, newId, newSlide, type Item, type Join, type Layout, type Para, type Presentation, type Said, type ShapeItem, type Slide, type TableItem, type Theme } from './model.ts';
+import { cleanShows, MAX_SHOWS, cleanCell, cleanDesign, movedParas, type CellPara, type CellStyle, cleanItem, cleanMaster, cleanPresentation, cleanSize, cleanSlide, cleanTalk, cleanTheme, isOwn, MAX_DESIGNS, MAX_OWN, partsOfPage, type Design, type OwnLayout, joinAt, layoutBack, layoutItems, isEmptyText, MAX_COLS, MAX_ITEMS, MAX_ROWS, MAX_SLIDES, newId, newSlide, type Item, type Join, type Layout, type Para, type Presentation, type Said, type ShapeItem, type Slide, type TableItem, type Theme } from './model.ts';
 import type { Line } from './skins.ts';
 
 /** Which lines of an area are meant. */
@@ -76,6 +76,7 @@ export function fillDeck(doc: Y.Doc, content: Presentation, origin: unknown = LO
     c.slides.forEach((s, n) => { const id = seen.has(s.id) ? newId() : s.id; seen.add(id); slides.set(id, slideMap(s, ks[n]!)); });
     const masters = allMasters(c), own = keys(masters.length); masters.forEach((s, n) => slides.set(s.id, slideMap(s, s.name ? own[n]! : 'a')));
     for (const k of [...meta.keys()]) if (k.startsWith('design:')) meta.delete(k); const dk = keys(c.designs?.length ?? 0); (c.designs ?? []).forEach((d, n) => meta.set(`design:${d.id}`, { name: d.name, theme: d.theme, k: dk[n] }));
+    for (const k of [...meta.keys()]) if (k.startsWith('show:')) meta.delete(k); const wk = keys(c.shows?.length ?? 0); (c.shows ?? []).forEach((w, n) => meta.set(`show:${w.id}`, { name: w.name, slides: w.slides, k: wk[n] }));
   }, origin);
 }
 
@@ -114,7 +115,8 @@ export class Deck {
     }
     const title = this.meta.get('title'), of = (d: string) => { const l = masters.filter((s) => partsOfPage(s.id)![0] === d); return l.length ? { masters: [...MASTER_PAGES.flatMap((k) => l.filter((s) => pageOf(s.id) === k)), ...l.filter((s) => s.name)] } : {}; };
     const designs = [...this.meta.entries()].filter(([k, v]) => k.startsWith('design:') && v && typeof v === 'object').sort(([a, x], [b, y]) => (`${x.k} ${a}` < `${y.k} ${b}` ? -1 : 1)).slice(0, MAX_DESIGNS).map(([k, v]): Design => { const d = cleanDesign({ ...v, id: k.slice(7) }); return { ...d, ...of(d.id) }; });
-    return this.now = { meta: { title: typeof title === 'string' && title.trim() ? title.slice(0, 200) : 'Untitled presentation', ...(this.meta.get('loop') ? { loop: 1 as const } : {}) }, size: cleanSize(this.meta.get('size')), theme: cleanTheme(this.meta.get('theme')), slides, ...of(''), ...(designs.length ? { designs } : {}) };
+    const shows = cleanShows([...this.meta.entries()].filter(([k, v]) => k.startsWith('show:') && v && typeof v === 'object').sort(([a, x], [b, y]) => (`${x.k} ${a}` < `${y.k} ${b}` ? -1 : 1)).map(([k, v]) => ({ ...v, id: k.slice(5) })), slides);
+    return this.now = { meta: { title: typeof title === 'string' && title.trim() ? title.slice(0, 200) : 'Untitled presentation', ...(this.meta.get('loop') ? { loop: 1 as const } : {}) }, size: cleanSize(this.meta.get('size')), theme: cleanTheme(this.meta.get('theme')), slides, ...of(''), ...(designs.length ? { designs } : {}), ...(shows.length ? { shows } : {}) };
   };
   slide(id: string): Slide | undefined { const p = this.read(); return (pageOf(id) ? allMasters(p) : p.slides).find((s) => s.id === id); }
   /** The presentation as this slide or master page sees it, with the theme and the masters of its design. */
@@ -174,6 +176,12 @@ export class Deck {
     });
   }
   setLoop(on: boolean) { this.run(() => { if (on) this.meta.set('loop', 1); else this.meta.delete('loop'); }); }
+  /** Keeps an own show; without an id it is a new one. */
+  saveShow(id: string | null, name: string, slides: string[]): string | null {
+    const all = this.read().shows ?? [], old = id ? this.meta.get(`show:${id}`) : undefined; if (!old && all.length >= MAX_SHOWS) return null;
+    const to = old ? id! : newId(), last = all.length ? String(this.meta.get(`show:${all.at(-1)!.id}`)?.k ?? 'a') : null; this.run(() => this.meta.set(`show:${to}`, { name: name.trim().slice(0, 80), slides, k: old?.k ?? between(last, null) })); return to;
+  }
+  removeShow(id: string) { this.run(() => this.meta.delete(`show:${id}`)); }
   setTheme(theme: Theme, design = '') { const k = `design:${design}`, d = this.meta.get(k); if (design && !d) return; this.run(() => { if (design) this.meta.set(k, { ...d, theme: cleanTheme(theme) }); else this.meta.set('theme', cleanTheme(theme)); }); }
 
   // ---- Designs -----------------------------------------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as Y from 'yjs';
-import { between, chartOf, cleanItem, cleanPath, cleanPresentation, contrast, Deck, deckText, emptyPresentation, fillDeck, hexOf, isEmptyText, layoutItems, LAYOUTS, plain, readDeck, SLOTS, THEMES, usual, WIDE, words, type Item, type ShapeItem, type Slide, type TableItem } from '../src/index.ts';
+import { between, chartOf, cleanItem, cleanPath, cleanPresentation, contrast, Deck, deckText, emptyPresentation, fillDeck, hexOf, isEmptyText, layoutItems, LAYOUTS, onlyShow, plain, readDeck, slidesOfShow, SLOTS, THEMES, usual, WIDE, words, type Item, type ShapeItem, type Slide, type TableItem } from '../src/index.ts';
 import { SLIDE_TEMPLATES } from '../src/templates.ts';
 
 const live = (n = 0) => { const doc = new Y.Doc(); fillDeck(doc, { ...emptyPresentation('Test'), slides: [] }); const d = new Deck(doc); for (let i = 0, last: string | null = null; i < n; i++) { last = d.addSlide('content', last); d.setText(last, d.slide(last)!.items[0]!.id, () => words(`Slide ${i + 1}`)); } return d; };
@@ -84,4 +84,14 @@ test('groups: made one above the other, copied as groups of their own, and taken
   const g = d.group(s, [a, c, e])!; assert.deepEqual([of(a), of(c), of(b), of(e)], [g, g, undefined, undefined]); assert.deepEqual(order(), [b, a, c]); d.undoer.undo(); assert.deepEqual([of(a), order()], [undefined, [a, b, c]]); d.undoer.redo();
   const now = (ids: string[]) => ids.map((id) => d.slide(s)!.items.find((i) => i.id === id)!), copies = d.addItems(s, now([a, c, b])); assert.equal(of(copies[0]!), of(copies[1]!)); assert.ok(of(copies[0]!) !== g && of(copies[0]!)); assert.equal(of(copies[2]!), undefined); assert.equal(of(d.addItems(s, now([a]))[0]!), undefined);
   const [t] = d.duplicateSlides([s]); assert.notEqual(d.slide(t!)!.items.find((i) => i.group)!.group, g); d.setItems(s, { [a]: { group: undefined }, [c]: { group: undefined } }); assert.equal(of(a), undefined);
+});
+
+test('own shows: an order of their own, slides that go and come back, two people, one name each', () => {
+  const d = live(4), ids = d.read().slides.map((s) => s.id), id = d.saveShow(null, ' Board ', [ids[2]!, ids[0]!])!; d.saveShow(null, 'board', [ids[1]!, ids[1]!, 'gone']);
+  const words = (p = d.read()) => p.shows?.map((w) => [w.name, w.slides.map((s) => ids.indexOf(s))]); assert.deepEqual(words(), [['Board', [2, 0]], ['board 2', [1]]]);
+  d.setSlide([ids[2]!], { hidden: 1 }); assert.deepEqual(slidesOfShow(d.read(), id)!.map((s) => s.id), [ids[2], ids[0]], 'a skipped slide is shown when it was chosen'); assert.equal(slidesOfShow(d.read(), undefined), null);
+  const one = onlyShow(d.read(), id); assert.equal(one.slides.length, 2); assert.equal(one.slides[0]!.hidden, undefined); assert.equal(one.shows, undefined); assert.equal(one.meta.title, 'Test - Board');
+  d.removeSlides([ids[0]!]); assert.deepEqual(words()![0], ['Board', [2]]); d.undoer.undo(); assert.deepEqual(words()![0], ['Board', [2, 0]]);
+  const [a, b, meet] = pair(d); a.saveShow(id, 'Council', [ids[3]!]); b.saveShow(null, 'Class', ids); b.moveSlides([ids[3]!], null); meet(); assert.deepEqual(a.read().shows, b.read().shows); assert.deepEqual(a.read().shows!.map((w) => w.name), ['Council', 'board', 'Class'], 'the name is free again');
+  const old = d.read(); a.removeShow(id); assert.equal(a.read().shows!.length, 2); a.replace(old); assert.deepEqual(a.read().shows, old.shows);
 });

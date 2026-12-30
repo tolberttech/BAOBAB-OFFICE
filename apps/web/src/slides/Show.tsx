@@ -2,7 +2,7 @@
 import './look.css';
 import { ChevronLeft, ChevronRight, CirclePause, CirclePlay, Eraser, Maximize, Minus, MonitorUp, Moon, Pause, Pencil, Play, Plus, Pointer, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { assetsOf, Deck, slideName, staysOf, momentsAt, playOf, type Presentation, type Slide } from '@baobab/slides';
+import { assetsOf, Deck, slidesOfShow, slideName, staysOf, momentsAt, playOf, type Presentation, type Slide } from '@baobab/slides';
 import { OpenFile } from '../Frame.tsx';
 import { locale, t } from '../i18n.ts';
 import { messageOf } from '../api.ts';
@@ -15,7 +15,7 @@ import { saidOf, type Take } from './take.ts';
 import { TakeBar } from './Taking.tsx';
 import { SlideView, type StateOf } from './View.tsx';
 
-interface At { slide: string; step: number; black: boolean; since: number; over: boolean; /** How often a show that runs by itself has begun again. */ round?: number }
+interface At { /** Which own show this is. */ own?: string; slide: string; step: number; black: boolean; since: number; over: boolean; /** How often a show that runs by itself has begun again. */ round?: number }
 type Word = { at: At } | { ask: true } | { go: 'next' | 'back' | 'black' | 'end' } | { to: string } | { ended: true };
 const channel = (file: string) => new BroadcastChannel(`baobab-show-${file}`);
 let opened = 0;
@@ -25,9 +25,9 @@ export const openSpeaker = (file: string) => { opened = Date.now(); if (!window.
 export function stateAt(slide: Slide, step: number): StateOf { const all = momentsAt(slide, step); return (id, n) => all.get(n === undefined ? id : `${id}:${n}`); }
 function useSize(): [number, number] { const [s, set] = useState<[number, number]>([innerWidth, innerHeight]); useEffect(() => { const f = () => set([innerWidth, innerHeight]); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []); return s; }
 
-export function Show({ deck, file, from, onClose, guest, take, film: reel }: { /** One film is made of this show. */ film?: Film | null; /** This show is being recorded. */ take?: Take | null; /** Someone with a link, who has no speaker window. */ guest?: boolean; deck: Deck; file: string; from: string | null; onClose: (last: string) => void }) {
+export function Show({ deck, file, from, own: which, onClose, guest, take, film: reel }: { /** One film is made of this show. */ film?: Film | null; /** This show is being recorded. */ take?: Take | null; /** Someone with a link, who has no speaker window. */ guest?: boolean; deck: Deck; file: string; from: string | null; /** One of the own shows, instead of the whole. */ own?: string; onClose: (last: string) => void }) {
   useSyncExternalStore(deck.subscribe, () => deck.version);
-  const show = deck.read(), slides = useMemo(() => { const l = show.slides.filter((s) => !s.hidden || s.id === from); const all = l.length ? l : show.slides; /* What was said the last time would be heard in the new recording. */ return take?.stream ? all.map((s) => { const old = saidOf(s); return old.length ? { ...s, items: s.items.filter((i) => !old.some((o) => o.id === i.id)) } : s; }) : all; }, [show, from, take]), [at, setAt] = useState<At>(() => ({ slide: from ?? slides[0]?.id ?? '', step: 0, black: false, since: Date.now(), over: false })), [w, h] = useSize();
+  const show = deck.read(), slides = useMemo(() => { const l = slidesOfShow(show, which) ?? show.slides.filter((s) => !s.hidden || s.id === from); const all = l.length ? l : show.slides; /* What was said the last time would be heard in the new recording. */ return take?.stream ? all.map((s) => { const old = saidOf(s); return old.length ? { ...s, items: s.items.filter((i) => !old.some((o) => o.id === i.id)) } : s; }) : all; }, [show, from, take, which]), [at, setAt] = useState<At>(() => ({ ...(which ? { own: which } : {}), slide: from ?? slides[0]?.id ?? '', step: 0, black: false, since: Date.now(), over: false })), [w, h] = useSize();
   const [stage] = useState(() => new Stage()), root = useRef<HTMLDivElement>(null), now = useRef(at), typed = useRef(''), [before, setBefore] = useState<Slide | null>(null), [tool, setTool] = useState<'pen' | 'laser' | null>(null), [held, setHeld] = useState(false), [ink, setInk] = useState<Record<string, string[]>>({}), [dot, setDot] = useState<[number, number] | null>(null), [quiet, setQuiet] = useState(false), [isFull, setFull] = useState(true), air = useRef<BroadcastChannel | null>(null), leave = useRef(onClose); leave.current = onClose;
   const index = Math.max(0, slides.findIndex((s) => s.id === at.slide)), slide = slides[index], scale = Math.min(w / show.size.w, h / show.size.h), list = useRef(slides); list.current = slides; now.current = at;
 
@@ -115,7 +115,7 @@ function SpeakerDesk({ session, file }: { session: DocSession; file: string }) {
   useEffect(() => { const i = setInterval(() => setTime(Date.now()), 500); return () => clearInterval(i); }, []);
   const say = (w: Word) => air.current?.postMessage(w);
   useEffect(() => { const key = (e: KeyboardEvent) => { if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).tagName === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) return; const go = ['ArrowRight', 'ArrowDown', ' ', 'Enter', 'PageDown'].includes(e.key) ? 'next' : ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key) ? 'back' : e.key === 'b' ? 'black' : null; if (go) { e.preventDefault(); say({ go }); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, []);
-  if (!show) return null; const slides = show.slides.filter((s) => !s.hidden || s.id === at?.slide), i = Math.max(0, slides.findIndex((s) => s.id === at?.slide)), slide = slides[i]; if (!slide) return null;
+  if (!show) return null; const slides = slidesOfShow(show, at?.own) ?? show.slides.filter((s) => !s.hidden || s.id === at?.slide), i = Math.max(0, slides.findIndex((s) => s.id === at?.slide)), slide = slides[i]; if (!slide) return null;
   const step = at?.step ?? 0, left = playOf(slide).clicks.length - step, next = left > 0 ? slide : slides[i + 1], wide = w > 860, main = Math.min((wide ? w * 0.6 : w) - 40, ((h * (wide ? 0.62 : 0.4)) * show.size.w) / show.size.h), side = Math.min((wide ? w * 0.36 : w * 0.45) - 40, 460), gone = Math.max(0, Math.floor(((paused ?? time) - (start ?? time)) / 1000)), two = (n: number) => String(n).padStart(2, '0');
   return (
     <main className="speaker">
