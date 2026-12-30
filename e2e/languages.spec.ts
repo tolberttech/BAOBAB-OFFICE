@@ -22,6 +22,8 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
   const context = await browser.newContext({ viewport, locale: 'fr-CI', reducedMotion: 'reduce' }), page = await context.newPage(), wide = name === 'desktop', shot = (s: string) => french(page, `${name}-${s}`);
   // On some computers and phones the letters are a good deal wider than on others, so a wide kind is used here, or wide gaps where it is not there.
   await context.addInitScript(() => addEventListener('DOMContentLoaded', () => { const s = new CSSStyleSheet(); s.replaceSync(':root { font-family: "DejaVu Sans", Verdana, sans-serif !important; letter-spacing: .3px; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }));
+  // The small browser of the tests falls over when it is asked for speech on the device; the full one answers.
+  await context.addInitScript(() => { const K = (window as unknown as { webkitSpeechRecognition?: { available?: unknown } }).webkitSpeechRecognition; if (K) K.available = undefined; });
   /** Every panel at the side and every menu of a screen, one after the other. */
   const everyPanel = async (screen: string) => {
     const rail = page.locator('.rail button'), menus = page.locator('button[aria-expanded]:visible:enabled');

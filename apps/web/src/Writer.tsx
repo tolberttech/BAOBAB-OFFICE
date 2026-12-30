@@ -5,7 +5,7 @@ import type { Editor } from '@tiptap/core';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import type { Transaction } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import { Download, FilePenLine, FileText, History, ListTree, MessageSquare, Printer, Settings2, SpellCheck, Volume2, X } from 'lucide-react';
+import { Download, FilePenLine, FileText, History, ListTree, MessageSquare, Printer, Settings2, SpellCheck, Volume2, Speech, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { assetsOf, compare, LOGO, logoHeight, logoPlace, placeLogo, DEFAULT_META, edgePieces, edgeWords, footZones, type Zones, zonesOf, HEADINGS, otherSide, paperOf, sheetSvg, PARAGRAPH, partOf, type PartSettings, plainText, type Comment, type DocumentContent, type Meta, type Node } from '@baobab/docs';
 import { pickFile } from './actions.ts';
@@ -49,11 +49,12 @@ export default function Writer({ file, user }: { file: string; user: User }) {
 type Panel = 'comments' | 'changes' | 'outline' | 'versions' | 'page' | 'merge' | 'sources' | 'proof' | null;
 /** With all its rules, so only when it is asked for. */
 const ReadAloud = lazy(() => import('./editor/ReadAloud.tsx'));
+const Dictate = lazy(() => import('./editor/Dictate.tsx'));
 const Proof = lazy(() => import('./editor/Proof.tsx'));
 
 function Document({ session, state, user }: { session: DocSession; state: SessionState; user: User }) {
   const { file } = session, { meta, role, info } = state, writer = role !== 'viewer', locked = writer && meta.fillOnly, editable = writer && !locked;
-  const [panel, setPanel] = useState<Panel>(null), [find, setFind] = useState(false), [aloud, setAloud] = useState(false), [zoom, setZoom] = useState(1), [draft, setDraft] = useState<string | null>(null), [making, setMaking] = useState(false);
+  const [panel, setPanel] = useState<Panel>(null), [find, setFind] = useState(false), [aloud, setAloud] = useState(false), [hears, setHears] = useState(false), [zoom, setZoom] = useState(1), [draft, setDraft] = useState<string | null>(null), [making, setMaking] = useState(false);
   const [list, setList] = useState<MergeList | null>(null), [person, setPerson] = useState<number | null>(null), [view, setView] = useState<View>('all'), live = useRef({ editable, tracking: meta.tracking }); live.current = { editable, tracking: meta.tracking };
 
   const addPictures = useCallback(async (files: File[], editor: Editor, at?: number) => {
@@ -117,7 +118,8 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       if (e.key === 'F7' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); setPanel((p) => (p === 'proof' ? null : 'proof')); }
       if (!(e.ctrlKey || e.metaKey)) return;
       const k = e.key.toLowerCase();
-      if (e.code === 'Space' && e.altKey) { e.preventDefault(); setFind(false); setAloud((on) => !on); }
+      if (e.code === 'Space' && e.altKey) { e.preventDefault(); setFind(false); setHears(false); setAloud((on) => !on); }
+      if (e.code === 'KeyD' && e.altKey && !e.shiftKey && live.current.editable) { e.preventDefault(); setAloud(false); setHears((on) => !on); }
       if (k === 'f' && !e.shiftKey) { e.preventDefault(); setAloud(false); setFind(true); }
       if (k === 'h' && !e.shiftKey && live.current.editable) { e.preventDefault(); setFind(true); }
       if (k === 's' && !e.shiftKey) { e.preventDefault(); toast(session.state.connected ? t('Baobab saves as you type.') : t('Saved on this device. It is sent when you are online again.')); }
@@ -181,6 +183,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
         <div className="scroll">
           {ruler && editable && !locked && writer && editor && <Ruler editor={editor} onMore={() => editor.emit('measures', {})} />}
           {aloud && <Suspense fallback={null}><ReadAloud editor={editor} onClose={() => { setAloud(false); editor.commands.focus(); }} /></Suspense>}
+          {hears && editable && !locked && <Suspense fallback={null}><Dictate editor={editor} onClose={() => { setHears(false); editor.commands.focus(); }} /></Suspense>}
           {find && <FindBar editor={editor} editable={editable} onClose={() => { setFind(false); editor.commands.focus(); }} />}
           <article className={`paper show-${view}${meta.watermark.trim() || meta.watermarkPicture || meta.pageBorder !== 'none' ? ' sheet' : ''}`} style={{ zoom }} onDoubleClick={(e) => { const edge = (e.target as Element).closest('.gap-head, .gap-foot, .page-head, .page-foot'); if (!edge || !writer) return; setPanel('page'); const box = /head/.test(edge.className) ? 'header' : 'footer'; setTimeout(() => document.querySelector<HTMLInputElement>(`.panel-side [name="${box}"]`)?.focus(), 60); }}>
             <div className="page-head"><EdgeLine zones={pages?.first.head ?? topOf(breaks[0]?.part ?? meta, meta.title)} logo={logo} margin={(breaks[0]?.part ?? meta).marginTop} /></div>
@@ -206,7 +209,8 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
           <ChangesButton editor={editor} tracking={meta.tracking} active={panel === 'changes'} onClick={() => toggle('changes')} />
           <IconButton label={t('Outline')} active={panel === 'outline'} onClick={() => toggle('outline')}><ListTree /></IconButton>
           <IconButton label={t('Check the text')} active={panel === 'proof'} onClick={() => toggle('proof')}><SpellCheck /></IconButton>
-          <IconButton label={t('Read aloud')} active={aloud} onClick={() => { setFind(false); setAloud(!aloud); }}><Volume2 /></IconButton>
+          <IconButton label={t('Read aloud')} active={aloud} onClick={() => { setFind(false); setHears(false); setAloud(!aloud); }}><Volume2 /></IconButton>
+          {editable && !locked && <IconButton label={t('Dictate')} active={hears} onClick={() => { setAloud(false); setHears(!hears); }}><Speech /></IconButton>}
           <IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>
           <IconButton label={t('Page setup')} active={panel === 'page'} onClick={() => toggle('page')}><Settings2 /></IconButton>
         </nav>
