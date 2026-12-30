@@ -5,6 +5,7 @@ import { TextLayer } from 'pdfjs-dist';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as Press, type ReactNode } from 'react';
 import { sha256Hex } from '@baobab/docs';
 import { pickFile } from '../actions.ts';
+import type { PdfLock } from './lock.ts';
 import { messageOf } from '../api.ts';
 import { preparePicture } from '../assets.ts';
 import { locale, t } from '../i18n.ts';
@@ -29,8 +30,10 @@ const pagesOf = (d: PDFDocumentProxy, src: number): PageOf[] => Array.from({ len
 let ruler: CanvasRenderingContext2D | null = null;
 function measure(text: string, size: number, bold?: boolean): { w: number; h: number } { ruler ??= document.createElement('canvas').getContext('2d')!; ruler.font = `${bold ? '700 ' : ''}${size}px ${FONT}`; const lines = text.split('\n'); return { w: Math.max(size, ...lines.map((l) => ruler!.measureText(l).width)) + 1, h: lines.length * size * LINE }; }
 
-export function PdfDesk({ bytes, name, editable, by, onSave, onTake, onDirty, more }: { bytes: Uint8Array; name: string; editable: boolean; by: string; onSave?: (b: Uint8Array) => Promise<void>; /** Chosen pages become a file of their own. */ onTake?: (b: Uint8Array, what: 'pages' | 'black') => Promise<void>; /** Told when there are changes that are not saved. */ onDirty?: (yes: boolean) => void; more?: ReactNode }) {
+export function PdfDesk({ bytes, name, editable, by, onSave: give, onTake: hand, onDirty, more }: { bytes: Uint8Array; name: string; editable: boolean; by: string; onSave?: (b: Uint8Array) => Promise<void>; /** Chosen pages become a file of their own. */ onTake?: (b: Uint8Array, what: 'pages' | 'black') => Promise<void>; /** Told when there are changes that are not saved. */ onDirty?: (yes: boolean) => void; more?: ReactNode }) {
   const [src, setSrc] = useState<Sources | null>(null), [problem, setProblem] = useState(''), [asking, setAsking] = useState<{ wrong: boolean; answer: (s: string | null) => void } | null>(null), [locked, setLocked] = useState(false);
+  /** A file with a password is changed without it, and gets its lock back before it leaves this screen. */
+  const lock = useRef<PdfLock | null>(null), pass = useRef(''), [guard, setGuard] = useState<{ owner: boolean } | null>(null), sealed = async (b: Uint8Array) => (lock.current ? (await import('./lock.ts')).lockAgain(b, lock.current) : b), onSave = give && (async (b: Uint8Array) => give(await sealed(b))), onTake = hand && (async (b: Uint8Array, what: 'pages' | 'black') => hand(await sealed(b), what));
   const [past, setPast] = useState<{ list: Work[]; at: number }>({ list: [{ pages: [], values: {} }], at: 0 }), [saved, setSaved] = useState(0), work = past.list[past.at]!, [saving, setSaving] = useState(false), fresh = useRef(bytes), [data, setData] = useState(bytes); useEffect(() => setData(bytes), [bytes]);
   const [tool, setTool] = useState<Tool>('choose'), [held, setHeld] = useState<string | null>(null), [writing, setWriting] = useState<string | null>(null), [color, setColor] = useState(COLORS[0]!), [light, setLight] = useState(LIGHTS[0]!), [signing, setSigning] = useState(false), [sure, setSure] = useState(false), [reading, setReading] = useState(false), pictures = useRef(new Map<string, Uint8Array>()), urls = useRef(new Map<string, string>());
   const [zoom, setZoom] = useState<number | null>(null), [side, setSide] = useState(innerWidth > 900), [picked, setPicked] = useState<Set<string>>(new Set()), [now, setNow] = useState(0), [finding, setFinding] = useState(false), [aloud, setAloud] = useState(false), [query, setQuery] = useState(''), [hits, setHits] = useState<number[]>([]), area = useRef<HTMLDivElement>(null), [wide, setWide] = useState(800), root = useRef<HTMLDivElement>(null);
@@ -38,10 +41,15 @@ export function PdfDesk({ bytes, name, editable, by, onSave, onTake, onDirty, mo
   const field = useRef('');
   const can = editable && !locked, dirty = past.at !== saved, blacks = work.pages.reduce((n, p) => n + p.marks.filter(isBlack).length, 0);
 
-  const ask = useCallback((wrong: boolean) => { setLocked(true); return new Promise<string | null>((answer) => setAsking({ wrong, answer: (s) => { setAsking(null); answer(s); } })); }, []);
+  const ask = useCallback((wrong: boolean) => { setLocked(true); return new Promise<string | null>((answer) => setAsking({ wrong, answer: (s) => { pass.current = s ?? ''; setAsking(null); answer(s); } })); }, []);
   useEffect(() => {
     let gone = false; if (data === fresh.current && src) return; fresh.current = data; let doc: PDFDocumentProxy | null = null;
-    openPdf(data, ask).then((d) => { doc = d; if (gone) { void d.loadingTask.destroy(); return; } setSrc({ bytes: [data], docs: [d] }); setPast({ list: [{ pages: pagesOf(d, 0), values: {} }], at: 0 }); setSaved(0); setPicked(new Set()); setProblem(''); }, (e) => { if (!gone) setProblem(/password|destroyed/i.test(messageOf(e)) ? t('This PDF needs a password to open.') : t('This PDF is damaged and could not be opened.')); });
+    openPdf(data, ask).then(async (d) => {
+      doc = d; if (gone) { void d.loadingTask.destroy(); return; } let inside = data;
+      if (((await d.getMetadata().catch(() => null))?.info as { EncryptFilterName?: string } | undefined)?.EncryptFilterName) {
+        lock.current = null; const u = editable ? await import('./lock.ts').then((m) => m.unlockPdf(data, pass.current)).catch(() => null) : null; if (gone) return; if (u?.may) { inside = u.bytes; lock.current = u.lock; } setGuard(u?.may ? { owner: u.owner } : null); setLocked(!u?.may);
+      } else if (data === bytes) { lock.current = null; setGuard(null); setLocked(false); }
+      if (gone) return; setSrc({ bytes: [inside], docs: [d] }); setPast({ list: [{ pages: pagesOf(d, 0), values: {} }], at: 0 }); setSaved(0); setPicked(new Set()); setProblem(''); }, (e) => { if (!gone) setProblem(/password|destroyed/i.test(messageOf(e)) ? t('This PDF needs a password to open.') : t('This PDF is damaged and could not be opened.')); });
     return () => { gone = true; void doc?.loadingTask.destroy(); };
     // eslint-disable-next-line
   }, [data, ask]);
@@ -83,6 +91,7 @@ export function PdfDesk({ bytes, name, editable, by, onSave, onTake, onDirty, mo
     const all = tidy(work), out = await writePdf({ ...all, pages: all.pages.map((p) => (found.has(p.id) ? { ...p, words: found.get(p.id)! } : p)) }, means()); if (stopped()) return; await onSave!(out); setData(out); setReading(false); toast(found.size === 1 ? t('The words of 1 page can be found and copied now.') : t('The words of {n} pages can be found and copied now.', { n: found.size }));
   };
   const addPdf = async () => { try { const f = await pickFile('.pdf'); if (!f) return; const b = new Uint8Array(await f.arrayBuffer()), d = await openPdf(b, async () => null), n = src!.docs.length; setSrc({ bytes: [...src!.bytes, b], docs: [...src!.docs, d] }); change((w) => ({ ...w, pages: [...w.pages.slice(0, now + 1), ...pagesOf(d, n), ...w.pages.slice(now + 1)] })); toast(t('Added after page {n}.', { n: now + 1 })); } catch (e) { toast(/password|destroyed/i.test(messageOf(e)) ? t('This PDF is protected with a password, so its pages cannot be added.') : t('This PDF is damaged and could not be opened.'), { error: true }); } };
+  const takeOff = async () => { if (!onSave || saving) return; const was = lock.current; setSaving(true); const at = past.at; try { const out = await writePdf(tidy(work), means()); lock.current = null; await onSave(out); setGuard(null); setSaved(at); toast(t('Saved without a password. Everybody who gets this PDF can open it now.')); } catch (e) { lock.current = was; toast(messageOf(e), { error: true }); } finally { setSaving(false); } };
   const some = picked.size ? picked : new Set([work.pages[now]?.id ?? '']);
   const turn = (by: number) => change((w) => ({ ...w, pages: w.pages.map((p) => (some.has(p.id) ? { ...p, turn: p.turn + by } : p)) }));
   const removePages = () => { if (work.pages.length <= some.size) { toast(t('A PDF needs at least one page.'), { error: true }); return; } change((w) => ({ ...w, pages: w.pages.filter((p) => !some.has(p.id)) })); setPicked(new Set()); };
@@ -134,7 +143,8 @@ export function PdfDesk({ bytes, name, editable, by, onSave, onTake, onDirty, mo
       </div>
       {aloud && src && <Suspense fallback={null}><AloudBar open={reader} onClose={() => { setAloud(false); area.current?.focus({ preventScroll: true }); }} /></Suspense>}
       {finding && <div className="pdf-find"><Search /><input autoFocus aria-label={t('Find in this PDF')} placeholder={t('Find in this PDF')} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setFinding(false); setQuery(''); } if (e.key === 'Enter' && hits.length) jump(e.shiftKey ? hits.filter((h) => h < now).at(-1) ?? hits.at(-1)! : hits.find((h) => h > now) ?? hits[0]!); }} /><span role="status">{query.trim().length < 2 ? '' : hits.length === 1 ? t('On 1 page') : hits.length ? t('On {n} pages', { n: hits.length }) : t('Not found')}</span>{can && onTake && query.trim().length > 1 && <Button icon={<EyeOff />} disabled={saving} onClick={() => void blackAll()}>{t('Black out everywhere')}</Button>}<IconButton label={t('Close')} onClick={() => { setFinding(false); setQuery(''); }}><X /></IconButton></div>}
-      {locked && editable && src && <p className="notice reading">{t('This PDF is protected with a password. You can read it here, but not change it.')}</p>}
+      {locked && editable && src && <p className="notice reading">{t('This PDF is protected. You can read it here, but not change it: that takes the password of its owner.')}</p>}
+      {guard && can && src && <p className="notice reading"><span>{t('This PDF is locked with a password, and stays so when you save it.')}</span>{guard.owner && onSave && <Button look="quiet" disabled={saving || blacks > 0} onClick={() => void takeOff()}>{t('Take the password off')}</Button>}</p>}
       <div className="pdf-body">
         {side && src && <aside className="pdf-pages" aria-label={t('Pages')}>
           {can && <div className="page-tools" role="toolbar" aria-label={t('For the chosen pages')}><IconButton label={t('Turn left')} onClick={() => turn(-90)}><RotateCcw /></IconButton><IconButton label={t('Turn right')} onClick={() => turn(90)}><RotateCw /></IconButton><IconButton label={t('Move up')} onClick={() => nudge(-1)}><ArrowUp /></IconButton><IconButton label={t('Move down')} onClick={() => nudge(1)}><ArrowDown /></IconButton><IconButton label={t('Double')} onClick={double}><CopyPlus /></IconButton><IconButton label={t('Add pages from another PDF')} onClick={() => void addPdf()}><FilePlus2 /></IconButton>{onTake && <IconButton label={t('Chosen pages as a new file')} onClick={() => void take()}><FileOutput /></IconButton>}<IconButton label={t('Delete pages')} onClick={removePages}><Trash2 /></IconButton></div>}

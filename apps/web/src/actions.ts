@@ -53,8 +53,9 @@ function localCurrency(): string | undefined {
 export async function officeBytes(file: File): Promise<Uint8Array<ArrayBuffer> | null> { const b = new Uint8Array(await file.arrayBuffer()); return b[0] === 0xd0 && b[1] === 0xcf ? (await import('./Locked.tsx')).opened(b, file.name) as Promise<Uint8Array<ArrayBuffer> | null> : b; }
 /** Turns the bytes of a finished file into those that are saved. */
 export type Seal = (b: Uint8Array) => Uint8Array | Promise<Uint8Array>;
-/** Asks for a new password, and saves the file locked with it. */
-export async function withPassword(save: (seal: Seal) => Promise<void>) { try { const { choosePassword, lock } = await import('./Locked.tsx'), p = await choosePassword(); if (p) await save((b) => lock(b, p)); } catch (e) { toast(messageOf(e), { error: true }); } }
+type Save = (seal: Seal) => Promise<void>;
+/** Asks for a new password, and saves the file locked with it: as an Office file, or as a PDF. */
+export async function withPassword(office: { name: string; save: Save } | null, pdf: Save | null) { try { const { choosePassword, lock } = await import('./Locked.tsx'), p = await choosePassword({ office: office?.name, pdf: !!pdf }); if (!p) return; if (p.pdf) { const { lockPdf } = await import('./pdf/lock.ts'); await pdf!((b) => lockPdf(b, p.password)); } else await office!.save((b) => lock(b, p.password)); } catch (e) { toast(messageOf(e), { error: true }); } }
 
 /** What an import could not keep, shown once when the file opens. */
 export const importNotes = new Map<string, { code: string; message: string }[]>();

@@ -141,11 +141,11 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
       if (missing) toast(t('{n} pictures are not on this device, so the file has a note in their place. Download it again when you are online.', { n: missing }), { error: true });
     } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
   };
-  const savePdf = async () => {
+  const savePdf = async (seal: Seal = (b) => b) => {
     setMaking(true);
     try {
       if (!(await session.whenSaved(state.connected ? 8000 : 0))) throw new ApiError(0, 'offline', t('Making a PDF needs a connection. You can also use Print and choose “Save as PDF”.'));
-      download(await (await request('GET', `/files/${file}/export?format=pdf`)).blob(), `${meta.title}.pdf`);
+      download(new Blob([await seal(new Uint8Array(await (await request('GET', `/files/${file}/export?format=pdf`)).arrayBuffer())) as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), `${meta.title}.pdf`);
     } catch (e) { toast(messageOf(e), { error: true, action: { label: t('Print'), run: () => print() } }); } finally { setMaking(false); }
   };
   const chooseLogo = async () => {
@@ -175,7 +175,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
     <div className="writer">
       <PaperStyle meta={meta} breaks={breaks} logo={mark} under={under} resolved={comments.filter((c) => c.resolved).map((c) => c.id)} />
       <FileBar session={session} state={state} user={user} usual={DEFAULT_META.title} making={making} downloads={<>
-        <MenuItem icon={<FileText />} onClick={() => void saveDocx()}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<LockKeyhole />} onClick={() => void withPassword(saveDocx)}>{t('Locked with a password…')}</MenuItem><MenuItem icon={<Download />} onClick={savePdf}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
+        <MenuItem icon={<FileText />} onClick={() => void saveDocx()}>{t('Word document (.docx)')}</MenuItem><MenuItem icon={<LockKeyhole />} onClick={() => void withPassword({ name: t('Word document (.docx)'), save: saveDocx }, savePdf)}>{t('Locked with a password…')}</MenuItem><MenuItem icon={<Download />} onClick={() => void savePdf()}>{t('PDF')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
       {editable && <><Equations editor={editor} /><ChartWindow editor={editor} /><Choices editor={editor} list={list} /><FormFields editor={editor} /></>}
       {locked ? <FormBar editor={editor} onUnlock={() => session.setMeta({ fillOnly: false })} /> : editable ? <Toolbar editor={editor} meta={meta} onPictures={(f) => void addPictures(f, editor)} onComment={addComment} onFind={() => { setAloud(false); setFind(true); }} onPanel={setPanel} onSwap={swapPicture} onHeadings={(headingNumbers) => session.setMeta({ headingNumbers })} onLock={() => session.setMeta({ fillOnly: true })} /> : <ReadingNotice info={info} />}

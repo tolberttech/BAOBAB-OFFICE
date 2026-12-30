@@ -93,11 +93,11 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     try { const { exportXlsx } = await import('@baobab/sheets/xlsx'); download(new Blob([await seal(exportXlsx(book, { results: true, assets: await pictureBytes(book, file) })) as Uint8Array<ArrayBuffer>], { type: XLSX }), `${meta.title}.xlsx`); } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }
   };
   const makeCsv = () => download(new Blob([book.csv(s, true)], { type: 'text/csv;charset=utf-8' }), book.shown.length > 1 ? `${meta.title} – ${s.name}.csv` : `${meta.title}.csv`);
-  const makePdf = async (/** One sheet instead of all. */ only?: string) => {
+  const makePdf = async (/** One sheet instead of all. */ only?: string, seal: Seal = (b) => b) => {
     setMaking(true);
     try {
       if (!(await session.whenSaved(state.connected ? 8000 : 0))) throw new ApiError(0, 'offline', t('Making a PDF needs a connection. You can also use Print and choose “Save as PDF”.'));
-      download(await (await request('GET', `/files/${file}/export?format=pdf${only ? `&sheet=${only}` : ''}`)).blob(), `${meta.title}.pdf`);
+      download(new Blob([await seal(new Uint8Array(await (await request('GET', `/files/${file}/export?format=pdf${only ? `&sheet=${only}` : ''}`)).arrayBuffer())) as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), `${meta.title}.pdf`);
     } catch (e) { toast(messageOf(e), { error: true, action: { label: t('Print'), run: () => print() } }); } finally { setMaking(false); }
   };
   const addChart = () => {
@@ -212,7 +212,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   return (
     <div className="writer sheets">
       <FileBar session={session} state={state} user={user} usual="Untitled spreadsheet" making={making} downloads={<>
-        <MenuItem icon={<FileSpreadsheet />} onClick={() => void makeXlsx()}>{t('Excel spreadsheet (.xlsx)')}</MenuItem><MenuItem icon={<LockKeyhole />} onClick={() => void withPassword(makeXlsx)}>{t('Locked with a password…')}</MenuItem><MenuItem icon={<Download />} onClick={() => void makePdf()}>{t('PDF')}</MenuItem><MenuItem icon={<FileText />} onClick={makeCsv}>{t('This sheet as text (.csv)')}</MenuItem><MenuItem icon={<Printer />} onClick={() => setDialog('paper')} hint="Ctrl P">{t('Print and paper…')}</MenuItem>
+        <MenuItem icon={<FileSpreadsheet />} onClick={() => void makeXlsx()}>{t('Excel spreadsheet (.xlsx)')}</MenuItem><MenuItem icon={<LockKeyhole />} onClick={() => void withPassword({ name: t('Excel spreadsheet (.xlsx)'), save: makeXlsx }, (seal) => makePdf(undefined, seal))}>{t('Locked with a password…')}</MenuItem><MenuItem icon={<Download />} onClick={() => void makePdf()}>{t('PDF')}</MenuItem><MenuItem icon={<FileText />} onClick={makeCsv}>{t('This sheet as text (.csv)')}</MenuItem><MenuItem icon={<Printer />} onClick={() => setDialog('paper')} hint="Ctrl P">{t('Print and paper…')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
       {editable ? <Toolbar desk={desk} onShape={(n, box) => { const id = putShape(desk, n, box); if (id) { if (isRod(n)) { setPanel('shape'); back(); } else setTimeout(() => setWordsOf(id)); reveal(); } }} onPicture={() => void picture()} onChart={addChart} onTable={() => (book.tableAt(s, sel.r, sel.c) ? setPanel('table') : desk.alone() && setDialog('table'))} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={(x) => { if (['entry', 'link', 'lock'].includes(x) || desk.alone()) setDialog(x); }} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} /><Incoming file={file} book={book} s={s} editable={editable} connected={state.connected} />
