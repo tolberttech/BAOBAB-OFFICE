@@ -1,11 +1,13 @@
 /** The text editor inside a shape. It writes into the same shared words the rest of the slide is read from. */
-import { Extension, Mark, Node, type AnyExtension } from '@tiptap/core';
+import { Extension, Mark, Node, type AnyExtension, type JSONContent } from '@tiptap/core';
+import type { Node as PageNode } from '@tiptap/pm/model';
+import type { PartLook } from '@baobab/sheets';
 import { FocusNow } from '../editor/focus.ts';
 import StarterKit from '@tiptap/starter-kit';
 import { ySyncPlugin } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
 import { safeLink } from '@baobab/docs';
-import { cleanColor, cleanRun, HANG, INDENT, LINE, type Color } from '@baobab/slides';
+import { cleanColor, cleanRun, HANG, INDENT, LINE, wordMarks, type Color, type Para } from '@baobab/slides';
 import { FALLBACK } from '../fonts.ts';
 
 const css = (c: Color) => (c.startsWith('#') ? c : `var(--${c})`), num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -39,20 +41,28 @@ const Link = Mark.create({
   renderHTML: () => ['span', { class: 'link' }, 0],
 });
 export interface Leave { undo: () => void; redo: () => void; done: () => void }
-export function wordExtensions(fragment: Y.XmlFragment, leave: Leave): AnyExtension[] {
+/** The words of a cell of a table as the editor holds them. Every look is said, so that a word in a bold heading can be plain. */
+export const pageOfCell = (list: Para[]): JSONContent => ({ type: 'doc', content: list.map((p) => ({ type: 'paragraph', content: p.runs.map((r) => ({ type: 'text', text: r.text, marks: Object.entries(wordMarks(r)).map(([type, attrs]) => ({ type, attrs })) })) })) });
+/** And back: the parts one after the other. */
+export function partsOfCell(doc: PageNode): { text: string; look: PartLook | null }[] {
+  const out: { text: string; look: PartLook | null }[] = [];
+  doc.forEach((p, _, n) => { if (n) out.push({ text: '\n', look: null }); p.descendants((x) => { if (x.type.name === 'hardBreak') out.push({ text: '\n', look: null }); else if (x.isText) { const has = (k: string) => (x.marks.some((m) => m.type.name === k) ? 1 : 0), l = x.marks.find((m) => m.type.name === 'look')?.attrs ?? {}; out.push({ text: x.text!, look: { b: has('bold'), i: has('italic'), u: has('underline'), s: has('strike'), ...(l.color ? { color: l.color } : {}), ...(l.size ? { size: l.size } : {}), ...(l.font ? { font: l.font } : {}) } }); } }); }); return out;
+}
+/** Without a shared fragment the words are only this editor's, as in a cell of a table. */
+export function wordExtensions(fragment: Y.XmlFragment | null, leave: Leave): AnyExtension[] {
   return [
-    StarterKit.configure({ document: false, paragraph: false, blockquote: false, bulletList: false, orderedList: false, listItem: false, listKeymap: false, code: false, codeBlock: false, heading: false, horizontalRule: false, link: false, trailingNode: false, undoRedo: false, dropcursor: false, gapcursor: false }),
+    StarterKit.configure({ document: false, paragraph: false, blockquote: false, bulletList: false, orderedList: false, listItem: false, listKeymap: false, code: false, codeBlock: false, heading: false, horizontalRule: false, link: false, trailingNode: false, ...(fragment ? { undoRedo: false as const } : {}), dropcursor: false, gapcursor: false }),
     Node.create({ name: 'doc', topNode: true, content: 'paragraph+' }), Paragraph, Look, Link, FocusNow,
     Extension.create({
       name: 'slideWords', priority: 1000,
-      addProseMirrorPlugins: () => [ySyncPlugin(fragment)],
+      addProseMirrorPlugins: () => (fragment ? [ySyncPlugin(fragment)] : []),
       addKeyboardShortcuts() {
         const now = () => this.editor.getAttributes('paragraph'), set = (a: object) => this.editor.commands.updateAttributes('paragraph', a), atStart = () => { const { empty, $from } = this.editor.state.selection; return empty && $from.parentOffset === 0; }, level = (by: number) => { const l = Math.min(4, Math.max(0, (now().level ?? 0) + by)); set({ level: l || null }); return true; };
         const back = () => { if (!atStart()) return false; if (now().list) return set({ list: null }); if (now().level) return level(-1); return false; };
         return {
           Tab: () => level(1), 'Shift-Tab': () => level(-1), Backspace: back,
           Enter: () => { const { $from, empty } = this.editor.state.selection; return empty && !$from.parent.content.size && now().list ? (now().level ? level(-1) : set({ list: null })) : false; },
-          Escape: () => { leave.done(); return true; }, 'Mod-z': () => { leave.undo(); return true; }, 'Mod-y': () => { leave.redo(); return true; }, 'Shift-Mod-z': () => { leave.redo(); return true; },
+          Escape: () => { leave.done(); return true; }, ...(!fragment ? {} : { 'Mod-z': () => { leave.undo(); return true; }, 'Mod-y': () => { leave.redo(); return true; }, 'Shift-Mod-z': () => { leave.redo(); return true; } }),
         };
       },
     }),

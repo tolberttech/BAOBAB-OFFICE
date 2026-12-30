@@ -3,7 +3,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { imageType, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
 import { runsFrom, type PartLook } from '../runs.ts';
-import { readShape } from './shapes.ts';
+import { readShape, ungroup } from './shapes.ts';
 import { lookIn } from '@baobab/docs/picturexml';
 import '../arrays.ts';
 import { FUNCTIONS } from '../functions.ts';
@@ -29,6 +29,7 @@ const WARNINGS = {
   charts: 'Some charts are of a kind Baobab Sheets cannot draw. They were left out.',
   chartStyle: 'Charts keep their data and kind, but not their colours and fonts.',
   pictures: 'Some shapes and pictures were left out.',
+  groups: 'Groups of shapes came apart. Every part stands where it was, but is moved by itself.',
   shapes: 'Shapes and text boxes keep their words, form and colours, but some lost an effect, their exact form or words in several styles.',
   pivot: 'Pivot tables became plain cells.',
   tables: 'A table without a heading row became plain cells.',
@@ -356,15 +357,23 @@ class Reader {
     // Charts keep the size they had over Excel's narrower columns.
     const wide = own ? COL_WIDTH : 64, tall = own ? ROW_HEIGHT : 20;
     const num = (e: El | undefined, n: string) => { const x = child(e, n); return x ? Number(textOf(x)) || 0 : 0; }, px = (emu: number) => Math.round(emu / 9525);
+    type Spot = { x: number; y: number; w: number; h: number };
+    const putShape = (sp: El, at: Spot, how?: Parameters<typeof readShape>[3]) => { const got = readShape(sp, at, this.theme, how); if (!got) this.warn('pictures'); else { if (got.lost) this.warn('shapes'); (sheet.shapes ??= []).push({ id: `s${sheet.shapes.length + 1}`, ...got.shape }); } };
+    const imageOf = (pic: El | undefined) => { const blip = find(pic, 'blip')?.attrs.embed, image = blip ? links.find((l) => l.id === blip)?.target : undefined, bytes = image ? this.files[image] : undefined; return image && bytes && imageType(bytes) && bytes.length <= 10 * 1024 * 1024 ? image : undefined; };
+    const putPicture = (pic: El | undefined, asset: string, { x, y, w, h }: Spot) => (sheet.pictures ??= []).push({ id: `p${sheet.pictures.length + 1}`, asset, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(8, w), h: Math.max(8, h), alt: find(pic, 'cNvPr')?.attrs.descr ?? '', ...lookIn(pic, (f) => { const own = child(f, 'srgbClr')?.attrs.val, named = child(f, 'schemeClr')?.attrs.val, i = ['bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'].indexOf(named?.replace('lt', 'bg').replace('dk', 'tx') ?? ''); const hex = own ?? this.theme[i]; return hex && /^[0-9a-f]{6}$/i.test(hex) ? `#${hex.toLowerCase()}` : named ? '#000000' : null; }) });
     for (const a of root?.children ?? []) {
       if (!/Anchor$/.test(a.name)) continue;
-      const ref = find(a, 'chart')?.attrs.id, chart = ref && links.find((l) => l.id === ref), sp = child(a, 'sp') ?? child(a, 'cxnSp');
-      const pic = child(a, 'pic'), blip = find(pic, 'blip')?.attrs.embed, image = blip ? links.find((l) => l.id === blip)?.target : undefined, bytes = image ? this.files[image] : undefined;
-      if (!chart && !sp && (!image || !bytes || !imageType(bytes) || bytes.length > 10 * 1024 * 1024)) { this.warn('pictures'); continue; }
+      const ref = find(a, 'chart')?.attrs.id, chart = ref && links.find((l) => l.id === ref), sp = child(a, 'sp') ?? child(a, 'cxnSp'), group = child(a, 'grpSp');
+      const pic = child(a, 'pic'), image = imageOf(pic);
+      if (!group && !chart && !sp && !image) { this.warn('pictures'); continue; }
       const from = child(a, 'from'), to = child(a, 'to'), ext = child(a, 'ext'), pos = child(a, 'pos'), x = from ? left(num(from, 'col')) + px(num(from, 'colOff')) : px(Number(pos?.attrs.x ?? 0)), y = from ? top(num(from, 'row')) + px(num(from, 'rowOff')) : px(Number(pos?.attrs.y ?? 0));
       const w = to && from ? left(num(to, 'col'), wide) + px(num(to, 'colOff')) - left(num(from, 'col'), wide) - px(num(from, 'colOff')) : px(Number(ext?.attrs.cx ?? 0)), h = to && from ? top(num(to, 'row'), tall) + px(num(to, 'rowOff')) - top(num(from, 'row'), tall) - px(num(from, 'rowOff')) : px(Number(ext?.attrs.cy ?? 0));
-      if (sp) { const got = readShape(sp, { x: Math.max(0, x), y: Math.max(0, y), w: w || (h ? 0 : 200), h: h || (w ? 0 : 100) }, this.theme); if (!got) this.warn('pictures'); else { if (got.lost) this.warn('shapes'); (sheet.shapes ??= []).push({ id: `s${sheet.shapes.length + 1}`, ...got.shape }); } continue; }
-      if (!chart) { (sheet.pictures ??= []).push({ id: `p${sheet.pictures.length + 1}`, asset: image!, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(8, w || 200), h: Math.max(8, h || 200), alt: find(pic, 'cNvPr')?.attrs.descr ?? '', ...lookIn(pic, (f) => { const own = child(f, 'srgbClr')?.attrs.val, named = child(f, 'schemeClr')?.attrs.val, i = ['bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'].indexOf(named?.replace('lt', 'bg').replace('dk', 'tx') ?? ''); const hex = own ?? this.theme[i]; return hex && /^[0-9a-f]{6}$/i.test(hex) ? `#${hex.toLowerCase()}` : named ? '#000000' : null; }) }); continue; }
+      if (group) {
+        this.warn('groups'); const near = (at: Spot): Spot => ({ x: Math.round(at.x), y: Math.round(at.y), w: Math.round(at.w), h: Math.round(at.h) });
+        for (const g of ungroup(group, { x, y, w, h })) { const own = g.el.name === 'pic' ? imageOf(g.el) : undefined; if (own) { if (Math.round(g.how.turn) % 360 && !Number(find(g.el, 'xfrm')?.attrs.rot)) this.warn('shapes'); putPicture(g.el, own, near(g.at)); } else if (g.el.name === 'sp' || g.el.name === 'cxnSp') putShape(g.el, near(g.at), g.how); else this.warn('pictures'); } continue;
+      }
+      if (sp) { putShape(sp, { x: Math.max(0, x), y: Math.max(0, y), w: w || (h ? 0 : 200), h: h || (w ? 0 : 100) }); continue; }
+      if (!chart) { putPicture(pic, image!, { x, y, w: w || 200, h: h || 200 }); continue; }
       const made = this.chart(chart.target, sheet.name); if (!made) { this.warn('charts'); continue; }
       this.warn('chartStyle');
       sheet.charts.push({ ...made, id: `c${sheet.charts.length + 1}`, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(200, w || 460), h: Math.max(140, h || 280) });

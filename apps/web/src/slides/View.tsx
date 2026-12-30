@@ -5,6 +5,7 @@ import { memo, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, typ
 import { leftLine, topLine, type Line, type CellLook, backOf, behind, cellLook, chartOf, decoration, DIMMED, GROWN, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, partsOf, shapePath, SLOTS, stepsOf, usual, type Art, type Blend, type ChartItem, type Color, type DiagramItem, type Item, type Moment, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
 import { BentWords } from './Bent.tsx';
 import { assetUrl } from '../assets.ts';
+import { partsOfText } from '@baobab/sheets/runs';
 import { FALLBACK } from '../fonts.ts';
 import { locale, t } from '../i18n.ts';
 import { DataChart } from '../sheets/Chart.tsx';
@@ -70,11 +71,16 @@ export function PictureView({ i, file, hints, whole, play, waiting, delay }: { p
   return i.media ? <MediaView key={i.media.asset} i={i} file={file} name={nameOf(i)} mode={whole ? undefined : play} waiting={waiting} delay={delay} style={style}>{still}</MediaView> : still;
 }
 const cellStyle = (l: CellLook, size: number, theme: Theme): CSSProperties => ({ background: css(l.fill), color: css(l.color), fontWeight: l.b ? 700 : 400, ...(l.i ? { fontStyle: 'italic' } : {}), ...(l.u || l.s ? { textDecoration: [l.u && 'underline', l.s && 'line-through'].filter(Boolean).join(' ') } : {}), ...(l.size !== size ? { fontSize: `${l.size}pt` } : {}), ...(l.font !== theme.body ? { fontFamily: family(l.font) } : {}), ...(l.align !== 'left' ? { textAlign: l.align } : {}), ...(l.v !== 'middle' ? { verticalAlign: l.v } : {}) });
+/** Words of a cell that look different from the rest. A line of the cell itself cannot be taken from a part by CSS, so a part without it stands apart. */
+function CellWords({ i, r, c, look }: { i: TableItem; r: number; c: number; look: CellLook }) {
+  const text = i.rows[r]!.cells[c]!, style = i.styles?.[`${r}:${c}`], parts = style?.runs && partsOfText(style, text); if (!parts) return <>{text}</>;
+  return <>{parts.map(({ text: x, look: l }, n) => { const u = l.u ?? +look.u, s = l.s ?? +look.s, less = (look.u && !u) || (look.s && !s); return <span key={n} style={{ ...(l.b !== undefined ? { fontWeight: l.b ? 700 : 400 } : {}), ...(l.i !== undefined ? { fontStyle: l.i ? 'italic' : 'normal' } : {}), ...(l.color ? { color: css(l.color as Color) } : {}), ...(l.size ? { fontSize: `${l.size}pt` } : {}), ...(l.font ? { fontFamily: family(l.font) } : {}), ...(l.u || l.s || less ? { textDecoration: `${u ? 'underline ' : ''}${s ? 'line-through' : ''}` || 'none' } : {}), ...(less ? { display: 'inline-block' } : {}) }}>{x}</span>; })}</>;
+}
 const lineCss = (l: Line | undefined) => (l ? `${l.w}px ${l.dash === 'dot' ? 'dotted' : l.dash ? 'dashed' : 'solid'} ${l.clear ? `color-mix(in srgb, ${css(l.color)} ${100 - l.clear}%, transparent)` : css(l.color)}` : 'none');
 const edges = (i: TableItem, [r1, c1, r2, c2]: readonly number[], s: Slide, t: Theme): CSSProperties => ({ borderTop: lineCss(topLine(i, r1!, c1!, s, t)), borderBottom: lineCss(topLine(i, r2! + 1, c1!, s, t)), borderLeft: lineCss(leftLine(i, r1!, c1!, s, t)), borderRight: lineCss(leftLine(i, r1!, c2! + 1, s, t)) });
 function TableView({ i, slide, theme }: { i: TableItem; slide: Slide; theme: Theme }) {
   const size = `${i.size ?? 16}pt`;
-  return <table style={{ fontSize: size, fontFamily: family(theme.body) }}><colgroup>{i.cols.map((w, n) => <col key={n} style={{ width: w }} />)}</colgroup><tbody>{i.rows.map((r, n) => { const Cell = i.head && n === 0 ? 'th' : 'td'; return <tr key={n} style={{ height: r.h }}>{r.cells.map((c, k) => { const j = joinAt(i, n, k); return j && (j[0] !== n || j[1] !== k) ? null : <Cell key={k} style={{ ...cellStyle(cellLook(i, n, k, slide, theme), i.size ?? 16, theme), ...edges(i, j ?? [n, k, n, k], slide, theme) }} data-cell={`${n}:${k}`} {...(j ? { colSpan: j[3] - j[1] + 1, rowSpan: j[2] - j[0] + 1 } : {})}>{c}</Cell>; })}</tr>; })}</tbody></table>;
+  return <table style={{ fontSize: size, fontFamily: family(theme.body) }}><colgroup>{i.cols.map((w, n) => <col key={n} style={{ width: w }} />)}</colgroup><tbody>{i.rows.map((r, n) => { const Cell = i.head && n === 0 ? 'th' : 'td'; return <tr key={n} style={{ height: r.h }}>{r.cells.map((_, k) => { const j = joinAt(i, n, k); return j && (j[0] !== n || j[1] !== k) ? null : <Cell key={k} style={{ ...cellStyle(cellLook(i, n, k, slide, theme), i.size ?? 16, theme), ...edges(i, j ?? [n, k, n, k], slide, theme) }} data-cell={`${n}:${k}`} {...(j ? { colSpan: j[3] - j[1] + 1, rowSpan: j[2] - j[0] + 1 } : {})}><CellWords i={i} r={n} c={k} look={cellLook(i, n, k, slide, theme)} /></Cell>; })}</tr>; })}</tbody></table>;
 }
 /** Charts are drawn half as large again, because a slide is read from further away than a sheet. */
 const ZOOM = 1.5;

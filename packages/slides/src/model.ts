@@ -5,6 +5,7 @@
 import { SKINS, skinCell, type Line, type Skin } from './skins.ts';
 import { DIAGRAMS, type DiagramForm } from './diagram.ts';
 import { cleanLook, type ChartLook } from '@baobab/sheets/look';
+import { cleanRuns, partsOfText, type Runs } from '@baobab/sheets/runs';
 import { cleanGrid, type ChartGrid } from '@baobab/sheets/gridchart';
 export { cleanGrid, type ChartGrid };
 import { cleanActing, STILL, type Acting } from './acts.ts';
@@ -47,7 +48,7 @@ export interface Media { asset: string; sound?: 1; /** Starts by itself. */ auto
 /** `joins` are cells that became one: the first and last row and column of each. The words are in the first cell. */
 export type Join = [r1: number, c1: number, r2: number, c2: number];
 /** What one cell of a table has by itself. What is not said comes from the theme. `fill: 'none'` lets the slide show through. */
-export interface CellStyle { fill?: Color | 'none'; color?: Color; b?: 0 | 1; i?: 1; u?: 1; s?: 1; size?: number; font?: string; align?: Exclude<Align, 'left'>; v?: 'top' | 'bottom'; /** Lines of its own: above, at the right, under it, at the left. */ et?: Line | 'none'; er?: Line | 'none'; eb?: Line | 'none'; el?: Line | 'none' }
+export interface CellStyle { fill?: Color | 'none'; color?: Color; b?: 0 | 1; i?: 1; u?: 1; s?: 1; size?: number; font?: string; align?: Exclude<Align, 'left'>; v?: 'top' | 'bottom'; /** Lines of its own: above, at the right, under it, at the left. */ et?: Line | 'none'; er?: Line | 'none'; eb?: Line | 'none'; el?: Line | 'none'; /** Words in it that look different from the rest. */ runs?: Runs }
 export interface TableItem extends Box { /** By row and column, such as "0:2". */ styles?: Record<string, CellStyle>; kind: 'table'; cols: number[]; rows: { h: number; cells: string[] }[]; joins?: Join[]; head?: 1; size?: number; /** The ready-made look, and its colour. */ skin?: Exclude<Skin, 'bands'>; tint?: Slot; /** The last row adds up. */ last?: 1; /** The first column stands out. */ side?: 1; /** Rows are not shaded by turns. */ flat?: 1 }
 export interface ChartItem extends Box, ChartLook { kind: 'chart'; chart: ChartKind; title: string; grid: ChartGrid }
 /** A diagram that draws itself from a list: see diagram.ts. Points are lines, and a tab sets one under the line before it. */
@@ -167,6 +168,17 @@ export function cellLook(i: Pick<TableItem, 'head' | 'styles' | 'size' | 'skin' 
   // Words nobody gave a colour stay readable on every filling.
   return { ...(fill ? { fill } : {}), color: x.color ?? (x.fill ? inkOn(fill ? hexOf(fill, t) : groundOf(s, t), t) : u.color), b: x.b === undefined ? u.b : !!x.b, i: !!x.i, u: !!x.u, s: !!x.s, size: x.size ?? i.size ?? 16, font: x.font ?? t.body, align: x.align ?? 'left', v: x.v ?? 'middle' };
 }
+/** What the letters of a cell look like when nobody said otherwise, for the parts that differ. */
+export const letterLook = (l: CellLook) => ({ b: l.b ? 1 : undefined, i: l.i ? 1 : undefined, u: l.u ? 1 : undefined, s: l.s ? 1 : undefined, color: l.color, size: l.size, font: l.font }) as const;
+/** The words of a cell by paragraphs, each part with its whole look. */
+export function cellParas(text: string, style: CellStyle | undefined, l: CellLook): Para[] {
+  const out: Para[] = [{ runs: [] }];
+  for (const p of partsOfText(style ?? {}, text) ?? [{ text, look: {} }]) p.text.split('\n').forEach((x, n) => {
+    if (n) out.push({ runs: [] }); if (!x) return; const { b = +l.b, i = +l.i, u = +l.u, s = +l.s, color, size, font } = p.look;
+    out.at(-1)!.runs.push({ text: x, ...(b ? { b: 1 } : {}), ...(i ? { i: 1 } : {}), ...(u ? { u: 1 } : {}), ...(s ? { s: 1 } : {}), ...(color ? { color: color as Color } : {}), ...(size ? { size } : {}), ...(font ? { font } : {}) });
+  });
+  return out;
+}
 export function itemWords(i: Item): string { return i.kind === 'shape' ? plain(i.text) : i.kind === 'table' ? i.rows.map((r) => r.cells.join(' ')).join('\n') : i.kind === 'diagram' ? i.words.replace(/^[\t ]+/gm, '') : i.kind === 'chart' ? [i.title, ...(i.grid[0] ?? []), ...i.grid.map((r) => r[0])].filter((x) => typeof x === 'string').join(' ') : ''; }
 
 // ---- Values from other people's browsers and files are checked before use ---------------------------------------------
@@ -189,7 +201,7 @@ const cleanArt = (v: unknown): Art | undefined => {
 const cleanShadow = (v: unknown): Shadow | undefined => (v && typeof v === 'object' ? (({ blur, far, dir, color, clear }: Raw) => ({ blur: num(blur, 0, 200, 10), far: num(far, 0, 200, 4), dir: ((num(dir, -3600, 3600, 90) % 360) + 360) % 360, color: cleanColor(color) ?? '#000000', clear: num(clear, 0, 100, 65) }))(obj(v)) : undefined);
 const cleanLine = (v: unknown): Line | 'none' | undefined => { if (v === 'none') return v; const o = obj(v), color = cleanColor(o.color), clear = Math.round(num(o.clear, 0, 100, 0)); return color && { color, w: num(o.w, 0.25, 20, 1), ...(clear ? { clear } : {}), ...(o.dash === 'dash' || o.dash === 'dot' ? { dash: o.dash } : {}) }; };
 export function cleanCell(v: unknown): CellStyle {
-  const o = obj(v); return tidy({ fill: o.fill === 'none' ? 'none' as const : cleanColor(o.fill), color: cleanColor(o.color), b: o.b === 0 || o.b === 1 ? o.b as 0 | 1 : undefined, i: flag(o.i), u: flag(o.u), s: flag(o.s), size: typeof o.size === 'number' ? num(o.size, 4, 100, 16) : undefined, font: cleanFont(o.font) ?? undefined, align: one(o.align, ['center', 'right', 'justify'] as const), v: one(o.v, ['top', 'bottom'] as const), et: cleanLine(o.et), er: cleanLine(o.er), eb: cleanLine(o.eb), el: cleanLine(o.el) }) as CellStyle;
+  const o = obj(v); return tidy({ fill: o.fill === 'none' ? 'none' as const : cleanColor(o.fill), color: cleanColor(o.color), b: o.b === 0 || o.b === 1 ? o.b as 0 | 1 : undefined, i: flag(o.i), u: flag(o.u), s: flag(o.s), size: typeof o.size === 'number' ? num(o.size, 4, 100, 16) : undefined, font: cleanFont(o.font) ?? undefined, align: one(o.align, ['center', 'right', 'justify'] as const), v: one(o.v, ['top', 'bottom'] as const), et: cleanLine(o.et), er: cleanLine(o.er), eb: cleanLine(o.eb), el: cleanLine(o.el), runs: cleanRuns(o.runs, true) }) as CellStyle;
 }
 const cleanCells = (v: unknown, rows: number, cols: number): Record<string, CellStyle> | undefined => {
   const o = obj(v), out: Record<string, CellStyle> = {}; for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const k = `${r}:${c}`; if (!Object.hasOwn(o, k)) continue; const x = cleanCell(o[k]); if (Object.keys(x).length) out[k] = x; } return Object.keys(out).length ? out : undefined;

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as Y from 'yjs';
-import { cleanItem, leftLine, topLine, cellLook, contrast, groundOf, hexOf, lineAbove, skinId, skinOf, SKINS, Deck, fillDeck, inkOn, newId, SHADOWS, THEMES, usual, words, type Item, type Presentation, type TableItem } from '../src/index.ts';
+import { cleanItem, leftLine, topLine, cellLook, cellParas, contrast, groundOf, hexOf, lineAbove, skinId, skinOf, SKINS, Deck, fillDeck, inkOn, newId, SHADOWS, THEMES, usual, words, type Item, type Presentation, type TableItem } from '../src/index.ts';
+import { lookRuns, partsOfText } from '@baobab/sheets/runs';
 import { exportPptx, importPptx } from '../src/pptx/index.ts';
 
 const show = (items: object[], more: object = {}): Presentation => ({ meta: { title: 'x' }, size: { w: 1280, h: 720 }, theme: THEMES[0]!, slides: [{ id: 's1', layout: 'blank', notes: '', items: items.map((i) => ({ id: newId(), x: 100, y: 100, w: 400, h: 200, ...i }) as Item), ...more }] });
@@ -75,4 +76,20 @@ test('a recorded show keeps when its clicks came, and PowerPoint gets the voice 
   const asset = async (h: string) => (h === sound ? wav : h === icon ? png : null), back = (await importPptx(await exportPptx(d.read(), { asset }), 'x.pptx')).presentation.slides[0]!; assert.equal(back.wait, 6.5); const item = back.items[0]!; assert.ok(item.kind === 'picture' && item.media?.said && item.media.auto && item.media.sound);
   // On paper and in a PDF there is no sign of it.
   assert.equal((await importPptx(await exportPptx(d.read(), { asset, still: true }), 'x.pptx')).presentation.slides[0]!.items.length, 0);
+});
+
+test('words of one cell look different: they move with their words, lose to the whole cell, join, and go to PowerPoint and back', async () => {
+  const d = live(show([{ ...table, head: 1 }])), at = () => d.read().slides[0]!.items[0] as TableItem, parts = (r: number, c: number) => (partsOfText(at().styles?.[`${r}:${c}`] ?? {}, at().rows[r]!.cells[c]!) ?? []).map((x) => [x.text, x.look]);
+  d.setCell('s1', 't', 1, 0, 'Rain in Kano', { runs: lookRuns({}, 'Rain in Kano', 8, 12, { b: 1, color: 'a2', size: 24 }) }); assert.deepEqual(parts(1, 0), [['Rain in ', {}], ['Kano', { b: 1, color: 'a2', size: 24 }]]);
+  // Written on without a word about the look, and undone.
+  d.setCell('s1', 't', 1, 0, 'Much rain in Kano'); assert.deepEqual(parts(1, 0).map((x) => x[0]), ['Much rain in ', 'Kano']);
+  // A plain word in a bold heading.
+  d.setCell('s1', 't', 0, 1, 'Sunshine (h)', { runs: lookRuns({ b: 1 }, 'Sunshine (h)', 9, 12, { b: undefined, i: 1 }) }); assert.deepEqual(parts(0, 1), [['Sunshine ', {}], ['(h)', { b: 0, i: 1 }]]);
+  assert.deepEqual(cellParas('Sun\n(hours)', { runs: lookRuns({ b: 1 }, 'Sun\n(hours)', 4, 11, { b: undefined }) }, cellLook(at(), 0, 1, {}, THEMES[0]!)), [{ runs: [{ text: 'Sun', b: 1 }] }, { runs: [{ text: '(hours)' }] }]);
+  const { presentation, warnings } = await importPptx(await exportPptx(d.read(), { asset: async () => null }), 'x.pptx'), back = presentation.slides[0]!.items[0] as TableItem; assert.deepEqual(warnings, []); assert.deepEqual([back.styles, back.rows], [at().styles, at().rows]);
+  // The whole cell gets a colour: the word keeps the rest of its look.
+  d.styleCells('s1', 't', [1, 0, 1, 0], { color: '#112233' }); assert.deepEqual(parts(1, 0)[1], ['Kano', { b: 1, size: 24 }]);
+  assert.ok(d.join('s1', 't', 1, 0, 'right')); assert.deepEqual(parts(1, 0), [['Much rain in ', {}], ['Kano', { b: 1, size: 24 }], ['\ne', {}]]);
+  // Colours that are none, and looks for other words, are not kept.
+  const odd = cleanItem({ ...table, styles: { '1:1': { runs: { of: '1.x', at: [[0, 1, { color: 'url(x)' }]] } } } }) as TableItem; assert.equal(odd.styles, undefined);
 });

@@ -3,13 +3,16 @@ import './look.css';
 import { MessageSquare } from 'lucide-react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { holds, joinAt, sidePoint, SIDES, stepsOf, wayOf, wired, type Hold, type Item, type LineItem, type Presentation, type ShapeItem, type Side, type Slide, type TableItem } from '@baobab/slides';
+import { cellLook, cellParas, letterLook, holds, joinAt, sidePoint, SIDES, stepsOf, wayOf, wired, type Hold, type Item, type LineItem, type Presentation, type ShapeItem, type Side, type Slide, type TableItem } from '@baobab/slides';
 import { t } from '../i18n.ts';
 import type { SlideDesk } from './desk.ts';
 import { around, bounds, crop, ends, HANDLES, lineOf, resize, resizeAll, snapEdge, snapMove, straight, touches, type Guide, type Handle, type Rect } from './place.ts';
 import { openTalks } from './Comments.tsx';
 import { boxStyle, nameOf, SlideView, useFit, wordsStyle } from './View.tsx';
-import { wordExtensions } from './words.ts';
+import { pageOfCell, partsOfCell, wordExtensions } from './words.ts';
+import type { TextSelection } from '@tiptap/pm/state';
+import type { PartLook } from '@baobab/sheets';
+import { runsFrom } from '@baobab/sheets/runs';
 
 type Over = Record<string, Partial<Item>>;
 export interface Other { slide: string; items: string[]; name: string; color: string }
@@ -171,19 +174,34 @@ function CellArea({ desk, table: i, scale }: { desk: SlideDesk; table: TableItem
 }
 
 function CellEdit({ desk, table, scale, show }: { desk: SlideDesk; table: TableItem; scale: number; show: Presentation }) {
-  const { r, c } = desk.cell!, value = table.rows[r]?.cells[c] ?? '', [text, setText] = useState(value), ref = useRef<HTMLTextAreaElement>(null), last = useRef(text), s = desk.s!, [place, setPlace] = useState<CSSProperties | null>(null);
-  last.current = text;
-  const save = () => { if (last.current !== value) desk.deck.setCell(s.id, table.id, r, c, last.current); };
+  const { r, c } = desk.cell!, s = desk.s!, theme = show.theme, key = `${r}:${c}`, box = useRef<HTMLDivElement>(null), [place, setPlace] = useState<CSSProperties | null>(null), own = cellLook(table, r, c, s, theme), looks = useRef(own); looks.current = own;
+  const act = useRef<(e: globalThis.KeyboardEvent) => boolean>(() => false), written = useRef<{ text: string; look: PartLook | null }[] | null>(null);
+  const editor = useEditor({
+    extensions: wordExtensions(null, { undo: () => {}, redo: () => {}, done: () => desk.done() }), content: pageOfCell(cellParas(table.rows[r]?.cells[c] ?? '', table.styles?.[key], own)), onUpdate: ({ editor: e }) => { written.current = partsOfCell(e.state.doc); },
+    editorProps: { attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': t('Row {r}, column {c}', { r: r + 1, c: c + 1 }), class: 'cell-words' }, handleKeyDown: (_, e) => act.current(e) },
+  }, []);
+  const save = () => { const parts = written.current, now = desk.deck.slide(s.id)?.items.find((x) => x.id === table.id); if (!parts || now?.kind !== 'table') return; const text = parts.map((x) => x.text).join(''), usual = letterLook(cellLook(now, r, c, s, desk.deck.read().theme)), { color, size, font } = usual; desk.deck.setCell(s.id, table.id, r, c, text, { runs: runsFrom(parts.map((x) => (x.look ? { ...x, look: { color, size, font, ...x.look } } : x)), usual) }); };
   // Leaving in any way keeps what was written.
   const saver = useRef(save); saver.current = save; useEffect(() => () => saver.current(), []);
   useLayoutEffect(() => {
-    const cell = document.querySelector<HTMLElement>(`.canvas [data-item="${table.id}"] [data-cell="${r}:${c}"]`), frame = cell?.closest('.canvas-frame'); if (!cell || !frame) return;
-    const a = cell.getBoundingClientRect(), b = frame.getBoundingClientRect(), look = getComputedStyle(cell); setPlace({ left: a.left - b.left, top: a.top - b.top, width: a.width, minHeight: a.height, color: look.color, background: look.backgroundColor !== 'rgba(0, 0, 0, 0)' ? look.backgroundColor : getComputedStyle(cell.parentElement!).backgroundColor === 'rgba(0, 0, 0, 0)' ? getComputedStyle(cell.closest('.slide')!).backgroundColor : getComputedStyle(cell.parentElement!).backgroundColor, fontWeight: look.fontWeight, fontStyle: look.fontStyle, textDecoration: look.textDecorationLine, textAlign: look.textAlign as CSSProperties['textAlign'], fontFamily: look.fontFamily, fontSize: parseFloat(look.fontSize) * scale });
-  }, [table, r, c, scale, show.theme]);
-  useLayoutEffect(() => { const el = ref.current; if (el) { el.style.height = '0'; el.style.height = `${el.scrollHeight}px`; } });
-  useEffect(() => { const el = ref.current; if (place && el && document.activeElement !== el) { el.focus({ preventScroll: true }); el.select(); } }, [place]);
+    const cell = document.querySelector<HTMLElement>(`.canvas [data-item="${table.id}"] [data-cell="${key}"]`), frame = cell?.closest('.canvas-frame'); if (!cell || !frame) return;
+    const a = cell.getBoundingClientRect(), b = frame.getBoundingClientRect(), look = getComputedStyle(cell); setPlace({ left: a.left - b.left, top: a.top - b.top, width: a.width / scale, minHeight: a.height / scale, transform: `scale(${scale})`, color: look.color, background: look.backgroundColor !== 'rgba(0, 0, 0, 0)' ? look.backgroundColor : getComputedStyle(cell.parentElement!).backgroundColor === 'rgba(0, 0, 0, 0)' ? getComputedStyle(cell.closest('.slide')!).backgroundColor : getComputedStyle(cell.parentElement!).backgroundColor, textAlign: look.textAlign as CSSProperties['textAlign'], alignContent: { top: 'start', bottom: 'end' }[look.verticalAlign] ?? 'center', fontFamily: look.fontFamily, fontSize: look.fontSize });
+  }, [table, key, scale, theme]);
+  useEffect(() => {
+    if (!editor || !place || desk.cellWords === editor) return; desk.cellWords = editor; /* Letters can only wait at a cursor. */ if (editor.isEmpty) editor.commands.setTextSelection(1); else editor.commands.selectAll(); editor.view.focus();
+    // An empty cell of a heading is written in the letters of the heading.
+    const ready = () => { const { state, view } = editor, { b, i, u, s: struck } = looks.current; if (state.doc.textContent || state.storedMarks || !(state.selection as TextSelection).$cursor) return; const marks = [b && 'bold', i && 'italic', u && 'underline', struck && 'strike'].flatMap((k) => (k ? [state.schema.marks[k]!.create()] : [])); if (marks.length) view.dispatch(state.tr.setStoredMarks(marks)); };
+    ready(); editor.on('transaction', ready); editor.on('selectionUpdate', () => desk.tell()); editor.on('update', () => desk.tell()); desk.tell();
+  }, [editor, place]);
+  useEffect(() => () => { desk.cellWords = null; }, [desk]);
   // Cells that went into a joined one are passed over.
-  const go = (n: number) => { const w = table.cols.length, gone = (k: number) => { const y = Math.floor(k / w), x = k % w, j = y < table.rows.length && joinAt(table, y, x); return !!j && (j[0] !== y || j[1] !== x); }; let at = r * w + c + n; while (at >= 0 && gone(at)) at += n; if (at < 0) return; save(); if (at >= w * table.rows.length) desk.deck.addLine(s.id, table.id, 'rows', table.rows.length - 1); desk.editCell(table.id, Math.floor(at / w), at % w); };
-  return <textarea ref={ref} className="cell-edit" aria-label={t('Row {r}, column {c}', { r: r + 1, c: c + 1 })} value={text} style={{ ...place, visibility: place ? undefined : 'hidden', padding: `${5 * scale}px ${10 * scale}px` }} onChange={(e) => setText(e.target.value)} onPointerDown={(e) => { e.stopPropagation(); if (e.button) return; if (!e.shiftKey) desk.reachTo(r, c); chooseCells(desk, table.id); }} onDoubleClick={(e) => e.stopPropagation()}
-    onKeyDown={(e) => { e.stopPropagation(); const l = e.key.toLowerCase(); if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && 'biuler'.includes(l) && l.length === 1) { e.preventDefault(); if (l === 'b' || l === 'i' || l === 'u') desk.mark(l); else desk.para({ align: ({ l: undefined, e: 'center', r: 'right' } as const)[l as 'l'] }); } else if (e.key === 'Tab') { e.preventDefault(); go(e.shiftKey ? -1 : 1); } else if (e.key === 'Escape') { e.preventDefault(); desk.done(); document.querySelector<HTMLElement>('.canvas-focus')?.focus({ preventScroll: true }); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); go(table.cols.length); } }} />;
+  const go = (n: number) => { const w = table.cols.length, gone = (k: number) => { const y = Math.floor(k / w), x = k % w, j = y < table.rows.length && joinAt(table, y, x); return !!j && (j[0] !== y || j[1] !== x); }; let at = r * w + c + n; while (at >= 0 && gone(at)) at += n; if (at < 0) return; save(); written.current = null; if (at >= w * table.rows.length) desk.deck.addLine(s.id, table.id, 'rows', table.rows.length - 1); desk.editCell(table.id, Math.floor(at / w), at % w); };
+  act.current = (e) => {
+    const l = e.key.toLowerCase(), ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+    if (ctrl && !e.shiftKey && l.length === 1 && 'biuler'.includes(l)) { if (l === 'b' || l === 'i' || l === 'u') desk.mark(l); else desk.para({ align: ({ l: undefined, e: 'center', r: 'right' } as const)[l as 'l'] }); }
+    else if (e.key === 'Tab') go(e.shiftKey ? -1 : 1); else if (e.key === 'Enter' && ctrl) go(table.cols.length);
+    else if (e.key === 'Escape') { desk.done(); document.querySelector<HTMLElement>('.canvas-focus')?.focus({ preventScroll: true }); } else return false;
+    e.preventDefault(); return true;
+  };
+  return <div ref={box} className="cell-edit" style={{ ...place, visibility: place ? undefined : 'hidden', '--b0': 0, ...Object.fromEntries(Object.entries(theme.colors).map(([k, v]) => [`--${k}`, v])) } as CSSProperties} onKeyDown={(e) => e.stopPropagation()} onPointerDown={(e) => { e.stopPropagation(); if (e.button) return; if (!e.shiftKey) desk.reachTo(r, c); chooseCells(desk, table.id); }} onDoubleClick={(e) => e.stopPropagation()}><EditorContent editor={editor} /></div>;
 }

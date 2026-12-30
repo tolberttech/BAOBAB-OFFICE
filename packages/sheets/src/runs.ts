@@ -12,18 +12,20 @@ export const PART_KEYS = ['b', 'i', 'u', 's', 'color', 'size', 'font', 'up'] as 
 const MOST = 400, USUAL = { color: undefined, size: 11, font: 'Calibri' };
 
 const signOf = (text: string) => { let h = 2166136261; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619); return `${text.length}.${(h >>> 0).toString(36)}`; };
-function cleanLook(raw: unknown): PartLook {
+/** Presentations also name colours by their place in the theme. A sheet has none of those, so they do not get into one. */
+const SLOT = /^([dl][kt][12]|a[1-6])$/;
+function cleanLook(raw: unknown, slots = false): PartLook {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>, out: PartLook = {};
   for (const k of ['b', 'i', 'u', 's'] as const) if (o[k] === 0 || o[k] === 1) out[k] = o[k];
-  if (typeof o.color === 'string' && /^#[0-9a-f]{6}$/i.test(o.color)) out.color = o.color.toLowerCase();
+  if (typeof o.color === 'string' && /^#[0-9a-f]{6}$/i.test(o.color)) out.color = o.color.toLowerCase(); else if (slots && typeof o.color === 'string' && SLOT.test(o.color)) out.color = o.color;
   if (typeof o.size === 'number' && o.size >= 4 && o.size <= 96) out.size = o.size;
   if (typeof o.font === 'string' && /^[\p{L}\p{N} _-]{1,60}$/u.test(o.font)) out.font = o.font;
   if (o.up === 1 || o.up === -1) out.up = o.up; return out;
 }
-export function cleanRuns(raw: unknown): Runs | undefined {
+export function cleanRuns(raw: unknown, slots = false): Runs | undefined {
   const o = raw as Partial<Runs> | null; if (!o || typeof o !== 'object' || typeof o.of !== 'string' || !/^\d{1,5}\.[0-9a-z]{1,7}$/.test(o.of) || !Array.isArray(o.at)) return undefined;
   const at: Runs['at'] = []; let end = 0;
-  for (const p of o.at.slice(0, MOST)) { if (!Array.isArray(p)) continue; const [a, b] = p, look = cleanLook(p[2]); if (Number.isInteger(a) && Number.isInteger(b) && a >= end && b > a && b <= 32_767 && Object.keys(look).length) { at.push([a, b, look]); end = b; } }
+  for (const p of o.at.slice(0, MOST)) { if (!Array.isArray(p)) continue; const [a, b] = p, look = cleanLook(p[2], slots); if (Number.isInteger(a) && Number.isInteger(b) && a >= end && b > a && b <= 32_767 && Object.keys(look).length) { at.push([a, b, look]); end = b; } }
   return at.length ? { of: o.of, at } : undefined;
 }
 
@@ -32,10 +34,10 @@ const spread = (runs: Runs | undefined, text: string): PartLook[] => { const out
 function gather(text: string, looks: PartLook[], own: Style): Runs | undefined {
   const at: Runs['at'] = [], seen = new Map<PartLook, [string, PartLook]>(); let last = '';
   looks.forEach((l, i) => {
-    let y = seen.get(l); if (!y) { const c = cleanLook(l); for (const k of ['b', 'i', 'u', 's'] as const) if (c[k] !== undefined && c[k] === (own[k] ?? 0)) delete c[k]; for (const k of ['color', 'size', 'font'] as const) if (c[k] !== undefined && c[k] === (own[k] ?? USUAL[k])) delete c[k]; seen.set(l, y = [JSON.stringify(c), c]); }
+    let y = seen.get(l); if (!y) { const c = cleanLook(l, true); for (const k of ['b', 'i', 'u', 's'] as const) if (c[k] !== undefined && c[k] === (own[k] ?? 0)) delete c[k]; for (const k of ['color', 'size', 'font'] as const) if (c[k] !== undefined && c[k] === (own[k] ?? USUAL[k])) delete c[k]; seen.set(l, y = [JSON.stringify(c), c]); }
     if (y[0] === last && at.length && at.at(-1)![1] === i) at.at(-1)![1] = i + 1; else if (y[0] !== '{}') at.push([i, i + 1, y[1]]); last = y[0];
   });
-  return cleanRuns({ of: signOf(text), at });
+  return cleanRuns({ of: signOf(text), at }, true);
 }
 /** The text cut into its parts, or nothing when it has one look. */
 export function partsOfText(style: Pick<Style, 'runs'>, text: string): { text: string; look: PartLook }[] | null {
@@ -59,8 +61,13 @@ export function lookAt(style: Style, text: string, from: number, to: number): St
   const list = spread(style.runs, text).slice(from, Math.max(from + 1, to)), out: Record<string, unknown> = { ...style }; for (const k of PART_KEYS) { const first = list[0]?.[k], same = list.every((l) => l[k] === first); if (!same) delete out[k]; else if (first !== undefined) { if (first) out[k] = first; else delete out[k]; } } return out;
 }
 /** The whole cell gets a look: its parts lose what they had of it. */
-export function without(runs: Runs | undefined, keys: string[]): Runs | undefined { return runs && keys.some((k) => (PART_KEYS as readonly string[]).includes(k)) ? cleanRuns({ of: runs.of, at: runs.at.map(([a, b, l]) => [a, b, Object.fromEntries(Object.entries(l).filter(([k]) => !keys.includes(k)))]) }) : runs; }
+export function without(runs: Runs | undefined, keys: string[]): Runs | undefined { return runs && keys.some((k) => (PART_KEYS as readonly string[]).includes(k)) ? cleanRuns({ of: runs.of, at: runs.at.map(([a, b, l]) => [a, b, Object.fromEntries(Object.entries(l).filter(([k]) => !keys.includes(k)))]) }, true) : runs; }
 /** The parts of a text that a file says one after the other, each with its full look. */
 export function runsFrom(parts: { text: string; look: PartLook | null }[], own: Style): Runs | undefined {
   const text = parts.map((p) => p.text).join(''); return gather(text, parts.flatMap(({ text: x, look }) => { const l = look && { b: 0, i: 0, u: 0, s: 0, ...(own.color ? { color: '#000000' } : {}), ...look } as PartLook; return Array<PartLook>(x.length).fill(l ?? {}); }), own);
+}
+/** Texts put one after the other, with a sign between them. */
+export function chained(list: { text: string; runs: Runs | undefined }[], between: string): Runs | undefined {
+  let from = 0; const at: Runs['at'] = [], text = list.map((x) => x.text).join(between);
+  for (const x of list) { if (x.runs?.of === signOf(x.text)) for (const [a, b, l] of x.runs.at) at.push([a + from, b + from, l]); from += x.text.length + between.length; } return cleanRuns({ of: signOf(text), at }, true);
 }

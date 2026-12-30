@@ -19,7 +19,7 @@ export class SlideDesk {
   /** The slides chosen on the left; the last one is on the stage. */
   picked: string[] = []; sel: string[] = []; editing: string | null = null; cell: { id: string; r: number; c: number } | null = null; /** The cell at the other end, when several are chosen. */ cellTo: { r: number; c: number } | null = null; cropping: string | null = null; /** A thing whose way is being drawn. */ drawing: string | null = null;
   /** Where the person clicked to start writing, so that the cursor goes there. */
-  point: { x: number; y: number } | null = null; editor: Editor | null = null;
+  point: { x: number; y: number } | null = null; editor: Editor | null = null; /** The words of the open cell of a table. */ cellWords: Editor | null = null;
   private listeners = new Set<() => void>(); private version = 0; private lastIndex = 0; private off: () => void;
   onClaim: (file: string, asset: string) => void = () => {};
 
@@ -82,6 +82,16 @@ export class SlideDesk {
     return { i, area: this.deck.whole(i, [Math.min(y.r, z.r), Math.min(y.c, z.c), Math.min(i.rows.length - 1, Math.max(y.r, z.r)), Math.min(i.cols.length - 1, Math.max(y.c, z.c))]), all: false };
   }
   get tableLook(): CellLook | null { const x = this.table, s = this.s; return x && s ? cellLook(x.i, x.area[0], x.area[1], s, this.deck.read().theme) : null; }
+  /** Some of the words in the open cell, but not all of them: a look is then for these alone. */
+  private get letters(): Editor | null { const e = this.cellWords; if (!e || e.isDestroyed || !this.cell || this.cellTo) return null; const { from, to } = e.state.selection, s = e.state.doc.textBetween(from, to), all = e.state.doc.textContent; return s && s.length < all.length ? e : null; }
+  /** How the chosen words of a cell look, or the whole cell. */
+  get cellLook(): CellLook | null { const l = this.tableLook, e = this.letters; if (!l || !e) return l; const a = e.getAttributes('look'); return { ...l, b: e.isActive('bold'), i: e.isActive('italic'), u: e.isActive('underline'), s: e.isActive('strike'), color: a.color ?? l.color, size: a.size ?? l.size, font: a.font ?? l.font }; }
+  /** The words being written follow what is decided for their whole cell. */
+  private follow(part: Record<string, unknown>) {
+    const e = this.cellWords; if (!e || e.isDestroyed) return; const { from, to } = e.state.selection, c = e.chain().selectAll();
+    for (const [k, name] of Object.entries(MARKS)) if (k in part) { if (part[k]) c.setMark(name); else c.unsetMark(name); } for (const k of ['color', 'size', 'font']) if (k in part) c.setMark('look', { [k]: null });
+    c.setTextSelection({ from, to }).setMeta('addToHistory', false).run();
+  }
   clearCells() { this.styleCells({ fill: undefined, color: undefined, b: undefined, i: undefined, u: undefined, s: undefined, size: undefined, font: undefined, align: undefined, v: undefined }); this.edge('all', undefined); }
   /** Lines for the chosen cells. */
   edge(where: Edges, line: Edge | 'none' | undefined) { const x = this.table, s = this.s; if (x && s) this.deck.edgeCells(s.id, x.i.id, x.area, where, line); }
@@ -89,6 +99,7 @@ export class SlideDesk {
   styleCells(part: { [K in keyof CellStyle]?: CellStyle[K] | undefined }) {
     const x = this.table, s = this.s; if (!x || !s) return;
     this.deck.run(() => { if (x.all && part.size) { this.deck.setItems(s.id, { [x.i.id]: { size: part.size } }); part = { ...part, size: undefined }; } this.deck.styleCells(s.id, x.i.id, x.area, part); });
+    const l = this.tableLook; this.follow({ ...part, ...('b' in part && l ? { b: l.b } : {}) });
   }
   /** Stops writing. The thing stays chosen. */
   done() { const { sel } = this; if (!this.editing && !this.cell && !this.cropping && !this.drawing) return; this.clean(); this.sel = sel; this.tell(); }
@@ -167,6 +178,7 @@ export class SlideDesk {
   }
   private runs(change: (r: Run) => Run) { const s = this.s; if (s) this.deck.run(() => { for (const i of this.textItems) this.deck.setText(s.id, i.id, (t) => t.map((p) => ({ ...p, runs: p.runs.map(change) }))); }); }
   mark(k: RunKey) {
+    const some = this.letters; if (some) { some.chain().focus().toggleMark(MARKS[k]).run(); return; }
     const cell = this.tableLook; if (cell) { this.styleCells(k === 'b' ? { b: cell.b ? 0 : 1 } : { [k]: cell[k] ? undefined : 1 }); return; }
     const now = this.look(), s = this.s; if (!now || !s) return; const on = !now[k];
     if (this.editing && this.editor && !(k === 'b' && usual(this.textItems[0]!, 0, s, this.deck.read().theme).b)) { this.editor.chain().focus().toggleMark(MARKS[k]).run(); return; }
@@ -174,13 +186,14 @@ export class SlideDesk {
   }
   /** Colour, size or font. For a whole shape it is kept once, and for chosen words with those words. */
   dress(part: { color?: Color | null; size?: number | null; font?: string | null }) {
+    const some = this.letters; if (some) { some.chain().focus().setMark('look', part).run(); return; }
     if (this.table) { this.styleCells(Object.fromEntries(Object.entries(part).map(([k, v]) => [k, v ?? undefined]))); return; }
     if (this.editing && this.editor && !this.editor.state.selection.empty) { this.editor.chain().focus().setMark('look', part).run(); return; }
     const [k, v] = Object.entries(part)[0] as ['color' | 'size' | 'font', string | number | null];
     this.deck.run(() => { this.setAll({ [k]: v ?? undefined }, (i) => i.kind === 'shape'); this.runs(({ [k]: _, ...r }) => r); });
     this.editor?.commands.focus();
   }
-  grow(by: 1 | -1) { const now = this.tableLook ?? this.look(); if (now) { const steps = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 88, 96, 120, 160, 200], next = by > 0 ? steps.find((x) => x > now.size) : steps.findLast((x) => x < now.size); if (next) this.dress({ size: next }); } }
+  grow(by: 1 | -1) { const now = this.cellLook ?? this.look(); if (now) { const steps = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 88, 96, 120, 160, 200], next = by > 0 ? steps.find((x) => x > now.size) : steps.findLast((x) => x < now.size); if (next) this.dress({ size: next }); } }
   para(part: Partial<Record<keyof Omit<Para, 'runs'>, unknown>>) {
     if (this.table) { if ('align' in part) this.styleCells({ align: part.align as CellStyle['align'] }); return; }
     if (this.editing && this.editor) { this.editor.chain().focus().updateAttributes('paragraph', Object.fromEntries(Object.entries(part).map(([k, v]) => [k, v ?? null]))).run(); return; }

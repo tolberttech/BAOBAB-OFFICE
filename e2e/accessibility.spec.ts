@@ -24,7 +24,7 @@ async function scan(page: Page, screen: string) {
     // The grips of the ruler are as small as in Word. The rule allows that where the same can be done with large controls, which is the window for indents and tab stops.
     const ruler = (id: string, target: string) => id === 'target-size' && document.querySelector(target)?.closest('.ruler');
     // A cell of a table is as large as the slide shows it. The zoom at the foot makes it larger.
-    const cell = (id: string, target: string) => id === 'target-size' && document.querySelector(target)?.matches('.cell-edit');
+    const cell = (id: string, target: string) => id === 'target-size' && document.querySelector(target)?.matches('.cell-words');
     return violations.map((v) => ({ ...v, nodes: v.nodes.filter((n) => !caret(v.id, n.target.join(' ')) && !initials(v.id, n.target.join(' ')) && !glued(v.id, n.target.join(' ')) && !cut(v.id, n.target.join(' ')) && !away(v.id, n.target.join(' ')) && !ruler(v.id, n.target.join(' ')) && !cell(v.id, n.target.join(' '))) })).filter((v) => v.nodes.length).map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
   });
   expect(found, screen).toEqual([]);

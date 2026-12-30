@@ -6,6 +6,23 @@ import { cleanShape, DEFAULT_FONT, lineIn, quoteSheet, type Shape } from '../mod
 const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const solid = (c: string | undefined) => (c ? `<a:solidFill><a:srgbClr val="${c.slice(1).toUpperCase()}"/></a:solidFill>` : '<a:noFill/>');
 
+/** The parts of a group, each where it stands on the sheet: `at` is its box before it is turned about its middle. */
+export interface PartOfGroup { el: El; at: { x: number; y: number; w: number; h: number }; how: { turn: number; flipH: boolean; flipV: boolean } }
+export function ungroup(g: El, box: PartOfGroup['at'], out: PartOfGroup[] = [], outer?: PartOfGroup['how']): PartOfGroup[] {
+  const f = child(child(g, 'grpSpPr'), 'xfrm'), num = (e: El | undefined, k: string) => Number(e?.attrs[k] ?? 0) || 0, yes = (v?: string) => v === '1' || v === 'true', own = { turn: num(f, 'rot') / 60_000, flipH: yes(f?.attrs.flipH), flipV: yes(f?.attrs.flipV) };
+  // On the sheet the anchor of a group that lies on its side has width and height the other way round, as for a shape.
+  if (!outer && onItsSide(((own.turn % 360) + 360) % 360)) box = { x: box.x + (box.w - box.h) / 2, y: box.y + (box.h - box.w) / 2, w: box.h, h: box.w };
+  const how = outer ?? own, mirrored = how.flipH !== how.flipV, inner = child(f, 'chExt'), from = child(f, 'chOff'), a = (how.turn * Math.PI) / 180, mx = box.x + box.w / 2, my = box.y + box.h / 2, kx = box.w / (num(inner, 'cx') || 1), ky = box.h / (num(inner, 'cy') || 1);
+  for (const el of g.children) {
+    if (!/^(sp|cxnSp|pic|grpSp|graphicFrame)$/.test(el.name)) continue; const x = child(el, 'xfrm') ?? child(child(el, 'spPr') ?? child(el, 'grpSpPr'), 'xfrm'), off = child(x, 'off'), ext = child(x, 'ext'), w = num(ext, 'cx') * kx, h = num(ext, 'cy') * ky;
+    // From the middle of the group: first mirrored, then turned.
+    const dx = (num(off, 'x') - num(from, 'x')) * kx + w / 2 - box.w / 2, dy = (num(off, 'y') - num(from, 'y')) * ky + h / 2 - box.h / 2, ax = how.flipH ? -dx : dx, ay = how.flipV ? -dy : dy, cx = mx + ax * Math.cos(a) - ay * Math.sin(a), cy = my + ax * Math.sin(a) + ay * Math.cos(a), turn = num(x, 'rot') / 60_000;
+    const part: PartOfGroup = { el, at: { x: cx - w / 2, y: cy - h / 2, w, h }, how: { turn: how.turn + (mirrored ? -turn : turn), flipH: how.flipH !== yes(x?.attrs.flipH), flipV: how.flipV !== yes(x?.attrs.flipV) } };
+    if (el.name === 'grpSp') { if (out.length < 500) ungroup(el, part.at, out, part.how); } else out.push(part);
+  }
+  return out;
+}
+
 /** The box of a line without the room around it. */
 const lineBox = (x: Shape) => { const [a, b, c, d] = lineIn(x.way!, x.w, x.h); return { x: x.x + a, y: x.y + Math.min(b, d), w: c - a, h: Math.abs(d - b) }; };
 /** Where Excel says that a shape stands. One that lies more on its side than not has its width and height the other way round there. */
@@ -45,21 +62,27 @@ function colorIn(e: El | undefined, theme: string[]): string | undefined {
 }
 
 /** Nothing when it is no shape Baobab can show. `lost` says whether some of its look was left out. */
-export function readShape(sp: El, at: { x: number; y: number; w: number; h: number }, theme: string[]): { shape: Omit<Shape, 'id'>; lost: boolean } | null {
+export function readShape(sp: El, at: { x: number; y: number; w: number; h: number }, theme: string[], /** For a part of a group: how it stands in the end. */ how?: PartOfGroup['how']): { shape: Omit<Shape, 'id'>; lost: boolean } | null {
   const pr = child(sp, 'spPr'), style = child(sp, 'style'), preset = child(pr, 'prstGeom')?.attrs.prst ?? '', rod = /^(line|straightConnector1|(bent|curved)Connector\d)$/.test(preset), kind = PRESET_SHAPES[preset] ?? NEAR_SHAPES[preset] ?? (rod ? 'rect' : undefined); if (!pr || !kind) return null;
-  const frame = child(pr, 'xfrm')?.attrs ?? {}, turn = ((Math.round(Number(frame.rot ?? 0) / 60_000) % 360) + 360) % 360, flip = [frame.flipH, frame.flipV].map((v) => v === '1' || v === 'true'), effects = child(pr, 'effectLst')?.children.filter((g) => g.name !== '#text') ?? [];
-  let lost = (!PRESET_SHAPES[preset] && !/^(line|straightConnector1)$/.test(preset)) || (rod ? turn > 0 : flip.some(Boolean)) || !!child(child(pr, 'prstGeom'), 'avLst')?.children.some((g) => g.name === 'gd') || effects.some((g) => g.name !== 'outerShdw');
+  const frame = child(pr, 'xfrm')?.attrs ?? {}, turn = ((Math.round(how ? how.turn : Number(frame.rot ?? 0) / 60_000) % 360) + 360) % 360, flip = how ? [how.flipH, how.flipV] : [frame.flipH, frame.flipV].map((v) => v === '1' || v === 'true'), effects = child(pr, 'effectLst')?.children.filter((g) => g.name !== '#text') ?? [];
+  let lost = (!PRESET_SHAPES[preset] && !/^(line|straightConnector1)$/.test(preset)) || (!rod && flip.some(Boolean)) || !!child(child(pr, 'prstGeom'), 'avLst')?.children.some((g) => g.name === 'gd') || effects.some((g) => g.name !== 'outerShdw');
   const paint = (e: El | undefined, ref: string): string | undefined => { if (child(e, 'noFill')) return undefined; const own = colorIn(child(e, 'solidFill'), theme); if (own) return own; const grad = child(e, 'gradFill'); if (grad) { lost = true; return colorIn(find(grad, 'gs'), theme); } const r = child(style, ref); return r && r.attrs.idx !== '0' ? colorIn(r, theme) : undefined; };
   const ln = child(pr, 'ln'), body = child(sp, 'txBody'), box = child(child(sp, 'nvSpPr'), 'cNvSpPr')?.attrs.txBox === '1', ps = all(body, 'p'), runs = ps.flatMap((p) => p.children.filter((r) => r.name === 'r' || r.name === 'fld')), looks = runs.map((r) => { const l = child(r, 'rPr'); return { size: Number(l?.attrs.sz ?? 1100) / 100, b: l?.attrs.b === '1', i: l?.attrs.i === '1', color: colorIn(child(l, 'solidFill'), theme), font: cleanFont(child(l, 'latin')?.attrs.typeface) ?? undefined }; }), first = looks[0];
   if (looks.some((l) => JSON.stringify(l) !== JSON.stringify(first))) lost = true;
   const text = ps.map((p) => p.children.map((r) => (r.name === 'br' ? '\n' : r.name === 'r' || r.name === 'fld' ? said(child(r, 't')) : '')).join('')).join('\n'), link = /^(?:(.+)!)?\$?([A-Z]+)\$?(\d+)$/.exec(sp.attrs.textlink ?? '');
   const shadow = effects.some((g) => g.name === 'outerShdw') ? 1 : undefined, dashed = child(ln, 'prstDash')?.attrs.val ?? 'solid', dash = dashed === 'solid' ? undefined : /dot$/i.test(dashed) && !/dash/i.test(dashed) ? 'dot' : 'dash', lineW = Number(ln?.attrs.w ?? 12700) / 12700, line = paint(ln, 'lnRef');
+  if (rod && turn) {
+    // A turned line is a line between two other places.
+    if (!how && onItsSide(turn)) at = { x: at.x + (at.w - at.h) / 2, y: at.y + (at.h - at.w) / 2, w: at.h, h: at.w };
+    const a = (turn * Math.PI) / 180, dx = (at.w / 2) * (flip[0] ? 1 : -1), dy = (at.h / 2) * (flip[1] ? 1 : -1), x = dx * Math.cos(a) - dy * Math.sin(a), y = dx * Math.sin(a) + dy * Math.cos(a);
+    at = { x: at.x + at.w / 2 - Math.abs(x), y: at.y + at.h / 2 - Math.abs(y), w: 2 * Math.abs(x), h: 2 * Math.abs(y) }; flip[0] = x > 0.01; flip[1] = y > 0.01;
+  }
   if (rod) {
     // A line gets room around it, so that it can be taken hold of.
     if (!line) return null; const flat = at.h < 8, tall = !flat && at.w < 8, way = flat ? 'flat' : tall ? 'tall' : flip[0] !== flip[1] ? 'up' : 'down', back = tall ? flip[1] : flip[0], tip = (n: string) => ((child(ln, n)?.attrs.type ?? 'none') === 'none' ? undefined : 1), [a, b] = back ? ['tailEnd', 'headEnd'] : ['headEnd', 'tailEnd'];
     return { shape: cleanShape({ x: Math.max(0, tall ? at.x + at.w / 2 - 8 : at.x), y: Math.max(0, flat ? at.y + at.h / 2 - 8 : at.y), w: tall ? 16 : at.w, h: flat ? 16 : at.h, way, line, lineW, dash, shadow, start: tip(a!), end: tip(b!) }), lost };
   }
-  if (onItsSide(turn)) at = { x: Math.max(0, at.x + (at.w - at.h) / 2), y: Math.max(0, at.y + (at.h - at.w) / 2), w: at.h, h: at.w };
+  if (!how && onItsSide(turn)) at = { x: Math.max(0, at.x + (at.w - at.h) / 2), y: Math.max(0, at.y + (at.h - at.w) / 2), w: at.h, h: at.w };
   const shape = cleanShape({ ...at, turn, shadow, dash, shape: kind, text, ...(link ? { cell: `${link[1] ? `${link[1]}!` : ''}${link[2]}${link[3]}` } : {}), box: box ? 1 : undefined, fill: paint(pr, 'fillRef'), line, lineW, size: first?.size, b: first?.b ? 1 : undefined, i: first?.i ? 1 : undefined, color: first?.color ?? colorIn(child(style, 'fontRef'), theme), font: first?.font === DEFAULT_FONT ? undefined : first?.font, align: ({ ctr: 'center', r: 'right' } as Record<string, string>)[child(ps[0], 'pPr')?.attrs.algn ?? ''], v: ({ ctr: 'middle', b: 'bottom' } as Record<string, string>)[child(body, 'bodyPr')?.attrs.anchor ?? ''] });
   return { shape, lost };
 }

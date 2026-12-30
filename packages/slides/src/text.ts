@@ -3,7 +3,8 @@ import * as Y from 'yjs';
 import { cleanItem, cleanPara, itemWords, type Item, type Para, type Run } from './model.ts';
 
 const ATTRS = ['align', 'level', 'list', 'line', 'before', 'after'] as const;
-const marks = (r: Run) => { const { color, size, font } = r; return { ...(r.b ? { bold: {} } : {}), ...(r.i ? { italic: {} } : {}), ...(r.u ? { underline: {} } : {}), ...(r.s ? { strike: {} } : {}), ...(color || size || font ? { look: { color: color ?? null, size: size ?? null, font: font ?? null } } : {}), ...(r.link ? { link: { href: r.link } } : {}) }; };
+/** The look of some words as the editor names it. */
+export const wordMarks = (r: Run) => { const { color, size, font } = r; return { ...(r.b ? { bold: {} } : {}), ...(r.i ? { italic: {} } : {}), ...(r.u ? { underline: {} } : {}), ...(r.s ? { strike: {} } : {}), ...(color || size || font ? { look: { color: color ?? null, size: size ?? null, font: font ?? null } } : {}), ...(r.link ? { link: { href: r.link } } : {}) }; };
 
 export function writeText(f: Y.XmlFragment, text: Para[]) {
   // A new part has no document yet, and nothing in it.
@@ -16,7 +17,7 @@ export function writeText(f: Y.XmlFragment, text: Para[]) {
       if (i) { parts.push(new Y.XmlElement('hardBreak')); now = null; }
       if (!x) return;
       if (!now) { now = new Y.XmlText(); at = 0; parts.push(now); }
-      now.insert(at, x, marks(r)); at += x.length;
+      now.insert(at, x, wordMarks(r)); at += x.length;
     });
     e.insert(0, parts);
     return e;

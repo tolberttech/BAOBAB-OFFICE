@@ -6,7 +6,8 @@ import { strFromU8, unzipSync } from 'fflate';
 import { imageType, mediaType, NEAR_SHAPES as CLOSE, PRESET_SHAPES as NAMES, safeLink, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
 import { readChart } from '@baobab/sheets/xlsx';
-import { cellLook, type CellStyle, joinAt, type Join, cleanItem, cleanPresentation, hexOf, isOwn, LAYOUTS, LINE, MAX_OWN, newId, plain, SLOTS, THEMES, TRANSITIONS, usual, type Align, type Color, type DiagramItem, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type Slide, type Slot, type Theme } from '../model.ts';
+import { runsFrom, type PartLook } from '@baobab/sheets/runs';
+import { cellLook, letterLook, type CellStyle, joinAt, type Join, cleanItem, cleanPresentation, hexOf, isOwn, LAYOUTS, LINE, MAX_OWN, newId, plain, SLOTS, THEMES, TRANSITIONS, usual, type Align, type Color, type DiagramItem, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type Slide, type Slot, type Theme } from '../model.ts';
 import { partsOf } from '../diagram.ts';
 import { changedMasters, masterId, type MasterPage } from '../masters.ts';
 import { readTiming } from './timing.ts';
@@ -25,7 +26,7 @@ const WARNINGS = {
   smartart: 'SmartArt became ordinary shapes and text.',
   charts: 'Some charts are of a kind Baobab Slides cannot draw. They were left out.',
   chartStyle: 'Charts keep their numbers and kind, but not their colours and fonts.',
-  tableLook: 'Tables keep their words, their lines and one look for each cell. A ready-made style that Baobab does not have becomes that of the theme.',
+  tableLook: 'Tables keep their words with their looks, their lines and one alignment for each cell. A ready-made style that Baobab does not have becomes that of the theme.',
   objects: 'Embedded files and equations were left out, or became pictures.',
   background: 'Some backgrounds with a pattern became one colour.',
   macros: 'Macros were left out.',
@@ -368,7 +369,9 @@ class Reader {
     const out: Record<string, CellStyle> = {}, back = [p, o.layout, o.master].map((x) => x && this.back(x)).find(Boolean), slide: Pick<Slide, 'bg' | 'blend'> = {}; if (back) { const b = this.both(back); slide.bg = b.color; if (b.blend) slide.blend = b.blend; }
     let lost = !known;
     trs.forEach((tr, r) => all(tr, 'tc').forEach((tc, c) => {
-      const tp = child(tc, 'tcPr'), ps = all(child(tc, 'txBody'), 'p'), looks = ps.flatMap((q) => { const under = this.look(child(q, 'pPr'), p), rs = all(q, 'r').filter((x) => textOf(child(x, 't') ?? x)); return rs.map((x) => ({ ...under, ...this.look(child(x, 'rPr'), p) })); }), l = looks[0] ?? { ...this.look(child(ps[0], 'pPr'), p), ...this.look(child(ps[0], 'endParaRPr'), p) }, x: CellStyle = {}, was = cellLook(table, r, c, slide, this.theme);
+      const tp = child(tc, 'tcPr'), ps = all(child(tc, 'txBody'), 'p'), looks = ps.flatMap((q) => { const under = this.look(child(q, 'pPr'), p), rs = all(q, 'r').filter((x) => textOf(child(x, 't') ?? x)); return rs.map((x) => ({ ...under, ...this.look(child(x, 'rPr'), p), long: textOf(child(x, 't') ?? x).length })); }), long = new Map<string, number>(), same = (y: TextLook) => JSON.stringify([y.b, y.i, y.u, y.s, y.size, y.font, y.color?.hex]);
+      // The look of most of the letters is that of the cell; the other words say how they differ.
+      for (const y of looks) long.set(same(y), (long.get(same(y)) ?? 0) + y.long); const l: TextLook = [...looks].sort((a, b) => long.get(same(b))! - long.get(same(a))!)[0] ?? { ...this.look(child(ps[0], 'pPr'), p), ...this.look(child(ps[0], 'endParaRPr'), p) }, x: CellStyle = {}, was = cellLook(table, r, c, slide, this.theme);
       const f = this.fill(tp, p), hex = (k: Color | undefined) => k && hexOf(k, this.theme); if (f ? f.hex !== hex(was.fill) : was.fill && f === null) x.fill = f ? this.use(f) : 'none';
       const now = cellLook({ ...table, styles: { [`${r}:${c}`]: x } }, r, c, slide, this.theme); if (l.color && l.color.hex !== hex(now.color)) x.color = this.use(l.color);
       if (l.b !== undefined && l.b !== now.b) x.b = l.b ? 1 : 0; if (l.i) x.i = 1; if (l.u) x.u = 1; if (l.s) x.s = 1; if (l.size && l.size !== size) x.size = l.size; if (l.font && l.font !== this.theme.body) x.font = l.font; if (l.align && l.align !== 'left') x.align = l.align;
@@ -378,8 +381,12 @@ class Reader {
         const ln = here ? child(tp, name) : undefined, ink = this.fill(ln, p), w = ln?.attrs.w ? px(ln.attrs.w) : 1.33, dash = val(ln, 'prstDash') ?? 'solid', kind = /dot$/i.test(dash) && !/dash/i.test(dash) ? 'dot' as const : dash === 'solid' ? undefined : 'dash' as const;
         if (ink === null ? usual : ink && !(usual && !kind && ink.hex === hex(usual.color) && Math.abs(w - usual.w) < 0.1 && Math.round(ink.clear) === (usual.clear ?? 0))) x[key] = ink ? { color: this.use(ink), w: near(w), ...(Math.round(ink.clear) ? { clear: Math.round(ink.clear) } : {}), ...(kind ? { dash: kind } : {}) } : 'none';
       }
+      if (long.size > 1) {
+        const full = cellLook({ ...table, styles: { [`${r}:${c}`]: x } }, r, c, slide, this.theme), parts = ps.flatMap((q, n): { text: string; look: PartLook | null }[] => { const under = this.look(child(q, 'pPr'), p); return [...(n ? [{ text: '\n', look: null }] : []), ...q.children.flatMap((v): { text: string; look: PartLook | null }[] => { if (v.name === 'br') return [{ text: '\n', look: null }]; if (v.name !== 'r' && v.name !== 'fld') return []; const y: TextLook = { ...under, ...this.look(child(v, 'rPr'), p) }; return [{ text: textOf(child(v, 't') ?? v), look: { b: (y.b ?? now.b) ? 1 as const : 0 as const, i: y.i ? 1 as const : 0 as const, u: y.u ? 1 as const : 0 as const, s: y.s ? 1 as const : 0 as const, color: y.color ? this.use(y.color) : now.color, size: y.size ?? size, font: y.font ?? this.theme.body } }]; })]; });
+        const runs = runsFrom(parts, letterLook(full)); if (runs) x.runs = runs;
+      }
       if (Object.keys(x).length) out[`${r}:${c}`] = x;
-      const same = (y: TextLook) => JSON.stringify([y.b, y.i, y.u, y.s, y.size, y.font, y.color?.hex, y.align]); if (looks.some((y) => same(y) !== same(l))) lost = true;
+      if (looks.some((y) => (y.align ?? 'left') !== (l.align ?? 'left'))) lost = true;
     }));
     if (lost && !this.ours) this.warn('tableLook'); return out;
   }
