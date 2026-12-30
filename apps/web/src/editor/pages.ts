@@ -18,7 +18,9 @@ export function drawEdge(into: HTMLElement, words: string, logo: Logo | null, ma
 }
 /** What stands at the edges of a page. */
 interface Edges { head: Zones; foot: Zones; number: number }
-interface Gap { pos: number; kind: 'block' | 'line' | 'row'; before: Edges; after: Edges; /** Height of the text on the page that ends, its margin below, and the margin above on the next, in pixels. */ room: number; foot: number; head: number; logo: Logo | null; /** The height of the page that begins, and its paper. */ sheet: number; paper: string }
+interface Gap { pos: number; kind: 'block' | 'line' | 'row'; before: Edges; after: Edges; /** Height of the text on the page that ends, its margin below, and the margin above on the next, in pixels. */ room: number; foot: number; head: number; logo: Logo | null; /** The height of the page that begins, and its paper. */ sheet: number; paper: string; /** The heading of a table that goes on, to notice when it changes. */ heading?: string; /** How many columns that table has. */ wide?: number }
+/** The rows of that heading as they stand in the text. */
+const headings = new WeakMap<Gap, HTMLElement[]>();
 /** `starts` are the places where the pages after the first begin, `notes` how far down each footnote stands. */
 export interface PageInfo { count: number; starts: number[]; notes: { top: number; first: boolean }[]; last: Edges; first: Edges }
 
@@ -39,18 +41,25 @@ function draw(g: Gap): HTMLElement {
     const d = document.createElement('div'); d.className = name; d.style.height = `${height}px`; if (words?.some(Boolean)) { const line = document.createElement('div'); line.className = 'edge'; for (const s of words) { const x = document.createElement('span'); drawEdge(x, s, g.logo, height); line.append(x); } d.append(line); } all.append(d);
   };
   box.className = 'page-gap'; box.contentEditable = 'false'; box.setAttribute('aria-hidden', 'true'); part('gap-foot', g.foot, g.before.foot); part('gap-band', BAND); part('gap-head', g.head, g.after.head); (all.lastElementChild as HTMLElement).dataset.paper = g.paper; box.append(all); box.style.setProperty('--sheet', `${g.sheet}px`); box.dataset.room = String(g.room); box.dataset.edge = String(g.foot + BAND + g.head);
-  if (g.kind !== 'row') return box; const tr = document.createElement('tr'), td = document.createElement('td'); tr.className = 'page-row'; tr.contentEditable = 'false'; td.colSpan = 1000; td.append(box); tr.append(td); return tr;
+  if (g.kind !== 'row') return box; const tr = document.createElement('tr'), td = document.createElement('td'); tr.className = 'page-row'; tr.contentEditable = 'false'; td.colSpan = g.wide ?? 1; /* One more than the table has would make its columns narrower. */ td.append(box); tr.append(td); return tr;
+}
+
+/** A row of the heading once more, only to be seen: it is not in the text, cannot be written in, and has no footnotes to count. */
+function again(row: HTMLElement): HTMLElement {
+  const tr = row.cloneNode(true) as HTMLElement; for (const e of [tr, ...tr.querySelectorAll<HTMLElement>('*')]) { e.removeAttribute('id'); e.removeAttribute('contenteditable'); e.removeAttribute('tabindex'); e.classList.remove('selectedCell', 'ProseMirror-selectednode'); }
+  for (const e of tr.querySelectorAll('.footnote, .column-resize-handle, .collaboration-carets__caret, .collaboration-carets__selection, input, button')) e.remove();
+  tr.classList.add('page-heading'); tr.contentEditable = 'false'; tr.setAttribute('aria-hidden', 'true'); return tr;
 }
 
 export const Pages = Extension.create({
   name: 'pages',
   addProseMirrorPlugins: () => [new Plugin<DecorationSet>({ key, state: { init: () => DecorationSet.empty, apply(tr, old) {
-    const gaps = tr.getMeta(key) as Gap[] | undefined; if (gaps) return DecorationSet.create(tr.doc, gaps.map((g, i) => Decoration.widget(g.pos, () => draw(g), { side: -1, ignoreSelection: true, key: JSON.stringify([i, { ...g, pos: 0 }]) })));
+    const gaps = tr.getMeta(key) as Gap[] | undefined; if (gaps) return DecorationSet.create(tr.doc, gaps.flatMap((g, i) => [Decoration.widget(g.pos, () => draw(g), { side: -2, ignoreSelection: true, key: JSON.stringify([i, { ...g, pos: 0 }]) }), ...(headings.get(g) ?? []).map((row, n) => Decoration.widget(g.pos, () => again(row), { side: -1, ignoreSelection: true, stopEvent: () => true, key: JSON.stringify(['heading', i, n, g.heading]) }))]));
     return tr.docChanged ? old.map(tr.mapping, tr.doc) : old;
   } }, props: { decorations(s) { return this.getState(s); } } })],
 });
 
-interface Unit { pos: number; /** Where a gap goes that puts this on a new page. */ outer: number; node: PmNode; el: HTMLElement; top: number; bottom: number; margin: number; row: boolean; whole: boolean }
+interface Unit { pos: number; /** Where a gap goes that puts this on a new page. */ outer: number; node: PmNode; el: HTMLElement; top: number; bottom: number; margin: number; row: boolean; whole: boolean; /** For a row under the heading of its table: that heading. */ heads?: HTMLElement[]; wide?: number }
 const HEAD = 'heading';
 const shape = (u: Unit) => { let counts = false, picture = false; if (u.node.type.name === 'paragraph') u.node.forEach((c) => { if (c.type.name === 'counter') counts = true; else if (c.type.name === 'image' || c.type.name === 'chart') picture = true; }); return { counts, picture }; };
 /** A heading goes with what follows, a picture with its caption, and a caption with its table. */
@@ -60,7 +69,13 @@ const stays = (a: Unit, b: Unit) => a.node.type.name === HEAD || (shape(b).count
 function unitsOf(view: EditorView, y: (e: HTMLElement) => { top: number; bottom: number }): Unit[] {
   const out: Unit[] = [], add = (node: PmNode, pos: number, outer: number, row = false, whole = false) => { const el = view.nodeDOM(pos); if (el instanceof HTMLElement) out.push({ pos, outer, node, el, ...y(el), margin: row ? 0 : parseFloat(getComputedStyle(el).marginTop) || 0, row, whole }); };
   const visit = (node: PmNode, pos: number, outer: number) => {
-    if (node.type.name === 'table') { let until = 0; node.forEach((r, off, i) => { const at = pos + 1 + off, held = i < until; r.forEach((c) => { until = Math.max(until, i + (Number(c.attrs.rowspan) || 1)); }); if (held && out.length) { const el = view.nodeDOM(at); if (el instanceof HTMLElement) out.at(-1)!.bottom = y(el).bottom; } else add(r, at, i ? at : outer, i > 0); }); return; }
+    if (node.type.name === 'table') {
+      const heads: HTMLElement[] = []; let until = 0, top = true; node.forEach((r, off, i) => { if (!top || i > 3) return; r.forEach((c) => { if (c.type.name !== 'tableHeader' || i + (Number(c.attrs.rowspan) || 1) > node.childCount) top = false; }); const el = top && r.childCount && view.nodeDOM(pos + 1 + off); if (el instanceof HTMLElement) heads.push(el); else top = false; });
+      // Not when a cell reaches from the heading into the rows under it, and not when all of the table is heading.
+      let deep = 0; heads.forEach((_, i) => node.child(i).forEach((c) => { deep = Math.max(deep, i + (Number(c.attrs.rowspan) || 1)); })); const use = heads.length && deep <= heads.length && heads.length < node.childCount;
+      let wide = 0; node.firstChild?.forEach((c) => { wide += Number(c.attrs.colspan) || 1; });
+      node.forEach((r, off, i) => { const at = pos + 1 + off, held = i < until; r.forEach((c) => { until = Math.max(until, i + (Number(c.attrs.rowspan) || 1)); }); if (held && out.length) { const el = view.nodeDOM(at); if (el instanceof HTMLElement) out.at(-1)!.bottom = y(el).bottom; } else { add(r, at, i ? at : outer, i > 0); if (out.at(-1)?.pos === at) out.at(-1)!.wide = wide; if (use && i >= heads.length && out.at(-1)?.pos === at) out.at(-1)!.heads = heads; } }); return;
+    }
     // A box stays in one piece, unless it is nearly as high as a page.
     if (node.type.name === 'textBox') { const el = view.nodeDOM(pos); if (el instanceof HTMLElement && el.offsetHeight < 600) { add(node, pos, outer); return; } }
     // A box of lines or colour around a paragraph is not cut in two either.
@@ -77,17 +92,18 @@ export const canPage = (look: Look) => look.parts.every((p) => p.settings.column
 function plan(view: EditorView, { parts, meta, date, logo }: Look): { gaps: Gap[]; last: Edges; first: Edges; room: number; noteOn: number[] } {
   const dom = view.dom, zoom = zoomOf(dom), base = dom.getBoundingClientRect().top, down = (v: number) => (v - base) / zoom, y = (e: HTMLElement) => { const b = e.getBoundingClientRect(); return { top: down(b.top), bottom: down(b.bottom) }; };
   const units = unitsOf(view, y), marks = [...dom.querySelectorAll('.footnote')].map((e) => down((e.getBoundingClientRect().top + e.getBoundingClientRect().bottom) / 2));
-  let part = 0, start = 0, opened = 0, page = 1; const from = parts[0]!.settings.pageFrom ?? 1, gaps: Gap[] = [], noteOn: number[] = [];
+  let part = 0, start = 0, /** Where the text of the page begins; `start` is higher when a heading is repeated above it. */ begins = 0, opened = 0, page = 1; const from = parts[0]!.settings.pageFrom ?? 1, gaps: Gap[] = [], noteOn: number[] = [];
   const sizes = (p: PartSettings) => ({ room: (paperOf(p)[1] - p.marginTop - p.marginBottom) * MM, foot: p.marginBottom * MM, head: p.marginTop * MM });
   const edges = (): Edges => { const p = parts[part]!.settings, number = page - 1 + from, own = page === opened + 1 && p.firstOwn, even = !own && p.evenOwn && number % 2 === 0; const said = (z: Zones) => z.map((s) => edgeWords(s, { page: String(number), title: meta.title, date })) as Zones; return { head: said(zonesOf(own ? p.firstHeader : even ? p.evenHeader : p.header)), foot: said(footZones(own ? p.firstFooter : even ? p.evenFooter : p.footer, own && !p.firstNumber ? 'none' : even ? otherSide(p.pageNumbers) : p.pageNumbers, p.pageTotal)), number }; };
   const first = edges(); let now = first, size = sizes(parts[0]!.settings);
   const fits = (bottom: number) => { const n = marks.filter((m) => m >= start && m < bottom).length; return bottom - start + (n ? n * NOTE + LINE : 0) <= size.room + 0.5; };
-  const turn = (pos: number, kind: Gap['kind'], at: number, fresh = false) => { for (let n = noteOn.length; n < marks.length && marks[n]! < at; n++) noteOn.push(page); const old = size, before = now; if (fresh) opened = page; page++; now = edges(); size = sizes(parts[part]!.settings); gaps.push({ pos, kind, before, after: now, room: old.room, foot: old.foot, head: size.head, logo, sheet: size.head + size.room + size.foot, paper: paperOf(parts[part]!.settings).join('x') }); start = at; };
-  const over = (i: number) => { let j = i; while (j > 0 && stays(units[j - 1]!, units[j]!) && units[j - 1]!.top - units[j - 1]!.margin > start + 1) j--; const u = units[j]!; turn(u.outer, u.row ? 'row' : 'block', u.top - u.margin); };
+  const turn = (pos: number, kind: Gap['kind'], at: number, fresh = false, { heads, wide }: Partial<Unit> = {}) => { for (let n = noteOn.length; n < marks.length && marks[n]! < at; n++) noteOn.push(page); const old = size, before = now; if (fresh) opened = page; page++; now = edges(); size = sizes(parts[part]!.settings); const high = heads ? heads.reduce((h, e) => { const b = y(e); return h + b.bottom - b.top; }, 0) : 0, repeat = heads && high < size.room / 2;
+    const gap: Gap = { pos, kind, before, after: now, room: old.room, foot: old.foot, head: size.head, logo, sheet: size.head + size.room + size.foot, paper: paperOf(parts[part]!.settings).join('x'), ...(kind === 'row' ? { wide } : {}), ...(repeat ? { heading: heads.map((e) => e.outerHTML).join('') } : {}) }; if (repeat) headings.set(gap, heads); gaps.push(gap); begins = at; start = at - (repeat ? high : 0); };
+  const over = (i: number) => { let j = i; while (j > 0 && stays(units[j - 1]!, units[j]!) && units[j - 1]!.top - units[j - 1]!.margin > begins + 1) j--; const u = units[j]!; turn(u.outer, u.row ? 'row' : 'block', u.top - u.margin, false, u); };
   units.forEach((u, i) => {
     const name = u.node.type.name; if (name === 'pageBreak') { turn(u.pos + u.node.nodeSize, 'block', u.bottom); return; }
     if (name === 'sectionBreak') { part = Math.min(part + 1, parts.length - 1); if (!parts[part]!.here) turn(u.pos + u.node.nodeSize, 'block', u.bottom, true); return; }
-    const atTop = () => u.top - u.margin <= start + 1, aside = u.node.isTextblock ? Math.max(0, ...[...u.el.querySelectorAll<HTMLElement>('.picture:is([data-side=left], [data-side=right])')].map((p) => y(p).bottom)) : 0; if (aside && !fits(aside) && !atTop()) over(i);
+    const atTop = () => u.top - u.margin <= begins + 1, aside = u.node.isTextblock ? Math.max(0, ...[...u.el.querySelectorAll<HTMLElement>('.picture:is([data-side=left], [data-side=right])')].map((p) => y(p).bottom)) : 0; if (aside && !fits(aside) && !atTop()) over(i);
     if (fits(u.bottom)) return;
     if (!u.node.isTextblock || !u.node.content.size || u.whole) { if (!atTop()) over(i); return; }
     // A paragraph goes on across the pages, but no line of it stands alone.

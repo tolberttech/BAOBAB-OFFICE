@@ -51,11 +51,12 @@ function place(hit: string | undefined, title: string, query: string): ReactNode
 
 /** Ctrl+K from anywhere: find a file by any word in it, or start something. */
 export function CommandPalette({ user, onClose, onSignOut, onKeys }: { onKeys: () => void; user: User; onClose: () => void; onSignOut: () => void }) {
-  const [query, setQuery] = useState(''), [found, setFound] = useState<{ q: string; files: FileInfo[] }>({ q: '', files: [] }), [at, setAt] = useState(0), dialog = useRef<HTMLDialogElement>(null), [tools, setTools] = useState<Item[]>([]);
+  const [query, setQuery] = useState(''), [found, setFound] = useState<{ q: string; files: FileInfo[] }>({ q: '', files: [] }), [at, setAt] = useState(0), dialog = useRef<HTMLDialogElement>(null), [tools, setTools] = useState<Item[]>([]), [also, setAlso] = useState(new Map<string, string>());
   useEffect(() => { if (!dialog.current!.open) dialog.current!.showModal(); }, []);
   useEffect(() => {
     if (!/^\/[dspfqnt]\//.test(location.pathname)) return;
-    const timer = setTimeout(() => { try { flushSync(() => listPanels(true)); setTools(toolsHere()); } finally { listPanels(false); } }); return () => clearTimeout(timer);
+    const timer = setTimeout(() => { try { flushSync(() => listPanels(true)); setTools(toolsHere()); } finally { listPanels(false); } });
+    void import('./otherwords.ts').then((m) => setAlso(new Map(Object.entries(m.OTHER_WORDS).map(([k, v]) => [t(k), v]))), () => {}); return () => clearTimeout(timer);
   }, []);
   useEffect(() => {
     let current = true;
@@ -91,8 +92,8 @@ export function CommandPalette({ user, onClose, onSignOut, onKeys }: { onKeys: (
   // What was found for other words must not be opened by someone who types fast.
   const q = query.trim().toLowerCase(), files = found.q === q ? found.files : found.files.filter((f) => f.title.toLowerCase().includes(q)), shown = commands.filter((c) => c.label.toLowerCase().includes(q));
   const store = teamStore(user), chats = q ? store.chats.map((c) => ({ id: c.id, icon: <MessagesSquare />, label: store.nameOf(c), note: c.team ? store.team(c.team)?.name : t('Chat'), run: () => go(`/teams/${c.id}`) })).filter((c) => c.label.toLowerCase().includes(q)).slice(0, 5) : [];
-  // First what begins with the words, then what has them somewhere.
-  const starts = (x: Item) => (x.label.toLowerCase().startsWith(q) ? 0 : 1), hands = q ? tools.filter((x) => x.label.toLowerCase().includes(q)).sort((a, b) => starts(a) - starts(b)).slice(0, 8) : [];
+  // First what begins with the words, then what has them somewhere. Last what people also call it; then every word must be found.
+  const said = q.split(/\s+/), rank = (x: Item) => { const l = x.label.toLowerCase(); if (l.startsWith(q)) return 0; if (l.includes(q)) return 1; const all = `${l} ${also.get(x.label) ?? ''} ${x.note?.toLowerCase() ?? ''}`, own = `${l} ${also.get(x.label) ?? ''}`; return q.length > 2 && said.every((w) => all.includes(w)) && said.some((w) => own.includes(w)) ? 2 : 9; }, hands = q ? tools.map((x) => [rank(x), x] as const).filter(([n]) => n < 9).sort(([a], [b]) => a - b).map(([, x]) => x).slice(0, 8) : [];
   const items: Item[] = [...hands, ...chats, ...files.map((f) => ({ id: f.id, icon: <KindIcon file={f} />, label: f.title, hit: place(f.hit, f.title, q), note: f.role === 'owner' ? '' : f.owner, run: () => go(pathOf(f)) })), ...(q ? shown : shown.slice(0, 7))];
   const chosen = Math.min(at, Math.max(0, items.length - 1));
   const choose = (i: Item | undefined) => { if (i) { onClose(); i.run(); } };

@@ -237,6 +237,19 @@ test('signing out removes everything from the device', async ({ page }) => {
   expect(await page.evaluate(() => localStorage.getItem('baobab-user'))).toBeNull();
 });
 
+test('the heading of a table stands again on every page the table goes on to, and only there', async ({ page }) => {
+  await register(page); await blank(page); const rows = Array.from({ length: 90 }, (_, n) => `<tr><td>Farmer ${n + 1}</td><td>${n * 3} bags</td></tr>`).join(''), again = text(page).locator('.page-heading'), gaps = text(page).locator('.page-gap');
+  await text(page).evaluate((e, html) => { const d = new DataTransfer(); d.setData('text/html', html); e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, `<table><tr><th>Name</th><th>Harvest</th></tr>${rows}</table><p>After the table</p>`);
+  await expect(text(page)).toContainText('Farmer 90'); await expect(again).not.toHaveCount(0); await expect.poll(async () => (await again.count()) === (await gaps.count())).toBe(true); const many = await again.count(); expect(many).toBeGreaterThan(1); await expect(again.first()).toHaveText('NameHarvest');
+  // Every page is as high as its paper, and the heading stands at its top, with the next row right under it.
+  const high = () => page.locator('.paper').evaluate((p) => { const b = [...p.querySelectorAll('.gap-band')].map((x) => x.getBoundingClientRect()), top = p.getBoundingClientRect().top; return b.map((x, i) => Math.round(x.top - (i ? b[i - 1]!.bottom : top))); }); await expect.poll(async () => (await high()).map((h) => (Math.abs(h - 1123) < 5 ? 'right' : h))).toEqual(Array(many).fill('right'));
+  expect(await again.evaluateAll((l) => l.map((e) => { const g = e.previousElementSibling!.getBoundingClientRect(), b = e.getBoundingClientRect(), n = e.nextElementSibling!.getBoundingClientRect(); return Math.abs(b.top - g.bottom) < 2 && Math.abs(n.top - b.bottom) < 2; }))).toEqual(Array(many).fill(true));
+  if (process.env.SHOTS) { await again.first().scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOTS}/heading.png` }); }
+  // It follows the real one, is not in the text, and is gone with one long sheet.
+  await text(page).locator('th').first().click(); await page.keyboard.press('End'); await page.keyboard.type(' of farmer'); await expect(again.first()).toHaveText('Name of farmerHarvest'); await expect(page.locator('.status')).toContainText('367 words'); await saved(page);
+  await page.getByRole('combobox', { name: 'View' }).selectOption({ label: 'One long sheet' }); await expect(again).toHaveCount(0);
+});
+
 test('the command window finds the tools of the open app and uses them where the person was', async ({ page }) => {
   await register(page); await blank(page); await page.keyboard.type('Kente'); await page.keyboard.press('Shift+Home'); await expect.poll(() => page.evaluate(() => String(getSelection()))).toBe('Kente');
   const use = async (q: string, name: RegExp) => { await page.keyboard.press('Control+k'); await page.locator('.palette input').fill(q); await expect(page.locator('.palette [aria-selected=true]')).toHaveText(name); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/tool-${q}.png` }); await page.keyboard.press('Enter'); await expect(page.locator('.palette')).toHaveCount(0); };
@@ -244,6 +257,8 @@ test('the command window finds the tools of the open app and uses them where the
   // One inside a menu, and one beside the page.
   await use('page break', /^Page break/); await expect(text(page).locator('.page-break, [data-type=page-break], hr')).not.toHaveCount(0);
   await use('comments', /^Comments/); await expect(page.getByRole('complementary')).toBeVisible();
+  // By the name it has elsewhere, and in several words.
+  await page.keyboard.press('Control+k'); for (const [q, name] of [['hyperlink', /^Link/], ['spell check', /^Check the text/], ['insert photo', /^Picture/], ['wordart', null]] as const) { await page.locator('.palette input').fill(q); if (name) await expect(page.locator('.palette [aria-selected=true]')).toHaveText(name); else await expect(page.locator('.palette .tool-art')).toHaveCount(0); } await page.keyboard.press('Escape');
   // On the Home page there is no such tool.
   await page.getByRole('button', { name: 'Home' }).click(); await page.keyboard.press('Control+k'); await page.locator('.palette input').fill('bold'); await expect(page.getByRole('option', { name: /^Bold/ })).toHaveCount(0);
 });
