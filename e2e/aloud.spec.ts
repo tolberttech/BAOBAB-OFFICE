@@ -1,0 +1,40 @@
+/** Reading aloud. The machine of the tests has no voice, so one is put in its place that says what it is given and tells how far it is, as real ones do. */
+import { expect, test, type Page } from '@playwright/test';
+
+async function register(page: Page) { await page.goto('/'); await page.getByRole('button', { name: 'Create an account' }).click(); await page.getByLabel('Your name').fill('Ama Mensah'); await page.getByLabel('Email').fill(`ama-${crypto.randomUUID().slice(0, 8)}@example.org`); await page.getByLabel('Password').fill('a long password 1'); await page.getByRole('button', { name: 'Create account' }).click(); await expect(page.getByRole('heading', { name: 'Recent' })).toBeVisible(); }
+interface Said { text: string; voice: string; rate: number }
+/** `slow`: it waits after the first word of each sentence until it is told to go on. */
+const voices = (page: Page, list: [name: string, lang: string, here: boolean][]) => page.addInitScript((all) => {
+  const w = window as unknown as { said: Said[]; hold: boolean; go: () => void }, made = all.map(([name, lang, localService]) => ({ name, lang, localService, voiceURI: name, default: false })); w.said = []; w.hold = true; w.go = () => undefined; let now = 0;
+  class Words { voice: { name: string } | null = null; rate = 1; lang = ''; onboundary?: (e: object) => void; onend?: () => void; onerror?: (e: object) => void; text: string; constructor(text: string) { this.text = text; } }
+  const speech = Object.assign(new EventTarget(), { getVoices: () => made, cancel: () => { now++; }, speak: (u: Words) => { const mine = ++now; w.said.push({ text: u.text, voice: u.voice?.name ?? '', rate: u.rate }); setTimeout(() => { if (mine !== now) return; u.onboundary?.({ name: 'word', charIndex: 0 }); w.go = () => { if (mine === now) u.onend?.(); }; if (!w.hold) w.go(); }, 5); } });
+  Object.defineProperty(window, 'speechSynthesis', { value: speech }); Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: Words });
+}, list);
+const said = (page: Page) => page.evaluate(() => (window as unknown as { said: Said[] }).said.map((x) => x.text)), last = (page: Page) => page.evaluate(() => (window as unknown as { said: Said[] }).said.at(-1)), go = (page: Page) => page.evaluate(() => (window as unknown as { go: () => void }).go()), hold = (page: Page, on: boolean) => page.evaluate((x) => { (window as unknown as { hold: boolean }).hold = x; }, on);
+
+/** A key pressed right after the editor got the focus can be lost, so it is pressed until the cursor stands there. */
+const home = (page: Page) => expect(async () => { await page.keyboard.press('Control+Home'); await page.waitForTimeout(50); expect(await page.evaluate(() => { const s = getSelection()!, r = document.createRange(); r.setStart(document.querySelector('[role=textbox].text p')!, 0); if (!s.anchorNode) return -1; r.setEnd(s.anchorNode, s.anchorOffset); return r.toString().length; })).toBe(0); }).toPass();
+
+test('a text is read aloud from the cursor on: each word shown, quicker, back and forth, and only what is chosen', async ({ page }) => {
+  await voices(page, [['Far', 'en-GB', false], ['Amina', 'en-GB', true], ['Luc', 'fr-FR', true]]); await register(page); await page.getByRole('button', { name: 'Blank document' }).click(); const text = page.getByRole('textbox', { name: 'Document text' }), bar = page.getByRole('region', { name: 'Read aloud' }), now = text.locator('.aloud'), word = text.locator('.aloud-word');
+  await text.click(); await page.keyboard.type('The rains came late this year. Dr. Mensah was not there.'); await page.keyboard.press('Enter'); await page.keyboard.type('We planted the maize in May, and it was good.'); await home(page);
+  await page.getByRole('button', { name: 'Read aloud' }).click(); await expect(bar.getByLabel('Voice')).toHaveValue('Amina'); await expect(word).toHaveText('The'); await expect(now.first()).toHaveText(/The/); expect(await said(page)).toEqual(['The rains came late this year.']); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/aloud.png` });
+  await go(page); await expect(word).toHaveText('Dr'); await go(page); await expect(word).toHaveText('We'); expect(await said(page)).toEqual(['The rains came late this year.', 'Dr. Mensah was not there.', 'We planted the maize in May, and it was good.']);
+  await bar.getByRole('button', { name: 'Previous sentence' }).click(); await expect(word).toHaveText('Dr'); await bar.getByLabel('Speed').selectOption('1.5'); await expect.poll(() => last(page)).toEqual({ text: 'Dr. Mensah was not there.', voice: 'Amina', rate: 1.5 });
+  // It stops, and goes on at the same sentence.
+  await bar.getByRole('button', { name: 'Pause' }).click(); const n = (await said(page)).length; await go(page); expect((await said(page)).length).toBe(n); await bar.getByRole('button', { name: 'Read aloud' }).click(); await expect.poll(async () => (await said(page)).slice(n)).toEqual(['Dr. Mensah was not there.']);
+  // To the end by itself.
+  await hold(page, false); await bar.getByRole('button', { name: 'Next sentence' }).click(); await expect(bar.getByRole('status')).toHaveText('That was the end.'); await expect(text.locator('.aloud')).toHaveCount(0);
+  // Only what is chosen, and the keys close it.
+  await hold(page, true); await text.locator('p').first().click(); await home(page); for (let i = 0; i < 9; i++) await page.keyboard.press('Shift+ArrowRight'); await bar.getByRole('button', { name: 'Read aloud' }).click(); await expect.poll(async () => (await said(page)).at(-1)).toBe('The rains'); await expect(word).toHaveText('The'); await go(page); await expect(bar.getByRole('status')).toHaveText('That was the end.');
+  await text.click(); await page.keyboard.press('Control+Alt+Space'); await expect(bar).toHaveCount(0); await expect(text.locator('p').first()).toHaveText('The rains came late this year. Dr. Mensah was not there.');
+});
+test('a voice that sends the words away is only used when it is chosen, and the text is followed while it changes', async ({ page }) => {
+  await voices(page, [['Far', 'en-GB', false], ['Luc', 'fr-FR', true]]); await register(page); await page.getByRole('button', { name: 'Blank document' }).click(); const text = page.getByRole('textbox', { name: 'Document text' }), bar = page.getByRole('region', { name: 'Read aloud' }); await text.click(); await page.keyboard.type('This was the first of them. And this is the other one.'); await home(page); await page.keyboard.press('Control+Alt+Space');
+  await expect(bar.getByRole('status')).toContainText('work over the internet'); expect(await said(page)).toEqual([]); await bar.getByLabel('Voice').selectOption('Far'); await expect(text.locator('.aloud-word')).toHaveText('This'); await expect(bar.getByRole('status')).toContainText('sent to its maker');
+  await text.click(); await home(page); await page.keyboard.type('Look. '); await expect(text.locator('.aloud-word')).toHaveText('This'); await go(page); await expect.poll(async () => (await said(page)).at(-1)).toBe('And this is the other one.'); await bar.getByRole('button', { name: 'Close' }).click(); await expect(text.locator('.aloud')).toHaveCount(0);
+});
+test('a page of a notebook is read aloud, and a device without a voice says so', async ({ page, browser }) => {
+  await voices(page, [['Amina', 'en-GB', true]]); await register(page); await page.getByRole('button', { name: 'Blank notebook' }).click(); const text = page.getByRole('textbox', { name: 'Text of the page' }); await text.click(); await page.keyboard.type('What was said in the meeting.'); await page.getByRole('button', { name: 'Read aloud' }).click(); await expect.poll(() => said(page)).toEqual(['What was said in the meeting.']);
+  const other = await (await browser.newContext()).newPage(); await voices(other, []); await register(other); await other.getByRole('button', { name: 'Blank document' }).click(); await other.getByRole('button', { name: 'Read aloud' }).click(); await expect(other.getByRole('region', { name: 'Read aloud' }).getByRole('status')).toContainText('no voices yet'); await other.context().close();
+});

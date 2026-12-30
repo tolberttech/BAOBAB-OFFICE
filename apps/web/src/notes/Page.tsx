@@ -7,7 +7,7 @@ import { Collaboration } from '@tiptap/extension-collaboration';
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { CheckSquare, FileSymlink, Mic, Paperclip, PenLine, Tag as TagIcon } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type * as Y from 'yjs';
 import { DEFAULT_META } from '@baobab/docs';
 import type { LiveNotebook, PageInfo } from '@baobab/notes';
@@ -27,12 +27,13 @@ import { recordingHere, Sounds } from './sounds.ts';
 import { Sketch } from './Sketch.tsx';
 import { CHOICES, TAG_NAMES, tagIcon, Tags } from './tags.ts';
 
+const ReadAloud = lazy(() => import('../editor/ReadAloud.tsx'));
 export const pageName = (p: Pick<PageInfo, 'title'>) => p.title || t('Untitled page');
 /** A place in Baobab that a link leads to, if it does. */
 const inside = (href: string | null): string | null => { try { const u = new URL(href ?? ''); return u.origin === location.origin && /^\/[ndspqtf]\//.test(u.pathname) ? u.pathname : null; } catch { return null; } };
 const Brackets = Extension.create<{ ask: () => void }>({ name: 'brackets', addOptions: () => ({ ask: () => {} }), addInputRules() { return [new InputRule({ find: /\[\[$/, handler: ({ state, range }) => { state.tr.delete(range.from, range.to); setTimeout(this.options.ask); } })]; } });
 
-export function PageView({ live, body, page, file, user, session, editable, find, onFind, onEditor, rec, onRecord, onComment }: { onComment: (id: string) => void; rec: Recording | null; onRecord: (e: Editor) => void; live: LiveNotebook; body: Y.XmlFragment; page: PageInfo; file: string; user: User; session: DocSession; editable: boolean; find: boolean; onFind: (on: boolean) => void; onEditor: (e: Editor | null) => void }) {
+export function PageView({ live, body, page, file, user, session, editable, find, onFind, aloud, onAloud, onEditor, rec, onRecord, onComment }: { aloud: boolean; onAloud: (on: boolean) => void; onComment: (id: string) => void; rec: Recording | null; onRecord: (e: Editor) => void; live: LiveNotebook; body: Y.XmlFragment; page: PageInfo; file: string; user: User; session: DocSession; editable: boolean; find: boolean; onFind: (on: boolean) => void; onEditor: (e: Editor | null) => void }) {
   const now = useRef({ editable }), [linking, setLinking] = useState(false), [attaching, setAttaching] = useState(false), [sketch, setSketch] = useState<{ asset: string; pos: number } | 'new' | null>(null), sheet = useRef<HTMLElement>(null); now.current.editable = editable;
   const addPictures = useCallback(async (files: File[], editor: Editor, at?: number) => { for (const f of files) try { const { bytes, width } = await preparePicture(f), asset = await keepAsset(file, bytes); editor.chain().focus().insertContentAt(at ?? editor.state.selection, { type: 'image', attrs: { asset, alt: '', width: Math.min(width, 480) } }).run(); } catch (e) { toast(messageOf(e), { error: true }); } }, [file]);
   const editor = useEditor({
@@ -52,7 +53,7 @@ export function PageView({ live, body, page, file, user, session, editable, find
   const link = (text: string, path: string) => { const { empty } = editor.state.selection, href = `${location.origin}${path}`; if (empty) editor.chain().focus().insertContent([{ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }, { type: 'text', text: ' ' }]).run(); else editor.chain().focus().setLink({ href }).run(); };
   return <>
     {editable && <><Equations editor={editor} /><ChartWindow editor={editor} /><Toolbar onSwap={async (f) => { try { return { asset: await keepAsset(file, (await preparePicture(f)).bytes) }; } catch (e) { toast(messageOf(e), { error: true }); return null; } }} editor={editor} meta={DEFAULT_META} onPictures={(f) => void addPictures(f, editor)} onFind={() => onFind(true)} onComment={comment} extra={<><Marks editor={editor} /><IconButton label={t('Draw')} onClick={() => setSketch('new')}><PenLine /></IconButton>{!!window.MediaRecorder && <IconButton label={t('Record a sound')} disabled={!!rec} onClick={() => onRecord(editor)}><Mic /></IconButton>}<IconButton label={t('Link to a page')} onClick={() => setLinking(true)}><FileSymlink /></IconButton><IconButton label={t('Attach a file')} onClick={() => setAttaching(true)}><Paperclip /></IconButton></>} /></>}
-    <div className="scroll">{find && <FindBar editor={editor} editable={editable} onClose={() => { onFind(false); editor.commands.focus(); }} />}
+    <div className="scroll">{aloud && <Suspense fallback={null}><ReadAloud editor={editor} onClose={() => { onAloud(false); editor.commands.focus(); }} /></Suspense>}{find && <FindBar editor={editor} editable={editable} onClose={() => { onFind(false); editor.commands.focus(); }} />}
       <article className="paper note-sheet" ref={sheet} data-paper={page.paper} onMouseDown={(e) => { if (e.target === sheet.current && editable) { e.preventDefault(); editor.commands.focus('end'); } }}>
         <Title page={page} editable={editable} onText={(title) => live.change(page.id, { title }, true)} onDone={() => editor.commands.focus('start')} />
         <p className="note-made">{page.made && new Date(page.made).toLocaleDateString(language, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}{page.by && ` · ${page.by}`}</p>
