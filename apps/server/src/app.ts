@@ -38,6 +38,7 @@ import { CLOSE, Live } from './live.ts';
 import { isZone } from '@baobab/calendar';
 import { Notices } from './notices.ts';
 import { Planned, Statuses } from './planned.ts';
+import { Groups } from './groups.ts';
 import { Orgs } from './orgs.ts';
 import { Rooms } from './rooms.ts';
 import { orgRoutes } from './orgs-routes.ts';
@@ -68,7 +69,7 @@ const SECURITY = {
 };
 
 export async function createApp(config: Config, db: Db) {
-  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), words = new UploadWords(db, drive), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), calendars = new Calendars(db, teams, config.secretKey), follow = new Follow(db, calendars, config.secretKey, config.ownNetwork), forms = new Forms(db, files, live, config.secretKey), flows = new Flows(db, files, live, sheets), orgs = new Orgs(db, accounts, config.secretKey), hub = new Hub(), notices = new Notices(db, hub, config.secretKey, config.publicUrl?.startsWith('https:') ? config.publicUrl : 'https://baobab-office.invalid', config.push, (e) => app.log.error(e));
+  const limiter = new Limiter(), accounts = new Accounts(db, config.secretKey, limiter), files = new Files(db, config.storageLimit), drive = new Drive(db, files, config.secretKey, config.scanner), words = new UploadWords(db, drive), live = new Live(files), pdf = new PdfMaker(config.soffice), sheets = new SheetWorker(), teams = new Teams(db), calendars = new Calendars(db, teams, config.secretKey), follow = new Follow(db, calendars, config.secretKey, config.ownNetwork), forms = new Forms(db, files, live, config.secretKey), flows = new Flows(db, files, live, sheets), groups = new Groups(db), orgs = new Orgs(db, accounts, config.secretKey), hub = new Hub(), notices = new Notices(db, hub, config.secretKey, config.publicUrl?.startsWith('https:') ? config.publicUrl : 'https://baobab-office.invalid', config.push, (e) => app.log.error(e));
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 1024 * 1024, logger: config.logLevel === 'silent' ? false : { level: config.logLevel, redact: ['req.headers.cookie', 'req.headers.authorization'] }, forceCloseConnections: true });
   const COOKIE = config.production ? '__Host-baobab' : 'baobab';
   await app.register(cookie);
@@ -228,7 +229,14 @@ export async function createApp(config: Config, db: Db) {
   app.delete('/api/files/:id', async (r) => { const { user } = await me(r), file = fileId(r); await files.remove(user.id, file); await live.kick(file, undefined, CLOSE.gone); return { ok: true }; });
   app.post('/api/files/:id/copy', async (r) => { const { user } = await me(r), file = fileId(r); await files.access(user.id, file, 'viewer'); await live.flush(file); const made = await files.copy(user.id, file); words.poke(); return made; });
 
-  app.get('/api/files/:id/people', async (r) => files.people((await me(r)).user.id, fileId(r)));
+  app.get('/api/files/:id/people', async (r) => files.people((await me(r)).user.id, fileId(r), (r.query as { each?: string }).each !== undefined));
+  const groupId = (r: FastifyRequest) => id.parse((r.params as { group: string }).group), given = z.object({ role: z.enum(['viewer', 'editor']) }), pathTo = (kind: FileInfo['kind'], file: string) => `/${{ document: 'd', spreadsheet: 's', presentation: 'p', form: 'q', plan: 't', notebook: 'n', file: 'f' }[kind]}/${file}`;
+  /** What the people of a group may do has changed: their open connections are made anew. */
+  const again = async (list: string[], group: string) => { const people = await groups.members(group); for (const f of list) for (const p of people) await live.kick(f, p); };
+  app.put('/api/files/:id/groups/:group', async (r) => { const { user } = await me(r), file = fileId(r); limiter.hit(`share:${user.id}`, 100, 3600); const { title, kind } = await files.access(user.id, file, 'owner'); await live.flush(file); for (const p of await groups.share(user, 'file', file, title, groupId(r), given.parse(r.body).role)) notices.shared(p, user.name, title, pathTo(kind, file)); await again([file], groupId(r)); return files.people(user.id, file); });
+  app.delete('/api/files/:id/groups/:group', async (r) => { const { user } = await me(r), file = fileId(r), { title } = await files.access(user.id, file, 'owner'); await groups.unshare(user, 'file', file, title, groupId(r)); await again([file], groupId(r)); return { ok: true }; });
+  app.put('/api/folders/:id/groups/:group', async (r) => { const { user } = await me(r), folder = folderId(r); limiter.hit(`share:${user.id}`, 100, 3600); const { name } = await drive.folder(user.id, folder, 'owner'); for (const p of await groups.share(user, 'folder', folder, name, groupId(r), given.parse(r.body).role)) notices.shared(p, user.name, name, `/folder/${folder}`); await again(await drive.filesIn(folder), groupId(r)); return drive.folderPeople(user.id, folder); });
+  app.delete('/api/folders/:id/groups/:group', async (r) => { const { user } = await me(r), folder = folderId(r), { name } = await drive.folder(user.id, folder, 'owner'); await groups.unshare(user, 'folder', folder, name, groupId(r)); await again(await drive.filesIn(folder), groupId(r)); return { ok: true }; });
   app.post('/api/files/:id/people', async (r) => {
     const { user } = await me(r), file = fileId(r), b = z.object({ email, role: z.enum(['viewer', 'editor']) }).parse(r.body);
     limiter.hit(`share:${user.id}`, 100, 3600);
@@ -236,7 +244,7 @@ export async function createApp(config: Config, db: Db) {
     await files.access(user.id, file, 'owner');
     await live.flush(file);
     const had = (await files.people(user.id, file)).map((p) => p.id), other = await files.share(user.id, file, b.email, b.role), { title, kind } = await files.access(user.id, file, 'owner'); await live.kick(file, other);
-    if (!had.includes(other)) notices.shared(other, user.name, title, `/${{ document: 'd', spreadsheet: 's', presentation: 'p', form: 'q', plan: 't', notebook: 'n', file: 'f' }[kind]}/${file}`);
+    if (!had.includes(other)) notices.shared(other, user.name, title, pathTo(kind, file));
     return files.people(user.id, file);
   });
   app.delete('/api/files/:id/people/:user', async (r) => {
@@ -354,7 +362,7 @@ export async function createApp(config: Config, db: Db) {
   });
 
   const planned = new Planned(db, teams), calls = new Calls(hub, teams, config.relay, async (m) => hub.tell(await teams.people(m.chat), { t: 'message', message: m }), (c) => notices.call(c)); calls.onKnock = (chat, name, inside) => notices.knocks(chat, name, inside);
-  orgRoutes(app, { me, limiter, orgs, accounts, client, setCookie, account: z.object({ email, name: text(100), password }), tidy: () => teams.tidy(), out: async (user) => { await live.kickUser(user); hub.kick(user); }, closed: async (list, gone) => { for (const f of list) await live.kick(f, undefined, gone ? CLOSE.gone : undefined); } });
+  orgRoutes(app, { me, limiter, groups, orgs, accounts, client, setCookie, account: z.object({ email, name: text(100), password }), tidy: () => teams.tidy(), out: async (user) => { await live.kickUser(user); hub.kick(user); }, closed: async (list, gone) => { for (const f of list) await live.kick(f, undefined, gone ? CLOSE.gone : undefined); } });
   const sweep = async () => { await forms.sweep(); const done = await orgs.sweep(); for (const f of done.files) await live.kick(f, undefined, CLOSE.gone); for (const c of done.chats) hub.tell(await teams.people(c), { t: 'chats' }); };
   const sweeping = setInterval(() => void sweep().catch((e) => app.log.error(e)), 3600_000).unref(); app.addHook('preClose', async () => { clearInterval(sweeping); clearInterval(bringing); await flows.close(); }); const bring = () => void flows.sweep().catch((e) => app.log.error(e)), bringing = setInterval(bring, 600_000).unref(); app.addHook('onReady', async () => bring());
   calendarRoutes(app, { me, limiter, calendars, follow, rooms: new Rooms(db), hub, notices });

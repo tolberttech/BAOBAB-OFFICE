@@ -11,7 +11,9 @@ export interface FileInfo { id: string; kind: Kind; title: string; preview: stri
 /** Where a file opens. */
 export const pathOf = (f: { id: string; kind: Kind }) => `/${{ document: 'd', spreadsheet: 's', presentation: 'p', form: 'q', plan: 't', notebook: 'n', file: 'f' }[f.kind]}/${f.id}`;
 export type View = 'recent' | 'mine' | 'shared' | 'starred' | 'trash';
-export interface Person { id: string; name: string; email: string; role: Role; /** The shared folder that lets them in. */ via?: string | null }
+export interface Person { id: string; name: string; email: string; role: Role; /** The shared folder that lets them in. */ via?: string | null; /** It is not a person but a group, with so many people. */ group?: number }
+/** Of an organisation, with the ids of its people. */
+export interface Group { id: string; name: string; people: string[] }
 
 export class ApiError extends Error {
   status: number; code: string;

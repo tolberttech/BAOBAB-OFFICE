@@ -1,6 +1,6 @@
 /** Small parts of Teams: the words of a message, picture signs, people, files. */
 import './look.css';
-import { Check, CloudOff, Search, X } from 'lucide-react';
+import { Check, CloudOff, Search, Users, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, pathOf, type FileInfo } from '../api.ts';
 import { hereOf, lookOf } from '../drive.ts';
@@ -40,15 +40,17 @@ export function FileCard({ f }: { f: SentFile }) {
 }
 
 /** Choosing people: those who are known by name, and anyone by their email address. */
-export function PickPeople({ chosen, onChange, not = [], from, label }: { chosen: (Someone & { email?: string })[]; onChange: (p: (Someone & { email?: string })[]) => void; not?: string[]; /** Only these people can be chosen. */ from?: Someone[]; label: string }) {
+export function PickPeople({ chosen, onChange, not = [], from, label, groups: whole = false }: { chosen: (Someone & { email?: string })[]; onChange: (p: (Someone & { email?: string })[]) => void; not?: string[]; /** Only these people can be chosen. */ from?: Someone[]; label: string; /** Whether the groups of the organisation are offered, to choose all their people at once. */ groups?: boolean }) {
   const [q, setQ] = useState(''), [found, setFound] = useState<(Someone & { email?: string })[]>([]), [error, setError] = useState(false), [answered, setAnswered] = useState<string | null>(null), w = q.trim().toLowerCase();
   useEffect(() => { if (from) { setAnswered(q); setFound(from.filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase()))); return; } let on = true; const timer = setTimeout(() => { api<(Someone & { email: string })[]>('GET', `/people?q=${encodeURIComponent(q)}`).then((r) => { if (on) { setFound(r); setError(false); setAnswered(q); } }).catch(() => { if (on) setError(true); }); }, q ? 200 : 0); return () => { on = false; clearTimeout(timer); }; }, [q, from]);
+  const [groups, setGroups] = useState<{ id: string; name: string; people: Someone[] }[]>([]); useEffect(() => { if (whole) api<{ groups: typeof groups }>('GET', '/org/groups?names').then((r) => setGroups(r.groups)).catch(() => { /* people can still be chosen one by one */ }); }, [whole]);
+  const rest = (g: { people: Someone[] }) => g.people.filter((p) => !not.includes(p.id) && !chosen.some((c) => c.id === p.id)), sets = groups.filter((g) => g.name.toLowerCase().includes(w) && rest(g).length);
   // While the answer to a new question is on its way, the old one must not offer the wrong person.
   const list = found.filter((p) => (p.name.toLowerCase().includes(w) || p.email?.toLowerCase() === w) && !not.includes(p.id) && !chosen.some((c) => c.id === p.id)), add = (p: Someone & { email?: string }) => { onChange([...chosen, p]); setQ(''); };
   return <div className="pick-people"><div className="field"><label htmlFor="pick-people">{label}</label><input id="pick-people" type="text" autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} placeholder={from ? t('A name') : t('A name, or a complete email address')} onKeyDown={(e) => { if (e.key === 'Enter' && list[0]) { e.preventDefault(); add(list[0]); } else if (e.key === 'Backspace' && !q && chosen.length) onChange(chosen.slice(0, -1)); }} /></div>
     {chosen.length > 0 && <ul className="chips" aria-label={t('Chosen')}>{chosen.map((p) => <li key={p.id}><Avatar name={p.name} decorative /><span>{p.name}</span><IconButton label={t('Take {name} out', { name: p.name })} onClick={() => onChange(chosen.filter((c) => c.id !== p.id))}><X /></IconButton></li>)}</ul>}
-    <ul className="found-list" aria-label={t('People')}>{list.slice(0, 8).map((p) => <li key={p.id}><button type="button" onClick={() => add(p)}><Avatar name={p.name} decorative /><span><b>{p.name}</b>{p.email && <small>{p.email}</small>}</span></button></li>)}</ul>
-    {error ? <p className="hint">{t('People can be found when you are online.')}</p> : !list.length && answered === q && w.length > 1 && <p className="hint">{from ? t('Nobody with this name is in the team.') : t('Nobody found. People you do not work with yet are found by their complete email address.')}</p>}</div>;
+    <ul className="found-list" aria-label={t('People')}>{sets.slice(0, 8).map((g) => <li key={g.id}><button type="button" onClick={() => { onChange([...chosen, ...rest(g)]); setQ(''); }}><span className="pick-group"><Users aria-hidden="true" /></span><span><b>{g.name}</b><small>{rest(g).length === 1 ? t('Group: 1 person') : t('Group: {n} people', { n: rest(g).length })}</small></span></button></li>)}{list.slice(0, 8).map((p) => <li key={p.id}><button type="button" onClick={() => add(p)}><Avatar name={p.name} decorative /><span><b>{p.name}</b>{p.email && <small>{p.email}</small>}</span></button></li>)}</ul>
+    {error ? <p className="hint">{t('People can be found when you are online.')}</p> : !list.length && !sets.length && answered === q && w.length > 1 && <p className="hint">{from ? t('Nobody with this name is in the team.') : t('Nobody found. People you do not work with yet are found by their complete email address.')}</p>}</div>;
 }
 
 /** Choosing files of this person that are already in Baobab. */

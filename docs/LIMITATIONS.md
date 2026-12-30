@@ -105,7 +105,7 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 - A person can be in one organisation at a time.
 - A rule about sharing outside counts for new sharing. What was shared before goes on until an administrator ends it. Chats and teams with people outside are not taken apart, but no files can be given away in them any more.
 - An open copy on somebody else's device cannot be called back: ending access stops new changes and closes the file, not what was downloaded.
-- There is no legal hold, no single sign-on (SAML, OpenID, SCIM) and no groups or departments. Administrators cannot open files of members, also not when that is legally asked of them; only when an account is deleted do its files go to somebody else.
+- There is no legal hold and no single sign-on (SAML, OpenID, SCIM). Groups are for sharing files and folders: a group cannot be in another one, and only administrators change who is in it. Choosing a group for a chat, a team or an event adds the people who are in it at that moment; later changes of the group do not follow there. Administrators cannot open files of members, also not when that is legally asked of them; only when an account is deleted do its files go to somebody else.
 - Deleting old messages covers chats where everybody is of the organisation. Files and messages may live on in backups of the server for as long as those are kept.
 - Invitations are links to send yourself. Baobab sends no email.
 

@@ -7,6 +7,7 @@ import { api, ApiError, messageOf, request, type User } from '../api.ts';
 import { locale, t, when } from '../i18n.ts';
 import { go } from '../router.ts';
 import { ACTIONS } from '../Settings.tsx';
+import Groups from './Groups.tsx';
 import Rooms from './Rooms.tsx';
 import { Avatar, Button, Dialog, download, Field, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 
@@ -21,17 +22,17 @@ const values = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); return O
 const copy = async (text: string) => { try { await navigator.clipboard.writeText(text); toast(t('Copied.')); } catch { toast(t('Select the address and copy it by hand.'), { error: true }); } };
 
 export default function OrgPage({ user, onUser }: { user: User; onUser: (u: User) => void }) {
-  const admin = !!user.org && user.org.role !== 'member', [org, setOrg] = useState<Org | null>(null), [problem, setProblem] = useState(''), [tab, setTab] = useState<'people' | 'rooms' | 'rules' | 'log'>('people');
+  const admin = !!user.org && user.org.role !== 'member', [org, setOrg] = useState<Org | null>(null), [problem, setProblem] = useState(''), [tab, setTab] = useState<'people' | 'groups' | 'rooms' | 'rules' | 'log'>('people');
   const load = useCallback(async () => { try { setOrg(await api<Org>('GET', '/org')); setProblem(''); } catch (e) { setProblem(messageOf(e)); } }, []), me = useCallback(async () => onUser((await api<{ user: User }>('GET', '/me')).user), [onUser]);
   useEffect(() => { document.title = `${t('Organisation')} · Baobab Office`; if (user.org) void load(); else setOrg(null); }, [load, user.org?.id, user.org?.role]);
-  const tabs = [['people', t('People')], ['rooms', t('Rooms')], ['rules', t('Rules')], ['log', t('Activity')]] as const;
+  const tabs = [['people', t('People')], ['groups', t('Groups')], ['rooms', t('Rooms')], ['rules', t('Rules')], ['log', t('Activity')]] as const;
   return (
     <main className="settings org">
       <header><IconButton label={t('Back')} onClick={() => go('/')}><ArrowLeft /></IconButton><h1>{org?.name ?? user.org?.name ?? t('Organisation')}</h1></header>
       {problem && <p className="notice error">{problem}</p>}
       {!user.org ? <Start onDone={me} /> : org && <>
         {admin && <div className="kinds" role="group" aria-label={t('What to look at')}>{tabs.map(([id, name]) => <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{name}</button>)}</div>}
-        {tab === 'people' || !admin ? <People org={org} user={user} admin={admin} load={load} me={me} setOrg={setOrg} /> : tab === 'rooms' ? <Rooms /> : tab === 'rules' ? <RulesOf org={org} setOrg={setOrg} me={me} /> : <Log org={org} />}
+        {tab === 'people' || !admin ? <People org={org} user={user} admin={admin} load={load} me={me} setOrg={setOrg} /> : tab === 'groups' ? <Groups members={org.members} /> : tab === 'rooms' ? <Rooms /> : tab === 'rules' ? <RulesOf org={org} setOrg={setOrg} me={me} /> : <Log org={org} />}
       </>}
     </main>
   );

@@ -23,12 +23,13 @@ export interface FileInfo { /** The folder it is in, when this person can open t
 export type View = 'recent' | 'mine' | 'shared' | 'starred' | 'trash';
 
 export const MAX_ASSET = 15 * 1024 * 1024, /** A sound or a video in a presentation. */ MAX_MEDIA = 50 * 1024 * 1024, MAX_ORIGINAL = 50 * 1024 * 1024, MAX_STATE = 30 * 1024 * 1024;
+export const THROUGH = 'This is shared with a group you are in, so it stays in your list. Its owner can change that.';
 const AUTO_VERSION_MINUTES = 10, AUTO_VERSIONS_KEPT = 100, PAGE = 100;
 /** PostgreSQL text cannot hold a zero byte. */
 export const clean = (s: string) => s.replaceAll('\0', '');
 
 const COLUMNS = `f.id, f.kind, f.title, left(f.body, 200) AS preview, f.owner_id, f.created_at, f.updated_at, f.trashed_at, o.name AS owner, b.name AS updated_by,
-  least(s.role, d.role) AS share_role, CASE WHEN f.owner_id = $1 OR d.role IS NOT NULL THEN f.folder_id END AS folder, c.size::float8 AS size, c.id AS content, c.name AS content_name, EXISTS (SELECT 1 FROM links l WHERE l.file_id = f.id AND (l.expires_at IS NULL OR l.expires_at > now())) AS linked, coalesce(u.starred, false) AS starred, u.opened_at, (EXISTS (SELECT 1 FROM shares x WHERE x.file_id = f.id) OR EXISTS (SELECT 1 FROM message_files x WHERE x.file_id = f.id AND x.role IS NOT NULL) OR (f.folder_id IS NOT NULL AND EXISTS (SELECT 1 FROM folder_shares x WHERE x.folder_id IN (SELECT p.id FROM folder_path(f.folder_id) p)))) AS shared, (SELECT name FROM originals g WHERE g.file_id = f.id) AS original`;
+  least(s.role, d.role) AS share_role, CASE WHEN f.owner_id = $1 OR d.role IS NOT NULL THEN f.folder_id END AS folder, c.size::float8 AS size, c.id AS content, c.name AS content_name, EXISTS (SELECT 1 FROM links l WHERE l.file_id = f.id AND (l.expires_at IS NULL OR l.expires_at > now())) AS linked, coalesce(u.starred, false) AS starred, u.opened_at, (EXISTS (SELECT 1 FROM shares x WHERE x.file_id = f.id) OR EXISTS (SELECT 1 FROM group_shares x WHERE x.file_id = f.id) OR EXISTS (SELECT 1 FROM message_files x WHERE x.file_id = f.id AND x.role IS NOT NULL) OR (f.folder_id IS NOT NULL AND EXISTS (SELECT 1 FROM folder_path(f.folder_id) p WHERE EXISTS (SELECT 1 FROM folder_shares x WHERE x.folder_id = p.id) OR EXISTS (SELECT 1 FROM group_shares x WHERE x.folder_id = p.id)))) AS shared, (SELECT name FROM originals g WHERE g.file_id = f.id) AS original`;
 const FROM = `FROM files f JOIN users o ON o.id = f.owner_id LEFT JOIN users b ON b.id = f.updated_by LEFT JOIN shares_of($1) s ON s.file_id = f.id LEFT JOIN user_files u ON u.file_id = f.id AND u.user_id = $1 LEFT JOIN folders_of($1) d ON d.id = f.folder_id LEFT JOIN contents c ON c.id = f.content_id`;
 const info = (r: Row, me: string): FileInfo => ({
   folder: r.folder, size: r.size, content: r.content, name: r.content_name, linked: r.linked, id: r.id, kind: r.kind, title: r.title, preview: r.preview, ...(r.hit ? { hit: r.hit } : {}), role: r.owner_id === me ? 'owner' : r.share_role, owner: r.owner, starred: r.starred, shared: r.shared,
@@ -140,11 +141,16 @@ export class Files {
 
   // ---- Sharing -----------------------------------------------------------------------------------------------------
 
-  async people(user: string, file: string) {
+  /** A group is one entry, with the number of people in it, unless everybody is asked for by name. */
+  async people(user: string, file: string, each = false) {
     await this.access(user, file, 'viewer');
-    return (await this.db.query(`SELECT u.id, u.name, u.email, 'owner' AS role, 0 AS n, f.created_at, NULL AS via FROM files f JOIN users u ON u.id = f.owner_id WHERE f.id = $1
-      UNION ALL SELECT u.id, u.name, u.email, s.role, 1, s.created_at, NULL FROM shares s JOIN users u ON u.id = s.user_id WHERE s.file_id = $1
-      UNION ALL SELECT u.id, u.name, u.email, s.role, 2, s.created_at, p.name FROM files f CROSS JOIN LATERAL folder_path(f.folder_id) p JOIN folder_shares s ON s.folder_id = p.id JOIN users u ON u.id = s.user_id WHERE f.id = $1 ORDER BY n, created_at`, [file])).map(({ id, name, email, role, via }) => ({ id, name, email, role: role as Role, /** The shared folder that lets them in. */ via: via as string | null }));
+    const all = (await this.db.query(`SELECT u.id, u.name, u.email, 'owner' AS role, 0 AS n, f.created_at, NULL AS via, NULL::int AS many FROM files f JOIN users u ON u.id = f.owner_id WHERE f.id = $1
+      UNION ALL SELECT u.id, u.name, u.email, s.role, 1, s.created_at, NULL, NULL FROM shares s JOIN users u ON u.id = s.user_id WHERE s.file_id = $1
+      UNION ALL SELECT g.id, g.name, '', s.role, 1, s.created_at, NULL, (SELECT count(*)::int FROM group_people m WHERE m.group_id = g.id) FROM group_shares s JOIN org_groups g ON g.id = s.group_id WHERE s.file_id = $1
+      UNION ALL SELECT g.id, g.name, '', s.role, 2, s.created_at, p.name, (SELECT count(*)::int FROM group_people m WHERE m.group_id = g.id) FROM files f CROSS JOIN LATERAL folder_path(f.folder_id) p JOIN group_shares s ON s.folder_id = p.id JOIN org_groups g ON g.id = s.group_id WHERE f.id = $1
+      UNION ALL SELECT u.id, u.name, u.email, s.role, 2, s.created_at, p.name, NULL FROM files f CROSS JOIN LATERAL folder_path(f.folder_id) p JOIN folder_shares s ON s.folder_id = p.id JOIN users u ON u.id = s.user_id WHERE f.id = $1 ORDER BY n, created_at`, [file])).map(({ id, name, email, role, via, many }) => ({ id, name, email, role: role as Role, /** The shared folder that lets them in. */ via: via as string | null, ...(many !== null ? { /** How many people are in this group. */ group: many as number } : {}) }));
+    if (!each || !all.some((p) => p.group !== undefined)) return all;
+    const alone = all.filter((p) => p.group === undefined), known = new Set(alone.map((p) => p.id)), others = await this.db.query('SELECT DISTINCT u.id, u.name, u.email FROM group_people p JOIN users u ON u.id = p.user_id WHERE p.group_id = ANY($1::uuid[]) ORDER BY u.name', [all.filter((p) => p.group !== undefined).map((p) => p.id)]); return [...alone, ...others.filter((p) => !known.has(p.id)).map((p) => ({ id: p.id, name: p.name, email: p.email, role: 'viewer' as Role, via: null }))];
   }
   async share(user: string, file: string, email: string, role: 'viewer' | 'editor'): Promise<string> {
     await this.access(user, file, 'owner');
@@ -162,6 +168,7 @@ export class Files {
     await this.access(user, file, other === user ? 'viewer' : 'owner');
     await this.db.tx(async (q) => {
       await q.query('DELETE FROM shares WHERE file_id = $1 AND user_id = $2', [file, other]);
+      if (other === user && (await q.query('SELECT 1 FROM group_people p JOIN group_shares s ON s.group_id = p.group_id WHERE p.user_id = $2 AND s.file_id = $1', [file, other])).length) throw new UserError(409, 'through_group', THROUGH);
       await q.query('DELETE FROM user_files WHERE file_id = $1 AND user_id = $2', [file, other]);
       await record(q, 'unshared', { user, file, detail: { user: other } });
     });

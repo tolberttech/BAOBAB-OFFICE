@@ -4,7 +4,7 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { record } from './accounts.ts';
 import type { Db, Row } from './db.ts';
 import { forbidden, notFound, UserError } from './errors.ts';
-import { clean, type FileInfo, type Files, type Role } from './files.ts';
+import { clean, THROUGH, type FileInfo, type Files, type Role } from './files.ts';
 import { checkPassword, decrypt, encrypt, hashPassword, hashToken, newToken } from './secrets.ts';
 
 export interface Folder { id: string; name: string; parent: string | null; role: Role; owner: string; shared: boolean; linked: boolean; createdAt: string; updatedAt: string; trashedAt: string | null }
@@ -17,7 +17,7 @@ export const PART = 4 * 1024 * 1024;
 const VERSIONS_KEPT = 10, DEPTH = 50;
 
 const COLUMNS = `f.id, f.name, f.parent_id, f.owner_id, f.created_at, f.updated_at, f.trashed_at, o.name AS owner, d.role AS role,
-  EXISTS (SELECT 1 FROM folder_shares x WHERE x.folder_id IN (SELECT p.id FROM folder_path(f.id) p)) AS shared, EXISTS (SELECT 1 FROM links l WHERE l.folder_id = f.id AND (l.expires_at IS NULL OR l.expires_at > now())) AS linked`;
+  EXISTS (SELECT 1 FROM folder_path(f.id) p WHERE EXISTS (SELECT 1 FROM folder_shares x WHERE x.folder_id = p.id) OR EXISTS (SELECT 1 FROM group_shares x WHERE x.folder_id = p.id)) AS shared, EXISTS (SELECT 1 FROM links l WHERE l.folder_id = f.id AND (l.expires_at IS NULL OR l.expires_at > now())) AS linked`;
 const FROM = 'FROM folders f JOIN users o ON o.id = f.owner_id LEFT JOIN folders_of($1) d ON d.id = f.id';
 const info = (r: Row, me: string): Folder => ({ id: r.id, name: r.name, parent: r.parent_id, role: r.owner_id === me ? 'owner' : r.role, owner: r.owner, shared: r.shared, linked: r.linked, createdAt: r.created_at, updatedAt: r.updated_at, trashedAt: r.trashed_at });
 
@@ -43,7 +43,7 @@ export class Drive {
   /** `in` is a folder, or null for the top. */
   async list(user: string, view: 'mine' | 'shared' | 'trash' | 'all', parent: string | null = null): Promise<Folder[]> {
     const where = { mine: parent ? 'f.parent_id = $2 AND (f.owner_id = $1 OR d.role IS NOT NULL) AND f.trashed_at IS NULL' : 'f.parent_id IS NULL AND f.owner_id = $1 AND f.trashed_at IS NULL AND $2::uuid IS NULL',
-      shared: '$2::uuid IS NULL AND f.trashed_at IS NULL AND EXISTS (SELECT 1 FROM folder_shares s WHERE s.folder_id = f.id AND s.user_id = $1)', trash: '$2::uuid IS NULL AND f.owner_id = $1 AND f.trashed_at IS NOT NULL AND f.trashed_with IS NULL',
+      shared: '$2::uuid IS NULL AND f.trashed_at IS NULL AND (EXISTS (SELECT 1 FROM folder_shares s WHERE s.folder_id = f.id AND s.user_id = $1) OR (f.owner_id <> $1 AND EXISTS (SELECT 1 FROM group_shares s JOIN group_people p ON p.group_id = s.group_id WHERE s.folder_id = f.id AND p.user_id = $1)))', trash: '$2::uuid IS NULL AND f.owner_id = $1 AND f.trashed_at IS NOT NULL AND f.trashed_with IS NULL',
       all: '$2::uuid IS NULL AND (f.owner_id = $1 OR d.role IS NOT NULL) AND f.trashed_at IS NULL' }[view];
     return (await this.db.query(`SELECT ${COLUMNS} ${FROM} WHERE ${where} ORDER BY lower(f.name), f.id LIMIT 5000`, [user, parent])).map((r) => info(r, user));
   }
@@ -117,8 +117,9 @@ export class Drive {
 
   async folderPeople(user: string, folder: string) {
     await this.folder(user, folder, 'viewer');
-    return (await this.db.query(`SELECT u.id, u.name, u.email, 'owner' AS role, 0 AS n, f.created_at, NULL AS via FROM folders f JOIN users u ON u.id = f.owner_id WHERE f.id = $1
-      UNION ALL SELECT u.id, u.name, u.email, s.role, 1, s.created_at, CASE WHEN p.up > 0 THEN p.name END FROM folder_path($1) p JOIN folder_shares s ON s.folder_id = p.id JOIN users u ON u.id = s.user_id ORDER BY n, created_at`, [folder])).map(({ id, name, email, role, via }) => ({ id, name, email, role: role as Role, via: via as string | null }));
+    return (await this.db.query(`SELECT u.id, u.name, u.email, 'owner' AS role, 0 AS n, f.created_at, NULL AS via, NULL::int AS many FROM folders f JOIN users u ON u.id = f.owner_id WHERE f.id = $1
+      UNION ALL SELECT u.id, u.name, u.email, s.role, 1, s.created_at, CASE WHEN p.up > 0 THEN p.name END, NULL FROM folder_path($1) p JOIN folder_shares s ON s.folder_id = p.id JOIN users u ON u.id = s.user_id
+      UNION ALL SELECT g.id, g.name, '', s.role, 1, s.created_at, CASE WHEN p.up > 0 THEN p.name END, (SELECT count(*)::int FROM group_people m WHERE m.group_id = g.id) FROM folder_path($1) p JOIN group_shares s ON s.folder_id = p.id JOIN org_groups g ON g.id = s.group_id ORDER BY n, created_at`, [folder])).map(({ id, name, email, role, via, many }) => ({ id, name, email, role: role as Role, via: via as string | null, ...(many !== null ? { group: many as number } : {}) }));
   }
   async shareFolder(user: string, folder: string, email: string, role: 'viewer' | 'editor'): Promise<string> {
     const f = await this.folder(user, folder, 'owner'), [other] = await this.db.query('SELECT id, name FROM users WHERE email = $1', [email.toLowerCase()]);
@@ -129,7 +130,7 @@ export class Drive {
   }
   async unshareFolder(user: string, folder: string, other: string) {
     const f = await this.folder(user, folder, other === user ? 'viewer' : 'owner');
-    await this.db.tx(async (q) => { await q.query('DELETE FROM folder_shares WHERE folder_id = $1 AND user_id = $2', [folder, other]); await record(q, 'folder_unshared', { user, detail: { name: f.name, user: other } }); });
+    await this.db.tx(async (q) => { await q.query('DELETE FROM folder_shares WHERE folder_id = $1 AND user_id = $2', [folder, other]); if (other === user && (await q.query('SELECT 1 FROM group_people p JOIN group_shares s ON s.group_id = p.group_id WHERE p.user_id = $2 AND s.folder_id = $1', [folder, other])).length) throw new UserError(409, 'through_group', THROUGH); await record(q, 'folder_unshared', { user, detail: { name: f.name, user: other } }); });
   }
   async filesIn(folder: string): Promise<string[]> { return (await this.db.query('SELECT id FROM files WHERE folder_id IN (SELECT id FROM folder_tree($1))', [folder])).map((r) => r.id); }
 

@@ -126,6 +126,8 @@ A page says `{ t: "join", chat, mic, cam }` to start or join a call and gets `jo
 | `POST /org/members/:id/remove` | `{ heir, password, code? }`. `heir` gets the files; null deletes them. An account of the person's own only leaves. |
 | `POST /org/outside/end` | Ends what the rule of today forbids |
 | `GET /org/log?before=&who=&format=csv` | What happened, newest first → administrators |
+| `GET /org/groups`, `PUT`, `DELETE /org/groups/:id` | → `{ groups: [{ id, name, people }] }`, people as ids. All members read them, administrators change them with `{ name, people }`. `?names` gives the others in them with their names. |
+| `PUT`, `DELETE /files/:id/groups/:group`, `/folders/:id/groups/:group` | `{ role }`. Shares with a group of the organisation of the owner. In `/people` a group is an entry with `group`, the number of people in it; `?each` gives the people of a file by name instead. |
 
 ## Calendar
 
