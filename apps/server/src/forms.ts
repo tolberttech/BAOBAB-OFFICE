@@ -8,14 +8,14 @@ import type { Files } from './files.ts';
 import type { Live } from './live.ts';
 import { decrypt, encrypt, hashToken } from './secrets.ts';
 
-export interface FormSettings { open: boolean; signed: boolean; once: boolean; named: boolean; opens: string | null; closes: string | null; most: number | null; notify: boolean }
+export interface FormSettings { open: boolean; signed: boolean; once: boolean; named: boolean; opens: string | null; closes: string | null; most: number | null; notify: boolean; /** Where it may be shown inside another website: nowhere, everywhere (empty) or only on these. */ frames: string[] | null }
 export interface Answer { id: string; n: number; at: string; name: string | null; email: string | null; seconds: number | null; data: Data; given: Record<string, number> }
 /** What somebody finds at the address: the form, or why it cannot be answered. */
 export type Door = { state: 'open'; id: string; form: FormContent; signed: boolean; named: boolean; once: boolean; name: string | null } | { state: 'closed' | 'early' | 'full' | 'account' | 'members' | 'done'; title: string; color: string; opens?: string };
 /** Files that were chosen but never sent with an answer are thrown away after a week. */
 const MOST_WAITING = 40, WAITING = "interval '7 days'";
 const MAX_ANSWERS = 50_000, MAX_BYTES = 100 * 1024 * 1024, PAGE = 1000, gone = () => notFound('This form does not exist any more, or its address was changed. Ask the person who sent it.');
-const settings = (r: Row): FormSettings => ({ open: r.open, signed: r.signed, once: r.once, named: r.named, opens: r.opens_at && new Date(r.opens_at).toISOString(), closes: r.closes_at && new Date(r.closes_at).toISOString(), most: r.most, notify: r.notify });
+const settings = (r: Row): FormSettings => ({ open: r.open, signed: r.signed, once: r.once, named: r.named, opens: r.opens_at && new Date(r.opens_at).toISOString(), closes: r.closes_at && new Date(r.closes_at).toISOString(), most: r.most, notify: r.notify, frames: r.frames });
 const answer = (r: Row): Answer => ({ id: r.id, n: Number(r.n), at: new Date(r.at).toISOString(), name: r.name, email: r.email, seconds: r.seconds, data: r.data, given: r.given });
 const ANSWER = 'SELECT a.id, a.n, a.at, u.name, u.email, a.seconds, a.data, a.given FROM form_answers a LEFT JOIN users u ON u.id = a.user_id WHERE a.file_id = $1';
 
@@ -30,10 +30,10 @@ export class Forms {
     await this.own(user, file); const [r] = await this.db.query('SELECT *, (SELECT count(*)::int FROM form_answers WHERE file_id = $1) AS answers FROM forms WHERE file_id = $1', [file]); return r ? { settings: settings(r), token: decrypt(this.key, r.token, `form:${file}`).toString(), answers: r.answers } : null;
   }
   async set(user: string, file: string, s: Partial<FormSettings> & { fresh?: boolean | undefined }) {
-    await this.own(user, file); await this.db.tx(async (q) => {
+    const f = await this.own(user, file), asks = !!s.frames && wantsFiles(readForm(await this.live.current(f.id))); await this.db.tx(async (q) => {
       const make = () => { const token = randomBytes(16).toString('base64url'); return [encrypt(this.key, Buffer.from(token), `form:${file}`), hashToken(token)]; }; await q.query('INSERT INTO forms (file_id, token, token_hash) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [file, ...make()]); const [r] = await q.query('SELECT * FROM forms WHERE file_id = $1 FOR UPDATE', [file]), n = { ...settings(r!), ...s };
-      if (n.once) n.signed = true; if (n.opens && n.closes && n.opens >= n.closes) throw new UserError(400, 'order', 'The form must close after it opens.');
-      await q.query('UPDATE forms SET open = $2, signed = $3, once = $4, named = $5, opens_at = $6, closes_at = $7, most = $8, notify = $9 WHERE file_id = $1', [file, n.open, n.signed, n.once, n.named, n.opens, n.closes, n.most, n.notify]); if (s.fresh) await q.query('UPDATE forms SET token = $2, token_hash = $3 WHERE file_id = $1', [file, ...make()]);
+      if (n.once) n.signed = true; if (s.frames) { const [o] = await q.query('SELECT outside_rule(owner_id) AS rule FROM files WHERE id = $1', [file]); if (n.signed || asks || o!.rule !== 'all') throw new UserError(409, 'frames_account', 'A form can only be shown inside other websites when everyone who has the address can answer.'); } if (n.signed) n.frames = null; if (n.opens && n.closes && n.opens >= n.closes) throw new UserError(400, 'order', 'The form must close after it opens.');
+      await q.query('UPDATE forms SET open = $2, signed = $3, once = $4, named = $5, opens_at = $6, closes_at = $7, most = $8, notify = $9, frames = $10 WHERE file_id = $1', [file, n.open, n.signed, n.once, n.named, n.opens, n.closes, n.most, n.notify, n.frames]); if (s.fresh) await q.query('UPDATE forms SET token = $2, token_hash = $3 WHERE file_id = $1', [file, ...make()]);
       if (n.open !== r!.open) await record(q, n.open ? 'form_opened' : 'form_closed', { user, file });
     }); return this.settings(user, file);
   }
@@ -48,6 +48,11 @@ export class Forms {
   async door(token: string, user: User | null): Promise<Door> {
     const r = await this.at(this.db, token), form = readForm(await this.live.current(r.file_id)), signed = r.signed || wantsFiles(form), state = await this.shut(this.db, r, user, signed); if (state) return { state, title: form.meta.title, color: form.color, ...(state === 'early' ? { opens: new Date(r.opens_at).toISOString() } : {}) };
     return { state: 'open', id: r.file_id, form: openForm(form), signed, named: signed && r.named, once: r.once, name: signed ? user!.name : null };
+  }
+  /** The websites that may show the form inside a page of theirs, in the words of `frame-ancestors`. Never one that asks for an account: nobody should sign in inside a page of somebody else. */
+  async framing(token: string): Promise<string | null> {
+    const r = await this.at(this.db, token).catch(() => null); if (!r?.frames || r.signed || r.outside !== 'all' || wantsFiles(readForm(await this.live.current(r.file_id)))) return null;
+    return r.frames.length ? (r.frames as string[]).flatMap((x) => [x, x.replace('://', '://www.')]).join(' ') : '*';
   }
   async picture(token: string, hash: string) { const r = await this.at(this.db, token), f = readForm(await this.live.current(r.file_id)); if (!r.open || ![f, ...f.questions].some((x) => x.picture?.hash === hash)) throw gone(); const a = await this.files.asset(r.file_id, hash); if (!a) throw gone(); return a; }
   /** Takes a file while the form is still being filled in. It counts against the storage of the owner. */

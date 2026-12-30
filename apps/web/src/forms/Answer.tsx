@@ -6,6 +6,7 @@ import type { Data, FormContent } from '@baobab/forms';
 import { api, ApiError, messageOf } from '../api.ts';
 import { AuthScreen } from '../AuthScreen.tsx';
 import { locale, t } from '../i18n.ts';
+import { inFrame } from '../storage.ts';
 import { appHere, keepApp } from '../shell.ts';
 import { Button, toast } from '../ui/kit.tsx';
 import { Done, type Sent } from './Done.tsx';
@@ -18,15 +19,19 @@ interface Draft { id: string; began: number; data: Data }
 const begin = (key: string): Draft => { try { const d = JSON.parse(sessionStorage.getItem(key) ?? ''); if (d && typeof d.id === 'string') return d; } catch { /* a fresh one */ } return { id: uuid(), began: Date.now(), data: {} }; };
 
 export default function Answer({ token }: { token: string }) {
-  const saved = `baobab-form-${token}`, typed = `baobab-typed-${token}`, [door, setDoor] = useState<Door | null>(null), [gone, setGone] = useState<'gone' | 'away' | null>(null), [old, setOld] = useState(false), [draft, setDraft] = useState<Draft>(() => begin(typed)), [busy, setBusy] = useState(false), [failed, setFailed] = useState(''), [sent, setSent] = useState<Sent | 'waiting' | null>(null), [kept, setKept] = useState(appHere), list = useSyncExternalStore(waiting.subscribe, waiting.list).filter((w) => w.token === token), turn = useRef(0);
+  const saved = `baobab-form-${token}`, typed = `baobab-typed-${token}`, [door, setDoor] = useState<Door | null>(null), [gone, setGone] = useState<'gone' | 'away' | null>(null), [old, setOld] = useState(false), [draft, setDraft] = useState<Draft>(() => begin(typed)), [busy, setBusy] = useState(false), [failed, setFailed] = useState(''), [sent, setSent] = useState<Sent | 'waiting' | null>(null), [kept, setKept] = useState(() => inFrame || appHere()), list = useSyncExternalStore(waiting.subscribe, waiting.list).filter((w) => w.token === token), turn = useRef(0);
   const look = useCallback(async () => { try { const d = await api<Door>('GET', `/answer/${token}`); setDoor(d); setOld(false); setGone(null); try { if (d.state === 'open') localStorage.setItem(saved, JSON.stringify(d)); else localStorage.removeItem(saved); } catch { /* only for use without a connection */ } } catch (e) { if (e instanceof ApiError && !e.offline) { localStorage.removeItem(saved); return setGone('gone'); } try { const d = JSON.parse(localStorage.getItem(saved) ?? '') as Door; setDoor(d); setOld(true); } catch { setGone('away'); } } }, [token, saved]);
   useEffect(() => { void look(); const again = () => void look(); addEventListener('online', again); return () => removeEventListener('online', again); }, [look]);
   useEffect(() => { document.title = door ? (door.state === 'open' ? door.form.meta.title : door.title) : 'Baobab Forms'; }, [door]);
+  // The website around the form gives it as much room as it needs, and shows its beginning when something was sent. It is told nothing else.
+  const page = useRef<HTMLDivElement>(null), ready = !!door, tellAround = (m: object) => { if (inFrame && parent !== window) parent.postMessage(m, '*'); };
+  useEffect(() => { const el = page.current; if (!inFrame || !el) return; const w = new ResizeObserver(() => tellAround({ baobabHeight: Math.ceil(el.getBoundingClientRect().height) })); w.observe(el); return () => w.disconnect(); }, [ready]);
+  useEffect(() => { if (sent) { scrollTo(0, 0); tellAround({ baobabTop: true }); } }, [sent]);
   const write = (data: Data) => { const d = { ...draft, data }; setDraft(d); setFailed(''); try { sessionStorage.setItem(typed, JSON.stringify(d)); } catch { /* it stays on the screen */ } };
   const fresh = () => { sessionStorage.removeItem(typed); setDraft({ id: uuid(), began: Date.now(), data: {} }); setSent(null); setFailed(''); turn.current++; void look(); };
   const submit = async () => {
     if (door?.state !== 'open') return; if (!Object.keys(draft.data).length) return setFailed(t('Answer at least one question.')); setBusy(true); setFailed(''); const w = { id: draft.id, token, data: draft.data, seconds: Math.min(1e7, Math.round((Date.now() - draft.began) / 1000)) };
-    try { setSent(await send(w)); sessionStorage.removeItem(typed); scrollTo(0, 0); } catch (e) { if (!(e instanceof ApiError) || !e.offline) { setFailed(messageOf(e)); if (e instanceof ApiError && [401, 409].includes(e.status)) void look(); } else try { wait({ ...w, title: door.form.meta.title, at: new Date().toISOString() }); sessionStorage.removeItem(typed); setSent('waiting'); scrollTo(0, 0); } catch { setFailed(t('There is no connection, and this device is full. Your answers are not sent. Leave this page open and try again.')); } } finally { setBusy(false); }
+    try { setSent(await send(w)); sessionStorage.removeItem(typed); } catch (e) { if (!(e instanceof ApiError) || !e.offline) { setFailed(messageOf(e)); if (e instanceof ApiError && [401, 409].includes(e.status)) void look(); } else try { wait({ ...w, title: door.form.meta.title, at: new Date().toISOString() }); sessionStorage.removeItem(typed); setSent('waiting'); } catch { setFailed(t('There is no connection, and this device is full. Your answers are not sent. Leave this page open and try again.')); } } finally { setBusy(false); }
   };
   const picture = useCallback((hash: string) => `/api/answer/${token}/pictures/${hash}`, [token]);
   const under = useRef(0); useEffect(() => { const f = (e: BeforeUnloadEvent) => { if (under.current) e.preventDefault(); }; addEventListener('beforeunload', f); return () => removeEventListener('beforeunload', f); }, []);
@@ -37,8 +42,9 @@ export default function Answer({ token }: { token: string }) {
   if (gone === 'gone') return say(<FileQuestion />, t('This form does not exist'), t('It was deleted, or its address was changed. Ask the person who sent it for the new one.'));
   if (gone === 'away') return say(<CloudOff />, t('There is no connection right now.'), t('This form has not been opened on this device before. Connect once to load it.'), <Button look="primary" onClick={() => void look()}>{t('Try again')}</Button>);
   if (!door) return <div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>;
+  if (door.state === 'account' && inFrame) return say(<Lock />, door.title, t('Only people with a Baobab account can answer. This form has to be opened in a window of its own.'), <a className="button primary" href={`/r/${token}`} target="_blank" rel="noopener">{t('Open')}</a>);
   if (door.state === 'account') return <AuthScreen why={t('Sign in to answer “{title}”.', { title: door.title })} onUser={(u) => { localStorage.setItem('baobab-user', JSON.stringify(u)); void look(); }} />;
-  return <div className="forms-page"><main>
+  return <div className={inFrame ? 'forms-page framed' : 'forms-page'} ref={page}><main>
     {strip}{old && !sent && <p className="notice"><CloudOff />{t('You are offline. You can answer; it is sent when you are online again.')}</p>}
     {sent === 'waiting' ? <div className="forms-sheet" data-color={door.state === 'open' ? door.form.color : door.color}><div className="forms-done"><Hourglass /><h1>{t('Your answers are kept on this device')}</h1><p>{list.length ? t('There is no connection. They are sent by themselves as soon as there is one and this page, or any page of Baobab, is open.') : t('They have been sent now.')}</p>{door.state === 'open' && !door.once && <Button look="primary" onClick={fresh}>{t('Answer again')}</Button>}</div></div>
       : sent && door.state === 'open' ? <Done form={door.form} data={draft.data} sent={sent}>{sent.again && <Button onClick={fresh}>{t('Answer again')}</Button>}</Done>

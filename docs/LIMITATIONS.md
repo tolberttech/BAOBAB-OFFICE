@@ -129,7 +129,8 @@ The installed app: opening files from the desktop works in Chrome and Edge on co
 
 ## Forms
 
-- Files as answers need an account and a connection: up to 10 MB each and ten for one question. They count against the storage of the owner of the form, and are looked at for viruses only where the server has a scanner. A form without names keeps no name with a file, but the file itself may tell it, for example a photo that holds its place. A form cannot be shown inside another website.
+- Files as answers need an account and a connection: up to 10 MB each and ten for one question. They count against the storage of the owner of the form, and are looked at for viruses only where the server has a scanner. A form without names keeps no name with a file, but the file itself may tell it, for example a photo that holds its place.
+- A form is shown inside another website only when its owner allows it and it needs no account; files as answers do need one. With websites named, the browser of the visitor keeps it from all others. The box grows with the form when the whole code is pasted; website builders that take scripts away show it in a box that scrolls. Where the browser keeps storage shut inside other websites, what was typed is lost when the page is loaded again, and answers given without a connection wait only as long as the page is open.
 - "Once each" and names need Baobab accounts. Without accounts anyone with the address can answer many times.
 - Answers without names are kept without a link to the account. With "once each" a keyed code remembers that someone answered; whoever runs the server and has its key could test a person against it.
 - Whoever can open the file of a test, also only to read, can see the right answers. Pupils should get the address.

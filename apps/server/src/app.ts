@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import cookie from '@fastify/cookie';
 import staticFiles from '@fastify/static';
@@ -22,7 +23,7 @@ import { Accounts, record, type Session } from './accounts.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { Drive, PART, type Content } from './drive.ts';
-import { UserError } from './errors.ts';
+import { notFound, UserError } from './errors.ts';
 import { Files, MAX_MEDIA, MAX_ORIGINAL, readContent, readDocument, readOpen, type FileInfo, type Made, type View } from './files.ts';
 import { Limiter } from './limits.ts';
 import { calendarRoutes } from './calendar-routes.ts';
@@ -403,6 +404,12 @@ export async function createApp(config: Config, db: Db) {
       // The programs that read words in scans and hide the room in a call are WebAssembly. Only their own workers may run that, not the pages of the app.
       if (/[\\/](ocr|backdrop)[\\/].*worker[^\\/]*$/.test(path)) reply.header('Content-Security-Policy', `${SECURITY['Content-Security-Policy'].replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'")}`); } });
   }
+  // A form inside another website. Every other page refuses to be shown there, so that nobody can be led to press something in Baobab without knowing it.
+  app.get('/e/:token', async (r, reply) => {
+    if (!existsSync(WEB)) throw notFound(); limiter.hit(`answer-look:${r.ip}`, 3000, 600); const where = await forms.framing((r.params as { token: string }).token.slice(0, 100));
+    if (where) reply.header('Content-Security-Policy', SECURITY['Content-Security-Policy'].replace("frame-ancestors 'none'", `frame-ancestors ${where}`)).header('Cross-Origin-Resource-Policy', 'cross-origin');
+    return reply.header('Cache-Control', 'no-store').type('text/html; charset=utf-8').send(await readFile(join(WEB, 'index.html')));
+  });
   app.setNotFoundHandler((r, reply) => {
     if (r.method === 'GET' && !r.url.startsWith('/api/') && !/\.\w+$/.test(r.url.split('?')[0]!) && existsSync(WEB)) return reply.header('Cache-Control', 'no-cache').sendFile('index.html');
     return reply.status(404).send({ error: 'not_found', message: 'There is nothing at this address.' });

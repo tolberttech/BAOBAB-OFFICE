@@ -24,7 +24,7 @@ async function arrive(request) {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method === 'POST' && url.origin === location.origin && url.pathname === '/share') { event.respondWith(arrive(event.request)); return; }
-  if (event.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+  if (event.request.method !== 'GET' || url.origin !== location.origin || /^\/(api|e)\//.test(url.pathname)) return;
   if (PARTS.some((p) => url.pathname.startsWith(p))) { event.respondWith(caches.open(KEPT).then((cache) => cache.match(event.request, { ignoreVary: true }).then((hit) => hit ?? fetch(event.request).then((answer) => { if (answer.ok) { const copy = answer.clone(); event.waitUntil(cache.put(event.request, copy)); } return answer; })))); return; }
   const key = event.request.mode === 'navigate' ? '/' : event.request;
   event.respondWith(caches.open(CACHE).then((cache) => cache.match(key)).then((hit) => hit ?? fetch(event.request)));
