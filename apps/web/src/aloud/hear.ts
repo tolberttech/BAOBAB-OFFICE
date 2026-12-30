@@ -1,5 +1,5 @@
 /** Writing what is said: the words a browser heard become text, with the signs that were said by name. Nothing here listens. */
-export type Part = { text: string } | 'line' | 'paragraph' | 'scratch';
+export type Part = { text: string } | 'line' | 'paragraph' | 'scratch' | 'next';
 
 /** Said anywhere. The longer names come first, so that “semi colon” is not taken for something shorter. */
 const SAID: Record<string, [RegExp, string][]> = {
@@ -9,14 +9,17 @@ const SAID: Record<string, [RegExp, string][]> = {
 /** These are common words too (“a period of rain”), so they are signs only where the speaker stopped. */
 const LAST: Record<string, [RegExp, string][]> = { en: [[/period/, '.'], [/colon/, ':']], fr: [[/point/, '.']] };
 
+/** Said in a table of numbers, where a row is a line. */
+const CELLS: Record<string, [RegExp, string][]> = { en: [[/next (?:cell|column)/, '\t'], [/next (?:row|line)/, '\n']], fr: [[/(?:cellule|colonne) suivante/, '\t'], [/ligne suivante/, '\n']] };
+
 /** What was heard in one go, cut into words with their signs, new lines and corrections. `before` is the text in front of the cursor, in its paragraph. */
-export function parts(heard: string, before: string, lang: string): Part[] {
+export function parts(heard: string, before: string, lang: string, cells = false): Part[] {
   const l = lang.slice(0, 2).toLowerCase(); let s = heard.replace(/\s+/g, ' ').trim();
-  for (const [list, end] of [[SAID[l] ?? [], '(?![\\p{L}\\p{N}])'], [LAST[l] ?? [], '[.!?]?$']] as const) for (const [name, sign] of list) s = s.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.source}${end}`, 'giu'), sign);
+  for (const [list, end] of [[cells ? CELLS[l] ?? [] : [], '(?![\\p{L}\\p{N}])'], [SAID[l] ?? [], '(?![\\p{L}\\p{N}])'], [LAST[l] ?? [], '[.!?]?$']] as const) for (const [name, sign] of list) s = s.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.source}${end}`, 'giu'), sign);
   const out: Part[] = [];
-  for (const piece of s.split(/(\n\n|\n|\u0008)/)) {
+  for (const piece of s.split(/(\n\n|\n|\t|\u0008)/)) {
     // A browser that sets signs itself puts them around a spoken one as well.
-    if (piece === '\n\n' || piece === '\n' || piece === '\b') { out.push(piece === '\b' ? 'scratch' : piece === '\n' ? 'line' : 'paragraph'); before = piece === '\b' ? before : ''; continue; }
+    if (piece === '\n\n' || piece === '\n' || piece === '\t' || piece === '\b') { out.push(piece === '\b' ? 'scratch' : piece === '\t' ? 'next' : piece === '\n' ? 'line' : 'paragraph'); before = piece === '\b' ? before : ''; continue; }
     const text = joined(out.length ? piece.replace(/^[\s.,]+/, '') : piece, before, l); if (text) { out.push({ text }); before += text; }
   }
   return out;

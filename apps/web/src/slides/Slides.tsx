@@ -10,6 +10,7 @@ import { createPresentation } from '../documents.ts';
 import { chartHtml, chartsFrom, drawnHtml } from '../sheets/copychart.ts';
 import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Splash, Versions } from '../Frame.tsx';
 import { t } from '../i18n.ts';
+import { useDictateKey } from '../aloud/key.ts';
 import type { DocSession, SessionState } from '../session.ts';
 import { Button, colorOf, Dialog, download, Field, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 import { Canvas, follow, type Other } from './Canvas.tsx';
@@ -56,8 +57,9 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
   useSyncExternalStore(desk.subscribe, desk.snapshot);
   const { file } = session, { meta, role, info } = state, editable = role !== 'viewer', show = desk.deck.read(), s = desk.s; desk.editable = editable;
   const [panel, setPanel] = useState<Panel>(null), [making, setMaking] = useState(false), [zoom, setZoom] = useState<number | null>(null), [menu, setMenu] = useState<Spot | null>(null), [link, setLink] = useState(false), [voice, setVoice] = useState(false), [showing, setShowing] = useState<{ from: string | null; take?: Take; film?: Reeling } | null>(null), [filming, setFilming] = useState(false), [reel, setReel] = useState<Reel | null>(null), [asking, setAsking] = useState(false), [taken, setTaken] = useState<Part[] | null>(null), [paper, setPaper] = useState<Paper | null>(null), want = useRef<Paper>('slides'), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), area = useRef<HTMLDivElement>(null), [room, setRoom] = useState({ w: 800, h: 450 }), others = useOthers(session);
-  const [writing, setWriting] = useState(false), [hears, setHears] = useState(false);
+  const [writing, setWriting] = useState(false), [hears, setHears] = useState<'notes' | 'slide' | null>(null);
   const back = useCallback(() => focus.current?.focus({ preventScroll: true }), []);
+  useDictateKey(editable && s && !desk.master && !showing ? () => { const where = document.activeElement?.closest('.notes-side') ? 'notes' : 'slide'; setHears((x) => (x ? null : where)); } : null);
   useEffect(() => { document.title = `${meta.title} · Baobab Slides`; }, [meta.title]);
   useEffect(() => { const el = area.current; if (!el) return; const o = new ResizeObserver(() => setRoom({ w: el.clientWidth, h: el.clientHeight })); o.observe(el); return () => o.disconnect(); }, [!!s]);
   useEffect(() => { session.awareness.setLocalState({ user: { name: user.name, color: colorOf(user.id) }, ...(s ? { at: { slide: s.id, items: desk.sel.slice(0, 50) } } : {}) }); }, [session, user, s?.id, desk.sel.join()]);
@@ -156,15 +158,16 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
         {desk.master ? <MasterThumbs desk={desk} show={desk.show} /> : <Thumbs desk={desk} show={show} others={others} onKey={common} />}
         <div className="stage">
           {desk.choosing && <Choosing n={desk.sel.length} onDone={() => { desk.choose(false); back(); }} />}
+          {hears === 'slide' && editable && s && !desk.master && !showing && <Suspense fallback={null}><Dictate desk={desk} onClose={() => { setHears(null); if (desk.writing) desk.writing.commands.focus(); else back(); }} /></Suspense>}
           <div ref={area} className="stage-area" onPointerDown={(e) => { if (e.target === e.currentTarget && !desk.choosing) desk.select([]); }}>{s ? <Canvas key={s.id} desk={desk} show={desk.show} slide={s} scale={scale} others={theirs} focus={focus} onKey={key} onPicture={(id) => void pickPicture(id)} onDiagram={diagram} onMenu={(x, y) => setMenu({ x, y })} onTalk={() => setPanel('comments')} ways={panel === 'animation'} />
             : <div className="empty"><Icon /><p>{t('There are no slides yet.')}</p>{editable && <Button look="primary" icon={<Plus />} onClick={() => desk.addSlide('title')}>{t('Add a slide')}</Button>}</div>}</div>
-          {s && !desk.master && <Notes key={s.id} value={s.notes} editable={editable} hears={hears} onHears={setHears} onChange={(n) => desk.deck.setNotes(s.id, n)} />}
+          {s && !desk.master && <Notes key={s.id} value={s.notes} editable={editable} hears={hears === 'notes'} onHears={(on) => setHears(on ? 'notes' : null)} onChange={(n) => desk.deck.setNotes(s.id, n)} />}
         </div>
         {panel && !(desk.master && !SHARED.has(panel)) && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), design: t('Design'), format: t('Format'), animation: t('Animation'), versions: t('Versions') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
           {panel === 'versions' ? <Versions<Presentation> session={session} editable={editable} connected={state.connected} preview={(c) => <VersionView content={c} file={file} />} restore={(c) => desk.deck.replace(cleanPresentation(c))} /> : panel === 'comments' ? <CommentsPanel desk={desk} user={user} owner={role === 'owner'} writing={writing} onWriting={setWriting} /> : <fieldset disabled={!editable}>{panel === 'design' ? <DesignPanel desk={desk} onLogo={() => void pickLogo()} /> : panel === 'format' ? <FormatPanel desk={desk} onReplace={(id) => void pickPicture(id)} onPoster={(id, b) => void putPoster(id, b)} /> : <AnimationPanel desk={desk} onPlay={() => present(s?.id ?? null)} />}</fieldset>}
         </aside>}
         <nav className="rail" aria-label={t('Panels')}>
-          <IconButton label={t('Design')} active={panel === 'design'} onClick={() => toggle('design')}><Paintbrush /></IconButton><IconButton label={t('Format')} active={panel === 'format'} onClick={() => toggle('format')}><SlidersHorizontal /></IconButton>{!desk.master && <><IconButton label={t('Animation')} active={panel === 'animation'} onClick={() => toggle('animation')}><PanelsTopLeft /></IconButton><IconButton label={t('Comments')} active={panel === 'comments'} onClick={() => toggle('comments')}><MessageSquare /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton></>}
+          <IconButton label={t('Design')} active={panel === 'design'} onClick={() => toggle('design')}><Paintbrush /></IconButton><IconButton label={t('Format')} active={panel === 'format'} onClick={() => toggle('format')}><SlidersHorizontal /></IconButton>{!desk.master && <><IconButton label={t('Animation')} active={panel === 'animation'} onClick={() => toggle('animation')}><PanelsTopLeft /></IconButton><IconButton label={t('Comments')} active={panel === 'comments'} onClick={() => toggle('comments')}><MessageSquare /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>{editable && s && <IconButton label={t('Dictate')} active={hears === 'slide'} onMouseDown={(e) => e.preventDefault()} onClick={() => setHears(hears === 'slide' ? null : 'slide')}><Speech /></IconButton>}</>}
         </nav>
       </div>
       <footer className="status"><span>{desk.master ? `${t('Master slides')}: ${pageName(pageOf(s!.id)!, desk.show)}` : s ? t('Slide {n} of {m}', { n: desk.index + 1, m: show.slides.length }) : t('No slides')}</span><span className="space" /><label>{t('Zoom')} <select aria-label={t('Zoom')} value={zoom ?? 'fit'} onChange={(e) => setZoom(e.target.value === 'fit' ? null : Number(e.target.value))}><option value="fit">{t('Fit')} ({Math.round(fit * 100)}%)</option>{[0.5, 0.75, 1, 1.5, 2].map((z) => <option key={z} value={z}>{z * 100}%</option>)}</select></label></footer>
@@ -222,6 +225,7 @@ function Thumbs({ desk, show, others, onKey }: { desk: SlideDesk; show: Presenta
   );
 }
 
+const Dictate = lazy(() => import('./Dictate.tsx'));
 const DictateField = lazy(() => import('../aloud/Field.tsx'));
 /** What the speaker sees while presenting. Dictation stays open from slide to slide. */
 function Notes({ value, editable, hears, onHears, onChange }: { value: string; editable: boolean; hears: boolean; onHears: (on: boolean) => void; onChange: (s: string) => void }) {

@@ -15,6 +15,10 @@ test('a common word is a sign only where the speaker stopped, and a part of a wo
 test('new lines, new paragraphs and taking back', () => {
   assert.equal(said('first new line second new paragraph third'), 'First<line>Second<paragraph>Third'); assert.equal(said('scratch that', 'We ate'), '<scratch>'); assert.equal(said('First. New paragraph. Second.'), 'First.<paragraph>Second.');
 });
+test('in a sheet one can say where to go', () => {
+  const cells = (s: string, lang = 'en-GB') => parts(s, '', lang, true).map((p) => (typeof p === 'string' ? `<${p}>` : p.text)).join('');
+  assert.equal(cells('maize next cell 25 next row beans'), 'Maize<next>25<line>Beans'); assert.equal(cells('Maize. Next cell. 25. New line.'), 'Maize.<next>25.<line>'); assert.equal(cells('riz cellule suivante 12 ligne suivante', 'fr-FR'), 'Riz<next>12<line>'); assert.equal(said('the next cell is full'), 'The next cell is full');
+});
 test('a browser that sets signs itself does not make them double', () => { assert.equal(said('Good morning, comma, everybody.'), 'Good morning, everybody.'); assert.equal(said('Is it true? Question mark.'), 'Is it true?'); assert.equal(said('It is. Full stop.'), 'It is.'); });
 test('French signs keep their space', () => { assert.equal(said("bonjour virgule ça va point d'interrogation", '', 'fr-FR'), 'Bonjour, ça va\u00a0?'); assert.equal(said('ouvrir les guillemets oui fermer les guillemets', 'Il dit', 'fr-FR'), ' «\u00a0oui\u00a0»'); });
 test('other languages are written as they are heard', () => { assert.equal(said('habari ya asubuhi', '', 'sw-KE'), 'Habari ya asubuhi'); assert.equal(said('   '), ''); });

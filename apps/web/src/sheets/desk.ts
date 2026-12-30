@@ -253,6 +253,8 @@ export class Desk {
   /** The look of the cell somebody types in, without that of its parts. */
   private get under(): Style { const y = this.typing, s = y && this.book.sheet(y.sheet); if (!y || !s) return {}; const { runs: _r, ...st } = this.book.style(s, y.r, y.c); return st; }
   private runsOf(s: SheetView, r: number, c: number, text: string): Runs | undefined { const st = this.book.style(s, r, c); return st.runs && this.book.typed(s, r, c) === text ? movedRuns(st, text, text) : undefined; }
+  /** Puts words at the cursor, in the place of what is chosen or of the letters before it. */
+  spoken(text: string, instead = 0) { const y = this.typing; if (!y) return; const from = y.caret - instead; this.write(y.text.slice(0, from) + text + y.text.slice(y.end ?? y.caret), from + text.length); this.caret++; this.tell(); }
   /** The letters chosen while typing words, whose look can be changed by itself. */
   get letters(): { from: number; to: number; look: Style & { up?: 1 | -1 } } | null { const x = this.form; if (x) return { from: 0, to: 0, look: this.formLook(x) }; const y = this.typing; return y && y.end !== undefined && y.end > y.caret && !y.text.startsWith('=') && y.end - y.caret <= y.text.length ? { from: y.caret, to: y.end, look: lookAt({ ...this.under, runs: y.runs }, y.text, y.caret, y.end) } : null; }
   /** What is being typed, cut into the parts that look different. */

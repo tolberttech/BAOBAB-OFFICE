@@ -222,7 +222,7 @@ export class SlideDesk {
     if (k === 'b') this.deck.run(() => { this.setAll({ bold: on ? 1 : 0 }, (i) => i.kind === 'shape'); this.runs(({ b: _, ...r }) => r); }); else this.runs(({ [k]: _, ...r }) => (on ? { ...r, [k]: 1 } : r));
   }
   /** The editor whose words are being changed now. */
-  private get writing(): Editor | null { const e = this.open ?? (this.editing ? this.editor : null); return e && !e.isDestroyed ? e : null; }
+  get writing(): Editor | null { const e = this.open ?? (this.editing ? this.editor : null); return e && !e.isDestroyed ? e : null; }
   /** Whether the chosen words stand above (1) or below (-1) the line. */
   get raised(): 1 | -1 | undefined { const e = this.writing; return e ? e.getAttributes('raised').up : this.textItems[0]?.text.find((p) => p.runs.length)?.runs[0]?.up; }
   /** False for whole cells of a table: there it is only for chosen letters. */

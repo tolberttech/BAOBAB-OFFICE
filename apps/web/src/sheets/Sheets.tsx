@@ -1,12 +1,13 @@
 import './look.css';
-import { Shapes, FoldHorizontal, FoldVertical, Lock, LockKeyhole, LockOpen, Rows3, Image as ImageIcon, Sheet as SheetIcon, ExternalLink, Link, MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { Shapes, FoldHorizontal, FoldVertical, Lock, LockKeyhole, LockOpen, Speech, Rows3, Image as ImageIcon, Sheet as SheetIcon, ExternalLink, Link, MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { isTimeline, aroundThings, movedThings, sizedThings, Book, colName, fillDoc, inside, linkAt, parseRange, placesIn, rangeName, said, show as plainShow, wayAt, type Shape, type SheetView, type Workbook } from '@baobab/sheets';
 import { ApiError, messageOf, request, type User } from '../api.ts';
 import { createSpreadsheet } from '../documents.ts';
 import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Splash, Versions } from '../Frame.tsx';
 import { t } from '../i18n.ts';
+import { useDictateKey } from '../aloud/key.ts';
 import type { DocSession, SessionState } from '../session.ts';
 import { colorOf, download, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 import { withPassword, type Seal } from '../actions.ts';
@@ -32,6 +33,7 @@ import { TableDialog, TablePanel } from './Tables.tsx';
 import { AheadDialog, DuplicatesDialog, EntryDialog, LinkDialog, LockDialog, SeekDialog, SparkDialog, SplitDialog, TextsDialog, type Tool } from './Tools.tsx';
 const show = (v: number, nf?: string) => said(plainShow(v, nf), v, nf);
 
+const Dictate = lazy(() => import('./Dictate.tsx'));
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 /** For the places a formula names, in the order they appear. */
 const PLACES = ['#1b63d1', '#b3321f', '#1d7a46', '#8a4fc4', '#a86500', '#0f7a87', '#c2307c'];
@@ -65,10 +67,11 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   const { book } = desk, { file } = session, { meta, role, info } = state, editable = role !== 'viewer';
   useSyncExternalStore(book.subscribe, book.snapshot); useSyncExternalStore(desk.subscribe, desk.snapshot);
   desk.editable = editable;
-  const [panel, setPanel] = useState<Panel>(null), [writing, setWriting] = useState(false), [find, setFind] = useState(false), [zoom, setZoom] = useState(1), [making, setMaking] = useState(false), [menu, setMenu] = useState<Spot | null>(null), [filter, setFilter] = useState<{ c: number; at: Spot } | null>(null), [list, setList] = useState<Spot | null>(null), [dialog, setDialog] = useState<Tool | 'rows' | 'cols' | 'paper' | null>(null), [printing, setPrinting] = useState(false), [allSheets, setAllSheets] = useState(false), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), asValues = useRef(false);
+  const [panel, setPanel] = useState<Panel>(null), [writing, setWriting] = useState(false), [find, setFind] = useState(false), [hears, setHears] = useState(false), [zoom, setZoom] = useState(1), [making, setMaking] = useState(false), [menu, setMenu] = useState<Spot | null>(null), [filter, setFilter] = useState<{ c: number; at: Spot } | null>(null), [list, setList] = useState<Spot | null>(null), [dialog, setDialog] = useState<Tool | 'rows' | 'cols' | 'paper' | null>(null), [printing, setPrinting] = useState(false), [allSheets, setAllSheets] = useState(false), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), asValues = useRef(false);
   const s = desk.s, others = useOthers(session, desk, book.version);
   useEffect(() => { document.title = `${meta.title} · Baobab Sheets`; }, [meta.title]);
   const back = useCallback(() => focus.current?.focus({ preventScroll: true }), []);
+  useDictateKey(editable ? () => setHears((x) => !x) : null);
   // When a text box closes, the keyboard belongs to the sheet again.
   const was = useRef(!!desk.typing);
   useLayoutEffect(() => { if (was.current && !desk.typing) back(); was.current = !!desk.typing; });
@@ -219,6 +222,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       <div className="formula-bar"><NameBox desk={desk} onDone={back} /><SquareFunction aria-hidden="true" /><TextBox desk={desk} where="bar" shown={book.inputSaid(s, sel.r, sel.c)} /></div>
       <div className="desk">
         <div className="sheet-area" onDragOver={(e) => { if (editable && e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/')); if (!f || !editable) return; e.preventDefault(); e.stopPropagation(); void picture(f); }}>
+          {hears && editable && <Suspense fallback={null}><Dictate desk={desk} onClose={() => { setHears(false); if (desk.finish()) back(); }} /></Suspense>}
           {find && <FindBar desk={desk} onClose={() => { setFind(false); back(); }} />}{desk.choosing && <Choosing n={desk.things.length} onDone={() => { desk.choose(false); back(); }} />}
           <Grid desk={desk} book={book} s={s} zoom={zoom} marks={marks} focus={focus} over={over} label={t('{name}, cells. Press Escape and then Tab to leave.', { name: s.name })} onKey={key} onMenu={(mx, my) => setMenu({ x: mx, y: my })} onFilter={(c, b) => setFilter({ c, at: { x: b.left, y: b.bottom } })} onList={(b) => setList({ x: b.left - 100, y: b.bottom })}
             onCopy={(e, c) => { const o = desk.copy(c); if (!o) return; e.preventDefault(); e.clipboardData.setData('text/plain', o.text); e.clipboardData.setData('text/html', o.html); }} onPaste={(e) => { e.preventDefault(); const seen = [...e.clipboardData.files].find((f) => f.type.startsWith('image/')); if (seen && editable && !e.clipboardData.getData('text/plain')) { void picture(seen); return; } desk.paste(e.clipboardData.getData('text/plain'), e.clipboardData.getData('text/html'), asValues.current ? 'values' : 'all'); asValues.current = false; }} />
@@ -231,7 +235,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
         </aside>}
         <nav className="rail" aria-label={t('Panels')}>
           <IconButton label={t('Chart')} active={panel === 'chart'} onClick={() => toggle('chart')}><ChartColumn /></IconButton><IconButton label={t('Pictures')} active={panel === 'picture'} onClick={() => toggle('picture')}><ImageIcon /></IconButton><IconButton label={t('Shapes')} active={panel === 'shape'} onClick={() => toggle('shape')}><Shapes /></IconButton><IconButton label={t('Tables')} active={panel === 'table'} onClick={() => toggle('table')}><SheetIcon /></IconButton><IconButton label={t('Pivot table')} active={panel === 'pivot'} onClick={() => toggle('pivot')}><Table2 /></IconButton><IconButton label={t('Comments')} active={panel === 'notes'} onClick={() => toggle('notes')}><MessageSquareText /></IconButton><IconButton label={t('Colour rules')} active={panel === 'rules'} onClick={() => toggle('rules')}><Palette /></IconButton>
-          <IconButton label={t('Functions')} active={panel === 'functions'} onClick={() => toggle('functions')}><SquareFunction /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>
+          <IconButton label={t('Functions')} active={panel === 'functions'} onClick={() => toggle('functions')}><SquareFunction /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => toggle('versions')}><History /></IconButton>{editable && <IconButton label={t('Dictate')} active={hears} onMouseDown={(e) => e.preventDefault()} onClick={() => setHears(!hears)}><Speech /></IconButton>}
         </nav>
       </div>
       <Status desk={desk} s={s} zoom={zoom} onZoom={setZoom} />

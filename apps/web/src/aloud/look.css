@@ -2,4 +2,6 @@
 /* Writing what is said */
 .hears { max-width: 620px; } .hears .aloud-play[aria-pressed=true], .hears .aloud-play[aria-pressed=true]:hover:not(:disabled) { background: #b3261e; color: #fff; animation: hears 1.6s ease-in-out infinite; } @keyframes hears { 50% { box-shadow: 0 0 0 7px rgb(179 38 30 / .22); } } @media (prefers-reduced-motion: reduce) { .hears .aloud-play { animation: none !important; } }
 .aloud-bar .hears-now { max-width: 60ch; font-size: 16px; color: var(--ink); overflow-wrap: anywhere; } .hears-ask { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; } .hears-words { display: grid; grid-template-columns: auto auto; gap: 5px 18px; margin: 0; padding: 12px 14px; font-size: 14px; } .hears-words dt { font-weight: 600; } .hears-words dd { margin: 0; color: var(--soft); }
+/* Where the page below would move with every word, the words take the place of the line that says that it listens. */
+:is(.stage, .sheet-area) > .hears { position: static; flex: none; margin: 8px auto; max-width: calc(100% - 16px); padding: 5px 8px; } .hears.brief p { max-width: none; line-height: 20px; } .hears.brief .hears-now { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .hears.brief .hears-now + p { position: absolute; clip-path: inset(50%); }
 @media print { .aloud-bar { display: none; } }
