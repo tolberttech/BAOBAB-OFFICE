@@ -7,7 +7,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { ySyncPlugin } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
 import { safeLink } from '@baobab/docs';
-import { cleanColor, cleanRun, HANG, INDENT, LINE, wordMarks, type Color, type Para } from '@baobab/slides';
+import { cleanColor, cleanRun, HANG, INDENT, LINE, wordMarks, type CellPara, type Color, type Para } from '@baobab/slides';
 import { FALLBACK } from '../fonts.ts';
 
 const css = (c: Color) => (c.startsWith('#') ? c : `var(--${c})`), num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -42,11 +42,16 @@ const Link = Mark.create({
 });
 export interface Leave { undo: () => void; redo: () => void; done: () => void }
 /** The words of a cell of a table as the editor holds them. Every look is said, so that a word in a bold heading can be plain. */
-export const pageOfCell = (list: Para[]): JSONContent => ({ type: 'doc', content: list.map((p) => ({ type: 'paragraph', content: p.runs.map((r) => ({ type: 'text', text: r.text, marks: Object.entries(wordMarks(r)).map(([type, attrs]) => ({ type, attrs })) })) })) });
-/** And back: the parts one after the other. */
+export const pageOfCell = (list: Para[]): JSONContent => ({ type: 'doc', content: list.map((p) => ({ type: 'paragraph', attrs: { list: p.list ?? null, level: p.level ?? null, align: p.align ?? null }, content: p.runs.map((r) => ({ type: 'text', text: r.text, marks: Object.entries(wordMarks(r)).map(([type, attrs]) => ({ type, attrs })) })) })) });
+/** And back: what each paragraph has. A new line within a paragraph counts as one without a point. */
+export function parasOfCell(doc: PageNode): [number, CellPara][] {
+  const out: [number, CellPara][] = []; let at = 0;
+  doc.forEach((p) => { const { list, level, align } = p.attrs, own = { ...(level ? { level } : {}), ...(align ? { align } : {}) }; out.push([at++, { ...own, ...(list ? { list } : {}) }]); p.descendants((x) => { if (x.type.name === 'hardBreak') out.push([at++, own]); }); }); return out;
+}
+/** And the parts of the text one after the other. */
 export function partsOfCell(doc: PageNode): { text: string; look: PartLook | null }[] {
   const out: { text: string; look: PartLook | null }[] = [];
-  doc.forEach((p, _, n) => { if (n) out.push({ text: '\n', look: null }); p.descendants((x) => { if (x.type.name === 'hardBreak') out.push({ text: '\n', look: null }); else if (x.isText) { const has = (k: string) => (x.marks.some((m) => m.type.name === k) ? 1 : 0), l = x.marks.find((m) => m.type.name === 'look')?.attrs ?? {}; out.push({ text: x.text!, look: { b: has('bold'), i: has('italic'), u: has('underline'), s: has('strike'), ...(l.color ? { color: l.color } : {}), ...(l.size ? { size: l.size } : {}), ...(l.font ? { font: l.font } : {}) } }); } }); }); return out;
+  doc.forEach((p, _, n) => { if (n) out.push({ text: '\n', look: null }); p.descendants((x) => { if (x.type.name === 'hardBreak') out.push({ text: '\n', look: null }); else if (x.isText) { const to: unknown = x.marks.find((m) => m.type.name === 'link')?.attrs.href, has = (k: string) => (x.marks.some((m) => m.type.name === k) ? 1 : 0), l = x.marks.find((m) => m.type.name === 'look')?.attrs ?? {}; out.push({ text: x.text!, look: { b: has('bold'), i: has('italic'), u: has('underline'), s: has('strike'), ...(l.color ? { color: l.color } : {}), ...(l.size ? { size: l.size } : {}), ...(l.font ? { font: l.font } : {}), ...(typeof to === 'string' ? { link: to } : {}) } }); } }); }); return out;
 }
 /** Without a shared fragment the words are only this editor's, as in a cell of a table. */
 export function wordExtensions(fragment: Y.XmlFragment | null, leave: Leave): AnyExtension[] {

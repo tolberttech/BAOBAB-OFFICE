@@ -2,7 +2,7 @@
 import type { Editor } from '@tiptap/core';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
-import { cellLook, type Edges, type Line as Edge, type CellLook, type CellStyle, type Join, assetsOf, cleanItem, cleanSlide, Deck, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type OwnLayout, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn, type Way } from '@baobab/slides';
+import { cellLook, type Edges, type Line as Edge, type CellLook, type CellPara, type CellStyle, type Join, assetsOf, cleanItem, cleanSlide, Deck, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type OwnLayout, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn, type Way } from '@baobab/slides';
 import { align, around, type Line } from './place.ts';
 
 export type RunKey = 'b' | 'i' | 'u' | 's';
@@ -86,10 +86,23 @@ export class SlideDesk {
   private get letters(): Editor | null { const e = this.cellWords; if (!e || e.isDestroyed || !this.cell || this.cellTo) return null; const { from, to } = e.state.selection, s = e.state.doc.textBetween(from, to), all = e.state.doc.textContent; return s && s.length < all.length ? e : null; }
   /** How the chosen words of a cell look, or the whole cell. */
   get cellLook(): CellLook | null { const l = this.tableLook, e = this.letters; if (!l || !e) return l; const a = e.getAttributes('look'); return { ...l, b: e.isActive('bold'), i: e.isActive('italic'), u: e.isActive('underline'), s: e.isActive('strike'), color: a.color ?? l.color, size: a.size ?? l.size, font: a.font ?? l.font }; }
+  /** The open cell, while it is the only one chosen. */
+  private get open(): Editor | null { const e = this.cellWords; return e && !e.isDestroyed && this.cell && !this.cellTo ? e : null; }
+  /** How the paragraphs of the open cell are, or those of the first chosen cell that has words. */
+  get cellPara(): CellPara {
+    const x = this.table; if (!x) return {}; const e = this.open; if (e) { const { list, level, align } = e.getAttributes('paragraph'); return { list: list ?? undefined, level: level ?? undefined, align: align ?? undefined } as CellPara; }
+    for (let r = x.area[0]; r <= x.area[2]; r++) for (let c = x.area[1]; c <= x.area[3]; c++) { const n = x.i.rows[r]!.cells[c]!.split('\n').findIndex(Boolean); if (n >= 0) return new Map(x.i.styles?.[`${r}:${c}`]?.paras).get(n) ?? {}; } return {};
+  }
+  /** Lists and steps in are for the paragraphs the cursor is in, or for all of the chosen cells. */
+  private cellParas(part: Record<string, unknown>) {
+    const e = this.open, x = this.table, s = this.s, set = Object.fromEntries(Object.entries(part).map(([k, v]) => [k, v ?? null])); if (e) { e.chain().focus().updateAttributes('paragraph', set).run(); return; }
+    if (x && s) this.deck.paraCells(s.id, x.i.id, x.area, (p) => ({ ...p, ...part }) as CellPara); const w = this.cellWords; if (w && !w.isDestroyed) { const { from, to } = w.state.selection; w.chain().selectAll().updateAttributes('paragraph', set).setTextSelection({ from, to }).run(); }
+  }
   /** The words being written follow what is decided for their whole cell. */
   private follow(part: Record<string, unknown>) {
     const e = this.cellWords; if (!e || e.isDestroyed) return; const { from, to } = e.state.selection, c = e.chain().selectAll();
     for (const [k, name] of Object.entries(MARKS)) if (k in part) { if (part[k]) c.setMark(name); else c.unsetMark(name); } for (const k of ['color', 'size', 'font']) if (k in part) c.setMark('look', { [k]: null });
+    if ('align' in part) c.updateAttributes('paragraph', { align: null });
     c.setTextSelection({ from, to }).setMeta('addToHistory', false).run();
   }
   clearCells() { this.styleCells({ fill: undefined, color: undefined, b: undefined, i: undefined, u: undefined, s: undefined, size: undefined, font: undefined, align: undefined, v: undefined }); this.edge('all', undefined); }
@@ -195,11 +208,16 @@ export class SlideDesk {
   }
   grow(by: 1 | -1) { const now = this.cellLook ?? this.look(); if (now) { const steps = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 88, 96, 120, 160, 200], next = by > 0 ? steps.find((x) => x > now.size) : steps.findLast((x) => x < now.size); if (next) this.dress({ size: next }); } }
   para(part: Partial<Record<keyof Omit<Para, 'runs'>, unknown>>) {
-    if (this.table) { if ('align' in part) this.styleCells({ align: part.align as CellStyle['align'] }); return; }
+    if (this.table) {
+      const { align, list, level } = part, own = { ...('list' in part ? { list } : {}), ...('level' in part ? { level } : {}) }, e = this.open, sel = e?.state.selection, some = !!e && !!sel && e.state.doc.childCount > 1 && (sel.$from.index(0) > 0 || sel.$to.index(0) < e.state.doc.childCount - 1);
+      if (Object.keys(own).length) this.cellParas(own); if (!('align' in part)) return;
+      // One paragraph of several is aligned by itself, and otherwise the whole cell.
+      if (some) this.cellParas({ align: align ?? (this.tableLook!.align === 'left' ? undefined : 'left') }); else this.styleCells({ align: align as CellStyle['align'] }); return;
+    }
     if (this.editing && this.editor) { this.editor.chain().focus().updateAttributes('paragraph', Object.fromEntries(Object.entries(part).map(([k, v]) => [k, v ?? null]))).run(); return; }
     const s = this.s; if (s) this.deck.run(() => { for (const i of this.textItems) this.deck.setText(s.id, i.id, (t) => t.map((p) => ({ ...p, ...part }) as Para)); });
   }
-  indent(by: 1 | -1) { const now = this.look(); if (now) this.para({ level: Math.min(4, Math.max(0, (now.para.level ?? 0) + by)) || undefined }); }
+  indent(by: 1 | -1) { if (this.table) { this.para({ level: Math.min(4, Math.max(0, (this.cellPara.level ?? 0) + by)) || undefined }); return; } const now = this.look(); if (now) this.para({ level: Math.min(4, Math.max(0, (now.para.level ?? 0) + by)) || undefined }); }
 
   // ---- The clipboard ----------------------------------------------------------------------------------------------------------------
 

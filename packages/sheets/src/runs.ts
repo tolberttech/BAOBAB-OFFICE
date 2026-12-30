@@ -5,7 +5,7 @@
 import type { Style } from './model.ts';
 
 /** What a part of the text has that the cell has not. 0 takes something of the cell away. `up` is above (1) or below (-1) the line. */
-export interface PartLook { b?: 0 | 1; i?: 0 | 1; u?: 0 | 1; s?: 0 | 1; color?: string; size?: number; font?: string; up?: 1 | -1 }
+export interface PartLook { b?: 0 | 1; i?: 0 | 1; u?: 0 | 1; s?: 0 | 1; color?: string; size?: number; font?: string; up?: 1 | -1; /** An address the words lead to. Only in presentations: in a sheet the whole cell is a link. */ link?: string }
 /** `of` is a sign for the text. Each part has its first letter, the letter after its last, and its look. */
 export interface Runs { of: string; at: [number, number, PartLook][] }
 export const PART_KEYS = ['b', 'i', 'u', 's', 'color', 'size', 'font', 'up'] as const;
@@ -20,6 +20,7 @@ function cleanLook(raw: unknown, slots = false): PartLook {
   if (typeof o.color === 'string' && /^#[0-9a-f]{6}$/i.test(o.color)) out.color = o.color.toLowerCase(); else if (slots && typeof o.color === 'string' && SLOT.test(o.color)) out.color = o.color;
   if (typeof o.size === 'number' && o.size >= 4 && o.size <= 96) out.size = o.size;
   if (typeof o.font === 'string' && /^[\p{L}\p{N} _-]{1,60}$/u.test(o.font)) out.font = o.font;
+  if (slots && typeof o.link === 'string' && o.link.length <= 2000 && /^(https?:\/\/|mailto:|tel:)/i.test(o.link)) out.link = o.link;
   if (o.up === 1 || o.up === -1) out.up = o.up; return out;
 }
 export function cleanRuns(raw: unknown, slots = false): Runs | undefined {

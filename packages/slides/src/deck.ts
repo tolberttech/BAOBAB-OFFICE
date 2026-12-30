@@ -5,7 +5,7 @@
 import * as Y from 'yjs';
 import { chained, movedRuns, without, type Runs } from '@baobab/sheets/runs';
 import type { Style } from '@baobab/sheets';
-import { cleanCell, type CellStyle, cleanItem, cleanMaster, cleanPresentation, cleanSize, cleanSlide, cleanTalk, cleanTheme, isOwn, MAX_OWN, type OwnLayout, joinAt, layoutBack, layoutItems, isEmptyText, MAX_COLS, MAX_ITEMS, MAX_ROWS, MAX_SLIDES, newId, newSlide, type Item, type Join, type Layout, type Para, type Presentation, type Said, type ShapeItem, type Slide, type TableItem, type Theme } from './model.ts';
+import { cleanCell, movedParas, type CellPara, type CellStyle, cleanItem, cleanMaster, cleanPresentation, cleanSize, cleanSlide, cleanTalk, cleanTheme, isOwn, MAX_OWN, type OwnLayout, joinAt, layoutBack, layoutItems, isEmptyText, MAX_COLS, MAX_ITEMS, MAX_ROWS, MAX_SLIDES, newId, newSlide, type Item, type Join, type Layout, type Para, type Presentation, type Said, type ShapeItem, type Slide, type TableItem, type Theme } from './model.ts';
 import type { Line } from './skins.ts';
 
 /** Which lines of an area are meant. */
@@ -252,10 +252,10 @@ export class Deck {
   // ---- Tables ------------------------------------------------------------------------------------------------------------
 
   /** `runs` are the words that look different, when the person saw to them. Without them they move with their words. */
-  setCell(slide: string, id: string, r: number, c: number, text: string, own?: { runs: Runs | undefined }) {
+  setCell(slide: string, id: string, r: number, c: number, text: string, own?: { runs: Runs | undefined; paras?: CellStyle['paras'] }) {
     const m = this.item(slide, id), row = m && inOrder(m.get('rows'))[r]?.[0], col = m && inOrder(m.get('cols'))[c]?.[0]; if (!m || !row || !col) return;
-    const cells = m.get('cells') as Map, key = `${row}:${col}`; const was: string = cells.get(key) ?? '', { runs, ...rest }: CellStyle = m.get(`s:${key}`) ?? {}, next = own ? own.runs : movedRuns({ runs } as Style, was, text), looks = JSON.stringify(next) !== JSON.stringify(runs);
-    if (was !== text || looks) this.run(() => { if (text) cells.set(key, text); else cells.delete(key); if (looks) { const x = cleanCell({ ...rest, runs: next }); if (Object.keys(x).length) m.set(`s:${key}`, x); else m.delete(`s:${key}`); } });
+    const cells = m.get('cells') as Map, key = `${row}:${col}`; const was: string = cells.get(key) ?? '', { runs, paras, ...rest }: CellStyle = m.get(`s:${key}`) ?? {}, next = own ? own.runs : movedRuns({ runs } as Style, was, text), lines = own ? own.paras : movedParas(paras, was, text), looks = JSON.stringify([next, lines]) !== JSON.stringify([runs, paras]);
+    if (was !== text || looks) this.run(() => { if (text) cells.set(key, text); else cells.delete(key); if (looks) { const x = cleanCell({ ...rest, runs: next, paras: lines }); if (Object.keys(x).length) m.set(`s:${key}`, x); else m.delete(`s:${key}`); } });
   }
   /** Joined cells that are touched come in whole. */
   whole(i: TableItem, [r1, c1, r2, c2]: Join): Join {
@@ -265,7 +265,12 @@ export class Deck {
   /** Gives the cells of an area a look of their own. A key without a value goes back to the theme. */
   styleCells(slide: string, id: string, [r1, c1, r2, c2]: Join, part: { [K in keyof CellStyle]?: CellStyle[K] | undefined }) {
     const m = this.item(slide, id); if (!m) return; const rid = inOrder(m.get('rows')).map(([x]) => x).slice(r1, r2 + 1), cid = inOrder(m.get('cols')).map(([x]) => x).slice(c1, c2 + 1);
-    this.run(() => { for (const r of rid) for (const c of cid) { const k = `s:${r}:${c}`, was: CellStyle = m.get(k) ?? {}, next = cleanCell({ ...was, runs: without(was.runs, Object.keys(part)), ...part }); if (Object.keys(next).length) m.set(k, next); else m.delete(k); } });
+    this.run(() => { for (const r of rid) for (const c of cid) { const k = `s:${r}:${c}`, was: CellStyle = m.get(k) ?? {}, next = cleanCell({ ...was, runs: without(was.runs, Object.keys(part)), ...('align' in part ? { paras: was.paras?.map(([n, { align: _, ...x }]) => [n, x]) } : {}), ...part }); if (Object.keys(next).length) m.set(k, next); else m.delete(k); } });
+  }
+  /** Makes the paragraphs of an area of cells a list, or moves them in and out. */
+  paraCells(slide: string, id: string, [r1, c1, r2, c2]: Join, change: (p: CellPara) => CellPara) {
+    const m = this.item(slide, id); if (!m) return; const rid = inOrder(m.get('rows')).map(([x]) => x).slice(r1, r2 + 1), cid = inOrder(m.get('cols')).map(([x]) => x).slice(c1, c2 + 1), cells = m.get('cells') as Map;
+    this.run(() => { for (const r of rid) for (const c of cid) { const k = `${r}:${c}`, text: string = cells.get(k) ?? ''; if (!text) continue; const was: CellStyle = m.get(`s:${k}`) ?? {}, now = new Map(was.paras), next = cleanCell({ ...was, paras: text.split('\n').map((x, n) => [n, x ? change(now.get(n) ?? {}) : now.get(n) ?? {}]) }); if (Object.keys(next).length) m.set(`s:${k}`, next); else m.delete(`s:${k}`); } });
   }
   /** Lines of an area of cells. Without a line they are those of the ready-made look again. The cells around are changed too, because they share their lines. */
   edgeCells(slide: string, id: string, [r1, c1, r2, c2]: Join, where: Edges, line: Line | 'none' | undefined) {
@@ -283,11 +288,11 @@ export class Deck {
   }
   join(slide: string, id: string, r: number, c: number, way: 'right' | 'down'): boolean {
     const m = this.item(slide, id), i = this.slide(slide)?.items.find((x) => x.id === id), q = i?.kind === 'table' ? this.reach(i, r, c, way) : null; if (!m || i?.kind !== 'table' || !q) return false;
-    const rid = inOrder(m.get('rows')).map(([x]) => x), cid = inOrder(m.get('cols')).map(([x]) => x), cells = m.get('cells') as Map, said: { text: string; runs: Runs | undefined }[] = [], first = `${rid[q[0]]}:${cid[q[1]]}`;
+    const rid = inOrder(m.get('rows')).map(([x]) => x), cid = inOrder(m.get('cols')).map(([x]) => x), cells = m.get('cells') as Map, said: { text: string; runs: Runs | undefined; paras: CellStyle['paras'] }[] = [], first = `${rid[q[0]]}:${cid[q[1]]}`;
     this.run(() => {
       for (const j of i.joins ?? []) if (j[0] >= q[0] && j[2] <= q[2] && j[1] >= q[1] && j[3] <= q[3]) m.delete(`j:${rid[j[0]]}:${cid[j[1]]}`);
-      for (let y = q[0]; y <= q[2]; y++) for (let x = q[1]; x <= q[3]; x++) { const k = `${rid[y]}:${cid[x]}`, v = cells.get(k); if (v) { said.push({ text: v, runs: (m.get(`s:${k}`) as CellStyle | undefined)?.runs }); if (k !== first) cells.delete(k); } }
-      if (said.length) { cells.set(first, said.map((x) => x.text).join('\n')); const x = cleanCell({ ...m.get(`s:${first}`), runs: chained(said, '\n') }); if (Object.keys(x).length) m.set(`s:${first}`, x); else m.delete(`s:${first}`); } m.set(`j:${first}`, `${rid[q[2]]}:${cid[q[3]]}`);
+      for (let y = q[0]; y <= q[2]; y++) for (let x = q[1]; x <= q[3]; x++) { const k = `${rid[y]}:${cid[x]}`, v = cells.get(k); if (v) { const own = m.get(`s:${k}`) as CellStyle | undefined; said.push({ text: v, runs: own?.runs, paras: own?.paras }); if (k !== first) cells.delete(k); } }
+      if (said.length) { cells.set(first, said.map((x) => x.text).join('\n')); const x = cleanCell({ ...m.get(`s:${first}`), runs: chained(said, '\n'), paras: said.flatMap((x, n) => { const from = said.slice(0, n).reduce((k, y) => k + y.text.split('\n').length, 0); return (x.paras ?? []).map(([k, p]) => [k + from, p]); }) }); if (Object.keys(x).length) m.set(`s:${first}`, x); else m.delete(`s:${first}`); } m.set(`j:${first}`, `${rid[q[2]]}:${cid[q[3]]}`);
     }); return true;
   }
   split(slide: string, id: string, r: number, c: number) { const m = this.item(slide, id), i = this.slide(slide)?.items.find((x) => x.id === id), j = i?.kind === 'table' && joinAt(i, r, c); if (m && j) this.run(() => m.delete(`j:${inOrder(m.get('rows'))[j[0]]![0]}:${inOrder(m.get('cols'))[j[1]]![0]}`)); }

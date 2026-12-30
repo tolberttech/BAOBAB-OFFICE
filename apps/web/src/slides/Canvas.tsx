@@ -3,13 +3,13 @@ import './look.css';
 import { MessageSquare } from 'lucide-react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { cellLook, cellParas, letterLook, holds, joinAt, sidePoint, SIDES, stepsOf, wayOf, wired, type Hold, type Item, type LineItem, type Presentation, type ShapeItem, type Side, type Slide, type TableItem } from '@baobab/slides';
+import { cellLook, cellParas, cleanCell, type CellStyle, letterLook, holds, joinAt, sidePoint, SIDES, stepsOf, wayOf, wired, type Hold, type Item, type LineItem, type Presentation, type ShapeItem, type Side, type Slide, type TableItem } from '@baobab/slides';
 import { t } from '../i18n.ts';
 import type { SlideDesk } from './desk.ts';
 import { around, bounds, crop, ends, HANDLES, lineOf, resize, resizeAll, snapEdge, snapMove, straight, touches, type Guide, type Handle, type Rect } from './place.ts';
 import { openTalks } from './Comments.tsx';
 import { boxStyle, nameOf, SlideView, useFit, wordsStyle } from './View.tsx';
-import { pageOfCell, partsOfCell, wordExtensions } from './words.ts';
+import { pageOfCell, parasOfCell, partsOfCell, wordExtensions } from './words.ts';
 import type { TextSelection } from '@tiptap/pm/state';
 import type { PartLook } from '@baobab/sheets';
 import { runsFrom } from '@baobab/sheets/runs';
@@ -175,12 +175,12 @@ function CellArea({ desk, table: i, scale }: { desk: SlideDesk; table: TableItem
 
 function CellEdit({ desk, table, scale, show }: { desk: SlideDesk; table: TableItem; scale: number; show: Presentation }) {
   const { r, c } = desk.cell!, s = desk.s!, theme = show.theme, key = `${r}:${c}`, box = useRef<HTMLDivElement>(null), [place, setPlace] = useState<CSSProperties | null>(null), own = cellLook(table, r, c, s, theme), looks = useRef(own); looks.current = own;
-  const act = useRef<(e: globalThis.KeyboardEvent) => boolean>(() => false), written = useRef<{ text: string; look: PartLook | null }[] | null>(null);
+  const act = useRef<(e: globalThis.KeyboardEvent) => boolean>(() => false), written = useRef<{ text: string; look: PartLook | null }[] | null>(null), paras = useRef<CellStyle['paras']>(undefined);
   const editor = useEditor({
-    extensions: wordExtensions(null, { undo: () => {}, redo: () => {}, done: () => desk.done() }), content: pageOfCell(cellParas(table.rows[r]?.cells[c] ?? '', table.styles?.[key], own)), onUpdate: ({ editor: e }) => { written.current = partsOfCell(e.state.doc); },
-    editorProps: { attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': t('Row {r}, column {c}', { r: r + 1, c: c + 1 }), class: 'cell-words' }, handleKeyDown: (_, e) => act.current(e) },
+    extensions: wordExtensions(null, { undo: () => {}, redo: () => {}, done: () => desk.done() }), content: pageOfCell(cellParas(table.rows[r]?.cells[c] ?? '', table.styles?.[key], own)), onUpdate: ({ editor: e }) => { written.current = partsOfCell(e.state.doc); paras.current = parasOfCell(e.state.doc); },
+    editorProps: { attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': t('Row {r}, column {c}', { r: r + 1, c: c + 1 }), class: 'cell-words deck-words' }, handleKeyDown: (_, e) => act.current(e) },
   }, []);
-  const save = () => { const parts = written.current, now = desk.deck.slide(s.id)?.items.find((x) => x.id === table.id); if (!parts || now?.kind !== 'table') return; const text = parts.map((x) => x.text).join(''), usual = letterLook(cellLook(now, r, c, s, desk.deck.read().theme)), { color, size, font } = usual; desk.deck.setCell(s.id, table.id, r, c, text, { runs: runsFrom(parts.map((x) => (x.look ? { ...x, look: { color, size, font, ...x.look } } : x)), usual) }); };
+  const save = () => { const parts = written.current, now = desk.deck.slide(s.id)?.items.find((x) => x.id === table.id); if (!parts || now?.kind !== 'table') return; const text = parts.map((x) => x.text).join(''), usual = letterLook(cellLook(now, r, c, s, desk.deck.read().theme)), { color, size, font } = usual; desk.deck.setCell(s.id, table.id, r, c, text, { runs: runsFrom(parts.map((x) => (x.look ? { ...x, look: { color, size, font, ...x.look } } : x)), usual), paras: cleanCell({ paras: paras.current }).paras }); };
   // Leaving in any way keeps what was written.
   const saver = useRef(save); saver.current = save; useEffect(() => () => saver.current(), []);
   useLayoutEffect(() => {
@@ -199,7 +199,7 @@ function CellEdit({ desk, table, scale, show }: { desk: SlideDesk; table: TableI
   act.current = (e) => {
     const l = e.key.toLowerCase(), ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
     if (ctrl && !e.shiftKey && l.length === 1 && 'biuler'.includes(l)) { if (l === 'b' || l === 'i' || l === 'u') desk.mark(l); else desk.para({ align: ({ l: undefined, e: 'center', r: 'right' } as const)[l as 'l'] }); }
-    else if (e.key === 'Tab') go(e.shiftKey ? -1 : 1); else if (e.key === 'Enter' && ctrl) go(table.cols.length);
+    else if (ctrl && (l === ']' || l === '[')) desk.indent(l === ']' ? 1 : -1); else if (e.key === 'Tab') go(e.shiftKey ? -1 : 1); else if (e.key === 'Enter' && ctrl) go(table.cols.length);
     else if (e.key === 'Escape') { desk.done(); document.querySelector<HTMLElement>('.canvas-focus')?.focus({ preventScroll: true }); } else return false;
     e.preventDefault(); return true;
   };

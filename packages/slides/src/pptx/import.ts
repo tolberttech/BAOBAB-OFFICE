@@ -368,9 +368,10 @@ class Reader {
   /** What each cell of a table has by itself, compared with what Baobab gives it anyway. */
   private cells(trs: El[], table: Parameters<typeof leftLine>[0] & Parameters<typeof cellLook>[0] & { joins: Join[] }, size: number, known: boolean, p: Page, o: { layout?: Page; master?: Page }): Record<string, CellStyle> {
     const out: Record<string, CellStyle> = {}, back = [p, o.layout, o.master].map((x) => x && this.back(x)).find(Boolean), slide: Pick<Slide, 'bg' | 'blend'> = {}; if (back) { const b = this.both(back); slide.bg = b.color; if (b.blend) slide.blend = b.blend; }
-    let lost = !known;
+    const lost = !known;
     trs.forEach((tr, r) => all(tr, 'tc').forEach((tc, c) => {
-      const tp = child(tc, 'tcPr'), ps = all(child(tc, 'txBody'), 'p'), looks = ps.flatMap((q) => { const under = this.look(child(q, 'pPr'), p), rs = all(q, 'r').filter((x) => textOf(child(x, 't') ?? x)); return rs.map((x) => ({ ...under, ...this.look(child(x, 'rPr'), p), long: textOf(child(x, 't') ?? x).length })); }), long = new Map<string, number>(), same = (y: TextLook) => JSON.stringify([y.b, y.i, y.u, y.s, y.size, y.font, y.color?.hex]);
+      const leads = (e: El | undefined) => { const id = find(e, 'hlinkClick')?.attrs.id, url = id && p.links.find((k) => k.id === id && k.out)?.target; return url ? safeLink(url) ?? undefined : undefined; };
+      const tp = child(tc, 'tcPr'), ps = all(child(tc, 'txBody'), 'p'), looks = ps.flatMap((q) => { const under = this.look(child(q, 'pPr'), p), rs = all(q, 'r').filter((x) => textOf(child(x, 't') ?? x)); return rs.map((x) => ({ ...under, ...this.look(child(x, 'rPr'), p), ...(leads(child(x, 'rPr')) ? { u: undefined } : {}), long: textOf(child(x, 't') ?? x).length })); }), long = new Map<string, number>(), same = (y: TextLook) => JSON.stringify([y.b, y.i, y.u, y.s, y.size, y.font, y.color?.hex]);
       // The look of most of the letters is that of the cell; the other words say how they differ.
       for (const y of looks) long.set(same(y), (long.get(same(y)) ?? 0) + y.long); const l: TextLook = [...looks].sort((a, b) => long.get(same(b))! - long.get(same(a))!)[0] ?? { ...this.look(child(ps[0], 'pPr'), p), ...this.look(child(ps[0], 'endParaRPr'), p) }, x: CellStyle = {}, was = cellLook(table, r, c, slide, this.theme);
       const f = this.fill(tp, p), hex = (k: Color | undefined) => k && hexOf(k, this.theme); if (f ? f.hex !== hex(was.fill) : was.fill && f === null) x.fill = f ? this.use(f) : 'none';
@@ -382,12 +383,18 @@ class Reader {
         const ln = here ? child(tp, name) : undefined, ink = this.fill(ln, p), w = ln?.attrs.w ? px(ln.attrs.w) : 1.33, dash = val(ln, 'prstDash') ?? 'solid', kind = /dot$/i.test(dash) && !/dash/i.test(dash) ? 'dot' as const : dash === 'solid' ? undefined : 'dash' as const;
         if (ink === null ? usual : ink && !(usual && !kind && ink.hex === hex(usual.color) && Math.abs(w - usual.w) < 0.1 && Math.round(ink.clear) === (usual.clear ?? 0))) x[key] = ink ? { color: this.use(ink), w: near(w), ...(Math.round(ink.clear) ? { clear: Math.round(ink.clear) } : {}), ...(kind ? { dash: kind } : {}) } : 'none';
       }
-      if (long.size > 1) {
-        const full = cellLook({ ...table, styles: { [`${r}:${c}`]: x } }, r, c, slide, this.theme), parts = ps.flatMap((q, n): { text: string; look: PartLook | null }[] => { const under = this.look(child(q, 'pPr'), p); return [...(n ? [{ text: '\n', look: null }] : []), ...q.children.flatMap((v): { text: string; look: PartLook | null }[] => { if (v.name === 'br') return [{ text: '\n', look: null }]; if (v.name !== 'r' && v.name !== 'fld') return []; const y: TextLook = { ...under, ...this.look(child(v, 'rPr'), p) }; return [{ text: textOf(child(v, 't') ?? v), look: { b: (y.b ?? now.b) ? 1 as const : 0 as const, i: y.i ? 1 as const : 0 as const, u: y.u ? 1 as const : 0 as const, s: y.s ? 1 as const : 0 as const, color: y.color ? this.use(y.color) : now.color, size: y.size ?? size, font: y.font ?? this.theme.body } }]; })]; });
+      // Lists, and paragraphs that are moved in or aligned by themselves. A new line within a paragraph has no point of its own.
+      const paras: NonNullable<CellStyle['paras']> = []; let at = 0;
+      for (const q of ps) {
+        const pr = child(q, 'pPr'), said = this.look(pr, p), level = Math.min(4, Number(pr?.attrs.lvl ?? 0) || 0), full = textOf(q).length > 0, list = full && said.list && said.list !== 'none' ? said.list : undefined, align = full && (said.align ?? 'left') !== (l.align ?? 'left') ? said.align ?? 'left' : undefined, own = { ...(level ? { level } : {}), ...(align ? { align } : {}) }, breaks = all(q, 'br').length;
+        for (let n = 0; n <= breaks; n++, at++) if (level || align || (list && !n)) paras.push([at, { ...own, ...(list && !n ? { list } : {}) }]);
+      }
+      if (paras.length) x.paras = paras;
+      if (long.size > 1 || ps.some((q) => all(q, 'r').some((v) => leads(child(v, 'rPr'))))) {
+        const full = cellLook({ ...table, styles: { [`${r}:${c}`]: x } }, r, c, slide, this.theme), parts = ps.flatMap((q, n): { text: string; look: PartLook | null }[] => { const under = this.look(child(q, 'pPr'), p); return [...(n ? [{ text: '\n', look: null }] : []), ...q.children.flatMap((v): { text: string; look: PartLook | null }[] => { if (v.name === 'br') return [{ text: '\n', look: null }]; if (v.name !== 'r' && v.name !== 'fld') return []; const link = leads(child(v, 'rPr')), y: TextLook = { ...under, ...this.look(child(v, 'rPr'), p) }; return [{ text: textOf(child(v, 't') ?? v), look: { b: (y.b ?? now.b) ? 1 as const : 0 as const, i: y.i ? 1 as const : 0 as const, u: y.u && !link ? 1 as const : 0 as const, s: y.s ? 1 as const : 0 as const, ...(link ? { link } : {}), color: y.color ? this.use(y.color) : now.color, size: y.size ?? size, font: y.font ?? this.theme.body } }]; })]; });
         const runs = runsFrom(parts, letterLook(full)); if (runs) x.runs = runs;
       }
       if (Object.keys(x).length) out[`${r}:${c}`] = x;
-      if (looks.some((y) => (y.align ?? 'left') !== (l.align ?? 'left'))) lost = true;
     }));
     if (lost && !this.ours) this.warn('tableLook'); return out;
   }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as Y from 'yjs';
 import { cleanItem, leftLine, topLine, cellLook, cellParas, contrast, groundOf, hexOf, lineAbove, skinId, skinOf, SKINS, Deck, fillDeck, inkOn, newId, SHADOWS, THEMES, usual, words, type Item, type Presentation, type TableItem } from '../src/index.ts';
-import { lookRuns, partsOfText } from '@baobab/sheets/runs';
+import { lookRuns, partsOfText, runsFrom } from '@baobab/sheets/runs';
 import { exportPptx, importPptx } from '../src/pptx/index.ts';
 
 const show = (items: object[], more: object = {}): Presentation => ({ meta: { title: 'x' }, size: { w: 1280, h: 720 }, theme: THEMES[0]!, slides: [{ id: 's1', layout: 'blank', notes: '', items: items.map((i) => ({ id: newId(), x: 100, y: 100, w: 400, h: 200, ...i }) as Item), ...more }] });
@@ -92,4 +92,18 @@ test('words of one cell look different: they move with their words, lose to the 
   assert.ok(d.join('s1', 't', 1, 0, 'right')); assert.deepEqual(parts(1, 0), [['Much rain in ', {}], ['Kano', { b: 1, size: 24 }], ['\ne', {}]]);
   // Colours that are none, and looks for other words, are not kept.
   const odd = cleanItem({ ...table, styles: { '1:1': { runs: { of: '1.x', at: [[0, 1, { color: 'url(x)' }]] } } } }) as TableItem; assert.equal(odd.styles, undefined);
+});
+test('lists, links and paragraphs of their own in cells: kept, moved, joined, and in PowerPoint', async () => {
+  const cells = (a: string, b = 'x') => [{ h: 40, cells: [a, b] }, { h: 40, cells: ['y', 'z'] }], i: TableItem = { id: 't', kind: 'table', x: 100, y: 100, w: 600, h: 80, cols: [300, 300], rows: cells('Bring\nSeed\nTools\n\nMore: our site') }, d = live(show([i])), at = () => d.read().slides[0]!.items[0] as TableItem, style = (k: string) => at().styles?.[k];
+  const text = at().rows[0]!.cells[0]!, runs = runsFrom([{ text: 'Bring\nSeed\nTools\n\nMore: ', look: {} }, { text: 'our site', look: { link: 'https://example.org' } }], {});
+  d.setCell('s1', 't', 0, 0, text, { runs, paras: [[1, { list: 'number' }], [2, { list: 'number', level: 1 }], [4, { align: 'right' }]] });
+  const paras = cellParas(text, style('0:0'), cellLook(at(), 0, 0, d.read().slides[0]!, d.read().theme)); assert.deepEqual(paras.map((p) => [p.list, p.level, p.align]), [[undefined, undefined, undefined], ['number', undefined, undefined], ['number', 1, undefined], [undefined, undefined, undefined], [undefined, undefined, 'right']]); assert.equal(paras[4]!.runs[1]!.link, 'https://example.org');
+  const { presentation, warnings } = await importPptx(await exportPptx(d.read(), { asset: async () => null }), 'x.pptx'), back = presentation.slides[0]!.items[0] as TableItem; assert.deepEqual(warnings, []); assert.equal(back.rows[0]!.cells[0], text); assert.deepEqual(back.styles, at().styles);
+  // Words changed from outside: the lines after them keep what they are.
+  d.setCell('s1', 't', 0, 0, `Please\n${text}`); assert.deepEqual(style('0:0')!.paras, [[2, { list: 'number' }], [3, { list: 'number', level: 1 }], [5, { align: 'right' }]]); d.setCell('s1', 't', 0, 0, text, { runs, paras: [[1, { list: 'number' }], [2, { list: 'number', level: 1 }], [4, { align: 'right' }]] });
+  // The whole cell is aligned, and so are all of its paragraphs.
+  d.styleCells('s1', 't', [0, 0, 0, 0], { align: 'center' }); assert.deepEqual(style('0:0')!.paras, [[1, { list: 'number' }], [2, { list: 'number', level: 1 }]]);
+  d.paraCells('s1', 't', [0, 0, 1, 1], (p) => ({ ...p, list: 'bullet' })); assert.deepEqual(style('1:1')!.paras, [[0, { list: 'bullet' }]]); assert.deepEqual(style('0:0')!.paras!.map(([n]) => n), [0, 1, 2, 4]);
+  d.join('s1', 't', 0, 0, 'right'); assert.deepEqual(style('0:0')!.paras!.at(-1), [5, { list: 'bullet' }]);
+  assert.deepEqual((cleanItem({ ...i, styles: { '0:0': { paras: [[0, { list: 'x', level: 9 }], ['a', {}], [1, {}], [-1, { list: 'bullet' }]], runs: { of: runs!.of, at: [[0, 3, { link: 'javascript:alert(1)' }]] } } } } as never) as TableItem).styles, { '0:0': { paras: [[0, { level: 4 }]] } });
 });
