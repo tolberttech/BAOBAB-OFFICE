@@ -76,25 +76,27 @@ export function rodAt([ax, ay]: Point, [bx, by]: Point): Required<Omit<Rod, 'bac
   const w = Math.abs(bx - ax), h = Math.abs(by - ay), way: Way = h < 0.5 ? 'flat' : w < 0.5 ? 'tall' : (bx > ax) === (by > ay) ? 'down' : 'up', back = way === 'tall' ? by < ay : bx < ax;
   return { x: Math.min(ax, bx) - (way === 'tall' ? 8 : 0), y: Math.min(ay, by) - (way === 'flat' ? 8 : 0), w: way === 'tall' ? 16 : w, h: way === 'flat' ? 16 : h, way, back: back ? 1 : undefined };
 }
-export const sideOf = (x: Omit<Shape, 'id'>, side: Side, at?: number): Point => spotOf({ x: x.x, y: x.y, w: x.w, h: x.h, rot: x.turn }, x.shape, side, at);
+/** Something a line can hang on, or has to go around: a shape, a chart or a picture. */
+export type Post = Pick<Shape, 'id' | 'x' | 'y' | 'w' | 'h' | 'shape' | 'turn' | 'way' | 'fill' | 'line'>;
+export const sideOf = (x: Omit<Post, 'id'>, side: Side, at?: number): Point => spotOf({ x: x.x, y: x.y, w: x.w, h: x.h, rot: x.turn }, x.shape, side, at);
 /** Where a line that is dropped near the edge of a shape takes hold of it. */
-export const dockOn = (x: Omit<Shape, 'id'>, p: Point, pull: number): Dock | null => dockAt({ x: x.x, y: x.y, w: x.w, h: x.h, rot: x.turn }, x.shape, p, pull);
+export const dockOn = (x: Omit<Post, 'id'>, p: Point, pull: number): Dock | null => dockAt({ x: x.x, y: x.y, w: x.w, h: x.h, rot: x.turn }, x.shape, p, pull);
 /** The way of a line with corners, when the usual one would go through something. */
-function wayFor(x: Shape, at: [Point, Point], list: Shape[]): Point[] | null {
+function wayFor(x: Shape, at: [Point, Point], list: Post[]): Point[] | null {
   const end = (h: Hold | undefined) => { const on = h && list.find((y) => y.id === h.id), p = on && { x: on.x, y: on.y, w: on.w, h: on.h, rot: on.turn }; return h && p ? { box: roomAround(p), dir: wayOut(p, h.side) } : null; }, axes = axesOf({ ...x, w: Math.abs(at[1][0] - at[0][0]), h: Math.abs(at[1][1] - at[0][1]) });
   return routeOf(at[0], at[1], end(x.from), end(x.to), axes, x.around ? list.filter((y) => !y.way && y.id !== x.from?.id && y.id !== x.to?.id && (y.fill || y.line)).map((y) => roomAround({ x: y.x, y: y.y, w: y.w, h: y.h, rot: y.turn })) : []);
 }
-/** Lines take their place from the shapes they hang on, so that they can never come loose. One whose shape is gone stays where it was. */
-export function settleShapes(list: Shape[]): Shape[] {
-  if (!list.some((x) => x.from || x.to || x.route)) return list; const by = new Map(list.map((x) => [x.id, x]));
+/** Lines take their place from the things they hang on, so that they can never come loose. One whose thing is gone stays where it was. `more` are the charts and pictures of the sheet, asked for only when there are lines that hang on something. */
+export function settleShapes(list: Shape[], more?: () => Post[]): Shape[] {
+  if (!list.some((x) => x.from || x.to || x.route)) return list; const posts: Post[] = [...list, ...(more?.() ?? [])], by = new Map(posts.map((x) => [x.id, x]));
   return list.map((x) => {
     if (!x.way) return x; if (!(x.from || x.to)) { if (!x.route) return x; const { route: _, ...loose } = x; return loose; } const at = rodEnds(x), out = { ...x }; delete out.route; let held = false;
     (['from', 'to'] as const).forEach((k, n) => { const on = x[k] && by.get(x[k].id); if (!on || on.way) delete out[k]; else { at[n] = sideOf(on, x[k]!.side, x[k]!.at); held = true; } });
-    if (!held) return out; const { back, ...place } = rodAt(...at); delete out.back; const route = out.bend === 'elbow' ? wayFor(out, at, list) : null; return { ...out, ...place, ...(back ? { back } : {}), ...(route ? { route } : {}) };
+    if (!held) return out; const { back, ...place } = rodAt(...at); delete out.back; const route = out.bend === 'elbow' ? wayFor(out, at, posts) : null; return { ...out, ...place, ...(back ? { back } : {}), ...(route ? { route } : {}) };
   });
 }
-/** What changes when one end of a line is hung on a shape, or let go with null: the sides that look at each other are chosen. */
-export function hang(list: Shape[], line: Shape, key: 'from' | 'to', id: string | null): Pick<Shape, 'from' | 'to'> {
+/** What changes when one end of a line is hung on something, or let go with null: the sides that look at each other are chosen. */
+export function hang(list: Post[], line: Shape, key: 'from' | 'to', id: string | null): Pick<Shape, 'from' | 'to'> {
   const other = key === 'from' ? 'to' : 'from', on = list.find((x) => x.id === id && !x.way), far = list.find((x) => x.id === line[other]?.id && x.id !== id); if (!on) return { from: line.from, to: line.to, [key]: undefined };
   if (far) { const [a, b] = facing(on, far); return { [key]: { id: on.id, side: a }, [other]: { id: far.id, side: b } }; }
   const [x, y] = rodEnds(line)[key === 'from' ? 1 : 0], near = (s: Side) => { const p = sideOf(on, s); return Math.hypot(p[0] - x, p[1] - y); }, taken = line[other]?.id === on.id ? line[other]!.side : undefined;
