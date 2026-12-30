@@ -3,7 +3,7 @@ import { t } from './i18n.ts';
 import { Dialog } from './ui/kit.tsx';
 
 type Group = [name: string, keys: [keys: string, what: string][]];
-const EVERYWHERE: Group = ['Everywhere', [['Ctrl K', 'Search files and commands'], ['Ctrl /', 'Keyboard shortcuts'], ['Ctrl S', 'See whether everything is saved'], ['Ctrl Z', 'Undo'], ['Ctrl Y', 'Redo'], ['Ctrl C', 'Copy'], ['Ctrl X', 'Cut'], ['Ctrl V', 'Paste'], ['Ctrl A', 'Choose everything'], ['Esc', 'Close, or stop what you are doing']]];
+const EVERYWHERE: Group = ['Everywhere', [['Ctrl K', 'Search files, tools and commands'], ['Ctrl /', 'Keyboard shortcuts'], ['Ctrl S', 'See whether everything is saved'], ['Ctrl Z', 'Undo'], ['Ctrl Y', 'Redo'], ['Ctrl C', 'Copy'], ['Ctrl X', 'Cut'], ['Ctrl V', 'Paste'], ['Ctrl A', 'Choose everything'], ['Esc', 'Close, or stop what you are doing']]];
 const LETTERS: Group = ['Letters', [['Ctrl B', 'Bold'], ['Ctrl I', 'Italic'], ['Ctrl U', 'Underline'], ['Ctrl Shift S', 'Strikethrough'], ['Ctrl ,', 'Subscript'], ['Ctrl .', 'Superscript'], ['Ctrl Shift H', 'Highlight'], ['Ctrl Shift >', 'Larger letters'], ['Ctrl Shift <', 'Smaller letters'], ['Shift F3', 'Small letters, Large Beginnings, CAPITALS'], ['Ctrl Space', 'Clear formatting']]];
 const PARAGRAPHS: Group = ['Paragraphs', [['Ctrl Alt 1', 'Heading 1'], ['Ctrl Alt 2', 'Heading 2'], ['Ctrl Alt 3', 'Heading 3'], ['Ctrl Alt 0', 'Normal text'], ['Ctrl Shift L', 'Align left'], ['Ctrl E', 'Centre'], ['Ctrl Shift R', 'Align right'], ['Ctrl J', 'Justify'], ['Ctrl M', 'More indent'], ['Ctrl Shift M', 'Less indent'], ['Ctrl Shift 8', 'Bulleted list'], ['Ctrl Shift 7', 'Numbered list'], ['Alt =', 'Equation']]];
 const LISTS: Record<string, Group[]> = {

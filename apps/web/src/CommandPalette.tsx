@@ -1,6 +1,6 @@
 import { Building2, CalendarDays, FilePlus2, FileSpreadsheet, House, Keyboard, ListChecks, ListTodo, NotebookText, SquareKanban, LogOut, MessagesSquare, Moon, Presentation, Settings, Upload } from 'lucide-react';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createElement, useEffect, useRef, useState, type ReactNode } from 'react';
 import { TEMPLATES } from '@baobab/docs/templates';
 import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
 import { NOTEBOOK_TEMPLATES } from '@baobab/notes/templates';
@@ -18,6 +18,19 @@ import { applyTheme } from './theme.ts';
 
 interface Item { id: string; icon: ReactNode; label: string; note?: string | undefined; /** The words around what was found in a file. */ hit?: ReactNode; run: () => void }
 
+/** The tools of the app that is open: what stands in its top bar, its toolbar and beside its panels, with the same names and pictures. */
+function toolsHere(): Item[] {
+  const seen = new Set<string>(), out: Item[] = []; if (!/^\/[dspfqnt]\//.test(location.pathname)) return out;
+  for (const b of document.querySelectorAll<HTMLButtonElement>('.under .toolbar button, .under .rail button, .under .bar button, .under .pdf-tools button')) {
+    const label = (b.getAttribute('aria-label') ?? b.innerText).trim(); if (!label || b.disabled || seen.has(label) || !b.getClientRects().length) continue; seen.add(label);
+    const keys = b.getAttribute('title')?.match(/\(([^()]*(?:Ctrl|Alt|Shift|F\d)[^()]*)\)$/)?.[1], art = b.querySelector('svg')?.cloneNode(true);
+    out.push({ id: `tool-${out.length}`, icon: createElement('i', { className: 'tool-art', ref: (el: HTMLElement | null) => { if (el && art) el.replaceChildren(art); } }), label, note: keys ?? t('Tool'),
+      // After this window has gone and the place in the file has the keys again, as if the person had pressed the button.
+      run: () => { setTimeout(() => b.click(), 30); } });
+  }
+  return out;
+}
+
 /** A line around the first place where the last word stands. Nothing when the title says it already. */
 function place(hit: string | undefined, title: string, query: string): ReactNode {
   const word = query.match(/[\p{L}\p{N}]+/gu)?.at(-1)?.toLowerCase(); if (!hit || !word || title.toLowerCase().includes(word)) return null;
@@ -28,7 +41,7 @@ function place(hit: string | undefined, title: string, query: string): ReactNode
 
 /** Ctrl+K from anywhere: find a file by any word in it, or start something. */
 export function CommandPalette({ user, onClose, onSignOut, onKeys }: { onKeys: () => void; user: User; onClose: () => void; onSignOut: () => void }) {
-  const [query, setQuery] = useState(''), [found, setFound] = useState<{ q: string; files: FileInfo[] }>({ q: '', files: [] }), [at, setAt] = useState(0), dialog = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState(''), [found, setFound] = useState<{ q: string; files: FileInfo[] }>({ q: '', files: [] }), [at, setAt] = useState(0), dialog = useRef<HTMLDialogElement>(null), [tools] = useState(toolsHere);
   useEffect(() => { if (!dialog.current!.open) dialog.current!.showModal(); }, []);
   useEffect(() => {
     let current = true;
@@ -64,7 +77,9 @@ export function CommandPalette({ user, onClose, onSignOut, onKeys }: { onKeys: (
   // What was found for other words must not be opened by someone who types fast.
   const q = query.trim().toLowerCase(), files = found.q === q ? found.files : found.files.filter((f) => f.title.toLowerCase().includes(q)), shown = commands.filter((c) => c.label.toLowerCase().includes(q));
   const store = teamStore(user), chats = q ? store.chats.map((c) => ({ id: c.id, icon: <MessagesSquare />, label: store.nameOf(c), note: c.team ? store.team(c.team)?.name : t('Chat'), run: () => go(`/teams/${c.id}`) })).filter((c) => c.label.toLowerCase().includes(q)).slice(0, 5) : [];
-  const items: Item[] = [...chats, ...files.map((f) => ({ id: f.id, icon: <KindIcon file={f} />, label: f.title, hit: place(f.hit, f.title, q), note: f.role === 'owner' ? '' : f.owner, run: () => go(pathOf(f)) })), ...(q ? shown : shown.slice(0, 7))];
+  // First what begins with the words, then what has them somewhere.
+  const starts = (x: Item) => (x.label.toLowerCase().startsWith(q) ? 0 : 1), hands = q ? tools.filter((x) => x.label.toLowerCase().includes(q)).sort((a, b) => starts(a) - starts(b)).slice(0, 8) : [];
+  const items: Item[] = [...hands, ...chats, ...files.map((f) => ({ id: f.id, icon: <KindIcon file={f} />, label: f.title, hit: place(f.hit, f.title, q), note: f.role === 'owner' ? '' : f.owner, run: () => go(pathOf(f)) })), ...(q ? shown : shown.slice(0, 7))];
   const chosen = Math.min(at, Math.max(0, items.length - 1));
   const choose = (i: Item | undefined) => { if (i) { onClose(); i.run(); } };
   return (

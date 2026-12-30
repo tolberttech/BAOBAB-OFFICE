@@ -2,7 +2,7 @@
 import { strToU8, zipSync } from 'fflate';
 import { imageType } from '@baobab/docs';
 import { partsOfText, type PartLook } from '../runs.ts';
-import { shapeXml } from './shapes.ts';
+import { boxOf, shapeXml } from './shapes.ts';
 import { lookOut } from '@baobab/docs/picturexml';
 import { type Book, type Group, type SheetView } from '../book.ts';
 import { CHART_COLORS, chartData } from '../chart.ts';
@@ -99,7 +99,7 @@ export function exportXlsx(book: Book, { results = true, values = false, assets 
     if (links.length) put(at, rels(links));
     if (!drawn) return;
     const live = book.charts(view).filter((c) => c.q), first = charts;
-    put(`xl/drawings/drawing${n + 1}.xml`, `${HEAD}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${live.map((c, i) => anchor(c, view, i + 1)).join('')}${pictures.map(({ p }, i) => pictureXml(p, view, live.length + i + 1)).join('')}${shapes.map((x, i) => { const on = x.cell ? book.cellOf(view, x.cell) : null; return placed(x, view, shapeXml(x, on ? book.text(on.sheet, on.r, on.c) : x.text, s.name, live.length + pictures.length + i + 1)); }).join('')}</xdr:wsDr>`, 'drawing');
+    put(`xl/drawings/drawing${n + 1}.xml`, `${HEAD}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${live.map((c, i) => anchor(c, view, i + 1)).join('')}${pictures.map(({ p }, i) => pictureXml(p, view, live.length + i + 1)).join('')}${shapes.map((x, i) => { const on = x.cell ? book.cellOf(view, x.cell) : null; return placed(boxOf(x), view, shapeXml(x, on ? book.text(on.sheet, on.r, on.c) : x.text, s.name, live.length + pictures.length + i + 1)); }).join('')}</xdr:wsDr>`, 'drawing');
     put(`xl/drawings/_rels/drawing${n + 1}.xml.rels`, rels([...live.map((_, i) => ['chart', `../charts/chart${first + i + 1}.xml`]), ...pictures.map((x) => ['image', `../${x.path}`])]));
     for (const c of live) put(`xl/charts/chart${++charts}.xml`, chartXml(book, c.on, c.q!, c), 'drawingml.chart');
   });

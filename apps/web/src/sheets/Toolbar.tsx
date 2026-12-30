@@ -1,6 +1,5 @@
 import './look.css';
-import type { ShapeName } from '@baobab/docs';
-import { ShapeMenu } from './Shapes.tsx';
+import { ShapeMenu, type Wish } from './Shapes.tsx';
 import { Subscript, Superscript, Shapes, Languages, TrendingUp, CaseLower, CaseSensitive, CaseUpper, ChartSpline, CopyMinus, Crosshair, DatabaseZap, Eraser, Image as ImageIcon, Sheet as SheetIcon, Link, TableColumnsSplit, MessageSquarePlus, Table2, Tag, AlignCenter, AlignLeft, AlignRight, ArrowDownAZ, ArrowDownToLine, ArrowUpAZ, ArrowUpToLine, Banknote, Baseline, Bold, ChartColumn, ChevronDown, DecimalsArrowLeft, DecimalsArrowRight, FoldVertical, Grid2x2, Italic, ListChecks, ListFilter, PaintBucket, Palette, Percent, Redo2, RemoveFormatting, Search, Sigma, Snowflake, Square, SquareFunction, Strikethrough, TableCellsMerge, TableProperties, Underline, Undo2, WrapText, Wrench } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { CURRENCIES, currencyFormat, DEFAULT_FONT, DEFAULT_SIZE, said, show as plainShow, type Style } from '@baobab/sheets';
@@ -22,7 +21,7 @@ export function decimals(nf: string | undefined, by: 1 | -1, example: number): s
   return now.split(';').map((p) => { const m = /([0#?])(\.([0#?]*))?(?!.*[0#?])/.exec(p.replace(/"[^"]*"|\[[^\]]*\]/g, (x) => '\u0001'.repeat(x.length))); if (!m) return p; const n = Math.max(0, Math.min(15, (m[3]?.length ?? 0) + by)), at = m.index + 1; return `${p.slice(0, at)}${n ? `.${'0'.repeat(n)}` : ''}${p.slice(at + (m[2]?.length ?? 0))}`; }).join(';');
 }
 
-export function Toolbar({ desk, onTable, onPivot, onComment, onNames, onPicture, onShape, onChart, onRules, onTool, onFind, cells }: { desk: Desk; onTable: () => void; onPivot: () => void; onComment: () => void; onNames: () => void; onPicture: () => void; onShape: (shape: ShapeName, box: boolean) => void; onChart: () => void; onRules: () => void; onTool: (x: Tool) => void; onFind: () => void; /** The menu for rows, columns and cells, the same as on a right click. */ cells: ReactNode }) {
+export function Toolbar({ desk, onTable, onPivot, onComment, onNames, onPicture, onShape, onChart, onRules, onTool, onFind, cells }: { desk: Desk; onTable: () => void; onPivot: () => void; onComment: () => void; onNames: () => void; onPicture: () => void; onShape: (shape: Wish, box: boolean) => void; onChart: () => void; onRules: () => void; onTool: (x: Tool) => void; onFind: () => void; /** The menu for rows, columns and cells, the same as on a right click. */ cells: ReactNode }) {
   const s = desk.s!, { book, sel } = desk, letters = desk.letters, st: Style & { up?: 1 | -1 } = letters?.look ?? book.style(s, sel.r, sel.c), v = book.value(s, sel.r, sel.c);
   const set = (part: Partial<Record<keyof Style, Style[keyof Style] | undefined>>) => desk.format(part), flip = (k: 'b' | 'i' | 'u' | 's' | 'wrap') => set({ [k]: st[k] ? undefined : 1 });
   const toggle = (label: string, active: boolean, icon: ReactNode, run: () => void) => <IconButton label={label} active={active} onMouseDown={(e) => e.preventDefault()} onClick={run}>{icon}</IconButton>;

@@ -1,17 +1,25 @@
 /** Shapes and text boxes over the cells, as Excel keeps them. */
 import { cleanFont, NEAR_SHAPES, PRESET_SHAPES, SHAPE_PRESETS } from '@baobab/docs';
 import { all, child, find, textOf, type El } from '@baobab/docs/xml';
-import { cleanShape, DEFAULT_FONT, quoteSheet, type Shape } from '../model.ts';
+import { cleanShape, DEFAULT_FONT, lineIn, quoteSheet, type Shape } from '../model.ts';
 
 const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const solid = (c: string | undefined) => (c ? `<a:solidFill><a:srgbClr val="${c.slice(1).toUpperCase()}"/></a:solidFill>` : '<a:noFill/>');
 
+/** The box of a line without the room around it. */
+const lineBox = (x: Shape) => { const [a, b, c, d] = lineIn(x.way!, x.w, x.h); return { x: x.x + a, y: x.y + Math.min(b, d), w: c - a, h: Math.abs(d - b) }; };
+/** Where Excel says that a shape stands. One that lies more on its side than not has its width and height the other way round there. */
+const onItsSide = (turn: number) => (turn >= 45 && turn < 135) || (turn >= 225 && turn < 315);
+export const boxOf = (x: Shape) => { if (x.way) return lineBox(x); if (!onItsSide(x.turn ?? 0)) return x; const l = Math.max(0, x.x + (x.w - x.h) / 2), t = Math.max(0, x.y + (x.h - x.w) / 2); return { x: l, y: t, w: x.h, h: x.w }; };
+
 /** `shown` is what the shape says now, also when it shows a cell. */
 export function shapeXml(x: Shape, shown: string, home: string, n: number): string {
+  const edge = (ends = '') => `<a:ln w="${Math.round((x.lineW ?? 1) * 12700)}">${solid(x.line)}${x.dash ? `<a:prstDash val="${x.dash === 'dot' ? 'sysDot' : 'dash'}"/>` : ''}${ends}</a:ln>${x.shadow ? '<a:effectLst><a:outerShdw blurRad="50800" dist="38100" dir="2700000" algn="tl" rotWithShape="0"><a:prstClr val="black"><a:alpha val="40000"/></a:prstClr></a:outerShdw></a:effectLst>' : ''}`, emu = (v: number) => Math.round(v * 9525);
+  if (x.way) { const b = lineBox(x); return `<xdr:cxnSp macro=""><xdr:nvCxnSpPr><xdr:cNvPr id="${n + 1}" name="Line ${n}"/><xdr:cNvCxnSpPr/></xdr:nvCxnSpPr><xdr:spPr><a:xfrm${x.way === 'up' ? ' flipV="1"' : ''}><a:off x="${emu(b.x)}" y="${emu(b.y)}"/><a:ext cx="${emu(b.w)}" cy="${emu(b.h)}"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom>${edge(`${x.start ? '<a:headEnd type="triangle"/>' : ''}${x.end ? '<a:tailEnd type="triangle"/>' : ''}`)}</xdr:spPr></xdr:cxnSp>`; }
   const box = !x.line && !x.fill || x.box, link = x.cell && /^(?:(.+)!)?([A-Z]+)(\d+)$/.exec(x.cell), to = link ? `${link[1] ?? quoteSheet(home)}!$${link[2]}$${link[3]}` : '';
   const look = `lang="en-GB" sz="${Math.round((x.size ?? 11) * 100)}"${x.b ? ' b="1"' : ''}${x.i ? ' i="1"' : ''}`, inner = `${solid(x.color ?? '#1a202c')}<a:latin typeface="${esc(x.font ?? DEFAULT_FONT)}"/>`, algn = { left: 'l', center: 'ctr', right: 'r' }[x.align ?? 'left'];
   const lines = shown.split('\n').map((l) => `<a:p><a:pPr algn="${algn}"/>${!l ? '' : to ? `<a:fld id="{8A1C0F5E-0B0B-4B1A-9B0B-${String(n).padStart(12, '0')}}" type="TxLink"><a:rPr ${look}>${inner}</a:rPr><a:t>${esc(l)}</a:t></a:fld>` : `<a:r><a:rPr ${look}>${inner}</a:rPr><a:t>${esc(l)}</a:t></a:r>`}<a:endParaRPr ${look}>${inner}</a:endParaRPr></a:p>`);
-  return `<xdr:sp macro="" textlink="${esc(to)}"><xdr:nvSpPr><xdr:cNvPr id="${n + 1}" name="${box ? 'TextBox' : 'Shape'} ${n}"/><xdr:cNvSpPr${box ? ' txBox="1"' : ''}/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="${Math.round(x.x * 9525)}" y="${Math.round(x.y * 9525)}"/><a:ext cx="${Math.round(x.w * 9525)}" cy="${Math.round(x.h * 9525)}"/></a:xfrm><a:prstGeom prst="${SHAPE_PRESETS[x.shape]}"><a:avLst/></a:prstGeom>${solid(x.fill)}<a:ln w="${Math.round((x.lineW ?? 1) * 12700)}">${solid(x.line)}</a:ln></xdr:spPr><xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip" wrap="square" lIns="76200" tIns="47625" rIns="76200" bIns="47625" rtlCol="0" anchor="${{ top: 't', middle: 'ctr', bottom: 'b' }[x.v ?? 'top']}"/><a:lstStyle/>${lines.join('')}</xdr:txBody></xdr:sp>`;
+  return `<xdr:sp macro="" textlink="${esc(to)}"><xdr:nvSpPr><xdr:cNvPr id="${n + 1}" name="${box ? 'TextBox' : 'Shape'} ${n}"/><xdr:cNvSpPr${box ? ' txBox="1"' : ''}/></xdr:nvSpPr><xdr:spPr><a:xfrm${x.turn ? ` rot="${x.turn * 60000}"` : ''}><a:off x="${Math.round(x.x * 9525)}" y="${Math.round(x.y * 9525)}"/><a:ext cx="${Math.round(x.w * 9525)}" cy="${Math.round(x.h * 9525)}"/></a:xfrm><a:prstGeom prst="${SHAPE_PRESETS[x.shape]}"><a:avLst/></a:prstGeom>${solid(x.fill)}${edge()}</xdr:spPr><xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip" wrap="square" lIns="76200" tIns="47625" rIns="76200" bIns="47625" rtlCol="0" anchor="${{ top: 't', middle: 'ctr', bottom: 'b' }[x.v ?? 'top']}"/><a:lstStyle/>${lines.join('')}</xdr:txBody></xdr:sp>`;
 }
 
 /** Lighter and darker forms of a colour, as Office says them. */
@@ -38,12 +46,20 @@ function colorIn(e: El | undefined, theme: string[]): string | undefined {
 
 /** Nothing when it is no shape Baobab can show. `lost` says whether some of its look was left out. */
 export function readShape(sp: El, at: { x: number; y: number; w: number; h: number }, theme: string[]): { shape: Omit<Shape, 'id'>; lost: boolean } | null {
-  const pr = child(sp, 'spPr'), style = child(sp, 'style'), preset = child(pr, 'prstGeom')?.attrs.prst ?? '', kind = PRESET_SHAPES[preset] ?? NEAR_SHAPES[preset]; if (!pr || !kind) return null;
-  let lost = !PRESET_SHAPES[preset] || !!Number(child(pr, 'xfrm')?.attrs.rot ?? 0) || !!child(child(pr, 'prstGeom'), 'avLst')?.children.some((g) => g.name === 'gd') || !!child(pr, 'effectLst')?.children.some((g) => g.name !== '#text');
+  const pr = child(sp, 'spPr'), style = child(sp, 'style'), preset = child(pr, 'prstGeom')?.attrs.prst ?? '', rod = /^(line|straightConnector1|(bent|curved)Connector\d)$/.test(preset), kind = PRESET_SHAPES[preset] ?? NEAR_SHAPES[preset] ?? (rod ? 'rect' : undefined); if (!pr || !kind) return null;
+  const frame = child(pr, 'xfrm')?.attrs ?? {}, turn = ((Math.round(Number(frame.rot ?? 0) / 60_000) % 360) + 360) % 360, flip = [frame.flipH, frame.flipV].map((v) => v === '1' || v === 'true'), effects = child(pr, 'effectLst')?.children.filter((g) => g.name !== '#text') ?? [];
+  let lost = (!PRESET_SHAPES[preset] && !/^(line|straightConnector1)$/.test(preset)) || (rod ? turn > 0 : flip.some(Boolean)) || !!child(child(pr, 'prstGeom'), 'avLst')?.children.some((g) => g.name === 'gd') || effects.some((g) => g.name !== 'outerShdw');
   const paint = (e: El | undefined, ref: string): string | undefined => { if (child(e, 'noFill')) return undefined; const own = colorIn(child(e, 'solidFill'), theme); if (own) return own; const grad = child(e, 'gradFill'); if (grad) { lost = true; return colorIn(find(grad, 'gs'), theme); } const r = child(style, ref); return r && r.attrs.idx !== '0' ? colorIn(r, theme) : undefined; };
   const ln = child(pr, 'ln'), body = child(sp, 'txBody'), box = child(child(sp, 'nvSpPr'), 'cNvSpPr')?.attrs.txBox === '1', ps = all(body, 'p'), runs = ps.flatMap((p) => p.children.filter((r) => r.name === 'r' || r.name === 'fld')), looks = runs.map((r) => { const l = child(r, 'rPr'); return { size: Number(l?.attrs.sz ?? 1100) / 100, b: l?.attrs.b === '1', i: l?.attrs.i === '1', color: colorIn(child(l, 'solidFill'), theme), font: cleanFont(child(l, 'latin')?.attrs.typeface) ?? undefined }; }), first = looks[0];
   if (looks.some((l) => JSON.stringify(l) !== JSON.stringify(first))) lost = true;
   const text = ps.map((p) => p.children.map((r) => (r.name === 'br' ? '\n' : r.name === 'r' || r.name === 'fld' ? said(child(r, 't')) : '')).join('')).join('\n'), link = /^(?:(.+)!)?\$?([A-Z]+)\$?(\d+)$/.exec(sp.attrs.textlink ?? '');
-  const shape = cleanShape({ ...at, shape: kind, text, ...(link ? { cell: `${link[1] ? `${link[1]}!` : ''}${link[2]}${link[3]}` } : {}), box: box ? 1 : undefined, fill: paint(pr, 'fillRef'), line: paint(ln, 'lnRef'), lineW: Number(ln?.attrs.w ?? 12700) / 12700, size: first?.size, b: first?.b ? 1 : undefined, i: first?.i ? 1 : undefined, color: first?.color ?? colorIn(child(style, 'fontRef'), theme), font: first?.font === DEFAULT_FONT ? undefined : first?.font, align: ({ ctr: 'center', r: 'right' } as Record<string, string>)[child(ps[0], 'pPr')?.attrs.algn ?? ''], v: ({ ctr: 'middle', b: 'bottom' } as Record<string, string>)[child(body, 'bodyPr')?.attrs.anchor ?? ''] });
+  const shadow = effects.some((g) => g.name === 'outerShdw') ? 1 : undefined, dashed = child(ln, 'prstDash')?.attrs.val ?? 'solid', dash = dashed === 'solid' ? undefined : /dot$/i.test(dashed) && !/dash/i.test(dashed) ? 'dot' : 'dash', lineW = Number(ln?.attrs.w ?? 12700) / 12700, line = paint(ln, 'lnRef');
+  if (rod) {
+    // A line gets room around it, so that it can be taken hold of.
+    if (!line) return null; const flat = at.h < 8, tall = !flat && at.w < 8, way = flat ? 'flat' : tall ? 'tall' : flip[0] !== flip[1] ? 'up' : 'down', back = tall ? flip[1] : flip[0], tip = (n: string) => ((child(ln, n)?.attrs.type ?? 'none') === 'none' ? undefined : 1), [a, b] = back ? ['tailEnd', 'headEnd'] : ['headEnd', 'tailEnd'];
+    return { shape: cleanShape({ x: Math.max(0, tall ? at.x + at.w / 2 - 8 : at.x), y: Math.max(0, flat ? at.y + at.h / 2 - 8 : at.y), w: tall ? 16 : at.w, h: flat ? 16 : at.h, way, line, lineW, dash, shadow, start: tip(a!), end: tip(b!) }), lost };
+  }
+  if (onItsSide(turn)) at = { x: Math.max(0, at.x + (at.w - at.h) / 2), y: Math.max(0, at.y + (at.h - at.w) / 2), w: at.h, h: at.w };
+  const shape = cleanShape({ ...at, turn, shadow, dash, shape: kind, text, ...(link ? { cell: `${link[1] ? `${link[1]}!` : ''}${link[2]}${link[3]}` } : {}), box: box ? 1 : undefined, fill: paint(pr, 'fillRef'), line, lineW, size: first?.size, b: first?.b ? 1 : undefined, i: first?.i ? 1 : undefined, color: first?.color ?? colorIn(child(style, 'fontRef'), theme), font: first?.font === DEFAULT_FONT ? undefined : first?.font, align: ({ ctr: 'center', r: 'right' } as Record<string, string>)[child(ps[0], 'pPr')?.attrs.algn ?? ''], v: ({ ctr: 'middle', b: 'bottom' } as Record<string, string>)[child(body, 'bodyPr')?.attrs.anchor ?? ''] });
   return { shape, lost };
 }

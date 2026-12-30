@@ -56,14 +56,25 @@ export interface Picture extends Partial<Omit<PictureLook, 'side' | 'x' | 'y'>> 
 export interface Shape {
   id: string; x: number; y: number; w: number; h: number; shape: ShapeName; text: string; cell?: string; /** It began as a text box. */ box?: 1;
   fill?: string; line?: string; /** Points. */ lineW?: number; color?: string; size?: number; font?: string; b?: 1; i?: 1; align?: 'center' | 'right'; v?: 'middle' | 'bottom';
+  /** Degrees to the right, about the middle. */ turn?: number; shadow?: 1; dash?: 'dash' | 'dot';
+  /** It is a line: across, straight down, or slanting down or up from the left. */ way?: Way; /** Arrow heads at its beginning and its end. */ start?: 1; end?: 1;
 }
+export const WAYS = ['flat', 'tall', 'down', 'up'] as const;
+export type Way = (typeof WAYS)[number];
+/** From where to where a line goes in its box. */
+export const lineIn = (way: Way, w: number, h: number): [number, number, number, number] => (way === 'flat' ? [0, h / 2, w, h / 2] : way === 'tall' ? [w / 2, 0, w / 2, h] : way === 'up' ? [0, h, w, 0] : [0, 0, w, h]);
+/** The way of a line whose box gets another size: a very low one lies flat, a very narrow one stands. */
+export const wayAt = (way: Way, w: number, h: number): Way => (h <= 16 && w > h ? 'flat' : w <= 16 ? 'tall' : way === 'up' ? 'up' : 'down');
 /** Shapes come from other people's browsers and from files, so every part is checked. */
 export function cleanShape(raw: object): Omit<Shape, 'id'> {
   const r = raw as Record<string, unknown>, n = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d), color = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : undefined);
   const out: Omit<Shape, 'id'> = {
     x: n(r.x, 0, 0, 1e6), y: n(r.y, 0, 0, 1e7), w: n(r.w, 200, 8, 4000), h: n(r.h, 100, 8, 4000), shape: SHAPES.find((s) => s === r.shape) ?? 'rect', text: typeof r.text === 'string' ? r.text.slice(0, 5000) : '', cell: typeof r.cell === 'string' ? r.cell.slice(0, 300) : undefined, box: r.box === 1 ? 1 : undefined,
     fill: color(r.fill), line: color(r.line), lineW: typeof r.lineW === 'number' ? n(r.lineW, 1, 0.25, 20) : undefined, color: color(r.color), size: typeof r.size === 'number' ? n(r.size, 11, 4, 200) : undefined, font: cleanFont(r.font) ?? undefined, b: r.b === 1 ? 1 : undefined, i: r.i === 1 ? 1 : undefined, align: r.align === 'center' || r.align === 'right' ? r.align : undefined, v: r.v === 'middle' || r.v === 'bottom' ? r.v : undefined,
+    turn: ((Math.round(n(r.turn, 0, -3600, 3600)) % 360) + 360) % 360 || undefined, shadow: r.shadow === 1 ? 1 : undefined, dash: r.dash === 'dash' || r.dash === 'dot' ? r.dash : undefined, way: WAYS.find((k) => k === r.way),
   };
+  // A line has no filling and says nothing.
+  if (out.way) Object.assign(out, { shape: 'rect', text: '', cell: undefined, box: undefined, fill: undefined, turn: undefined, line: out.line ?? '#1a202c', start: r.start === 1 ? 1 : undefined, end: r.end === 1 ? 1 : undefined });
   for (const k of Object.keys(out) as (keyof typeof out)[]) if (out[k] === undefined) delete out[k]; return out;
 }
 

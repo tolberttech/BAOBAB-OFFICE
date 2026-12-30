@@ -29,7 +29,7 @@ const WARNINGS = {
   charts: 'Some charts are of a kind Baobab Sheets cannot draw. They were left out.',
   chartStyle: 'Charts keep their data and kind, but not their colours and fonts.',
   pictures: 'Some shapes and pictures were left out.',
-  shapes: 'Shapes and text boxes keep their words, form and colours, but some lost a shadow, a turn or words in several styles.',
+  shapes: 'Shapes and text boxes keep their words, form and colours, but some lost an effect, their exact form or words in several styles.',
   pivot: 'Pivot tables became plain cells.',
   tables: 'A table without a heading row became plain cells.',
   validation: 'Some rules about what may be typed were left out.',
@@ -358,12 +358,12 @@ class Reader {
     const num = (e: El | undefined, n: string) => { const x = child(e, n); return x ? Number(textOf(x)) || 0 : 0; }, px = (emu: number) => Math.round(emu / 9525);
     for (const a of root?.children ?? []) {
       if (!/Anchor$/.test(a.name)) continue;
-      const ref = find(a, 'chart')?.attrs.id, chart = ref && links.find((l) => l.id === ref), sp = child(a, 'sp');
+      const ref = find(a, 'chart')?.attrs.id, chart = ref && links.find((l) => l.id === ref), sp = child(a, 'sp') ?? child(a, 'cxnSp');
       const pic = child(a, 'pic'), blip = find(pic, 'blip')?.attrs.embed, image = blip ? links.find((l) => l.id === blip)?.target : undefined, bytes = image ? this.files[image] : undefined;
       if (!chart && !sp && (!image || !bytes || !imageType(bytes) || bytes.length > 10 * 1024 * 1024)) { this.warn('pictures'); continue; }
       const from = child(a, 'from'), to = child(a, 'to'), ext = child(a, 'ext'), pos = child(a, 'pos'), x = from ? left(num(from, 'col')) + px(num(from, 'colOff')) : px(Number(pos?.attrs.x ?? 0)), y = from ? top(num(from, 'row')) + px(num(from, 'rowOff')) : px(Number(pos?.attrs.y ?? 0));
       const w = to && from ? left(num(to, 'col'), wide) + px(num(to, 'colOff')) - left(num(from, 'col'), wide) - px(num(from, 'colOff')) : px(Number(ext?.attrs.cx ?? 0)), h = to && from ? top(num(to, 'row'), tall) + px(num(to, 'rowOff')) - top(num(from, 'row'), tall) - px(num(from, 'rowOff')) : px(Number(ext?.attrs.cy ?? 0));
-      if (sp) { const got = readShape(sp, { x: Math.max(0, x), y: Math.max(0, y), w: Math.max(8, w || 200), h: Math.max(8, h || 100) }, this.theme); if (!got) this.warn('pictures'); else { if (got.lost) this.warn('shapes'); (sheet.shapes ??= []).push({ id: `s${sheet.shapes.length + 1}`, ...got.shape }); } continue; }
+      if (sp) { const got = readShape(sp, { x: Math.max(0, x), y: Math.max(0, y), w: w || (h ? 0 : 200), h: h || (w ? 0 : 100) }, this.theme); if (!got) this.warn('pictures'); else { if (got.lost) this.warn('shapes'); (sheet.shapes ??= []).push({ id: `s${sheet.shapes.length + 1}`, ...got.shape }); } continue; }
       if (!chart) { (sheet.pictures ??= []).push({ id: `p${sheet.pictures.length + 1}`, asset: image!, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(8, w || 200), h: Math.max(8, h || 200), alt: find(pic, 'cNvPr')?.attrs.descr ?? '', ...lookIn(pic, (f) => { const own = child(f, 'srgbClr')?.attrs.val, named = child(f, 'schemeClr')?.attrs.val, i = ['bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'].indexOf(named?.replace('lt', 'bg').replace('dk', 'tx') ?? ''); const hex = own ?? this.theme[i]; return hex && /^[0-9a-f]{6}$/i.test(hex) ? `#${hex.toLowerCase()}` : named ? '#000000' : null; }) }); continue; }
       const made = this.chart(chart.target, sheet.name); if (!made) { this.warn('charts'); continue; }
       this.warn('chartStyle');

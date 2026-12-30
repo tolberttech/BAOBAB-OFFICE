@@ -2,7 +2,7 @@ import './look.css';
 import { Shapes, FoldHorizontal, FoldVertical, Lock, LockOpen, Rows3, Image as ImageIcon, Sheet as SheetIcon, ExternalLink, Link, MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { isTimeline, Book, colName, fillDoc, inside, linkAt, parseRange, placesIn, rangeName, said, show as plainShow, type SheetView, type Workbook } from '@baobab/sheets';
+import { isTimeline, Book, colName, fillDoc, inside, linkAt, parseRange, placesIn, rangeName, said, show as plainShow, wayAt, type Shape, type SheetView, type Workbook } from '@baobab/sheets';
 import { ApiError, messageOf, request, type User } from '../api.ts';
 import { createSpreadsheet } from '../documents.ts';
 import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Splash, Versions } from '../Frame.tsx';
@@ -22,8 +22,7 @@ import { makePivot, pivotHere, PivotPanel, showBehind } from './Pivot.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { SlicerView } from './Slicers.tsx';
 import { TimelineView } from './Timeline.tsx';
-import { SHAPE_NAMES } from '../shapes.ts';
-import { putShape, ShapePanel, ShapeView, wordsOf } from './Shapes.tsx';
+import { putShape, shapeName, ShapePanel, ShapeView, wordsOf } from './Shapes.tsx';
 import { choosePicture, pictureBytes, PicturePanel, PictureView, putPicture } from './Pictures.tsx';
 import { TableDialog, TablePanel } from './Tables.tsx';
 import { AheadDialog, DuplicatesDialog, EntryDialog, LinkDialog, LockDialog, SeekDialog, SparkDialog, SplitDialog, TextsDialog, type Tool } from './Tools.tsx';
@@ -128,8 +127,8 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       const form = book.shapesOf(s).find((x) => x.id === desk.chart);
       if (form && editable && !ctrl) {
         if (k === 'Delete' || k === 'Backspace') { take(() => { desk.run(() => book.removeShape(form.id)); desk.pickChart(null); }); return; }
-        if (k === 'Enter' || k === 'F2') { take(() => { if (desk.run(() => book.allow(s))) setWordsOf(form.id); }); return; }
-        if (arrow) { take(() => desk.run(() => book.updateShape(form.id, e.shiftKey ? { w: Math.max(16, form.w + arrow[1] * 10), h: Math.max(16, form.h + arrow[0] * 10) } : { x: Math.max(0, form.x + arrow[1] * 10), y: Math.max(0, form.y + arrow[0] * 10) }))); return; }
+        if (k === 'Enter' || k === 'F2') { take(() => { if (form.way) setPanel('shape'); else if (desk.run(() => book.allow(s))) setWordsOf(form.id); }); return; }
+        if (arrow) { take(() => desk.run(() => book.updateShape(form.id, e.shiftKey ? resized(form, Math.max(16, form.w + arrow[1] * 10), Math.max(16, form.h + arrow[0] * 10)) : { x: Math.max(0, form.x + arrow[1] * 10), y: Math.max(0, form.y + arrow[0] * 10) }))); return; }
       }
       const c = book.charts(s).find((x) => x.id === desk.chart) ?? book.picturesOf(s).find((x) => x.id === desk.chart), seen = c && 'asset' in c;
       if (k === 'Delete' || k === 'Backspace') { if (!editable) return; take(() => { desk.run(() => (seen ? book.removePicture(desk.chart!) : book.removeChart(s, desk.chart!))); desk.pickChart(null); }); return; }
@@ -196,7 +195,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   const over = (p: Pane) => <>
     {book.charts(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={t('Change the chart {name}', { name: c.title || t(KIND_NAMES[c.kind]) })} least={[160, 120]} zoom={zoom} onOpen={() => setPanel('chart')} onChange={(x) => book.updateChart(s, c.id, x)} onFocusBack={back}>{(w, h) => <ChartView book={book} on={c.on} q={c.q} chart={c} w={w} h={h} />}</OnSheet>)}
     {book.picturesOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={c.alt ? t('Change the picture {name}', { name: c.alt }) : t('Change the picture')} ratio zoom={zoom} onOpen={() => setPanel('picture')} onChange={(x) => book.updatePicture(c.id, x)} onFocusBack={back}>{() => <PictureView file={file} p={c} />}</OnSheet>)}
-    {book.shapesOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={t('Change the shape {name}', { name: wordsOf(desk, s, c).slice(0, 60) || t(SHAPE_NAMES[c.shape]) })} bare zoom={zoom} onOpen={() => { setPanel('shape'); }} onTwice={() => { if (editable && desk.run(() => book.allow(s))) setWordsOf(c.id); }} onChange={(x) => book.updateShape(c.id, x)} onFocusBack={() => { if (wordsIn !== c.id) back(); }}>{(w, h) => <ShapeView desk={desk} s={s} x={c} w={w} h={h} writing={wordsIn === c.id} onDone={() => { setWordsOf(null); back(); }} />}</OnSheet>)}
+    {book.shapesOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={t('Change the shape {name}', { name: wordsOf(desk, s, c).slice(0, 60) || shapeName(c) })} bare zoom={zoom} onOpen={() => { setPanel('shape'); }} turn={c.turn} least={c.way ? [8, 8] : undefined} onTwice={() => { if (c.way) setPanel('shape'); else if (editable && desk.run(() => book.allow(s))) setWordsOf(c.id); }} onChange={(x) => book.updateShape(c.id, c.way && (x.w || x.h) ? { ...x, way: wayAt(c.way, x.w ?? c.w, x.h ?? c.h) } : x)} onFocusBack={() => { if (wordsIn !== c.id) back(); }}>{(w, h) => <ShapeView desk={desk} s={s} x={c} flat w={w} h={h} writing={wordsIn === c.id} onDone={() => { setWordsOf(null); back(); }} />}</OnSheet>)}
     {book.slicersOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} least={isTimeline(c) ? [220, 130] : [120, 80]} zoom={zoom} onChange={(x) => book.updateSlicer(c.id, x)} onFocusBack={back}>{() => (isTimeline(c) ? <TimelineView desk={desk} x={c} /> : <SlicerView desk={desk} s={s} x={c} />)}</OnSheet>)}
     {y && y.where === 'cell' && y.sheet === s.id && inside(p, y.r, y.c) && <TextBox desk={desk} where="cell" style={editorBox(desk, s, y.r, y.c, p)} />}
   </>;
@@ -205,7 +204,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       <FileBar session={session} state={state} user={user} usual="Untitled spreadsheet" making={making} downloads={<>
         <MenuItem icon={<FileSpreadsheet />} onClick={makeXlsx}>{t('Excel spreadsheet (.xlsx)')}</MenuItem><MenuItem icon={<Download />} onClick={makePdf}>{t('PDF')}</MenuItem><MenuItem icon={<FileText />} onClick={makeCsv}>{t('This sheet as text (.csv)')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print this sheet')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
-      {editable ? <Toolbar desk={desk} onShape={(n, box) => { const id = putShape(desk, n, box); if (id) { setTimeout(() => setWordsOf(id)); reveal(); } }} onPicture={() => void picture()} onChart={addChart} onTable={() => (book.tableAt(s, sel.r, sel.c) ? setPanel('table') : desk.alone() && setDialog('table'))} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={(x) => { if (['entry', 'link', 'lock'].includes(x) || desk.alone()) setDialog(x); }} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
+      {editable ? <Toolbar desk={desk} onShape={(n, box) => { const id = putShape(desk, n, box); if (id) { if (n === 'line' || n === 'arrow') { setPanel('shape'); back(); } else setTimeout(() => setWordsOf(id)); reveal(); } }} onPicture={() => void picture()} onChart={addChart} onTable={() => (book.tableAt(s, sel.r, sel.c) ? setPanel('table') : desk.alone() && setDialog('table'))} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={(x) => { if (['entry', 'link', 'lock'].includes(x) || desk.alone()) setDialog(x); }} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} /><Incoming file={file} book={book} s={s} editable={editable} connected={state.connected} />
       <div className="formula-bar"><NameBox desk={desk} onDone={back} /><SquareFunction aria-hidden="true" /><TextBox desk={desk} where="bar" shown={book.inputSaid(s, sel.r, sel.c)} /></div>
       <div className="desk">
@@ -243,22 +242,29 @@ function editorBox(desk: Desk, s: SheetView, r: number, c: number, p: Pane): CSS
 }
 
 interface Box { x: number; y: number; w: number; h: number }
+/** Another size for a shape or a line. */
+const resized = (x: Shape, w: number, h: number) => ({ w, h, ...(x.way ? { way: wayAt(x.way, w, h) } : {}) });
 /** Another size for a picture, which keeps its shape. */
 const scaled = (b: Box, w: number) => { const f = Math.max(16 / Math.min(b.w, b.h), Math.min(4000 / Math.max(b.w, b.h), w / b.w)); return { w: Math.round(b.w * f), h: Math.round(b.h * f) }; };
 /** A chart or a picture over the cells, which can be moved and made larger. */
-function OnSheet({ desk, item: c, name, ratio, bare, onTwice, least = [16, 16], zoom, onOpen, onChange, onFocusBack, children }: { desk: Desk; item: Box & { id: string }; name?: string; ratio?: boolean; bare?: boolean; onTwice?: () => void; least?: [number, number]; zoom: number; onOpen?: () => void; onChange: (x: Partial<Box>) => void; onFocusBack: () => void; children: (w: number, h: number) => ReactNode }) {
+/** The box after the grip of a turned shape was pulled: the corner across from it stays where it is. */
+function pulled(c: Box, turn: number, dx: number, dy: number, least: [number, number]): Partial<Box> {
+  const a = (turn * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a), w = Math.max(least[0], Math.round(c.w + dx * cos + dy * sin)), h = Math.max(least[1], Math.round(c.h - dx * sin + dy * cos)); if (!turn) return { w, h };
+  const p = (w - c.w) / 2, q = (h - c.h) / 2; return { w, h, x: Math.max(0, Math.round(c.x + p * cos - q * sin - p)), y: Math.max(0, Math.round(c.y + p * sin + q * cos - q)) };
+}
+function OnSheet({ desk, turn = 0, item: c, name, ratio, bare, onTwice, least = [16, 16], zoom, onOpen, onChange, onFocusBack, children }: { desk: Desk; /** Degrees. */ turn?: number; item: Box & { id: string }; name?: string; ratio?: boolean; bare?: boolean; onTwice?: () => void; least?: [number, number]; zoom: number; onOpen?: () => void; onChange: (x: Partial<Box>) => void; onFocusBack: () => void; children: (w: number, h: number) => ReactNode }) {
   const [live, setLive] = useState<Partial<Record<'x' | 'y' | 'w' | 'h', number>> | null>(null), on = desk.chart === c.id, at = { x: c.x, y: c.y, w: c.w, h: c.h, ...live };
   const drag = (e: React.PointerEvent, size: boolean) => {
     if (e.button !== 0) return;
     e.stopPropagation(); if (desk.typing && !desk.finish()) return;
     desk.pickChart(c.id); if (!desk.editable) return;
     const from = { x: e.clientX, y: e.clientY }; let next: Partial<Record<'x' | 'y' | 'w' | 'h', number>> | null = null;
-    const go = (m: globalThis.PointerEvent) => { if (m.pointerId !== e.pointerId) return; const dx = (m.clientX - from.x) / zoom, dy = (m.clientY - from.y) / zoom; if (!next && Math.abs(dx) + Math.abs(dy) < 4) return; next = size ? (ratio ? scaled(c, Math.max(c.w + dx, ((c.h + dy) * c.w) / c.h)) : { w: Math.max(least[0], Math.round(c.w + dx)), h: Math.max(least[1], Math.round(c.h + dy)) }) : { x: Math.max(0, Math.round(c.x + dx)), y: Math.max(0, Math.round(c.y + dy)) }; setLive(next); };
+    const go = (m: globalThis.PointerEvent) => { if (m.pointerId !== e.pointerId) return; const dx = (m.clientX - from.x) / zoom, dy = (m.clientY - from.y) / zoom; if (!next && Math.abs(dx) + Math.abs(dy) < 4) return; next = size ? (ratio ? scaled(c, Math.max(c.w + dx, ((c.h + dy) * c.w) / c.h)) : pulled(c, turn, dx, dy, least)) : { x: Math.max(0, Math.round(c.x + dx)), y: Math.max(0, Math.round(c.y + dy)) }; setLive(next); };
     const end = (m: globalThis.PointerEvent) => { if (m.pointerId !== e.pointerId) return; removeEventListener('pointermove', go); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); setLive(null); if (next && m.type === 'pointerup') desk.run(() => onChange(next!)); onFocusBack(); };
     addEventListener('pointermove', go); addEventListener('pointerup', end); addEventListener('pointercancel', end);
   };
   return (
-    <div data-own className={`on-sheet${on ? ' on' : ''}${ratio || bare ? ' bare' : ''}`} style={{ left: at.x, top: at.y, width: at.w, height: at.h }} onPointerDown={(e) => drag(e, false)} onDoubleClick={onTwice ?? onOpen}>
+    <div data-own className={`on-sheet${on ? ' on' : ''}${ratio || bare ? ' bare' : ''}`} style={{ left: at.x, top: at.y, width: at.w, height: at.h, transform: turn ? `rotate(${turn}deg)` : undefined }} onPointerDown={(e) => drag(e, false)} onDoubleClick={onTwice ?? onOpen}>
       {children(at.w, at.h)}
       {onOpen && <button type="button" className="chart-open" onPointerDown={(e) => e.stopPropagation()} onClick={() => { desk.pickChart(c.id); onOpen(); }} aria-label={name}><Pencil /></button>}
       {on && desk.editable && <span className="grip" style={{ left: at.w, top: at.h }} onPointerDown={(e) => drag(e, true)} />}
