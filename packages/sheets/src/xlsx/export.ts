@@ -3,6 +3,7 @@ import { strToU8, zipSync } from 'fflate';
 import { imageType } from '@baobab/docs';
 import { partsOfText, type PartLook } from '../runs.ts';
 import { boxOf, shapeXml } from './shapes.ts';
+import { aroundThings, isPicture, type Thing } from '../things.ts';
 import { lookOut } from '@baobab/docs/picturexml';
 import { type Book, type Group, type SheetView } from '../book.ts';
 import { CHART_COLORS, chartData } from '../chart.ts';
@@ -104,7 +105,10 @@ export function exportXlsx(book: Book, { results = true, values = false, assets,
     if (links.length) put(at, rels(links));
     if (!drawn) return;
     const live = book.charts(view).filter((c) => c.q), first = charts;
-    put(`xl/drawings/drawing${n + 1}.xml`, `${HEAD}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${live.map((c, i) => anchor(c, view, i + 1)).join('')}${pictures.map(({ p }, i) => pictureXml(p, view, live.length + i + 1)).join('')}${shapes.map((x, i) => { const on = x.cell ? book.cellOf(view, x.cell) : null; return placed(boxOf(x, !!values), view, shapeXml(x, on ? book.text(on.sheet, on.r, on.c) : x.text, s.name, live.length + pictures.length + i + 1, (id) => { const k = shapes.findIndex((o) => o.id === id); if (k >= 0) return { n: live.length + pictures.length + k + 1, shape: shapes[k]!.shape }; const c = live.findIndex((o) => o.id === id), p = pictures.findIndex((o) => o.p.id === id); return c >= 0 ? { n: c + 1, shape: 'rect' } : p >= 0 ? { n: live.length + p + 1, shape: 'rect', look: pictures[p]!.p } : undefined; }, values)); }).join('')}</xdr:wsDr>`, 'drawing');
+    // Each group is written where the last of its things stands. For paper all things stand by themselves.
+    const together = values ? [] : [...new Set([...pictures.map((o) => o.p), ...shapes].flatMap((x) => x.group ?? []))].map((g): Thing[] => [...pictures.map((o) => o.p), ...shapes].filter((x) => x.group === g)).filter((l) => l.length > 1), inGroup = (id: string) => together.some((l) => l.some((x) => x.id === id)), packed = new Map<string, string>();
+    const pack = (x: Thing, xml: string) => { packed.set(x.id, xml); const k = together.findIndex((l) => l.some((o) => o.id === x.id)), l = together[k]!; return l.every((o) => packed.has(o.id)) ? groupXml(l.map((o) => ({ x: o, xml: packed.get(o.id)! })), view, GROUPS + k + 1) : ''; };
+    put(`xl/drawings/drawing${n + 1}.xml`, `${HEAD}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${live.map((c, i) => anchor(c, view, i + 1)).join('')}${pictures.map(({ p }, i) => (inGroup(p.id) ? pack(p, pictureIn(p, live.length + i + 1)) : pictureXml(p, view, live.length + i + 1))).join('')}${shapes.map((x, i) => { const on = x.cell ? book.cellOf(view, x.cell) : null, xml = shapeXml(x, on ? book.text(on.sheet, on.r, on.c) : x.text, s.name, live.length + pictures.length + i + 1, (id) => { const k = shapes.findIndex((o) => o.id === id); if (k >= 0) return { n: live.length + pictures.length + k + 1, shape: shapes[k]!.shape }; const c = live.findIndex((o) => o.id === id), p = pictures.findIndex((o) => o.p.id === id); return c >= 0 ? { n: c + 1, shape: 'rect' } : p >= 0 ? { n: live.length + p + 1, shape: 'rect', look: pictures[p]!.p } : undefined; }, values); return inGroup(x.id) ? pack(x, xml) : placed(boxOf(x, !!values), view, xml); }).join('')}</xdr:wsDr>`, 'drawing');
     put(`xl/drawings/_rels/drawing${n + 1}.xml.rels`, rels([...live.map((_, i) => ['chart', `../charts/chart${first + i + 1}.xml`]), ...pictures.map((x) => ['image', `../${x.path}`])]));
     for (const c of live) put(`xl/charts/chart${++charts}.xml`, chartXml(book, c.on, c.q!, c), 'drawingml.chart');
   });
@@ -221,7 +225,14 @@ function placed(c: { x: number; y: number; w: number; h: number }, view: SheetVi
   return `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>${col}</xdr:col><xdr:colOff>${dx}</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>${dy}</xdr:rowOff></xdr:from><xdr:to><xdr:col>${col2}</xdr:col><xdr:colOff>${dx2}</xdr:colOff><xdr:row>${row2}</xdr:row><xdr:rowOff>${dy2}</xdr:rowOff></xdr:to>${inner}<xdr:clientData/></xdr:twoCellAnchor>`;
 }
 const anchor = (c: Chart, view: SheetView, n: number) => placed(c, view, `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${n + 1}" name="Chart ${n}" descr="${esc(c.title)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${REL}" r:id="rId${n}"/></a:graphicData></a:graphic></xdr:graphicFrame>`);
-const pictureXml = (p: Picture, view: SheetView, n: number) => { const { cut, shape } = lookOut({ ...p }, p.w, p.h); return placed(p, view, `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n + 1}" name="Picture ${n}" descr="${esc(p.alt)}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="${REL}" r:embed="rId${n}"/>${cut}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>${shape}</xdr:spPr></xdr:pic>`); };
+const pictureIn = (p: Picture, n: number) => { const { cut, shape } = lookOut({ ...p }, p.w, p.h); return `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n + 1}" name="Picture ${n}" descr="${esc(p.alt)}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="${REL}" r:embed="rId${n}"/>${cut}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr>${shape}</xdr:spPr></xdr:pic>`; };
+const pictureXml = (p: Picture, view: SheetView, n: number) => placed(p, view, pictureIn(p, n));
+/** Things that belong together. In a group the places inside of it count, which are those on the sheet here. */
+function groupXml(list: { x: Thing; xml: string }[], view: SheetView, n: number): string {
+  const b = aroundThings(list.map((o) => o.x)), e = (v: number) => Math.round(v * 9525), at = (o: string, s: string) => `<a:${o} x="${e(b.x)}" y="${e(b.y)}"/><a:${s} cx="${e(b.w)}" cy="${e(b.h)}"/>`;
+  return placed(b, view, `<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="${n}" name="Group ${n - GROUPS}"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm>${at('off', 'ext')}${at('chOff', 'chExt')}</a:xfrm></xdr:grpSpPr>${list.map(({ x, xml }) => (isPicture(x) ? xml.replace(/<a:off x="0" y="0"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/, (m, w: string, h: string) => m.replace('x="0" y="0"', `x="${e(x.x + x.w / 2) - Math.round(Number(w) / 2)}" y="${e(x.y + x.h / 2) - Math.round(Number(h) / 2)}"`)) : xml)).join('')}</xdr:grpSp>`);
+}
+const GROUPS = 100_000;
 
 /** A chart as Office files keep it. `more` is for charts outside a spreadsheet: their own background, and the workbook that holds the numbers. */
 export function chartXml(book: Book, s: SheetView, q: Rect, c: Chart, more: { back?: string; workbook?: string } = {}): string {

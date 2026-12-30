@@ -7,7 +7,7 @@ import {
   lookAt, lookRuns, movedRuns, PART_KEYS, partsOfText, type Runs, tidyText, validName, type Tidy,  address, cleanScalar, cleanStyle, colName, FormulaSyntax, inside, parseRange, placesIn, quoteSheet, rangeName, readCsv, rect, SheetError, writeTsv,
   type Book, type Edit, type Rect, type Scalar, type Shape, type SheetView, type Style, WORDS,
   addRow, dataOf, inputOut, valueText, type Group,
-  allParas, type TextPara,
+  allParas, type TextPara, type Thing,
 } from '@baobab/sheets';
 import type { Editor } from '@tiptap/core';
 import { t } from '../i18n.ts';
@@ -216,7 +216,25 @@ export class Desk {
     this.sel = { ...sel, r, c }; this.reveal++; this.tell();
   }
 
-  pickChart(id: string | null) { this.chart = id; this.tell(); }
+  /** Shapes, lines and pictures that are chosen together with `chart`. */
+  private also: string[] = [];
+  pickChart(id: string | null) { this.chart = id; this.also = []; this.tell(); }
+  /** The shapes, lines and pictures that are chosen. */
+  get things(): Thing[] { const s = this.s; if (!this.chart || !s) return []; const ids = [this.chart, ...this.also]; return this.book.thingsOf(s).filter((x) => ids.includes(x.id)); }
+  holds(id: string) { return this.chart !== null && (this.chart === id || this.also.includes(id)); }
+  private mates(x: Thing): Thing[] { return x.group ? this.book.thingsOf(this.s!).filter((y) => y.group === x.group) : [x]; }
+  /** One part for each group and each single thing that is chosen. */
+  get units(): Thing[][] { const out = new Map<string, Thing[]>(); for (const x of this.things) { const k = x.group && this.mates(x).every((y) => this.holds(y.id)) ? x.group : x.id; out.set(k, [...(out.get(k) ?? []), x]); } return [...out.values()]; }
+  get isGroup() { const u = this.units; return u.length === 1 && u[0]!.length > 1; }
+  pickThings(ids: string[]) { this.chart = ids.at(-1) ?? null; this.also = ids.slice(0, -1); this.tell(); }
+  /** A click chooses the whole group, and another one the thing in it. With Shift or Ctrl it comes along or goes. */
+  pressThing(id: string, add = false) {
+    const all = this.s ? this.book.thingsOf(this.s) : [], x = all.find((y) => y.id === id), now = this.things; if (!x) { this.pickChart(id); return; } const mates = this.mates(x).map((y) => y.id), ids = now.map((y) => y.id);
+    if (add) this.pickThings(ids.includes(id) ? ids.filter((y) => !mates.includes(y)) : [...ids, ...mates.filter((y) => !ids.includes(y))]);
+    else if (x.group && now.some((y) => y.group === x.group) && (this.isGroup || now.length === 1)) this.pickChart(id); else this.pickThings(mates);
+  }
+  join() { const s = this.s; if (s && this.units.length > 1) this.run(() => this.book.joinThings(s, this.things.map((x) => x.id))); this.tell(); }
+  free() { const s = this.s; if (s && this.things.some((x) => x.group)) this.run(() => this.book.freeThings(s, this.things.map((x) => x.id))); this.tell(); }
 
   // ---- Typing -------------------------------------------------------------------------------------------------------------------
 
@@ -262,7 +280,7 @@ export class Desk {
     if ('h' in part && this.openWords) this.para({ align: h === 'center' || h === 'right' ? h : x.align ? 'left' : undefined }); else if ('h' in part) set.align = h === 'center' || h === 'right' ? h : undefined; if ('v' in part) set.v = v === 'middle' || v === 'bottom' ? v : undefined; if ('fill' in part) set.fill = fill; if (Object.keys(set).length) this.run(() => this.book.updateShape(x.id, set)); this.tell();
   }
   private formatLetters(part: Record<string, unknown>): boolean {
-    const x = this.form; if (x) { this.formatForm(x, part); return true; }
+    const x = this.form, many = this.things.length > 1 ? this.things.filter((o): o is Shape => 'shape' in o && !o.way) : []; if (many.length) { for (const o of many) this.formatForm(o, part); return true; } if (x) { this.formatForm(x, part); return true; }
     const l = this.letters, y = this.typing; if (!l || !y || !Object.keys(part).every((k) => (PART_KEYS as readonly string[]).includes(k))) return false;
     this.typing = { ...y, quick: false, runs: lookRuns({ ...this.under, runs: y.runs }, y.text, l.from, l.to, part) }; this.caret++; this.tell(); return true;
   }

@@ -5,6 +5,7 @@
  * columns as lists of permanent ids, and its cells under "row:column" ids, so that people who changed the same sheet without a
  * connection do not push each other's work into the wrong cells.
  */
+import { isPicture, type Parts, type Thing } from './things.ts';
 import { alignedParas, movedParas } from './paras.ts';
 import { movedRuns, without, WORDS, type Runs } from './runs.ts';
 import { isAssetId, pictureAttrs, type PictureLook } from '@baobab/docs';
@@ -14,7 +15,7 @@ import { attempt, compare, criterion, FUNCTIONS, type Grid } from './functions.t
 import { decode, encode, FormulaSyntax, parse, parseRef, shift, storedTable, tokens, type Ast, type Places, type TableNames } from './formula.ts';
 import {
   address, CHART_KINDS, columnNames, TABLE_LOOKS, cleanLook, cleanScalar, cleanStyle, COL_WIDTH, colName, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, meets, parseAddress, parseRange, rangeName, rect, ROW_HEIGHT, styleText, validSheetName,
-  cleanShape, rehung, rodAt, rodEnds, settleShapes, quoteSheet, type Shape, type Post, type Cell, type Chart, type Filter, type Line, type ListRule, type Note, type Rect, type Rule, type Scalar, type Sheet, type Style, type Picture, type Slicer, type Table, type TableLook, type Workbook, ICONS, type IconSet, ENTRY_KINDS,
+  cleanGroup, cleanShape, rehung, rodAt, rodEnds, settleShapes, quoteSheet, type Shape, type Post, type Cell, type Chart, type Filter, type Line, type ListRule, type Note, type Rect, type Rule, type Scalar, type Sheet, type Style, type Picture, type Slicer, type Table, type TableLook, type Workbook, ICONS, type IconSet, ENTRY_KINDS,
 } from './model.ts';
 import { writeCsv } from './csv.ts';
 import { validName } from './names.ts';
@@ -757,7 +758,7 @@ export class Book {
   // Pictures
   picturesOf(s: SheetView): Picture[] {
     const n = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
-    return [...this.pictures].filter(([, p]) => p && typeof p === 'object' && p.sheet === s.id && isAssetId(p.asset)).map(([id, p]) => ({ id, asset: p.asset, x: n(p.x, 0, 0, 1e6), y: n(p.y, 0, 0, 1e7), w: n(p.w, 200, 8, 4000), h: n(p.h, 200, 8, 4000), alt: String(p.alt ?? '').slice(0, 1000), ...lookOnly(p) })).sort((a, b) => (a.id < b.id ? -1 : 1));
+    return [...this.pictures].filter(([, p]) => p && typeof p === 'object' && p.sheet === s.id && isAssetId(p.asset)).map(([id, p]) => ({ id, asset: p.asset, x: n(p.x, 0, 0, 1e6), y: n(p.y, 0, 0, 1e7), w: n(p.w, 200, 8, 4000), h: n(p.h, 200, 8, 4000), alt: String(p.alt ?? '').slice(0, 1000), ...(cleanGroup(p.group) ? { group: cleanGroup(p.group)! } : {}), ...lookOnly(p) })).sort((a, b) => (a.id < b.id ? -1 : 1));
   }
   addPicture(s: SheetView, p: Omit<Picture, 'id'>): string { this.allow(s); const id = newId(); this.change(() => this.pictures.set(id, { ...p, sheet: s.id })); return id; }
   updatePicture(id: string, part: Partial<Omit<Picture, 'id'>>) { const old = this.pictures.get(id), s = old && this.sheet(old.sheet); if (s) this.allow(s); if (old) this.change(() => this.pictures.set(id, { ...old, ...part })); }
@@ -788,6 +789,26 @@ export class Book {
     this.change(() => { if (s) this.letGo(s, id); this.shapes.delete(id); }); }
   /** Lines that hang on something that goes stay where they are. */
   private letGo(s: SheetView, id: string) { for (const x of this.shapesOf(s)) if (x.from?.id === id || x.to?.id === id) this.updateShape(x.id, { from: x.from?.id === id ? undefined : x.from, to: x.to?.id === id ? undefined : x.to }); }
+  // Several shapes, lines and pictures at once
+  thingsOf(s: SheetView): Thing[] { return [...this.picturesOf(s), ...this.shapesOf(s)]; }
+  setThings(s: SheetView, parts: Parts) { this.allow(s); this.change(() => { for (const [id, part] of Object.entries(parts)) if (this.pictures.has(id)) this.updatePicture(id, part as Partial<Omit<Picture, 'id'>>); else this.updateShape(id, part); }); }
+  removeThings(s: SheetView, ids: string[]) { this.allow(s); this.change(() => { for (const id of ids) if (this.pictures.has(id)) this.removePicture(id); else this.removeShape(id); }); }
+  /** From now on they belong together. The shapes stand one right above the other. */
+  joinThings(s: SheetView, ids: string[]) { this.allow(s); const l = this.thingsOf(s).filter((x) => ids.includes(x.id)); if (l.length < 2) return; const group = newId(); this.change(() => { this.raise(s, ids, 'together'); for (const x of l) if (isPicture(x)) this.updatePicture(x.id, { group }); else this.updateShape(x.id, { group }); }); }
+  freeThings(s: SheetView, ids: string[]) { this.allow(s); this.change(() => { for (const x of this.thingsOf(s)) if (ids.includes(x.id) && x.group) if (isPicture(x)) { const { group: _, ...rest } = this.pictures.get(x.id)!; this.pictures.set(x.id, rest); } else this.updateShape(x.id, { group: undefined }); }); }
+  /** The order in which shapes lie over each other. Pictures lie under all of them. */
+  raise(s: SheetView, ids: string[], to: 'front' | 'back' | 'together') {
+    this.allow(s); const all = this.shapesOf(s).map((x) => x.id), up = all.filter((id) => ids.includes(id)), rest = all.filter((id) => !ids.includes(id)); if (!up.length) return; const at = to === 'back' ? 0 : to === 'front' ? rest.length : rest.filter((id) => all.indexOf(id) < all.indexOf(up.at(-1)!)).length;
+    this.change(() => [...rest.slice(0, at), ...up, ...rest.slice(at)].forEach((id, z) => { const x = this.shapes.get(id)!; if (x.z !== z) this.shapes.set(id, { ...x, z }); }));
+  }
+  /** Copies, a little lower. A group becomes a group of its own, and lines between them stay between them. */
+  copyThings(s: SheetView, ids: string[], by = 20): string[] {
+    this.allow(s); const l = this.thingsOf(s).filter((x) => ids.includes(x.id)), own = new Map<string, string>(), groups = new Map<string, string>(); for (const x of l) if (x.group && !groups.has(x.group) && l.some((o) => o !== x && o.group === x.group)) groups.set(x.group, newId());
+    this.change(() => {
+      for (const { id, group, ...x } of l) { const more = { x: x.x + by, y: x.y + by, ...(group && groups.has(group) ? { group: groups.get(group)! } : {}) }; own.set(id, 'asset' in x ? this.addPicture(s, { ...x, ...more }) : this.addShape(s, { ...x, ...more, from: undefined, to: undefined })); }
+      for (const x of l) if (!isPicture(x) && (x.from || x.to)) this.updateShape(own.get(x.id)!, rehung(x, own));
+    }); return [...own.values()];
+  }
   /** The charts and pictures of a sheet as things that lines hang on and go around. */
   postsOf(s: SheetView): Post[] { return [...this.charts(s), ...this.picturesOf(s)].map(({ id, x, y, w, h }) => ({ id, x, y, w, h, shape: 'rect' as const, line: '#000000' })); }
   // Filter buttons

@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { bookOf, cleanShape, marksOf, csvWorkbook, dockOn, hang, rodAt, rodEnds, partsOfText, partsOfWords, SheetError, wayAt, type Shape } from '../src/index.ts';
+import { aroundThings, linedUp, movedThings, sizedThings, bookOf, cleanShape, marksOf, csvWorkbook, dockOn, hang, rodAt, rodEnds, partsOfText, partsOfWords, SheetError, wayAt, type Shape } from '../src/index.ts';
 import { exportXlsx, importXlsx } from '../src/xlsx/index.ts';
+const PNG = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
 
 const bare = ({ id: _i, ...x }: Shape) => x, start = () => { const b = bookOf(csvWorkbook('Maize,12\nBeans,30\n', 'x')); return { b, s: b.order[0]! }; };
 const BOX = { x: 130, y: 50, w: 200, h: 80, shape: 'rect' as const, text: 'Good "harvest" & more\nsecond line', box: 1 as const, fill: '#ffffff', line: '#8b97aa', lineW: 0.75, size: 14, b: 1 as const, color: '#1d7a46', align: 'center' as const, v: 'middle' as const };
@@ -54,7 +55,7 @@ test('a group from Excel comes apart, and every part stands where it was: moved,
   const group = (more: string, inside: string) => `<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="7" name="g"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm${more}><a:off x="0" y="0"/><a:ext cx="${400 * E}" cy="${200 * E}"/><a:chOff x="${1000 * E}" y="${1000 * E}"/><a:chExt cx="${200 * E}" cy="${100 * E}"/></a:xfrm></xdr:grpSpPr>${inside}</xdr:grpSp>`;
   const open = async (more: string, inside: string, [x, y, w, h] = [100, 100, 400, 200]) => { zip[at] = strToU8(xml.replace(/<xdr:(\w+)Anchor[^>]*>.*<\/xdr:\1Anchor>/s, `<xdr:absoluteAnchor><xdr:pos x="${x! * E}" y="${y! * E}"/><xdr:ext cx="${w! * E}" cy="${h! * E}"/>${group(more, inside)}<xdr:clientData/></xdr:absoluteAnchor>`)); const { workbook, warnings } = await importXlsx(zipSync(zip)); return { shapes: workbook.sheets[0]!.shapes!, codes: warnings.map((v) => v.code) }; };
   const place = (z: Shape) => [z.x, z.y, z.w, z.h, z.turn ?? 0], left = sp(box(1000, 1000, 50, 100), 'left'), right = sp(box(1150, 1050, 50, 50), 'right');
-  const plain = await open('', left + right); assert.deepEqual(plain.codes, ['groups']); assert.deepEqual(plain.shapes.map(place), [[100, 100, 100, 200, 0], [400, 200, 100, 100, 0]]); assert.deepEqual(plain.shapes.map((z) => z.text), ['left', 'right']);
+  const plain = await open('', left + right); assert.deepEqual(plain.codes, []); assert.ok(plain.shapes[0]!.group); assert.equal(plain.shapes[0]!.group, plain.shapes[1]!.group); assert.deepEqual(plain.shapes.map(place), [[100, 100, 100, 200, 0], [400, 200, 100, 100, 0]]); assert.deepEqual(plain.shapes.map((z) => z.text), ['left', 'right']);
   // Turned by a quarter to the right about its middle (300, 200): what was at the left is on top. The anchor has width and height swapped.
   assert.deepEqual((await open(' rot="5400000"', left, [200, 0, 200, 400])).shapes.map(place), [[250, -50, 100, 200, 90]].map(([x, , w, h, r]) => [x, 0, w, h, r]));
   assert.deepEqual((await open(' rot="10800000"', right)).shapes.map(place), [[100, 100, 100, 100, 180]]);
@@ -150,4 +151,20 @@ test('lines of a shape are in lists, moved in and aligned by themselves, stay so
   // A line put in above moves them; another alignment is for all lines.
   b.updateShape(id, { text: `First\n${now().text}` }); assert.deepEqual(now().paras!.map(([n]) => n), [2, 3, 4]); b.updateShape(id, { align: 'right' }); assert.deepEqual([now().align, now().paras], ['right', [[2, { list: 'bullet' }], [3, { list: 'bullet', level: 1 }], [4, { list: 'number' }]]]);
   const t = b.sheet(b.copySheet(s))!; assert.deepEqual(b.shapesOf(t)[0]!.paras, now().paras); b.updateShape(id, b.sayingIn(s, '=B2')); assert.equal(now().paras, undefined); assert.equal(cleanShape({ way: 'flat', paras: [[0, { list: 'bullet' }]] }).paras, undefined);
+});
+test('several things are moved, sized and lined up as one, grouped, copied, put in order, and go to Excel as a group', async () => {
+  const { b, s } = start(), add = (x: number, m = {}) => b.addShape(s, { ...BOX, x, y: 100, w: 100, h: 50, ...m } as never), a = add(100), c = add(300, { turn: 90 }), top = add(500), rod = b.addShape(s, { ...BOX, x: 0, y: 0, w: 9, h: 9, way: 'down', from: { id: a, side: 3 }, to: { id: c, side: 0 } } as never), pic = b.addPicture(s, { asset: 'a'.repeat(64), x: 700, y: 100, w: 80, h: 40, alt: 'Farm', turn: 90 } as never);
+  const at = (id: string) => b.thingsOf(s).find((x) => x.id === id)!, place = (id: string) => { const { x, y, w, h } = at(id); return [x, y, w, h]; }, pick = (...ids: string[]) => b.thingsOf(s).filter((x) => ids.includes(x.id));
+  const undo = () => { b.undo.undo(); b.undo.stopCapturing(); }; b.undo.stopCapturing();
+  // The turned one seems 50 wide and 100 high; everything stops at the edge together, and the line comes along.
+  assert.deepEqual(aroundThings(pick(a, c)), { x: 100, y: 75, w: 275, h: 100 }); b.setThings(s, movedThings(pick(a, c, rod), -500, 10)); assert.deepEqual([place(a), place(c)], [[0, 110, 100, 50], [200, 110, 100, 50]]); const l = at(rod) as Shape; assert.ok(l.from && l.to); undo(); assert.deepEqual(place(a), [100, 100, 100, 50]);
+  // A line that is moved without its shapes lets go.
+  b.setThings(s, movedThings(pick(rod, top), 10, 0)); assert.equal((at(rod) as Shape).from, undefined); undo();
+  b.setThings(s, sizedThings(pick(a, top), 2)); assert.deepEqual([place(a), place(top)], [[100, 100, 200, 100], [900, 100, 200, 100]]); undo(); assert.ok(sizedThings(pick(a, top), 0)[a]!.w! >= 16);
+  b.setThings(s, linedUp([pick(a), pick(c), pick(rod), pick(pic)], 'top')); assert.deepEqual([place(a)[1], place(c)[1], place(pic)[1]], [75, 100, 75]); assert.ok((at(rod) as Shape).from); undo(); assert.deepEqual(linedUp([pick(a), pick(top)], 'spread-x'), {});
+  b.joinThings(s, [a, top, pic]); const g = at(a).group!; assert.ok(g && at(top).group === g && at(pic).group === g); assert.deepEqual(b.shapesOf(s).map((x) => x.id), [c, a, top, rod]); b.raise(s, [a, top], 'back'); assert.deepEqual(b.shapesOf(s).map((x) => x.id), [a, top, c, rod]); b.undo.stopCapturing(); b.raise(s, [a], 'front'); assert.equal(b.shapesOf(s).at(-1)!.id, a); undo();
+  const { workbook, warnings } = await importXlsx(exportXlsx(b, { assets: new Map([['a'.repeat(64), PNG]]) })), o = workbook.sheets[0]!; assert.deepEqual(warnings, []); const [x, y] = o.shapes!.filter((z) => z.group), p = o.pictures![0]!; assert.equal(o.shapes!.filter((z) => z.group).length, 2); assert.ok(x!.group === y!.group && p.group === x!.group);
+  assert.deepEqual([x, y, p].map((z) => [z!.x, z!.y, z!.w, z!.h]), [[100, 100, 100, 50], [500, 100, 100, 50], [700, 100, 80, 40]]); assert.equal(p.turn, 90); assert.ok(o.shapes!.find((z) => z.way)!.from);
+  const made = b.copyThings(s, [a, c, rod, top, pic]); assert.equal(made.length, 5); const [pic2, ...rest] = made.map(at); assert.ok(pic2!.group && pic2!.group !== g); assert.deepEqual(rest.map((z) => z.group === pic2!.group), [true, true, false, false]); assert.ok(made.includes((rest.find((z) => (z as Shape).way) as Shape).from!.id));
+  b.freeThings(s, [a, pic]); assert.ok(!at(a).group && !at(pic).group && at(top).group); b.removeThings(s, made); assert.equal(b.thingsOf(s).length, 5);
 });

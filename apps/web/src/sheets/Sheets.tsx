@@ -2,7 +2,7 @@ import './look.css';
 import { Shapes, FoldHorizontal, FoldVertical, Lock, LockOpen, Rows3, Image as ImageIcon, Sheet as SheetIcon, ExternalLink, Link, MessageSquarePlus, MessageSquareText, Table2, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ClipboardPaste, Copy, Download, EyeOff, FileSpreadsheet, FileText, History, MoveHorizontal, MoveVertical, Palette, Plus, Printer, Scissors, SquareFunction, Trash2, X, ChartColumn, ChevronUp, Eye, Pencil } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { isTimeline, Book, colName, fillDoc, inside, linkAt, parseRange, placesIn, rangeName, said, show as plainShow, wayAt, type Shape, type SheetView, type Workbook } from '@baobab/sheets';
+import { isTimeline, aroundThings, movedThings, sizedThings, Book, colName, fillDoc, inside, linkAt, parseRange, placesIn, rangeName, said, show as plainShow, wayAt, type Shape, type SheetView, type Workbook } from '@baobab/sheets';
 import { ApiError, messageOf, request, type User } from '../api.ts';
 import { createSpreadsheet } from '../documents.ts';
 import { FileBar, ImportNotes, OpenFile, ReadingNotice, saveOriginal, Splash, Versions } from '../Frame.tsx';
@@ -126,7 +126,12 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
     if (desk.chart) {
       const button = book.slicersOf(s).find((x) => x.id === desk.chart); if (button && editable && (k === 'Delete' || k === 'Backspace')) { take(() => { desk.run(() => book.removeSlicer(button.id)); desk.pickChart(null); }); return; }
       if (button && editable && arrow && !ctrl) { take(() => desk.run(() => book.updateSlicer(button.id, e.shiftKey ? { w: Math.max(120, button.w + arrow[1] * 10), h: Math.max(80, button.h + arrow[0] * 10) } : { x: Math.max(0, button.x + arrow[1] * 10), y: Math.max(0, button.y + arrow[0] * 10) }))); return; }
-      const form = book.shapesOf(s).find((x) => x.id === desk.chart);
+      const many = desk.things, ids = many.map((x) => x.id); if (many.length && editable && ctrl && !e.altKey && k.toLowerCase() === 'g') return take(() => (e.shiftKey ? desk.free() : desk.join()));
+      if (many.length > 1 && editable && !ctrl) {
+        if (k === 'Delete' || k === 'Backspace') { take(() => { desk.run(() => book.removeThings(s, ids)); desk.pickChart(null); }); return; }
+        if (arrow) { const wide = aroundThings(many).w || 1; take(() => desk.run(() => book.setThings(s, e.shiftKey ? sizedThings(many, (wide + (arrow[1] || arrow[0]) * 10) / wide) : movedThings(many, arrow[1] * 10, arrow[0] * 10)))); return; }
+      }
+      const form = many.length > 1 ? undefined : book.shapesOf(s).find((x) => x.id === desk.chart);
       if (form && editable && !ctrl) {
         if (k === 'Delete' || k === 'Backspace') { take(() => { desk.run(() => book.removeShape(form.id)); desk.pickChart(null); }); return; }
         if (k === 'Enter' || k === 'F2') { take(() => { if (form.way) setPanel('shape'); else if (desk.run(() => book.allow(s))) setWordsOf(form.id); }); return; }

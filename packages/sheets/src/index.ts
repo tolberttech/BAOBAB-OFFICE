@@ -18,4 +18,5 @@ export { tablesWorkbook } from './taken.ts';
 export { cleanTexts, formatted, TEXTS, writingAs, type Texts } from './texts.ts';
 export { typedText } from './text.ts';
 export * from './paras.ts';
+export * from './things.ts';
 export { lookAt, lookRuns, movedRuns, PART_KEYS, partsOfText, partsOfWords, WORDS, type PartLook, type Runs } from './runs.ts';

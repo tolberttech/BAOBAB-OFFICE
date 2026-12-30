@@ -9,6 +9,7 @@ import { ownColors } from '../chart.ts';
 import '../arrays.ts';
 import { FUNCTIONS } from '../functions.ts';
 import { encode, parse, plainPlaces, shift, tokens, visit } from '../formula.ts';
+import type { Thing } from '../things.ts';
 import { address, columnNames, TABLE_LOOKS, chartCan, cleanLook, type ChartLook, type Table, type TableLook, cleanStyle, COL_WIDTH, colName, quoteSheet, type EntryKind, type EntryTest, type ListRule, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, rodEnds, dockOn, sideOf, type Post, type BorderKind, type Cell, type Chart, type ChartKind, type IconSet, type Line, type Rect, type Rule, type RuleKind, type Scalar, type Shape, type Sheet, type Style, type Workbook } from '../model.ts';
 import { ERROR_CODES, isDateFormat, show } from '../values.ts';
 import { validName } from '../names.ts';
@@ -32,7 +33,6 @@ const WARNINGS = {
   scales: 'Charts with two scales, or of several kinds at once, became one chart for each.',
   chartStyle: 'Charts keep their numbers, kind and colours, but not their fonts, effects and the colours of single columns.',
   pictures: 'Some shapes and pictures were left out.',
-  groups: 'Groups of shapes came apart. Every part stands where it was, but is moved by itself.',
   shapes: 'Shapes and text boxes keep their words, form and colours, but some lost an effect, their exact form or words in several styles.',
   pivot: 'Pivot tables became plain cells.',
   tables: 'A table without a heading row became plain cells.',
@@ -399,8 +399,9 @@ class Reader {
       const from = child(a, 'from'), to = child(a, 'to'), ext = child(a, 'ext'), pos = child(a, 'pos'), x = from ? left(num(from, 'col')) + px(num(from, 'colOff')) : px(Number(pos?.attrs.x ?? 0)), y = from ? top(num(from, 'row')) + px(num(from, 'rowOff')) : px(Number(pos?.attrs.y ?? 0));
       const w = to && from ? left(num(to, 'col'), wide) + px(num(to, 'colOff')) - left(num(from, 'col'), wide) - px(num(from, 'colOff')) : px(Number(ext?.attrs.cx ?? 0)), h = to && from ? top(num(to, 'row'), tall) + px(num(to, 'rowOff')) - top(num(from, 'row'), tall) - px(num(from, 'rowOff')) : px(Number(ext?.attrs.cy ?? 0));
       if (group) {
-        this.warn('groups'); const near = (at: Spot): Spot => ({ x: Math.round(at.x), y: Math.round(at.y), w: Math.round(at.w), h: Math.round(at.h) });
-        for (const g of ungroup(group, { x, y, w, h })) { const own = g.el.name === 'pic' ? imageOf(g.el) : undefined; if (own) { if (Math.round(g.how.turn) % 360 && !Number(find(g.el, 'xfrm')?.attrs.rot)) this.warn('shapes'); putPicture(g.el, own, near(g.at)); } else if (g.el.name === 'sp' || g.el.name === 'cxnSp') putShape(g.el, near(g.at), g.how); else this.warn('pictures'); } continue;
+        const before = [sheet.pictures?.length ?? 0, sheet.shapes?.length ?? 0] as const, near = (at: Spot): Spot => ({ x: Math.round(at.x), y: Math.round(at.y), w: Math.round(at.w), h: Math.round(at.h) });
+        for (const g of ungroup(group, { x, y, w, h })) { const own = g.el.name === 'pic' ? imageOf(g.el) : undefined; if (own) { if (Math.round(g.how.turn) % 360 && !Number(find(g.el, 'xfrm')?.attrs.rot)) this.warn('shapes'); const { x, y, w, h } = g.at, side = Math.round((Number(find(g.el, 'xfrm')?.attrs.rot) || 0) / 5_400_000) % 2 !== 0; putPicture(g.el, own, near(side ? { x: x + (w - h) / 2, y: y + (h - w) / 2, w: h, h: w } : g.at)); } else if (g.el.name === 'sp' || g.el.name === 'cxnSp') putShape(g.el, near(g.at), g.how); else this.warn('pictures'); }
+        const made: Thing[] = [...(sheet.pictures ?? []).slice(before[0]), ...(sheet.shapes ?? []).slice(before[1])]; if (made.length > 1) for (const one of made) one.group = `g${before[0]}-${before[1]}`; continue;
       }
       if (sp) { putShape(sp, { x: Math.max(0, x), y: Math.max(0, y), w: w || (h ? 0 : 200), h: h || (w ? 0 : 100) }); continue; }
       if (!chart) { putPicture(pic, image!, { x, y, w: w || 200, h: h || 200 }); continue; }
