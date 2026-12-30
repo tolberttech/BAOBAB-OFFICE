@@ -1,5 +1,5 @@
 /** The arithmetic of moving, sizing and lining up things on a slide. No drawing and no state, so that it can be tested by itself. */
-import { turned, type Item, type PictureItem, type Rect } from '@baobab/slides';
+import { ends, lineOf, turned, type Item, type PictureItem, type Rect } from '@baobab/slides';
 
 export { ends, lineOf, turned, type Rect } from '@baobab/slides';
 export type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
@@ -83,4 +83,21 @@ export function align(items: Item[], how: Line, size: { w: number; h: number }):
   }
   for (const i of items) { const b = bounds(i); if (how === 'left') put(i, 'x', all.x); else if (how === 'center') put(i, 'x', all.x + (all.w - b.w) / 2); else if (how === 'right') put(i, 'x', all.x + all.w - b.w); else if (how === 'top') put(i, 'y', all.y); else if (how === 'middle') put(i, 'y', all.y + (all.h - b.h) / 2); else put(i, 'y', all.y + all.h - b.h); }
   return out;
+}
+
+const rounded = (deg: number) => ((Math.round(deg * 100) / 100) % 360 + 360) % 360 || undefined;
+/** Turns several things about the middle of them all, as if they were one. A line is turned by its ends. */
+export function turnAll(items: Item[], deg: number, all = around(items)): Record<string, Partial<Item>> {
+  const cx = all.x + all.w / 2, cy = all.y + all.h / 2, move = (x: number, y: number): [number, number] => { const [dx, dy] = turned(x - cx, y - cy, deg); return [cx + dx, cy + dy]; };
+  return Object.fromEntries(items.map((i) => { if (i.kind === 'line') { const [a, b] = ends(i); return [i.id, { rot: undefined, ...lineOf(move(...a), move(...b)) }]; } const [x, y] = move(i.x + i.w / 2, i.y + i.h / 2); return [i.id, { x: near(x - i.w / 2), y: near(y - i.h / 2), rot: rounded((i.rot ?? 0) + deg) }]; }));
+}
+/** Mirrors several things as if they were one: also where they stand. */
+export function mirrorAll(items: Item[], k: 'flipH' | 'flipV'): Record<string, Partial<Item>> {
+  const all = around(items), over = k === 'flipH', move = ([x, y]: [number, number]): [number, number] => (over ? [2 * all.x + all.w - x, y] : [x, 2 * all.y + all.h - y]);
+  return Object.fromEntries(items.map((i) => { if (i.kind === 'line') { const [a, b] = ends(i); return [i.id, { rot: undefined, ...lineOf(move(a), move(b)) }]; } const [x, y] = move([i.x + i.w / 2, i.y + i.h / 2]); return [i.id, { x: near(x - i.w / 2), y: near(y - i.h / 2), rot: rounded(-(i.rot ?? 0)), [k]: i[k] ? undefined : 1 }]; }));
+}
+/** Lines up groups as one thing each. */
+export function alignUnits(units: Item[][], how: Line, size: { w: number; h: number }): Record<string, Partial<Item>> {
+  const boxes = units.map((l) => (l.length > 1 ? { id: l[0]!.id, ...around(l) } as Item : l[0]!)), to = align(boxes, how, size);
+  return Object.fromEntries(units.flatMap((l, n) => { const p = to[boxes[n]!.id] as { x?: number; y?: number } | undefined, b = boxes[n]!; return !p ? [] : l.map((i) => [i.id, p.x !== undefined ? { x: near(i.x + p.x - b.x) } : { y: near(i.y + p.y! - b.y) }] as const); }));
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanItem } from '@baobab/slides';
-import { align, around, bounds, crop, ends, HANDLES, lineOf, resize, resizeAll, snapMove, straight, turned } from '../src/slides/place.ts';
+import { cleanItem, type Item, type LineItem } from '@baobab/slides';
+import { align, alignUnits, mirrorAll, turnAll, around, bounds, crop, ends, HANDLES, lineOf, resize, resizeAll, snapMove, straight, turned } from '../src/slides/place.ts';
 
 const close = (a: number, b: number, why = '') => assert.ok(Math.abs(a - b) < 0.05, `${why} ${a} ${b}`), size = { w: 1280, h: 720 };
 /** Where a corner or side of a turned box is on the slide. */
@@ -29,4 +29,10 @@ test('cropping keeps the rest of the picture still', () => {
 test('lining up and spreading', () => {
   const box = (id: string, x: number, w: number) => cleanItem({ kind: 'shape', id, x, y: 10, w, h: 20 })!, l = [box('a', 0, 10), box('b', 15, 10), box('c', 90, 10)];
   assert.deepEqual(align(l, 'spread-x', size), { a: { x: 0 }, b: { x: 45 }, c: { x: 90 } }); assert.deepEqual(align(l, 'right', size), { a: { x: 90 }, b: { x: 90 }, c: { x: 90 } }); assert.deepEqual(align([l[0]!], 'center', size), { a: { x: 635 } }); assert.deepEqual(align([l[0]!], 'bottom', size), { a: { y: 700 } });
+});
+test('a group is turned, mirrored and lined up as one thing', () => {
+  const box = (id: string, x: number, y: number, m = {}) => ({ kind: 'shape', id, x, y, w: 20, h: 20, ...m }) as unknown as Item, a = box('a', 0, 0), b = box('b', 80, 0, { rot: 30 }), l = { kind: 'line', id: 'l', x: 20, y: 10, w: 60, h: 0 } as unknown as Item, all = { x: 0, y: 0, w: 100, h: 20 };
+  assert.deepEqual(turnAll([a, b], 90, all), { a: { x: 40, y: -40, rot: 90 }, b: { x: 40, y: 40, rot: 120 } }); assert.equal(turnAll([a], 360, all).a!.rot, undefined); const t = turnAll([l], 90, all).l!; const [p, q] = ends({ ...l, ...t } as LineItem); assert.deepEqual([p, q].flat().map(Math.round), [50, -20, 50, 40]);
+  const m = mirrorAll([a, box('c', 80, 40)], 'flipH'); assert.deepEqual(m, { a: { x: 80, y: 0, rot: undefined, flipH: 1 }, c: { x: 0, y: 40, rot: undefined, flipH: 1 } }); assert.equal(mirrorAll([box('d', 0, 0, { flipH: 1, rot: 30 })], 'flipH').d!.rot, 330);
+  assert.deepEqual(alignUnits([[a, box('c', 80, 40)]], 'right', { w: 500, h: 300 }), { a: { x: 400 }, c: { x: 480 } }); assert.deepEqual(alignUnits([[a, box('c', 80, 40)], [box('d', 200, 200)]], 'top', { w: 500, h: 300 }), { a: { y: 0 }, c: { y: 40 }, d: { y: 0 } });
 });

@@ -7,6 +7,7 @@ import { backOf, cellLook, cellParas, decoration, HANG, INDENT, isOwn, joinAt, l
 import { designOf, showOf, changedMasters, layoutName, layoutsOf, masterOf, plainMaster } from '../masters.ts';
 import { ends } from '../lines.ts';
 import { placed } from '../diagram.ts';
+import { FIELDS } from '../acts.ts';
 import { timingXml, transitionXml } from './timing.ts';
 import { CIRCLE_FROM, WARPS } from '../art.ts';
 
@@ -59,9 +60,9 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
   put('ppt/notesMasters/notesMaster1.xml', notesMaster(), 'presentationml.notesMaster'); rels('ppt/notesMasters/_rels/notesMaster1.xml.rels', [['theme', '../theme/theme2.xml']]);
 
   for (const [n, s] of p.slides.entries()) {
-    const { theme, design } = showOf(p, s), { from, layouts } = first1.get(design ?? '')!, links: [string, string, boolean?][] = [['slideLayout', `../slideLayouts/slideLayout${from + Math.max(0, layouts.includes(s.layout) ? layouts.indexOf(s.layout) : layouts.indexOf('blank')) + 1}.xml`]], link = (type: string, target: string, out?: boolean) => { links.push([type, target, out]); return `rId${links.length}`; }, parts: string[] = [], plays = new Set<string>();
+    const { theme, design } = showOf(p, s), { from, layouts } = first1.get(design ?? '')!, links: [string, string, boolean?][] = [['slideLayout', `../slideLayouts/slideLayout${from + Math.max(0, layouts.includes(s.layout) ? layouts.indexOf(s.layout) : layouts.indexOf('blank')) + 1}.xml`]], link = (type: string, target: string, out?: boolean) => { links.push([type, target, out]); return `rId${links.length}`; }, parts: string[] = [], starts: number[] = [], groups = o.still ? [] : groupsOf(s), plays = new Set<string>();
     for (const [k, i] of s.items.entries()) {
-      const id = k + 2;
+      const id = k + 2; starts.push(parts.length);
       if (i.kind === 'picture') {
         if (o.still && i.media?.said && i.media.sound) continue; const file = i.asset && await picture(i.asset), play = file && i.media && !o.still && await played(i.media.asset), at = play && `../${play}`; if (at) plays.add(i.id);
         if (file) parts.push(pictureXml(i, id, link('image', `../${file}`), theme, at ? { link: link(i.media!.sound ? 'audio' : 'video', at), embed: link(MEDIA_REL, at) } : undefined)); else if (!i.asset && i.role) parts.push(empty(i, id)); }
@@ -74,6 +75,7 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
       else if (i.kind === 'diagram') parts.push(diagramXml(i, id, theme, s));
       else parts.push(shapeXml(i, id, s, theme, (href) => link('hyperlink', href, true), o.fit?.(s.id, i.id)));
     }
+    for (const [a, b] of [...groups].reverse()) { const to = starts[b + 1] ?? parts.length; parts.splice(starts[a]!, to - starts[a]!, groupXml(s.items.slice(a, b + 1), GROUPS + a, parts.slice(starts[a], to))); }
     if (s.notes.trim()) {
       notes++; put(`ppt/notesSlides/notesSlide${notes}.xml`, notesXml(s.notes), 'presentationml.notesSlide'); rels(`ppt/notesSlides/_rels/notesSlide${notes}.xml.rels`, [['notesMaster', '../notesMasters/notesMaster1.xml'], ['slide', `../slides/slide${n + 1}.xml`]]);
       link('notesSlide', `../notesSlides/notesSlide${notes}.xml`);
@@ -84,7 +86,7 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
       for (const x of s.talk) { const name = x.name || 'Baobab', w = writers.get(name) ?? { id: writers.size, last: 0 }; writers.set(name, w); known.set(x.id, [w.id, ++w.last]); }
       put(`ppt/comments/comment${n + 1}.xml`, `<p:cmLst ${NS}>${s.talk.map((x) => { const [who, k] = known.get(x.id)!, up = x.to && known.get(x.to); return `<p:cm authorId="${who}" dt="${new Date(x.at).toISOString().slice(0, 23)}" idx="${k}"><p:pos ${corner(first(x).item)}/><p:text>${esc(x.text)}</p:text>${up ? `<p:extLst><p:ext uri="{C676402C-5697-4E1C-873F-D02D1690AC5C}"><p15:threadingInfo xmlns:p15="http://schemas.microsoft.com/office/powerpoint/2012/main" timeZoneBias="0"><p15:parentCm authorId="${up[0]}" idx="${up[1]}"/></p15:threadingInfo></p:ext></p:extLst>` : ''}</p:cm>`; }).join('')}</p:cmLst>`, 'presentationml.comments'); link('comments', `../comments/comment${n + 1}.xml`);
     }
-    put(`ppt/slides/slide${n + 1}.xml`, `<p:sld ${NS}${s.hidden ? ' show="0"' : ''}${s.plain ? ' showMasterSp="0"' : ''}><p:cSld name="${esc(slideName(s))}">${back(backOf(s, theme), theme, s.blend)}${tree(parts)}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition, s.wait)}${timingXml(s, (id) => { const k = s.items.findIndex((i) => i.id === id), i = s.items[k]; return !i || (i.kind === 'picture' && !i.asset && !i.role) ? undefined : k + 2; }, plays, size)}</p:sld>`, 'presentationml.slide');
+    put(`ppt/slides/slide${n + 1}.xml`, `<p:sld ${NS}${s.hidden ? ' show="0"' : ''}${s.plain ? ' showMasterSp="0"' : ''}><p:cSld name="${esc(slideName(s))}">${back(backOf(s, theme), theme, s.blend)}${tree(parts)}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition, s.wait)}${timingXml(oneForAll(s, groups), (id) => { const g = groups.find(([a]) => s.items[a]!.id === id); if (g) return GROUPS + g[0]; const k = s.items.findIndex((i) => i.id === id), i = s.items[k]; return !i || (i.kind === 'picture' && !i.asset && !i.role) ? undefined : k + 2; }, plays, size)}</p:sld>`, 'presentationml.slide');
     rels(`ppt/slides/_rels/slide${n + 1}.xml.rels`, links);
   }
 
@@ -151,6 +153,20 @@ function pathXml(path: string): string {
 }
 /** The mark of the note that holds the list of a diagram. */
 export const DIAGRAM_NOTE = '{B0A0BAB0-0FF1-4CE0-9D1A-6A3A00000001}';
+/** The numbers of groups start here, far from those of single things. */
+const GROUPS = 900_000;
+/** Which things stand in a group in the file, from the first to the last. PowerPoint has no places of a layout, tables or films in groups, and lets a group come and go only as a whole. */
+function groupsOf(s: Slide): [number, number][] {
+  const out: [number, number][] = [], acts = (i: Item) => JSON.stringify([...Object.values(FIELDS).flat() as string[], 'goTo', 'goWay'].map((k) => (i as unknown as Record<string, unknown>)[k]));
+  for (let a = 0; a < s.items.length; a++) { const g = s.items[a]!.group; if (!g) continue; let b = a; while (s.items[b + 1]?.group === g) b++; const l = s.items.slice(a, b + 1); if (b > a && !s.items.some((i, n) => i.group === g && (n < a || n > b)) && l.every((i) => !i.role && !i.fixed && i.kind !== 'table' && !(i.kind === 'picture' && (i.media || !i.asset)) && acts(i) === acts(l[0]!) && !i.each)) out.push([a, b]); a = b; }
+  return out;
+}
+/** For what happens on the slide, a group is one thing. */
+const oneForAll = (s: Slide, groups: [number, number][]): Slide => (groups.length ? { ...s, items: s.items.flatMap((i, n) => { const g = groups.find(([a, b]) => n >= a && n <= b); return !g ? [i] : n === g[0] ? [{ ...i, kind: 'picture', asset: '' } as Item] : []; }) } : s);
+function groupXml(list: Item[], id: number, parts: string[]): string {
+  const box = list.map((i) => { const a = ((i.rot ?? 0) * Math.PI) / 180, c = Math.abs(Math.cos(a)), n = Math.abs(Math.sin(a)), w = i.w * c + i.h * n, h = i.w * n + i.h * c, x = i.x + (i.w - w) / 2, y = i.y + (i.h - h) / 2; return [x, y, x + w, y + h] as const; }), x = Math.min(...box.map((b) => b[0])), y = Math.min(...box.map((b) => b[1])), at = (o: string, e: string) => `<a:${o} x="${emu(x)}" y="${emu(y)}"/><a:${e} cx="${emu(Math.max(...box.map((b) => b[2])) - x)}" cy="${emu(Math.max(...box.map((b) => b[3])) - y)}"/>`;
+  return `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="Group ${id - GROUPS + 1}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>${at('off', 'ext')}${at('chOff', 'chExt')}</a:xfrm></p:grpSpPr>${parts.join('')}</p:grpSp>`;
+}
 /** A diagram becomes a group of ordinary shapes. The list it is made of goes along in a note that other programs leave alone. */
 function diagramXml(i: DiagramItem, id: number, t: Theme, s: Slide): string {
   const spot = (tag: string, end: string) => `<a:${tag} x="${emu(i.x)}" y="${emu(i.y)}"/><a:${end} cx="${emu(i.w)}" cy="${emu(i.h)}"/>`, note = `<a:extLst><a:ext uri="${DIAGRAM_NOTE}"><bo:diagram xmlns:bo="urn:baobab-office:slides" form="${i.form}"${i.tint ? ` tint="${i.tint}"` : ''}${i.mixed ? ' mixed="1"' : ''}${i.soft ? ' soft="1"' : ''} words="${esc(i.words).replaceAll('\n', '&#10;').replaceAll('\t', '&#9;')}"/></a:ext></a:extLst>`;

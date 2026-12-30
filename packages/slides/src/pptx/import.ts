@@ -224,7 +224,7 @@ class Reader {
     const wait = Number(change?.attrs.advTm) / 1000; return { ...(talk.length ? { talk } : {}), ...(wait > 0 ? { wait: Math.min(3600, Math.max(0.5, Math.round(wait * 10) / 10)) } : {}), id: newId(), ...(design ? { design } : {}), layout: isOwn(type) || LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && (back.blend || hex !== hexOf(this.theme.bg, this.theme)) ? (({ color, blend }) => ({ bg: color, ...(blend ? { blend } : {}) }))(this.both(back)) : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
   }
 
-  private async tree(e: El | undefined, p: Page, o: { /** The places of a layout, not what is in them. */ places?: boolean; behind?: boolean; builtIn?: boolean; layout?: Page; master?: Page; roles?: { taken: Set<Role> }; /** Which things came from which numbered shape. */ numbers?: Map<string, string[]>; move?: Move; group?: Paint | null }): Promise<Item[]> {
+  private async tree(e: El | undefined, p: Page, o: { /** The places of a layout, not what is in them. */ places?: boolean; behind?: boolean; builtIn?: boolean; layout?: Page; master?: Page; roles?: { taken: Set<Role> }; /** Which things came from which numbered shape. */ numbers?: Map<string, string[]>; move?: Move; group?: Paint | null; /** Within a group already. The outermost one counts. */ inside?: boolean }): Promise<Item[]> {
     const out: Item[] = [], note = (spid: string | undefined, from: number) => { if (spid && o.numbers) o.numbers.set(spid, out.slice(from).map((x) => x.id ||= newId())); }; let last: [string | undefined, number] = [undefined, 0]; const move = o.move ?? ((b) => b), list = (e?.children ?? []).flatMap((c) => { if (c.name !== 'AlternateContent') return [c]; const f = child(c, 'Fallback'), use = f?.children.some((x) => x.name !== '#text') ? f : child(c, 'Choice'); if (find(c, 'oMath')) this.warn('objects'); return use?.children ?? []; });
     for (const c of list) {
       const about = child(c.children.find((x) => /^nv/.test(x.name)), 'cNvPr')?.attrs ?? {}; note(...last); last = [about.id, out.length]; if (on(about.hidden)) continue;
@@ -245,7 +245,7 @@ class Reader {
           const a = (box.rot * Math.PI) / 180, dx = x - box.w / 2, dy = y - box.h / 2; x = box.x + box.w / 2 + dx * Math.cos(a) - dy * Math.sin(a); y = box.y + box.h / 2 + dx * Math.sin(a) + dy * Math.cos(a);
           return move({ x: x - w / 2, y: y - h / 2, w, h, rot: rot + box.rot, flipH, flipV });
         };
-        const paint = this.fill(g, p, o.group); out.push(...await this.tree(c, p, { ...o, move: inner, group: paint === undefined ? o.group : paint })); continue;
+        const paint = this.fill(g, p, o.group); const made = await this.tree(c, p, { ...o, move: inner, group: paint === undefined ? o.group : paint, inside: true }), parts = made.filter((i) => !i.fixed); if (!o.inside && !o.behind && parts.length > 1) { const id = newId(); for (const i of parts) i.group = id; } out.push(...made); continue;
       }
       if (c.name === 'graphicFrame') { out.push(...await this.frame(c, p, move, more, o)); continue; }
       if (c.name === 'contentPart') { this.warn('objects'); continue; }

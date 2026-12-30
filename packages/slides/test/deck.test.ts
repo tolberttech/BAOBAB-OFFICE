@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as Y from 'yjs';
-import { between, chartOf, cleanItem, cleanPath, cleanPresentation, contrast, Deck, deckText, emptyPresentation, fillDeck, hexOf, isEmptyText, layoutItems, LAYOUTS, plain, readDeck, SLOTS, THEMES, usual, WIDE, words, type ShapeItem, type Slide, type TableItem } from '../src/index.ts';
+import { between, chartOf, cleanItem, cleanPath, cleanPresentation, contrast, Deck, deckText, emptyPresentation, fillDeck, hexOf, isEmptyText, layoutItems, LAYOUTS, plain, readDeck, SLOTS, THEMES, usual, WIDE, words, type Item, type ShapeItem, type Slide, type TableItem } from '../src/index.ts';
 import { SLIDE_TEMPLATES } from '../src/templates.ts';
 
 const live = (n = 0) => { const doc = new Y.Doc(); fillDeck(doc, { ...emptyPresentation('Test'), slides: [] }); const d = new Deck(doc); for (let i = 0, last: string | null = null; i < n; i++) { last = d.addSlide('content', last); d.setText(last, d.slide(last)!.items[0]!.id, () => words(`Slide ${i + 1}`)); } return d; };
@@ -76,4 +76,11 @@ test('slides that two people put at the same place with the same key can still b
     const d = live(5), all = d.doc.getMap('slides') as Y.Map<Y.Map<unknown>>, before = d.read().slides.map((s) => s.id); for (const [n, k] of ['cc', 'nn', 'nn', 'nn', 'no'].entries()) all.get(before[n]!)!.set('k', k);
     const list = d.read().slides.map((s) => s.id), [one] = d.duplicateSlides([list[1]!]); assert.deepEqual(d.read().slides.map((s) => s.id), [list[0], list[1], one, list[2], list[3], list[4]]); d.moveSlides([list[4]!], list[2]!); assert.deepEqual(d.read().slides.map((s) => s.id), [list[0], list[1], one, list[2], list[4], list[3]]);
   }
+});
+test('groups: made one above the other, copied as groups of their own, and taken apart', () => {
+  const d = live(1), s = d.read().slides[0]!.id, box = (x: number, m = {}) => ({ kind: 'shape', shape: 'rect', x, y: 300, w: 50, h: 50, text: [{ runs: [] }], ...m }) as Omit<Item, 'id'>, [a, b, c, e] = d.addItems(s, [box(0), box(100), box(200), box(300, { fixed: 1 })]) as [string, string, string, string];
+  const order = () => d.slide(s)!.items.map((i) => i.id).filter((i) => [a, b, c].includes(i)), of = (id: string) => d.slide(s)!.items.find((i) => i.id === id)?.group; assert.equal(d.group(s, [a]), null); assert.equal(d.group(s, [a, e]), null);
+  const g = d.group(s, [a, c, e])!; assert.deepEqual([of(a), of(c), of(b), of(e)], [g, g, undefined, undefined]); assert.deepEqual(order(), [b, a, c]); d.undoer.undo(); assert.deepEqual([of(a), order()], [undefined, [a, b, c]]); d.undoer.redo();
+  const now = (ids: string[]) => ids.map((id) => d.slide(s)!.items.find((i) => i.id === id)!), copies = d.addItems(s, now([a, c, b])); assert.equal(of(copies[0]!), of(copies[1]!)); assert.ok(of(copies[0]!) !== g && of(copies[0]!)); assert.equal(of(copies[2]!), undefined); assert.equal(of(d.addItems(s, now([a]))[0]!), undefined);
+  const [t] = d.duplicateSlides([s]); assert.notEqual(d.slide(t!)!.items.find((i) => i.group)!.group, g); d.setItems(s, { [a]: { group: undefined }, [c]: { group: undefined } }); assert.equal(of(a), undefined);
 });

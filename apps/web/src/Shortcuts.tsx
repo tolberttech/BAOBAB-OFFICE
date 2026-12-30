@@ -14,7 +14,7 @@ const LISTS: Record<string, Group[]> = {
     ['Looks of numbers', [['Ctrl Shift 1', 'Number'], ['Ctrl Shift 2', 'Time'], ['Ctrl Shift 3', 'Date'], ['Ctrl Shift 5', 'Percent'], ['Ctrl Shift 6', 'Scientific'], ['Ctrl Shift 7', 'Border around']]],
     ['Letters', [['Ctrl B', 'Bold'], ['Ctrl I', 'Italic'], ['Ctrl U', 'Underline'], ['Ctrl 5', 'Strikethrough']]]],
   p: [['Slides', [['Ctrl M', 'New slide'], ['PgDn', 'Next slide'], ['PgUp', 'Previous slide'], ['F5', 'Present from the first slide'], ['Shift F5', 'Present from this slide'], ['Ctrl P', 'Print the slides'], ['Ctrl Alt M', 'Comment']]],
-    ['Things on a slide', [['Tab', 'Choose the next thing'], ['Enter', 'Write in it'], ['Ctrl D', 'Duplicate'], ['→', 'Move it'], ['Shift →', 'Make it larger or smaller'], ['Ctrl ]', 'Bring forward'], ['Ctrl [', 'Send backward'], ['Ctrl B', 'Bold'], ['Ctrl I', 'Italic'], ['Ctrl U', 'Underline']]],
+    ['Things on a slide', [['Tab', 'Choose the next thing'], ['Enter', 'Write in it'], ['Ctrl D', 'Duplicate'], ['→', 'Move it'], ['Shift →', 'Make it larger or smaller'], ['Ctrl ]', 'Bring forward'], ['Ctrl [', 'Send backward'], ['Ctrl G', 'Group together'], ['Ctrl Shift G', 'Ungroup'], ['Ctrl B', 'Bold'], ['Ctrl I', 'Italic'], ['Ctrl U', 'Underline']]],
     ['While presenting', [['→', 'Go on'], ['←', 'Go back'], ['B', 'Black screen'], ['E', 'Wipe off the drawings'], ['Alt P', 'Play or stop sound and video'], ['Esc', 'End the presentation']]]],
   n: [LETTERS, PARAGRAPHS, ['Notes', [['Ctrl Enter', 'To-do, then done'], ['F7', 'Check the text'], ['Ctrl Alt Space', 'Read aloud'], ['Ctrl Alt M', 'Comment'], ['Alt ↑', 'Move the page up'], ['Alt ↓', 'Move the page down'], ['Alt →', 'Put the page under the one above']]]],
 };

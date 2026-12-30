@@ -3,7 +3,7 @@ import type { Editor } from '@tiptap/core';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
 import { cellLook, type Edges, type Line as Edge, type CellLook, type CellPara, type CellStyle, type Join, assetsOf, cleanItem, cleanSlide, Deck, designOf, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, showOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type OwnLayout, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn, type Way } from '@baobab/slides';
-import { align, around, type Line } from './place.ts';
+import { alignUnits, around, mirrorAll, type Line } from './place.ts';
 
 export type RunKey = 'b' | 'i' | 'u' | 's';
 /** Things or slides on the clipboard. `file` is where their pictures can be found. */
@@ -65,10 +65,24 @@ export class SlideDesk {
     this.clean(); this.tell();
   }
   step(by: number) { const s = this.slides[Math.min(this.slides.length - 1, Math.max(0, this.index + by))]; if (s) this.go(s.id); }
-  select(ids: string[], add = false) { const next = add ? (ids.every((i) => this.sel.includes(i)) ? this.sel.filter((i) => !ids.includes(i)) : [...new Set([...this.sel, ...ids])]) : ids; this.clean(); this.sel = next; this.tell(); }
+  /** All that belong together with these. */
+  private whole(ids: string[]): string[] { const all = this.s?.items ?? [], of = (id: string) => all.find((i) => i.id === id)?.group; return [...new Set(ids.flatMap((id) => { const g = of(id); return g ? all.filter((i) => i.group === g && !i.fixed).map((i) => i.id) : [id]; }))]; }
+  /** What is chosen, one part for each group and each single thing. */
+  get units(): Item[][] { const out = new Map<string, Item[]>(); for (const i of this.items) { const k = i.group && this.whole([i.id]).every((x) => this.sel.includes(x)) ? i.group : i.id; out.set(k, [...(out.get(k) ?? []), i]); } return [...out.values()]; }
+  /** Whether one group and nothing else is chosen. */
+  get isGroup() { const u = this.units; return u.length === 1 && u[0]!.length > 1; }
+  /** One thing by itself, also within a group. */
+  only(id: string) { this.clean(); this.sel = [id]; this.tell(); }
+  /** A click chooses the group, and another one the thing in it. */
+  press(id: string) { const g = this.s?.items.find((i) => i.id === id)?.group; if (g && this.items.some((i) => i.group === g) && (this.isGroup || this.items.length === 1)) this.only(id); else this.select([id]); }
+  select(list: string[], add = false) { const ids = this.whole(list), next = add ? (ids.every((i) => this.sel.includes(i)) ? this.sel.filter((i) => !ids.includes(i)) : [...new Set([...this.sel, ...ids])]) : ids; this.clean(); this.sel = next; this.tell(); }
   selectAll() { this.select(this.s?.items.filter((i) => !i.fixed).map((i) => i.id) ?? []); }
   /** The next or previous thing, for the Tab key. False when there is none left. */
-  cycle(by: 1 | -1): boolean { const l = this.s?.items.filter((i) => !i.fixed) ?? [], i = l.findIndex((x) => x.id === this.sel.at(-1)), n = i < 0 ? (by > 0 ? 0 : l.length - 1) : i + by; if (!l[n]) return false; this.select([l[n]!.id]); return true; }
+  cycle(by: 1 | -1): boolean {
+    // A group comes first as a whole, and then its things one by one.
+    const seen = new Set<string>(), l = (this.s?.items ?? []).filter((i) => !i.fixed).flatMap((i) => { const all = this.whole([i.id]), first = i.group && all.length > 1 && !seen.has(i.group); if (first) seen.add(i.group!); return first ? [all, [i.id]] : [[i.id]]; }), same = l.findIndex((x) => x.length === this.sel.length && x.every((id) => this.sel.includes(id)));
+    const i = same >= 0 ? same : l.findIndex((x) => x.length === 1 && x[0] === this.sel.at(-1)), to = l[i < 0 ? (by > 0 ? 0 : l.length - 1) : i + by]; if (!to) return false; if (to.length > 1) this.select(to); else this.only(to[0]!); return true;
+  }
   /** Letters typed before the editor was there. They are not lost. */
   early = '';
   edit(id: string, point: { x: number; y: number } | null = null) {
@@ -157,8 +171,11 @@ export class SlideDesk {
   /** A colour that can be seen on this slide. */
   get ink(): Color { const { theme } = this.show; return this.s ? inkOn(groundOf(this.s, theme), theme) : 'dk2'; }
   connect(more: Partial<LineItem> = {}) { const p = this.sel.map((id) => this.items.find((i) => i.id === id)!); if (!this.pair) return; const [a, b] = facing(p[0]!, p[1]!); this.add([{ kind: 'line', x: 0, y: 0, w: 1, h: 1, line: this.ink, lineW: 3, end: 1, ...more, from: { id: p[0]!.id, side: a }, to: { id: p[1]!.id, side: b } } as Omit<LineItem, 'id'>]); }
-  align(how: Line) { this.set(align(this.items, how, this.show.size)); }
-  flip(k: 'flipH' | 'flipV') { this.set(Object.fromEntries(this.items.map((i) => [i.id, { [k]: i[k] ? undefined : 1 }]))); }
+  align(how: Line) { this.set(alignUnits(this.units, how, this.show.size)); }
+  /** Makes one of what is chosen: from now on a click chooses all of it. */
+  group() { if (this.s && this.units.length > 1 && this.deck.group(this.s.id, this.sel)) this.select(this.sel); }
+  ungroup() { const l = this.items.filter((i) => i.group); if (l.length) this.set(Object.fromEntries(l.map((i) => [i.id, { group: undefined }]))); }
+  flip(k: 'flipH' | 'flipV') { if (this.isGroup) this.set(mirrorAll(this.items, k)); else this.set(Object.fromEntries(this.items.map((i) => [i.id, { [k]: i[k] ? undefined : 1 }]))); }
 
   // ---- The order in which things come in ------------------------------------------------------------------------------------------
 
@@ -170,7 +187,7 @@ export class SlideDesk {
   act(does: Does, how: Enter | Stress | Way | null, more: object = {}) {
     const ids = this.sel, keys = ids.map((id) => `${id} ${does}`), order = this.order, there = order.flatMap((g) => g.keys);
     if (!how) this.write(order.map((g) => ({ ...g, keys: g.keys.filter((k) => !keys.includes(k)) })), Object.fromEntries(ids.map((id) => [id, { ...Object.fromEntries(FIELDS[does].map((f) => [f, undefined])), ...(does === 'in' ? { each: undefined } : does === 'go' ? { goTo: undefined, goWay: undefined } : {}) }])));
-    else this.write([...order, ...keys.filter((k) => !there.includes(k)).map((k) => ({ self: false, keys: [k] }))], Object.fromEntries(ids.map((id) => [id, { [FIELDS[does][0]]: how, ...more }])));
+    else this.write([...order, ...this.units.map((u) => ({ self: false, keys: u.map((i) => `${i.id} ${does}`).filter((k) => !there.includes(k)) }))], Object.fromEntries(ids.map((id) => [id, { [FIELDS[does][0]]: how, ...more }])));
   }
   moveTurn(key: string, by: 1 | -1) {
     const order = this.order, at = order.findIndex((g) => g.keys.includes(key)); if (at < 0) return;

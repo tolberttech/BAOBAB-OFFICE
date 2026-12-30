@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { cleanItem, cleanPresentation, contrast, DIAGRAMS, itemWords, partsOf, plain, pointsOf, THEMES, underOf, usual, wordsOf, type DiagramForm, type DiagramItem, type Presentation, type ShapeItem } from '../src/index.ts';
+import { cleanItem, cleanPresentation, contrast, DIAGRAMS, itemWords, partsOf, plain, pointsOf, THEMES, underOf, usual, wordsOf, type DiagramForm, type DiagramItem, type Item, type Slide, type Presentation, type ShapeItem } from '../src/index.ts';
 import { exportPptx, importPptx } from '../src/pptx/index.ts';
 
 const make = (form: DiagramForm, words: string, w = 900, h = 440, more = {}) => cleanItem({ kind: 'diagram', id: 'd', x: 100, y: 120, w, h, form, words, ...more }) as DiagramItem;
@@ -38,4 +38,12 @@ test('a diagram goes to PowerPoint as shapes and comes back as a diagram, unless
   const file = await exportPptx(deck, { asset: async () => null }), xml = strFromU8(unzipSync(file)['ppt/slides/slide1.xml']!); assert.equal(xml.match(/<p:grpSp>/g)!.length, 2); const ids = [...xml.matchAll(/<p:cNvPr id="(\d+)"/g)].map((m) => m[1]); assert.equal(new Set(ids).size, ids.length);
   const back = (await importPptx(file)).presentation.slides[0]!.items; assert.deepEqual(back.map((i) => i.kind), ['diagram', 'diagram', 'shape']); const { id: _, ...got } = back[0]!, { id: __, ...was } = d; assert.deepEqual(got, was); assert.equal(itemWords(back[0]!), 'Head & "heart"\nSales <1>\nShop\nFarm');
   const zip = unzipSync(file); zip['ppt/slides/slide1.xml'] = strToU8(xml.replace('<a:t>Farm</a:t>', '<a:t>Field</a:t>')); const other = await importPptx(zipSync(zip)), items = other.presentation.slides[0]!.items; assert.equal(items.filter((i) => i.kind === 'diagram').length, 1); assert.ok(items.some((i) => i.kind === 'shape' && plain(i.text) === 'Field'));
+});
+
+test('groups go to PowerPoint and back, and come in there as one thing', async () => {
+  const box = (id: string, x: number, m = {}) => ({ kind: 'shape', id, shape: 'rect', x, y: 100, w: 100, h: 50, text: [{ runs: [{ text: id }] }], ...m }), acts = { enter: 'fade', turn: 1 }, slide = (id: string, items: object[]) => ({ id, layout: 'blank', items });
+  const deck = cleanPresentation({ slides: [slide('s', [box('a', 0, { group: 'g', ...acts }), box('b', 200, { group: 'g', rot: 90, ...acts }), { kind: 'line', id: 'l', x: 0, y: 0, w: 9, h: 9, line: 'dk1', lineW: 2, group: 'g', from: { id: 'a', side: 1 }, to: { id: 'b', side: 3 }, ...acts }, box('c', 400)]), slide('t', [box('d', 0, { group: 'h', role: 'title' }), box('e', 200, { group: 'h' })]), slide('u', [box('f', 0, { group: 'i', ...acts }), box('g', 200, { group: 'i' })])] }) as Presentation;
+  const file = await exportPptx(deck, { asset: async () => null }), xml = (n: number) => strFromU8(unzipSync(file)[`ppt/slides/slide${n}.xml`]!); assert.equal(xml(1).match(/<p:grpSp>/g)!.length, 1); assert.match(xml(1), /<a:off x="0" y="714375"\/><a:ext cx="2619375" cy="952500"\/><a:chOff x="0" y="714375"\/>/);
+  assert.deepEqual([...new Set([...xml(1).matchAll(/spid="(\d+)"/g)].map((m) => m[1]))], ['900000']); assert.ok(!xml(1).includes('bldP')); assert.ok(!xml(2).includes('<p:grpSp>') && !xml(3).includes('<p:grpSp>'));
+  const { presentation, warnings } = await importPptx(file), [s, t] = presentation.slides as [Slide, Slide]; assert.deepEqual(warnings, []); const [a, b, l, c] = s.items as [Item, Item, Item, Item]; assert.ok(a.group && a.group === b.group && a.group === l.group); assert.equal(c.group, undefined); assert.deepEqual([a, b, l, c].map((i) => i.enter), ['fade', 'fade', 'fade', undefined]); assert.equal(new Set([a, b, l].map((i) => i.turn)).size, 1); assert.equal(l.kind === 'line' && l.from?.id, a.id); assert.ok(t.items.every((i) => !i.group));
 });

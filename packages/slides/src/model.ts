@@ -33,7 +33,7 @@ export type Role = (typeof ROLES)[number];
 export const CHART_KINDS = ['column', 'bar', 'line', 'area', 'pie', 'doughnut', 'scatter', 'radar'] as const;
 export type ChartKind = (typeof CHART_KINDS)[number];
 
-interface Box extends Acting { id: string; x: number; y: number; w: number; h: number; /** Degrees, clockwise. */ rot?: number; flipH?: 1; flipV?: 1; role?: Role; /** What it shows, for people who cannot see it. */ alt?: string; /** Part of the background: it stays where it is until someone sets it free. */ fixed?: 1; }
+interface Box extends Acting { id: string; x: number; y: number; w: number; h: number; /** Degrees, clockwise. */ rot?: number; flipH?: 1; flipV?: 1; role?: Role; /** What it shows, for people who cannot see it. */ alt?: string; /** Part of the background: it stays where it is until someone sets it free. */ fixed?: 1; /** Things with the same name here belong together: one click chooses all of them. */ group?: string }
 /** A colour that slowly becomes another one. `dir` is where to, in degrees: 0 is to the right, 90 is down. */
 export interface Blend { to: Color; dir: number }
 /** `far` is how far the shadow falls, `dir` where to, in degrees as seen on the slide, `clear` how much shows through. */
@@ -262,7 +262,7 @@ export const assetsOf = (items: readonly Item[]): string[] => [...new Set(items.
 /** `text`, `cols` and `rows` are read by the caller when they live in a shared document. */
 export function cleanItem(raw: unknown): Item | null {
   const r = obj(raw), id = typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), far = 20_000;
-  const box = tidy({ id, x: num(r.x, -far, far, 0), y: num(r.y, -far, far, 0), w: num(r.w, 0, far, 100), h: num(r.h, 0, far, 100), rot: ((num(r.rot, -36_000, 36_000, 0) % 360) + 360) % 360 || undefined, flipH: flag(r.flipH), flipV: flag(r.flipV), role: one(r.role, ROLES), alt: str(r.alt, 1000) || undefined, fixed: flag(r.fixed), ...cleanActing(r) }) as Box, lineW = typeof r.lineW === 'number' ? num(r.lineW, 0, 100, 1) : undefined;
+  const box = tidy({ id, x: num(r.x, -far, far, 0), y: num(r.y, -far, far, 0), w: num(r.w, 0, far, 100), h: num(r.h, 0, far, 100), rot: ((num(r.rot, -36_000, 36_000, 0) % 360) + 360) % 360 || undefined, flipH: flag(r.flipH), flipV: flag(r.flipV), role: one(r.role, ROLES), alt: str(r.alt, 1000) || undefined, fixed: flag(r.fixed), group: typeof r.group === 'string' && /^[\w-]{1,64}$/.test(r.group) ? r.group : undefined, ...cleanActing(r) }) as Box, lineW = typeof r.lineW === 'number' ? num(r.lineW, 0, 100, 1) : undefined;
   switch (r.kind) {
     case 'shape': {
       const pad = Array.isArray(r.pad) ? [num(r.pad[0], 0, 500, 10), num(r.pad[1], 0, 500, 5)] as [number, number] : undefined;

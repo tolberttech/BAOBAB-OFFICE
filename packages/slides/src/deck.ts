@@ -50,7 +50,9 @@ function itemMap(i: Item, k: string): Map {
 /** Copies of things with names of their own. Lines between them stay between them. */
 function renamed(list: (Omit<Item, 'id'> & { id?: string })[]): Item[] {
   const to = new globalThis.Map(list.map((i) => [i.id ?? '', newId()]));
-  return list.map((i) => { const x = { ...i, id: i.id ? to.get(i.id)! : newId() } as Item; if (x.kind === 'line' && i.id) for (const k of ['from', 'to'] as const) { const on = x[k] && to.get(x[k].id); if (on) x[k] = { ...x[k]!, id: on }; else delete x[k]; } return x; });
+  // A group is copied as a group of its own; a thing that comes without the others is in none.
+  const groups = new globalThis.Map(list.flatMap((i) => (i.group && list.some((o) => o !== i && o.group === i.group) ? [[i.group, newId()] as const] : [])));
+  return list.map((i) => { const x = { ...i, id: i.id ? to.get(i.id)! : newId() } as Item, group = i.group && groups.get(i.group); if (group) x.group = group; else delete x.group; if (x.kind === 'line' && i.id) for (const k of ['from', 'to'] as const) { const on = x[k] && to.get(x[k].id); if (on) x[k] = { ...x[k]!, id: on }; else delete x[k]; } return x; });
 }
 function slideMap(s: Slide, k: string): Map {
   const m: Map = new Y.Map(), items: Map = new Y.Map(), ks = keys(s.items.length);
@@ -262,13 +264,16 @@ export class Deck {
       for (const k of ['align', 'list', 'line', 'before', 'after']) if (was?.[k] !== now?.[k]) for (const s of this.read().slides) if (s.layout === page) for (const x of s.items) if (x.role === i.role) for (const e of this.words(s.id, x.id)?.toArray() ?? []) if (e instanceof Y.XmlElement && e.getAttribute(k) === was?.[k]) { if (now?.[k] === undefined) e.removeAttribute(k); else (e as Y.XmlElement<any>).setAttribute(k, now[k]); }
     });
   }
-  arrange(slide: string, ids: string[], where: 'front' | 'back' | 'forward' | 'backward') {
+  arrange(slide: string, ids: string[], where: 'front' | 'back' | 'forward' | 'backward' | /** All of them right under the highest one. */ 'together') {
     const items = this.items(slide), all = this.slide(slide)?.items.map((i) => i.id); if (!items || !all) return;
     const chosen = all.filter((i) => ids.includes(i)), rest = all.filter((i) => !ids.includes(i)); if (!chosen.length) return;
-    const edge = where === 'forward' ? all.indexOf(chosen.at(-1)!) : all.indexOf(chosen[0]!), under = rest.filter((i) => all.indexOf(i) < edge).length;
-    const n = where === 'front' ? rest.length : where === 'back' ? 0 : where === 'forward' ? Math.min(rest.length, under + 1) : Math.max(0, under - 1);
+    const edge = where === 'forward' || where === 'together' ? all.indexOf(chosen.at(-1)!) : all.indexOf(chosen[0]!), under = rest.filter((i) => all.indexOf(i) < edge).length;
+    const n = where === 'front' ? rest.length : where === 'back' ? 0 : where === 'forward' ? Math.min(rest.length, under + 1) : where === 'together' ? under : Math.max(0, under - 1);
     this.run(() => { const [a, b] = this.spot(items, n ? rest[n - 1]! : null, new Set(chosen)), ks = keys(chosen.length, a, b); chosen.forEach((id, k) => (items.get(id) as Map).set('k', ks[k])); });
   }
+
+  /** Things that belong together from now on, one right above the other. */
+  group(slide: string, ids: string[]): string | null { const l = this.slide(slide)?.items.filter((i) => ids.includes(i.id) && !i.fixed) ?? []; if (l.length < 2) return null; const group = newId(); this.run(() => { this.setItems(slide, Object.fromEntries(l.map((i) => [i.id, { group }]))); this.arrange(slide, l.map((i) => i.id), 'together'); }); return group; }
 
   // ---- Tables ------------------------------------------------------------------------------------------------------------
 

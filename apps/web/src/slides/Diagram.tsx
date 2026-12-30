@@ -38,7 +38,7 @@ export function DiagramEdit({ desk, i, set }: { desk: SlideDesk; i: DiagramItem;
   const save = (words: string) => { clearTimeout(wait.current); if (words !== kept.current) { kept.current = words; set({ words }); } }, write = (words: string) => { setText(words); clearTimeout(wait.current); wait.current = window.setTimeout(() => save(words), 400); };
   // What was typed last is kept, also when the panel closes right away.
   const last = useRef(save); last.current = save; useEffect(() => () => last.current(latest.current), []);
-  const free = () => { const s = desk.s; if (!s) return; desk.deck.run(() => { const ids = desk.deck.addItems(s.id, placed(i).map(({ id: _, ...p }) => p as Omit<Item, 'id'>)); desk.deck.removeItems(s.id, [i.id]); desk.select(ids); }); };
+  const free = () => { const s = desk.s; if (!s) return; desk.deck.run(() => { const ids = desk.deck.addItems(s.id, placed(i).map(({ id: _, ...p }) => ({ ...p, group: 'made' }) as Omit<Item, 'id'>)); desk.deck.removeItems(s.id, [i.id]); desk.select(ids); }); };
   return <><PointList text={text} write={write} save={save} />
     <section><h3>{t('How it is drawn')}</h3><DiagramPick now={i.form} onPick={(form) => set({ form })} /></section>
     <section><h3>{t('Colours')}</h3><div className="buttons"><Popover label={t('Colour')} disabled={!!i.mixed} button={<><span className="dot" style={{ background: css(i.tint ?? 'a1') }} />{t('Colour')}</>}>{(close) => <Colors theme={desk.show.theme} onPick={(c) => { set({ tint: c ?? undefined }); close(); }} />}</Popover></div>
