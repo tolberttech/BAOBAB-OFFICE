@@ -164,6 +164,16 @@ test('looks of a chart: values, a line among columns, parts of 100%, a trend, ax
   await page.getByRole('button', { name: 'Download' }).click(); const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /Excel/ }).click()]), c = (await importXlsx(new Uint8Array(await readFile(await file.path())))).workbook.sheets[0]!.charts[0]!; expect([c.kind, c.labels, c.lines, c.trend, c.yTitle, c.max]).toEqual(['column', 1, [1], 1, 'Bags', 60]);
   for (const [kind, name] of [['doughnut', 'Doughnut chart'], ['radar', 'Radar chart']] as const) { await side.getByLabel('Kind of chart').selectOption(kind); await expect(chart.locator('figcaption')).toContainText(name); } await expect(chart.locator('.lines text')).toHaveText(['Jan', 'Feb', 'Mar']);
 });
+test('a chart shows the series that are chosen, and years can be its names', async ({ page }) => {
+  await register(page); await start(page); await enter(page, 'A1', 'Year', '2021', '2022', '2023'); await enter(page, 'B1', 'Rice', '10', '30', '20'); await enter(page, 'C1', 'Maize', '30', '10', '20'); await enter(page, 'D1', 'Beans', '5', '6', '7'); await go(page, 'A1:D4'); await page.getByRole('button', { name: 'Chart', exact: true }).first().click();
+  const chart = page.locator('.on-sheet .chart-view'), side = page.getByRole('complementary'), bars = chart.locator('svg g[opacity] path'), names = side.getByRole('group', { name: 'Series shown' }); await expect(names.getByRole('checkbox')).toHaveCount(4); await expect(bars).toHaveCount(12);
+  await side.getByLabel('The first column holds names').check(); await expect(names.getByRole('checkbox')).toHaveCount(3); await expect(bars).toHaveCount(9); await expect(chart.locator('.lines text').filter({ hasText: /^2022$/ })).toHaveCount(1);
+  // A line stays the same series when one before it goes.
+  await side.getByRole('group', { name: 'Draw as a line' }).getByLabel('Beans').check(); await expect(bars).toHaveCount(6); await names.getByLabel('Maize').uncheck(); await expect(bars).toHaveCount(3); await expect(side.getByRole('group', { name: 'Draw as a line' }).getByLabel('Beans')).toBeChecked(); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/series.png` });
+  await names.getByLabel('Rice').uncheck(); await expect(names.getByLabel('Beans')).toBeDisabled(); await names.getByLabel('Rice').check(); await saved(page);
+  await page.getByRole('button', { name: 'Download' }).click(); const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /Excel/ }).click()]), c = (await importXlsx(new Uint8Array(await readFile(await file.path())))).workbook.sheets[0]!.charts[0]!; expect([c.range, c.skip, c.first, c.lines]).toEqual(['A1:D4', [2], 'names', [1]]);
+  await page.reload(); await expect(bars).toHaveCount(3);
+});
 test('rules about typing, links, small charts and tidying a list', async ({ page, context }) => {
   await register(page); await start(page); await sales(page); const tool = async (menu: string, item: string) => { await page.getByRole('button', { name: menu, exact: true }).click(); await page.getByRole('menuitem', { name: item }).click(); }, dialog = page.getByRole('dialog');
   // Typing: refused with a reason, or only warned about.

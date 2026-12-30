@@ -6,7 +6,7 @@ import { bookOf } from '../book.ts';
 import { emptySheet, type Cell } from '../model.ts';
 import { isDateFormat, show } from '../values.ts';
 import { chartXml, exportXlsx } from './export.ts';
-import { readLook } from './import.ts';
+import { readLooks } from './import.ts';
 
 /** The parts of a file for one chart. `rId1` in the drawing is the workbook. */
 export function chartPart(i: GridChart): { xml: string; workbook: Uint8Array } {
@@ -15,13 +15,15 @@ export function chartPart(i: GridChart): { xml: string; workbook: Uint8Array } {
   return { workbook: exportXlsx(book), xml: chartXml(book, book.order[0]!, q, { id: 'c', kind: i.chart, title: i.title, range: '', x: 0, y: 0, w: 0, h: 0, ...cleanLook(i) }, { back: 'FFFFFF', workbook: 'rId1' }).replace(/^<\?xml[^>]*\?>\s*/, '') };
 }
 const on = (v: string | undefined) => v !== undefined && !/^(0|false|off)$/.test(v);
-/** Reads the drawing of a chart. Nothing when it is of a kind Baobab does not have. */
-export function readChart(root: El | undefined): { chart: ChartKind; title: string; grid: ChartGrid } & ChartLook | null {
-  const read = readLook(root); if (!read?.series.length) return null; const { kind, series, look } = read;
+type Made = { chart: ChartKind; title: string; grid: ChartGrid } & ChartLook;
+/** Reads the drawing of a chart. None when it is of a kind Baobab does not have, and several when it has two scales. */
+export function readCharts(root: El | undefined): { made: Made[]; lost: boolean } { const { looks, lost } = readLooks(root), made = looks.flatMap((x) => readOne(root, x, looks.length > 1) ?? []); return { made, lost: lost || made.length < looks.length }; }
+function readOne(root: El | undefined, { kind, series, look }: ReturnType<typeof readLooks>['looks'][number], split: boolean): Made | null {
+  if (!series.length) return null;
   const points = (e: El | undefined): (string | number | null)[] => { const c = find(e, 'numCache') ?? find(e, 'strCache') ?? find(e, 'numLit') ?? find(e, 'strLit') ?? find(find(e, 'multiLvlStrCache'), 'lvl'), out: (string | number | null)[] = []; if (!c) return out; const nf = child(c, 'formatCode'), dates = nf && isDateFormat(textOf(nf)); for (const x of all(c, 'pt')) { const i = Number(x.attrs.idx); if (!(i >= 0 && i < 199)) continue; const v = textOf(child(x, 'v') ?? x), n = Number(v); out[i] = /^num/.test(c.name) && Number.isFinite(n) ? (dates ? show(n, textOf(nf!)).text : n) : v; } return Array.from(out, (v) => v ?? null); };
   const names = series.map((s, i) => { const t = child(s, 'tx'), v = t && (points(t)[0] ?? (find(t, 'v') ? textOf(find(t, 'v')!) : null)); return v === null || v === undefined || v === '' ? `Series ${i + 1}` : String(v); }), labels = points(child(series[0], kind === 'scatter' ? 'xVal' : 'cat')), values = series.map((s) => points(child(s, kind === 'scatter' ? 'yVal' : 'val'))), n = Math.max(labels.length, ...values.map((v) => v.length)); if (!values.some((v) => v.some((x) => typeof x === 'number'))) return null;
-  const title = child(find(root, 'chart'), 'title'), words = title ? findAll(title, 't').map(textOf).join('') : series.length === 1 && !on(val(find(root, 'chart'), 'autoTitleDeleted')) ? names[0]! : '';
+  const title = child(find(root, 'chart'), 'title'), whole = title ? findAll(title, 't').map(textOf).join('') : '', words = title ? (split && whole && series.length === 1 ? `${whole} – ${names[0]!}` : whole) : series.length === 1 && !on(val(find(root, 'chart'), 'autoTitleDeleted')) ? names[0]! : '';
   return { chart: kind, title: words, ...look, grid: [['', ...names], ...Array.from({ length: n }, (_, i) => [labels[i] ?? String(i + 1), ...values.map((v) => v[i] ?? null)])] };
 }
 /** The same for a document that keeps its charts as text. */
-export const wordChart = { write: (data: string) => chartPart(cleanGridChart(data)), read: (root: El | undefined) => { const c = readChart(root); return c && JSON.stringify(cleanGridChart(c)); } };
+export const wordChart = { write: (data: string) => chartPart(cleanGridChart(data)), read: (root: El | undefined) => { const { made, lost } = readCharts(root); return { charts: made.map((c) => JSON.stringify(cleanGridChart(c))), lost }; } };

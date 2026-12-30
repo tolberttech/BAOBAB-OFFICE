@@ -29,7 +29,7 @@ import { cleanFont, facing, SHAPES, SIDES, spotOf, type Axes, type PictureLook, 
 import type { ChartKind, ChartLook } from './look.ts';
 export * from './look.ts';
 /** `range` is a place such as `A1:C9` on `sheet`. Position and size are in pixels on the sheet at 100%. */
-export interface Chart extends ChartLook { id: string; kind: ChartKind; title: string; sheet?: string; range: string; /** Series run along rows instead of columns. */ byRow?: 1; x: number; y: number; w: number; h: number }
+export interface Chart extends ChartLook { id: string; kind: ChartKind; title: string; sheet?: string; range: string; /** Series run along rows instead of columns. */ byRow?: 1; /** Columns of the range (rows, when series run along them) that are left out, counted from 0. */ skip?: number[]; /** What the first column holds, when that cannot be seen from it, as with years. */ first?: 'names' | 'series'; x: number; y: number; w: number; h: number }
 
 export type RuleKind = 'greater' | 'less' | 'between' | 'equal' | 'notEqual' | 'contains' | 'duplicate' | 'formula' | 'scale' | 'blank' | 'notBlank' | 'bar' | 'icons' | 'top' | 'bottom' | 'above' | 'below';
 export type IconSet = 'arrows' | 'lights' | 'signs' | 'flags';

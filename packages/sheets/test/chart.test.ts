@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { strFromU8, unzipSync } from 'fflate';
-import { bookOf, cleanLook, emptySheet, type Chart, type ChartLook, type Workbook } from '../src/index.ts';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { bookOf, chartData, cleanLook, emptySheet, type Chart, type ChartLook, type Workbook } from '../src/index.ts';
 import { exportXlsx, importXlsx } from '../src/xlsx/index.ts';
 
 const soffice = process.env.SOFFICE_PATH ?? ['/usr/bin/soffice', '/usr/bin/libreoffice'].find((p) => existsSync(p));
@@ -35,4 +35,23 @@ test('through LibreOffice: looks of charts survive another program', { skip: !so
     writeFileSync(join(dir, 'in.xlsx'), exportXlsx(bookOf(farm))); execFileSync(soffice!, [`-env:UserInstallation=${pathToFileURL(join(dir, 'profile'))}`, '--headless', '--convert-to', 'xlsx:Calc MS Excel 2007 XML', '--outdir', join(dir, 'out'), join(dir, 'in.xlsx')], { stdio: 'pipe', timeout: 120_000 });
     const { workbook } = await importXlsx(new Uint8Array(readFileSync(join(dir, 'out/in.xlsx')))), look = (c: Chart) => ({ kind: c.kind, title: c.title, range: c.range, ...cleanLook(c) }); assert.deepEqual(workbook.sheets[0]!.charts.map(look), charts.map(look));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('a chart leaves columns out, keeps doing so when others come before them, and goes to Excel and back', async () => {
+  const b = bookOf({ ...farm, sheets: [{ ...farm.sheets[0]!, charts: [{ ...chart(1, 'column', { lines: [1] }), skip: [2] }] }] }), s = b.order[0]!, now = () => b.charts(s)[0]!, names = () => chartData(b, s, now().q!, now()).series.map((x) => x.name);
+  assert.deepEqual([now().skip, names()], [[2], ['Rice', 'Beans']]); b.insert(s, 'cols', 1, 1); assert.deepEqual([now().skip, names()], [[3], ['Rice', 'Beans']]); b.undo.undo();
+  const { workbook, warnings } = await importXlsx(exportXlsx(b)); assert.deepEqual(warnings.map((w) => w.code), ['chartStyle']); assert.deepEqual(bare(workbook.sheets[0]!.charts), [{ ...chart(1, 'column', { lines: [1] }), id: '', skip: [2] }]);
+  const copy = b.sheet(b.copySheet(s))!; assert.deepEqual(b.charts(copy)[0]!.skip, [2]); b.updateChart(s, now().id, { skip: undefined }); assert.deepEqual([now().skip, names()], [undefined, ['Rice', 'Maize', 'Beans']]);
+});
+test('years in the first column can be names', async () => {
+  const cells = Object.fromEntries([['Year', 'Rice'], [2021, 10], [2022, 20], [2023, 15]].flatMap((r, i) => r.map((v, c) => [`${'AB'[c]}${i + 1}`, { v }]))), b = bookOf({ meta: { title: 'x' }, names: {}, sheets: [{ ...emptySheet('S', 's1'), cells, charts: [chart(1, 'column', {}, 'A1:B4'), { ...chart(2, 'column', {}, 'A1:B4'), first: 'names' }] }] }), s = b.order[0]!, [one, two] = b.charts(s).map((c) => chartData(b, s, c.q!, c));
+  assert.deepEqual([one!.series.map((x) => x.name), two!.series.map((x) => x.name), two!.labels], [['Year', 'Rice'], ['Rice'], ['2021', '2022', '2023']]); const back = (await importXlsx(exportXlsx(b))).workbook.sheets[0]!.charts; assert.deepEqual(back.map((c) => c.first), [undefined, 'names']);
+});
+test('a chart with two scales becomes two charts in its place', async () => {
+  const one = { ...farm, sheets: [{ ...farm.sheets[0]!, charts: [chart(1, 'column', { lines: [1], yTitle: 'Bags' })] }] }, zip = unzipSync(exportXlsx(bookOf(one))), at = 'xl/charts/chart1.xml';
+  // As Excel writes it: the line has two axes of its own.
+  const xml = strFromU8(zip[at]!).replace(/(<c:lineChart>.*?)<c:axId val="111"\/><c:axId val="222"\/>/s, '$1<c:axId val="333"/><c:axId val="444"/>').replace('</c:plotArea>', '<c:valAx><c:axId val="444"/><c:scaling><c:orientation val="minMax"/><c:max val="70"/></c:scaling><c:delete val="0"/><c:axPos val="r"/><c:crossAx val="333"/></c:valAx><c:catAx><c:axId val="333"/><c:scaling/><c:delete val="1"/><c:axPos val="b"/><c:crossAx val="444"/></c:catAx></c:plotArea>'); zip[at] = strToU8(xml);
+  const { workbook, warnings } = await importXlsx(zipSync(zip)), got = workbook.sheets[0]!.charts; assert.deepEqual(warnings.map((w) => w.code).sort(), ['chartStyle', 'scales']);
+  assert.deepEqual(got.map(({ id: _i, ...c }) => c), [{ ...chart(1, 'column', { yTitle: 'Bags' }), h: 140, skip: [2] }, { ...chart(1, 'line', { max: 70 }, 'A1:C5'), h: 140, y: 440, title: 'Chart 1 – Maize', skip: [1] }].map(({ id: _i, ...c }) => c));
+  const { readCharts, wordChart } = await import('../src/xlsx/index.ts'), { parseXml } = await import('@baobab/docs/xml'), own = readCharts(parseXml(xml)); assert.equal(own.lost, false); assert.deepEqual(own.made.map((c) => [c.chart, c.grid[0], c.grid[1]]), [['column', ['', 'Rice', 'Beans'], ['Jan', 10, 9]], ['line', ['', 'Maize'], ['Jan', 14]]]);
+  assert.equal(wordChart.read(parseXml(xml)).charts.length, 2); assert.deepEqual(wordChart.read(parseXml(xml.replace('<c:lineChart>', '<c:stockChart>').replace('</c:lineChart>', '</c:stockChart>'))), { charts: [JSON.stringify(JSON.parse(wordChart.read(parseXml(xml)).charts[0]!))], lost: true });
 });

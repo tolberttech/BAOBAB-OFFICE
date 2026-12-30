@@ -9,19 +9,19 @@ export const CHART_COLORS = {
   dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'],
 };
 export interface ChartData { labels: string[]; series: { name: string; values: (number | null)[]; cells: { from: { r: number; c: number }; to: { r: number; c: number }; name: { r: number; c: number } | null } }[]; labelCells: Rect | null; /** Numbers across, for scatter charts. */ xs: (number | null)[] | null; /** Labels that are dates, as numbers. */ dates?: { nf: string; values: (number | null)[] }; nf?: string }
-export function chartData(book: Book, s: SheetView, q: Rect, chart: Pick<Chart, 'kind' | 'byRow'>): ChartData {
+export function chartData(book: Book, s: SheetView, q: Rect, chart: Pick<Chart, 'kind' | 'byRow' | 'skip' | 'first'>): ChartData {
   const t = { ...q, r2: Math.max(q.r1, Math.min(q.r2, s.used.r)), c2: Math.max(q.c1, Math.min(q.c2, s.used.c)) }, flip = !!chart.byRow;
   // Read as if series always ran down columns.
   const rows = flip ? t.c2 - t.c1 + 1 : t.r2 - t.r1 + 1, cols = flip ? t.r2 - t.r1 + 1 : t.c2 - t.c1 + 1, at = (i: number, j: number) => (flip ? { r: t.r1 + j, c: t.c1 + i } : { r: t.r1 + i, c: t.c1 + j }), value = (i: number, j: number) => { const p = at(i, j); return book.value(s, p.r, p.c); }, text = (i: number, j: number) => { const p = at(i, j); return book.text(s, p.r, p.c); };
-  const head = rows > 1 && Array.from({ length: cols }, (_, j) => j).some((j) => typeof value(0, j) === 'string') && Array.from({ length: cols }, (_, j) => j).every((j) => typeof value(0, j) !== 'number' || isDateFormat(book.style(s, at(0, j).r, at(0, j).c).nf) || j === 0) ? 1 : 0;
+  const skip = new Set(chart.skip), js = Array.from({ length: cols }, (_, j) => j).filter((j) => !skip.has(j)), head = rows > 1 && js.some((j) => typeof value(0, j) === 'string') && js.every((j) => typeof value(0, j) !== 'number' || isDateFormat(book.style(s, at(0, j).r, at(0, j).c).nf) || j === 0) ? 1 : 0;
   const first = at(head, 0), dates = isDateFormat(book.style(s, first.r, first.c).nf), scatter = chart.kind === 'scatter' && cols > 1;
-  const side = cols > 1 && (scatter || dates || Array.from({ length: rows - head }, (_, i) => value(i + head, 0)).some((v) => typeof v === 'string')) ? 1 : 0;
-  const n = Math.min(rows - head, 2000), end = head + n - 1, one = at(head, side);
+  const own = cols > 1 && chart.first === 'names', side = cols > 1 && (scatter || own || (chart.first !== 'series' && (dates || Array.from({ length: rows - head }, (_, i) => value(i + head, 0)).some((v) => typeof v === 'string')))) ? 1 : 0;
+  const n = Math.min(rows - head, 2000), end = head + n - 1, shown = js.filter((j) => j >= side), one = at(head, shown[0] ?? side);
   return {
     labels: Array.from({ length: n }, (_, i) => (side ? text(i + head, 0) : String(i + 1))), xs: scatter ? Array.from({ length: n }, (_, i) => { const v = value(i + head, 0); return typeof v === 'number' ? v : null; }) : null,
-    ...(dates && side ? { dates: { nf: book.style(s, first.r, first.c).nf!, values: Array.from({ length: n }, (_, i) => { const v = value(i + head, 0); return typeof v === 'number' ? v : null; }) } } : {}),
+    ...((dates || own) && side && !scatter && Array.from({ length: n }, (_, i) => value(i + head, 0)).every((v) => v === null || typeof v === 'number') ? { dates: { nf: book.style(s, first.r, first.c).nf ?? 'General', values: Array.from({ length: n }, (_, i) => { const v = value(i + head, 0); return typeof v === 'number' ? v : null; }) } } : {}),
     labelCells: side ? { r1: at(head, 0).r, c1: at(head, 0).c, r2: at(end, 0).r, c2: at(end, 0).c } : null,
-    series: Array.from({ length: Math.min(cols - side, 50) }, (_, k) => { const j = k + side; return { name: head ? text(0, j) || `Series ${k + 1}` : `Series ${k + 1}`, values: Array.from({ length: n }, (_x, i) => { const v = value(i + head, j); return typeof v === 'number' ? v : null; }), cells: { from: at(head, j), to: at(end, j), name: head ? at(0, j) : null } }; }).filter((x) => x.values.some((v) => v !== null)),
+    series: shown.slice(0, 50).map((j, k) => { return { name: head ? text(0, j) || `Series ${k + 1}` : `Series ${k + 1}`, values: Array.from({ length: n }, (_x, i) => { const v = value(i + head, j); return typeof v === 'number' ? v : null; }), cells: { from: at(head, j), to: at(end, j), name: head ? at(0, j) : null } }; }).filter((x) => x.values.some((v) => v !== null)),
     ...(book.style(s, one.r, one.c).nf ? { nf: book.style(s, one.r, one.c).nf! } : {}),
   };
 }

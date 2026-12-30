@@ -36,6 +36,8 @@ const map = <T>(s: YSheet, k: string) => s.get(k) as Y.Map<T>;
 
 // ---- Between a plain workbook and the shared document ---------------------------------------------------------------------
 
+/** The names of the rows or columns a chart leaves out, so that they stay left out when others come before them. */
+const skipIds = (s: { rows: readonly string[]; cols: readonly string[] }, q: Rect, c: Pick<Chart, 'byRow' | 'skip'>) => (c.skip ?? []).flatMap((n) => { const i = n + (c.byRow ? q.r1 : q.c1), id = i <= (c.byRow ? q.r2 : q.c2) ? (c.byRow ? s.rows : s.cols)[i] : undefined; return id ? [id] : []; });
 const PARTS = ['cells', 'look', 'rowInfo', 'colInfo', 'merges', 'charts', 'rules', 'lists', 'set'] as const;
 interface SavedLine { size?: number; hidden?: 1; level?: number; look?: string }
 /** Rows or columns that fold away together. */
@@ -90,7 +92,7 @@ export function fillDoc(doc: Y.Doc, w: Workbook) {
       if (s.filter) { const q = saved(s.filter.range), first = parseRange(s.filter.range); if (q && first) set.set('filter', { range: q, keep: Object.fromEntries(Object.entries(s.filter.keep).map(([i, v]) => [cols[first.c1 + Number(i)], v])) }); }
       const parts: Record<(typeof PARTS)[number], Y.Map<any>> = {
         cells, look: lk, rowInfo: line(rows, s.rowInfo), colInfo: line(cols, s.colInfo), merges, set,
-        charts: new Y.Map(s.charts.map((c) => { const { sheet, ...rest } = c, on = sheet ? places.sheetByName(sheet) : id, t = made.find((x) => x.id === on), q = parseRange(c.range); return [c.id, { ...rest, ...(on !== id && on ? { sheet: on } : {}), range: t && q && q.r2 < t.rows.length && q.c2 < t.cols.length ? `${t.rows[q.r1]}:${t.cols[q.c1]}|${t.rows[q.r2]}:${t.cols[q.c2]}` : '' }]; })),
+        charts: new Y.Map(s.charts.map((c) => { const { sheet, ...rest } = c, on = sheet ? places.sheetByName(sheet) : id, t = made.find((x) => x.id === on), q = parseRange(c.range); const { skip, ...bare } = rest, kept = t && q ? skipIds(t, q, c) : []; return [c.id, { ...bare, ...(kept.length ? { skip: kept } : {}), ...(on !== id && on ? { sheet: on } : {}), range: t && q && q.r2 < t.rows.length && q.c2 < t.cols.length ? `${t.rows[q.r1]}:${t.cols[q.c1]}|${t.rows[q.r2]}:${t.cols[q.c2]}` : '' }]; })),
         rules: listOf(s.rules.map((r) => ({ ...r, ...(r.a !== undefined ? { a: formula(r.a) } : {}), ...(r.b !== undefined ? { b: formula(r.b) } : {}) })), (r) => r.id), lists: listOf(s.lists.map((l) => ({ ...l, list: formula(l.list) ?? '', ...(l.a !== undefined ? { a: formula(l.a)! } : {}), ...(l.b !== undefined ? { b: formula(l.b)! } : {}) })), () => newId()),
       };
       y.set('rows', Y.Array.from(rows)); y.set('cols', Y.Array.from(cols));
@@ -707,10 +709,10 @@ export class Book {
 
   // Charts
   charts(s: SheetView): (Chart & { q: Rect | null; on: SheetView })[] {
-    return [...map<Chart>(s.y, 'charts').values()].filter((c) => c && typeof c === 'object' && CHART_KINDS.includes(c.kind)).map((c) => { const on = this.sheet(c.sheet) ?? s, n = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d); return { id: String(c.id), kind: c.kind, title: String(c.title ?? '').slice(0, 200), ...(c.sheet ? { sheet: c.sheet } : {}), range: c.range, ...(c.byRow ? { byRow: 1 } : {}), ...cleanLook(c), x: n(c.x, 0, 0, 1e6), y: n(c.y, 0, 0, 1e7), w: n(c.w, 460, 160, 2000), h: n(c.h, 280, 120, 2000), on, q: this.whereIs(on, String(c.range)) }; });
+    return [...map<Chart>(s.y, 'charts').values()].filter((c) => c && typeof c === 'object' && CHART_KINDS.includes(c.kind)).map((c) => { const on = this.sheet(c.sheet) ?? s, n = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d), q = this.whereIs(on, String(c.range)), saved = c.skip as unknown, skip = q && Array.isArray(saved) ? saved.slice(0, 1000).flatMap((x) => { const i = (c.byRow ? on.rowAt : on.colAt).get(String(x)); return i !== undefined && i >= (c.byRow ? q.r1 : q.c1) && i <= (c.byRow ? q.r2 : q.c2) ? [i - (c.byRow ? q.r1 : q.c1)] : []; }).sort((a, b) => a - b) : []; return { id: String(c.id), kind: c.kind, title: String(c.title ?? '').slice(0, 200), ...(c.sheet ? { sheet: c.sheet } : {}), range: c.range, ...(c.byRow ? { byRow: 1 } : {}), ...(skip.length ? { skip } : {}), ...(c.first === 'names' || c.first === 'series' ? { first: c.first } : {}), ...cleanLook(c), x: n(c.x, 0, 0, 1e6), y: n(c.y, 0, 0, 1e7), w: n(c.w, 460, 160, 2000), h: n(c.h, 280, 120, 2000), on, q }; });
   }
-  setChart(s: SheetView, c: Omit<Chart, 'range' | 'id' | 'sheet'> & { id?: string; q: Rect }): string { this.allow(s); const { q, id = newId(), ...rest } = c; this.change(() => map(s.y, 'charts').set(id, { ...rest, id, range: this.save(s, q) })); return id; }
-  updateChart(s: SheetView, id: string, part: Partial<Chart> & { q?: Rect }) { this.allow(s); const m = map<Chart>(s.y, 'charts'), old = m.get(id); if (!old) return; const { q, ...rest } = part, on = this.sheet(old.sheet) ?? s; this.change(() => m.set(id, { ...old, ...rest, ...(q ? { range: this.save(on, q) } : {}) })); }
+  setChart(s: SheetView, c: Omit<Chart, 'range' | 'id' | 'sheet'> & { id?: string; q: Rect }): string { this.allow(s); const { q, id = newId(), skip: _s, ...rest } = c, skip = skipIds(s, q, c); this.change(() => map(s.y, 'charts').set(id, { ...rest, ...(skip.length ? { skip } : {}), id, range: this.save(s, q) })); return id; }
+  updateChart(s: SheetView, id: string, part: Partial<Chart> & { q?: Rect }) { this.allow(s); const m = map<Chart>(s.y, 'charts'), old = m.get(id); if (!old) return; const { q, skip, ...rest } = part, on = this.sheet(old.sheet) ?? s, at = q ?? this.whereIs(on, String(old.range)); this.change(() => m.set(id, { ...old, ...rest, ...('skip' in part ? { skip: at && skip?.length ? skipIds(on, at, { byRow: 'byRow' in part ? part.byRow : old.byRow, skip }) : undefined } : {}), ...(q ? { range: this.save(on, q) } : {}) } as unknown as Chart)); }
   removeChart(s: SheetView, id: string) { this.allow(s); this.change(() => map(s.y, 'charts').delete(id)); }
 
   // Pictures
