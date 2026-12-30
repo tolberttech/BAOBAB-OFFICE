@@ -7,6 +7,7 @@ import * as Y from 'yjs';
 import { isAssetId } from '@baobab/docs';
 import type { FormContent, Question } from '@baobab/forms';
 import type { Heads, Numbered } from '@baobab/forms/flow';
+import { logosOf } from '@baobab/sheets';
 import { UserError } from './errors.ts';
 
 /** Answers of a form for one spreadsheet. With `start` a new sheet is made for them first. */
@@ -19,7 +20,7 @@ export class SheetWorker {
   async write(doc: Y.Doc, format: 'xlsx' | 'csv' | 'pdf', { sheet, asset }: { sheet?: string | undefined; /** Finds the bytes of a picture. */ asset?: (id: string) => Promise<Uint8Array | null> } = {}): Promise<Uint8Array> {
     if (this.waiting.length >= WAITING) throw new UserError(503, 'busy', 'Many people are saving spreadsheets right now. Try again in a minute.');
     return this.turn(async () => {
-      const assets = new Map<string, Uint8Array>(); if (asset && format !== 'csv') for (const p of doc.getMap<{ asset?: unknown }>('pictures').values()) if (isAssetId(p?.asset) && !assets.has(p.asset) && assets.size < 200) { const b = await asset(p.asset); if (b) assets.set(p.asset, new Uint8Array(b)); }
+      const assets = new Map<string, Uint8Array>(); if (asset && format !== 'csv') for (const p of [...doc.getMap<{ asset?: unknown }>('pictures').values(), ...(format === 'xlsx' ? logosOf(doc).map((x) => x.paper.logo) : [])]) if (isAssetId(p?.asset) && !assets.has(p.asset) && assets.size < 200) { const b = await asset(p.asset); if (b) assets.set(p.asset, new Uint8Array(b)); }
       return this.thread<Uint8Array>({ state: Y.encodeStateAsUpdate(doc), format, sheet, assets });
     });
   }

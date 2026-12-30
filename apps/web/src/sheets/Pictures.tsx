@@ -1,6 +1,6 @@
 /** Pictures over the cells, and their panel. */
 import './look.css';
-import { cleanPicture, cornersOf, onSide, type Cut } from '@baobab/docs';
+import { cleanPicture, cornersOf, imageType, onSide, type Cut } from '@baobab/docs';
 import { cutScale } from '../editor/picture.ts';
 import { CropDialog, PictureFrame } from '../editor/PictureTools.tsx';
 import { Crop, FlipHorizontal2, FlipVertical2, ImageOff, RefreshCw, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
@@ -34,9 +34,18 @@ export async function putPicture(desk: Desk, file: string, blob: Blob, into?: Pi
   } catch (e) { toast(t(e instanceof Error ? e.message : 'This picture could not be added.'), { error: true }); return null; }
 }
 export const choosePicture = async (desk: Desk, file: string, into?: Picture) => { const f = await pickFile(TYPES); return f ? putPicture(desk, file, f, into) : null; };
+/** A picture for the header or footer of printed pages. PDFs know no GIF, so one becomes a PNG. */
+export async function chooseLogo(file: string): Promise<{ asset: string; r: number } | null> {
+  const f = await pickFile(TYPES); if (!f) return null;
+  try {
+    let { bytes } = await preparePicture(f, 1200); const bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>])), { width, height } = bitmap;
+    if (imageType(bytes) === 'image/gif') { const c = document.createElement('canvas'); c.width = width; c.height = height; c.getContext('2d')!.drawImage(bitmap, 0, 0); const out = await new Promise<Blob | null>((done) => c.toBlob(done, 'image/png')); if (out) bytes = new Uint8Array(await out.arrayBuffer()); }
+    bitmap.close(); return { asset: await keepAsset(file, bytes), r: Math.max(0.02, Math.min(50, width / height)) };
+  } catch (e) { toast(t(e instanceof Error ? e.message : 'This picture could not be added.'), { error: true }); return null; }
+}
 /** The bytes of every picture, for saving the spreadsheet as a file. */
 export async function pictureBytes(book: Book, file: string): Promise<Map<string, Uint8Array>> {
-  const out = new Map<string, Uint8Array>(); for (const p of book.order.flatMap((s) => book.picturesOf(s))) if (!out.has(p.asset)) { const b = await assetBytes(file, p.asset); if (b) out.set(p.asset, b); } return out;
+  const out = new Map<string, Uint8Array>(); for (const p of book.order.flatMap((s): { asset: string }[] => [...book.picturesOf(s), ...(s.paper.logo ? [s.paper.logo] : [])])) if (!out.has(p.asset)) { const b = await assetBytes(file, p.asset); if (b) out.set(p.asset, b); } return out;
 }
 
 export function PicturePanel({ desk, file }: { desk: Desk; file: string }) {

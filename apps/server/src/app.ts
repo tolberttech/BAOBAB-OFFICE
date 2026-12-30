@@ -11,7 +11,7 @@ import { readPlan } from '@baobab/plans';
 import { readNotebook } from '@baobab/notes';
 import { bookPaper, pagePaper } from '@baobab/notes/paper';
 import { planBook } from '@baobab/plans/table';
-import { fillDoc } from '@baobab/sheets';
+import { fillDoc, logosOf } from '@baobab/sheets';
 import { z } from 'zod';
 import { exportDocx } from '@baobab/docs/docx';
 import { wordChart } from '@baobab/sheets/xlsx';
@@ -44,6 +44,7 @@ import { Orgs } from './orgs.ts';
 import { Rooms } from './rooms.ts';
 import { orgRoutes } from './orgs-routes.ts';
 import { newKind } from './opener.ts';
+import { stampLogos } from './logos.ts';
 import { PdfMaker } from './pdf.ts';
 import { UploadWords } from './words.ts';
 import { canOpen, myTasks } from './tasks.ts';
@@ -163,9 +164,10 @@ export async function createApp(config: Config, db: Db) {
 
   const docx = async (file: string, doc: Y.Doc, author: string, pdf = false) => exportDocx(readDocument(doc), { asset: async (h) => (await files.asset(file, h))?.data ?? null, chart: async (d) => wordChart.write(d), diagram: async (...d) => wordDiagram.write(...d), author, pdf });
   const picture = (file: string) => async (h: string) => (await files.asset(file, h))?.data ?? null;
+  const press = async ({ data, type, finish }: Awaited<ReturnType<typeof office>>) => { const made = await pdf.make(data, type); return finish ? finish(made) : made; };
   /** Any file in the form Microsoft Office reads, or with `pdf` in the form that makes the best PDF. */
-  const office = async (f: { id: string; kind: Made }, doc: Y.Doc, author: string, pdf = false, /** Only this page of a notebook, or this sheet. */ page?: string): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array }> => {
-    if (f.kind === 'spreadsheet') return { type: 'xlsx', data: await sheets.write(doc, pdf ? 'pdf' : 'xlsx', { asset: picture(f.id), sheet: page }) };
+  const office = async (f: { id: string; kind: Made }, doc: Y.Doc, author: string, pdf = false, /** Only this page of a notebook, or this sheet. */ page?: string): Promise<{ type: 'docx' | 'xlsx' | 'pptx'; data: Uint8Array; /** What is still missing in its PDF. */ finish?: (pdf: Buffer) => Promise<Buffer> }> => {
+    if (f.kind === 'spreadsheet') return { type: 'xlsx', data: await sheets.write(doc, pdf ? 'pdf' : 'xlsx', { asset: picture(f.id), sheet: page }), ...(pdf ? { finish: (made: Buffer) => stampLogos(made, logosOf(doc), picture(f.id)) } : {}) };
     if (f.kind === 'presentation') return { type: 'pptx', data: await exportPptx(readDeck(doc), { asset: async (h) => (await files.asset(f.id, h))?.data ?? null, author, still: pdf }) };
     if (f.kind === 'plan') { const d = new Y.Doc(); fillDoc(d, planBook(readPlan(doc))); return { type: 'xlsx', data: await sheets.write(d, pdf ? 'pdf' : 'xlsx') }; }
     if (f.kind === 'notebook') { const n = readNotebook(doc), one = page && n.pages.find((p) => p.id === page); if (page && !one) throw new UserError(404, 'not_found', 'This page does not exist.'); return { type: 'docx', data: await exportDocx(one ? pagePaper(one) : bookPaper(n), { asset: picture(f.id), chart: async (d) => wordChart.write(d), diagram: async (...d) => wordDiagram.write(...d), author, pdf }) }; }
@@ -293,7 +295,7 @@ export async function createApp(config: Config, db: Db) {
     if (!FORMATS[f.kind].includes(format)) throw new UserError(400, 'wrong_format', 'This kind of file cannot be saved in that format.');
     limiter.hit(`${format === 'pdf' ? 'pdf' : 'export-file'}:${user.id}`, format === 'pdf' ? 60 : 300, 3600);
     const doc = await live.current(f.id), made = format === 'csv' ? { type: 'xlsx' as const, data: await sheets.write(doc, 'csv', { sheet }) } : await office({ id: f.id, kind: f.kind as Made }, doc, user.name, format === 'pdf', page ?? (format === 'pdf' && f.kind === 'spreadsheet' ? sheet : undefined));
-    const data = format === 'pdf' ? await pdf.make(made.data, made.type) : made.data;
+    const data = format === 'pdf' ? await press(made) : made.data;
     await record(db, 'exported', { user: user.id, file: f.id, ip: r.ip, detail: { format } });
     return download(reply, `${f.title}.${format}`, TYPES[format], data);
   });
@@ -359,7 +361,7 @@ export async function createApp(config: Config, db: Db) {
   app.get('/api/open/:token/files/:id/content', async (r, reply) => { const f = await linked(r), c = await drive.content(f.id); if (!c) throw new UserError(404, 'not_found', 'This file has not been uploaded completely yet.'); return sendContent(r, reply, c, f.title); });
   app.get('/api/open/:token/files/:id/export', async (r, reply) => {
     const f = await linked(r), { format } = z.object({ format: z.enum(['office', 'pdf']) }).parse(r.query); if (f.kind === 'file') throw new UserError(400, 'wrong_format', 'This kind of file cannot be saved in that format.'); limiter.hit(`${format}:${r.ip}`, format === 'pdf' ? 20 : 100, 3600);
-    const made = await office({ id: f.id, kind: f.kind }, await live.current(f.id), 'Baobab Office', format === 'pdf'); return format === 'pdf' ? download(reply, `${f.title}.pdf`, TYPES.pdf, await pdf.make(made.data, made.type)) : download(reply, `${f.title}.${made.type}`, TYPES[made.type], made.data);
+    const made = await office({ id: f.id, kind: f.kind }, await live.current(f.id), 'Baobab Office', format === 'pdf'); return format === 'pdf' ? download(reply, `${f.title}.pdf`, TYPES.pdf, await press(made)) : download(reply, `${f.title}.${made.type}`, TYPES[made.type], made.data);
   });
 
   const planned = new Planned(db, teams), calls = new Calls(hub, teams, config.relay, async (m) => hub.tell(await teams.people(m.chat), { t: 'message', message: m }), (c) => notices.call(c)); calls.onKnock = (chat, name, inside) => notices.knocks(chat, name, inside);

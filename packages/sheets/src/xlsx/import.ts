@@ -13,7 +13,7 @@ import { address, columnNames, TABLE_LOOKS, chartCan, cleanLook, type ChartLook,
 import { ERROR_CODES, isDateFormat, show } from '../values.ts';
 import { validName } from '../names.ts';
 import { safeLink } from '../tools.ts';
-import { cleanPaper, MARGINS, PAPERS, PX, zonesIn, type Margins, type SheetPaper } from '../paper.ts';
+import { cleanPaper, MARGINS, marginsOf, PAPERS, PX, zonesIn, type Margins, type PaperLogo, type SheetPaper } from '../paper.ts';
 
 export class XlsxError extends Error {}
 /** Takes away the marks Excel puts before newer functions and the names inside LET, and writes A1# and @ the way people type them. */
@@ -57,13 +57,13 @@ export async function importXlsx(bytes: Uint8Array, fileName = 'spreadsheet.xlsx
   let files: Record<string, Uint8Array>;
   try {
     let total = 0, entries = 0;
-    files = unzipSync(bytes, { filter: (f) => { total += f.originalSize; if (++entries > LIMIT_ENTRIES || total > LIMIT_BYTES) throw new XlsxError('This file is too large to open safely.'); return !/\.(bin|emf|wmf|vml)$/i.test(f.name) || /vbaProject/.test(f.name); } });
+    files = unzipSync(bytes, { filter: (f) => { total += f.originalSize; if (++entries > LIMIT_ENTRIES || total > LIMIT_BYTES) throw new XlsxError('This file is too large to open safely.'); return !/\.(bin|emf|wmf)$/i.test(f.name) || /vbaProject/.test(f.name); } });
   } catch (error) {
     if (error instanceof XlsxError) throw error;
     if (bytes[0] === 0xd0 && bytes[1] === 0xcf) throw new XlsxError('This is an older .xls file, or it is protected with a password. Open it in the program that made it, save it as .xlsx without a password, and try again.');
     throw new XlsxError('This is not an Excel spreadsheet, or it is damaged.');
   }
-  try { const reader = new Reader(files), out = reader.read(fileName.replace(/\.[^.]+$/, '').slice(0, 200) || 'Untitled spreadsheet'), assets = new Map<string, Uint8Array>(), ids = new Map<string, string>(); for (const p of out.workbook.sheets.flatMap((s) => s.pictures ?? [])) { let id = ids.get(p.asset); if (!id) { const b = files[p.asset]!; ids.set(p.asset, id = await sha256Hex(b)); assets.set(id, b); } p.asset = id; } return { ...out, assets }; } catch (error) {
+  try { const reader = new Reader(files), out = reader.read(fileName.replace(/\.[^.]+$/, '').slice(0, 200) || 'Untitled spreadsheet'), assets = new Map<string, Uint8Array>(), ids = new Map<string, string>(); for (const p of out.workbook.sheets.flatMap((s): { asset: string }[] => [...(s.pictures ?? []), ...(s.paper?.logo ? [s.paper.logo] : [])])) { let id = ids.get(p.asset); if (!id) { const b = files[p.asset]!; ids.set(p.asset, id = await sha256Hex(b)); assets.set(id, b); } p.asset = id; } return { ...out, assets }; } catch (error) {
     if (error instanceof XlsxError) throw error;
     throw new XlsxError('This spreadsheet could not be read. It may be damaged.', { cause: error });
   }
@@ -249,18 +249,29 @@ class Reader {
     this.conditions(root, sheet); this.validation(root, sheet); this.filter(child(root, 'autoFilter') ?? child(this.part(links.find((l) => l.type === 'table')?.target ?? ''), 'autoFilter'), sheet);
     for (const c of sheet.charts) { const q = parseRange(c.range); if (q && !c.sheet) { rows = Math.max(rows, q.r2 + 1); cols = Math.max(cols, q.c2 + 1); } }
     sheet.rows = Math.min(MAX_ROWS, Math.max(DEFAULT_ROWS, rows + 50)); sheet.cols = Math.min(MAX_COLS, Math.max(DEFAULT_COLS, cols + 2));
-    const paper = this.paper(root, sheet); if (paper) sheet.paper = paper;
+    const paper = this.paper(root, sheet, links); if (paper) sheet.paper = paper;
     return sheet;
   }
   /** How the sheet is printed. A file that says nothing about it gets what Baobab does by itself. */
-  private paper(root: El | undefined, sheet: Sheet): SheetPaper | undefined {
-    const setup = child(root, 'pageSetup'), a = setup?.attrs ?? {}, own = this.printed.get(sheet.name), edges = child(root, 'pageMargins')?.attrs, opts = child(root, 'printOptions')?.attrs ?? {}, hf = child(root, 'headerFooter'), fit = on(child(child(root, 'sheetPr'), 'pageSetUpPr')?.attrs.fitToPage), words = (n: string) => { const e = child(hf, n); if (!e) return undefined; const { zones, lost } = zonesIn(textOf(e)); if (lost) this.warn('paper'); return zones; };
+  private paper(root: El | undefined, sheet: Sheet, links: { id: string; target: string }[]): SheetPaper | undefined {
+    const shown: string[] = [], setup = child(root, 'pageSetup'), a = setup?.attrs ?? {}, own = this.printed.get(sheet.name), edges = child(root, 'pageMargins')?.attrs, opts = child(root, 'printOptions')?.attrs ?? {}, hf = child(root, 'headerFooter'), fit = on(child(child(root, 'sheetPr'), 'pageSetUpPr')?.attrs.fitToPage), words = (n: string) => { const e = child(hf, n); if (!e) return undefined; const { zones, lost, pictures } = zonesIn(textOf(e)); if (lost) this.warn('paper'); for (const at of pictures ?? []) shown.push(`${'LCR'[at]}${n.endsWith('Header') ? 'H' : 'F'}${n.startsWith('first') ? 'FIRST' : ''}`); return zones; };
     const stops = (n: string) => all(child(root, n), 'brk').filter((b) => on(b.attrs.man)).map((b) => Number(b.attrs.id)), size = ({ 1: 'Letter', 5: 'Legal', 8: 'A3', 9: 'A4', 11: 'A5' } as Record<string, keyof typeof PAPERS>)[a.paperSize ?? (setup ? '1' : '9')], mm = ['top', 'right', 'bottom', 'left'].map((k) => Number(edges?.[k]) * 25.4), margins = edges && mm.every(Number.isFinite) ? mm as Margins : undefined;
-    if (!size || on(hf?.attrs.differentFirst) || on(hf?.attrs.differentOddEven) || (fit && (Number(a.fitToWidth ?? 1) !== 1 || Number(a.fitToHeight ?? 1) > 1)) || a.pageOrder === 'overThenDown') this.warn('paper');
+    if (!size || on(hf?.attrs.differentOddEven) || (fit && Number(a.fitToWidth ?? 1) === 0) || a.pageOrder === 'overThenDown') this.warn('paper');
     // The way the paper lies is kept only when Baobab would not choose it anyway.
     const side = a.orientation === 'landscape', used = Math.max(-1, ...Object.keys(sheet.cells).map((k) => parseAddress(k)!.c)), wide = Math.max(Array.from({ length: used + 1 }, (_, i) => (sheet.colInfo[i]?.hidden ? 0 : sheet.colInfo[i]?.size ?? COL_WIDTH)).reduce((x, y) => x + y, 0), ...[...sheet.charts, ...(sheet.pictures ?? []), ...(sheet.shapes ?? [])].map((o) => o.x + o.w)), room = PAPERS[size ?? 'A4'][0] * PX - ((margins?.[1] ?? MARGINS.usual[1]) + (margins?.[3] ?? MARGINS.usual[3])) * PX, near = (m: Margins) => (['narrow', 'wide'] as const).find((k) => MARGINS[k].every((n, i) => Math.abs(n - m[i]!) < 0.02)) ?? m;
-    const page = fit && Number(a.fitToHeight ?? 1) === 1, out = cleanPaper({ ...own, size, margins: margins && near(margins), ...(setup ? { turn: a.orientation && a.orientation !== 'default' && (!fit || page || side !== wide > room + 1) ? (side ? 'side' : 'upright') : undefined, fit: page ? 'page' : fit ? undefined : 'none', scale: Number(a.scale ?? 100) } : {}), grid: on(opts.gridLines) ? 1 : undefined, heads: on(opts.headings) ? 1 : undefined, middle: on(opts.horizontalCentered) ? 1 : undefined, header: words('oddHeader'), footer: words('oddFooter'), rowBreaks: stops('rowBreaks'), colBreaks: stops('colBreaks') });
+    const header = words('oddHeader'), footer = words('oddFooter'), first = on(hf?.attrs.differentFirst), firstHeader = first ? words('firstHeader') : undefined, firstFooter = first ? words('firstFooter') : undefined, logo = this.hung(shown, first, links.find((l) => l.id === child(root, 'legacyDrawingHF')?.attrs.id)?.target), same = (x?: string[], y?: string[]) => (x ?? []).join('\n').trim() === (y ?? []).join('\n').trim();
+    const [across, down] = [Number(a.fitToWidth ?? 1), Number(a.fitToHeight ?? 1)], page = fit && across === 1 && down === 1, pages = fit && (across > 1 || down > 1), out = cleanPaper({ ...own, size, margins: margins && near(margins), ...(setup ? { turn: a.orientation && a.orientation !== 'default' && (!fit || page || side !== wide > room + 1) ? (side ? 'side' : 'upright') : undefined, fit: page ? 'page' : pages ? 'pages' : fit ? undefined : 'none', ...(pages ? { wide: across || 1, tall: down || undefined } : {}), scale: Number(a.scale ?? 100) } : {}), grid: on(opts.gridLines) ? 1 : undefined, heads: on(opts.headings) ? 1 : undefined, middle: on(opts.horizontalCentered) ? 1 : undefined, header, footer, ...(first && !(logo?.first && same(header, firstHeader) && same(footer, firstFooter)) ? { first: 1, firstHeader, firstFooter } : {}), rowBreaks: stops('rowBreaks'), colBreaks: stops('colBreaks') });
+    // Its name becomes a fingerprint later. The room Baobab gave it is no margin of the person's own.
+    if (logo) { out.logo = logo; for (const k of [undefined, 'narrow', 'wide'] as const) if (margins && marginsOf({ ...out, margins: k }).every((n, i) => Math.abs(n - margins[i]!) < 0.02)) { if (k) out.margins = k; else delete out.margins; break; } }
     return Object.keys(out).length ? out : undefined;
+  }
+  /** The picture of a header or footer. Its place is the name of its shape. */
+  private hung(shown: string[], first: boolean, path: string | undefined): PaperLogo | undefined {
+    if (!shown.length) return undefined; let root: El | undefined; try { root = path ? this.part(path) : undefined; } catch { /* Said below. */ }
+    const links = path && root ? this.links(path) : [], found = shown.flatMap((name) => { const v = all(root, 'shape').find((x) => x.attrs.id === name), size = (k: string) => { const m = new RegExp(`(?:^|;)\\s*${k}:\\s*([\\d.]+)(pt|in|mm|cm|px)?`).exec(v?.attrs.style ?? ''); return m ? Number(m[1]) * ({ in: 25.4, mm: 1, cm: 10, px: 25.4 / 96 }[m[2] ?? ''] ?? 25.4 / 72) : 0; }, asset = links.find((l) => l.id === child(v, 'imagedata')?.attrs.relid)?.target, bytes = asset ? this.files[asset] : undefined, h = size('height'), w = size('width'); return v && asset && bytes && imageType(bytes) && h && w ? [{ name, asset, h, w, alt: v.attrs.alt ?? '' }] : []; });
+    const l = found[0]; if (!l) { this.warn('paper'); return undefined; } const place = l.name.slice(0, 2), again = found.filter((x) => x.asset === l.asset && x.name.slice(0, 2) === place), everywhere = again.some((x) => x.name === place), h = Math.max(3, Math.min(72, l.h));
+    if (again.length < shown.length || (first && everywhere && again.length < 2) || h !== l.h) this.warn('paper');
+    return { asset: l.asset, h, r: l.w / l.h, at: 'LCR'.indexOf(place[0]!) as 0 | 1 | 2, ...(place[1] === 'F' ? { foot: 1 } : {}), ...(everywhere ? {} : { first: 1 }), ...(l.alt ? { alt: l.alt } : {}) };
   }
   private printed = new Map<string, { area?: string; rows?: string; cols?: string }>();
   private cell(c: El, p: { r: number; c: number }, shared: Map<string, { f: string; r: number; c: number }>, spread: Rect[]): Cell {
