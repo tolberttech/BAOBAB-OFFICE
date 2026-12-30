@@ -35,7 +35,7 @@ function keys(n: number, a: string | null = null, b: string | null = null): stri
 function itemMap(i: Item, k: string): Map {
   const m: Map = new Y.Map();
   m.set('k', k);
-  for (const [p, v] of Object.entries(i)) if (v !== undefined && !['id', 'text', 'cols', 'rows', 'joins', 'styles'].includes(p)) m.set(p, v);
+  for (const [p, v] of Object.entries(i)) if (v !== undefined && !['id', 'text', 'cols', 'rows', 'joins', 'styles', 'route'].includes(p)) m.set(p, v);
   if (i.kind === 'shape') { const f = new Y.XmlFragment(); writeText(f, i.text); m.set('text', f); }
   if (i.kind === 'table') {
     const cols: Map = new Y.Map(), rows: Map = new Y.Map(), cells: Map = new Y.Map(), cid = i.cols.map(newId), rid = i.rows.map(newId), ck = keys(cid.length), rk = keys(rid.length);
@@ -81,15 +81,16 @@ export class Deck {
   readonly doc: Y.Doc; readonly undoer: Y.UndoManager; version = 0;
   private slides: Map; private meta: Map; private cache = new globalThis.Map<string, Slide>(); private now: Presentation | null = null; private listeners = new Set<() => void>();
   private onSlides = (events: Y.YEvent<any>[]) => { for (const e of events) { const id = e.path[0]; if (typeof id === 'string') this.cache.delete(id); else for (const k of (e as Y.YMapEvent<any>).keysChanged ?? []) this.cache.delete(String(k)); } this.changed(); };
+  private onMeta = (e: Y.YMapEvent<any>) => { if (e.keysChanged.has('size')) this.cache.clear(); this.changed(); };
   private changed = () => { this.now = null; this.version++; for (const f of this.listeners) f(); };
 
   /** `typing` is the origin the text editor gives its changes, so that they can be undone here too. */
   constructor(doc: Y.Doc, typing: unknown[] = []) {
     this.doc = doc; this.slides = doc.getMap('slides'); this.meta = doc.getMap('meta');
-    this.slides.observeDeep(this.onSlides); this.meta.observe(this.changed);
+    this.slides.observeDeep(this.onSlides); this.meta.observe(this.onMeta);
     this.undoer = new Y.UndoManager([this.slides, this.meta], { trackedOrigins: new Set([LOCAL, ...typing]), captureTimeout: 500 });
   }
-  destroy() { this.slides.unobserveDeep(this.onSlides); this.meta.unobserve(this.changed); this.undoer.destroy(); this.listeners.clear(); }
+  destroy() { this.slides.unobserveDeep(this.onSlides); this.meta.unobserve(this.onMeta); this.undoer.destroy(); this.listeners.clear(); }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   /** One step for undo, whatever happens inside. */
   run<T>(f: () => T): T { this.undoer.stopCapturing(); return this.doc.transact(f, LOCAL); }
@@ -104,7 +105,7 @@ export class Deck {
       if (!s) {
         const raw: Record<string, unknown> = { id }; for (const [k, v] of m.entries()) if (!(v instanceof Y.AbstractType)) raw[k] = v;
         const notes = m.get('notes'), items = m.get('items');
-        s = { ...cleanSlide({ ...raw, items: [], notes: notes instanceof Y.Text ? notes.toString() : '', talk: Object.entries(raw).flatMap(([k, v]) => (k.startsWith('c:') && v && typeof v === 'object' ? [{ ...v, id: k.slice(2) }] : [])) }), items: settle(items instanceof Y.Map ? inOrder(items).slice(0, MAX_ITEMS).map(([i, x]) => (x instanceof Y.Map ? readItem(i, x) : null)).filter((x): x is Item => x !== null) : []) };
+        s = { ...cleanSlide({ ...raw, items: [], notes: notes instanceof Y.Text ? notes.toString() : '', talk: Object.entries(raw).flatMap(([k, v]) => (k.startsWith('c:') && v && typeof v === 'object' ? [{ ...v, id: k.slice(2) }] : [])) }), items: settle(items instanceof Y.Map ? inOrder(items).slice(0, MAX_ITEMS).map(([i, x]) => (x instanceof Y.Map ? readItem(i, x) : null)).filter((x): x is Item => x !== null) : [], cleanSize(this.meta.get('size'))) };
         if (pageOf(id)) s = cleanMaster(s); this.cache.set(id, s);
       }
       if (pageOf(id)) masters.push(s); else slides.push(s);
@@ -218,7 +219,7 @@ export class Deck {
     this.run(() => { this.change(slide, all); for (const x of more) this.change(x.slide, { [x.id]: x.part }); });
   }
   private change(slide: string, all: Record<string, object>) {
-    { for (const [id, part] of Object.entries(all)) { const m = this.item(slide, id); if (m) for (const [k, v] of Object.entries(part)) if (v === undefined || v === null || v === false) m.delete(k); else m.set(k, v); } }
+    { for (const [id, part] of Object.entries(all)) { const m = this.item(slide, id); if (m) for (const [k, v] of Object.entries(part)) if (v === undefined || v === null || v === false || k === 'route') m.delete(k); else m.set(k, v); } }
   }
   removeItems(slide: string, ids: string[]) { const items = this.items(slide); if (!items) return;
     // Lines that hung on something that goes keep the place they have now.

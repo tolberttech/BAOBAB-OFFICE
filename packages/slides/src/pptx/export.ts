@@ -162,10 +162,10 @@ const pictureXml = (i: Extract<Item, { kind: 'picture' }>, id: number, rel: stri
 function lineXml(i: LineItem, id: number, t: Theme, s: Slide, still = false): string {
   // LibreOffice would draw a line at a place of its own to the middle of the side. On paper nothing has to follow, so the line is only drawn.
   const hold = (tag: string, h: LineItem['from']) => { const k = h ? s.items.findIndex((x) => x.id === h.id) : -1, on = s.items[k]; return !h || !on ? '' : `<a:${tag} id="${k + 2}" idx="${on.kind === 'shape' && !on.path ? spotNumber(on.shape, h.side) : h.side}"/>`; }, held = still ? '' : `${hold('stCxn', i.from)}${hold('endCxn', i.to)}`;
-  const pen = stroke(i.line, i.lineW, t, i.dash, `${i.start ? '<a:headEnd type="triangle"/>' : ''}${i.end ? '<a:tailEnd type="triangle"/>' : ''}`), flat = lineOf(...ends(i)), path = still && drawnLine({ ...i, ...flat });
-  if (path) return `<p:sp><p:nvSpPr>${named(i, id, 'Line')}<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(flat)}${path}<a:noFill/>${pen}</p:spPr></p:sp>`;
-  const { box, preset } = connectorOf(i, ...ends(i), !!held);
-  return `<p:cxnSp><p:nvCxnSpPr>${named(i, id, 'Line')}${held ? `<p:cNvCxnSpPr>${held}</p:cNvCxnSpPr>` : '<p:cNvCxnSpPr/>'}<p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrm(box)}<a:prstGeom prst="${preset}"><a:avLst/></a:prstGeom>${pen}</p:spPr></p:cxnSp>`;
+  const pen = stroke(i.line, i.lineW, t, i.dash, `${i.start ? '<a:headEnd type="triangle"/>' : ''}${i.end ? '<a:tailEnd type="triangle"/>' : ''}`), flat = lineOf(...ends(i)), drawn = still && drawnLine({ ...i, ...flat, rot: undefined });
+  if (drawn) return `<p:sp><p:nvSpPr>${named(i, id, 'Line')}<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(drawn.box)}${drawn.path}<a:noFill/>${pen}</p:spPr></p:sp>`;
+  const { box, preset, adjust } = connectorOf(i, ...ends(i), !!held);
+  return `<p:cxnSp><p:nvCxnSpPr>${named(i, id, 'Line')}${held ? `<p:cNvCxnSpPr>${held}</p:cNvCxnSpPr>` : '<p:cNvCxnSpPr/>'}<p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrm(box)}<a:prstGeom prst="${preset}">${adjust ? `<a:avLst>${adjust}</a:avLst>` : '<a:avLst/>'}</a:prstGeom>${pen}</p:spPr></p:cxnSp>`;
 }
 
 // ---- Tables and charts -------------------------------------------------------------------------------------------------

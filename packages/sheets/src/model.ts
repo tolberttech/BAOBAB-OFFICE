@@ -26,7 +26,7 @@ export interface Cell { v?: Scalar; f?: string; c?: Scalar; s?: Style }
 export interface Line { size?: number; hidden?: 1; level?: number; s?: Style }
 
 import type { SheetPaper } from './paper.ts';
-import { cleanAt, cleanFont, dockAt, type Dock, facing, SHAPES, SIDES, spotOf, type Axes, type PictureLook, type Point, type ShapeName, type Side } from '@baobab/docs';
+import { axesOf, cleanAt, cleanFont, dockAt, type Dock, facing, roomAround, routeOf, wayOut, SHAPES, SIDES, spotOf, type Axes, type PictureLook, type Point, type ShapeName, type Side } from '@baobab/docs';
 import type { ChartKind, ChartLook } from './look.ts';
 export * from './look.ts';
 /** `range` is a place such as `A1:C9` on `sheet`. Position and size are in pixels on the sheet at 100%. */
@@ -59,7 +59,7 @@ export interface Shape {
   fill?: string; line?: string; /** Points. */ lineW?: number; color?: string; size?: number; font?: string; b?: 1; i?: 1; align?: 'center' | 'right'; v?: 'middle' | 'bottom'; /** Single words that look different. */ runs?: Runs;
   /** Degrees to the right, about the middle. */ turn?: number; shadow?: 1; dash?: 'dash' | 'dot';
   /** It is a line: across, straight down, or slanting down or up from the left. */ way?: Way; /** Arrow heads at its beginning and its end. */ start?: 1; end?: 1;
-  /** It is drawn from its other end: from the right, or from below. */ back?: 1; bend?: 'elbow' | 'curve'; /** Which way a free end with corners goes. */ axes?: Axes; /** The shapes its beginning and its end hang on. */ from?: Hold; to?: Hold;
+  /** It is drawn from its other end: from the right, or from below. */ back?: 1; bend?: 'elbow' | 'curve'; /** Which way a free end with corners goes. */ axes?: Axes; /** The shapes its beginning and its end hang on. */ from?: Hold; to?: Hold; /** One with corners goes around the other shapes too. */ around?: 1; /** Its corners when it goes around something. They are worked out, not kept. */ route?: Point[];
 }
 export interface Hold { id: string; /** 0 top, 1 left, 2 bottom, 3 right. */ side: Side; /** A place of its own on the outline, from 0 to 1 around it, instead of the middle of that side. */ at?: number }
 export const WAYS = ['flat', 'tall', 'down', 'up'] as const;
@@ -79,13 +79,18 @@ export function rodAt([ax, ay]: Point, [bx, by]: Point): Required<Omit<Rod, 'bac
 export const sideOf = (x: Omit<Shape, 'id'>, side: Side, at?: number): Point => spotOf({ x: x.x, y: x.y, w: x.w, h: x.h, rot: x.turn }, x.shape, side, at);
 /** Where a line that is dropped near the edge of a shape takes hold of it. */
 export const dockOn = (x: Omit<Shape, 'id'>, p: Point, pull: number): Dock | null => dockAt({ x: x.x, y: x.y, w: x.w, h: x.h, rot: x.turn }, x.shape, p, pull);
+/** The way of a line with corners, when the usual one would go through something. */
+function wayFor(x: Shape, at: [Point, Point], list: Shape[]): Point[] | null {
+  const end = (h: Hold | undefined) => { const on = h && list.find((y) => y.id === h.id), p = on && { x: on.x, y: on.y, w: on.w, h: on.h, rot: on.turn }; return h && p ? { box: roomAround(p), dir: wayOut(p, h.side) } : null; }, axes = axesOf({ ...x, w: Math.abs(at[1][0] - at[0][0]), h: Math.abs(at[1][1] - at[0][1]) });
+  return routeOf(at[0], at[1], end(x.from), end(x.to), axes, x.around ? list.filter((y) => !y.way && y.id !== x.from?.id && y.id !== x.to?.id && (y.fill || y.line)).map((y) => roomAround({ x: y.x, y: y.y, w: y.w, h: y.h, rot: y.turn })) : []);
+}
 /** Lines take their place from the shapes they hang on, so that they can never come loose. One whose shape is gone stays where it was. */
 export function settleShapes(list: Shape[]): Shape[] {
-  if (!list.some((x) => x.from || x.to)) return list; const by = new Map(list.map((x) => [x.id, x]));
+  if (!list.some((x) => x.from || x.to || x.route)) return list; const by = new Map(list.map((x) => [x.id, x]));
   return list.map((x) => {
-    if (!x.way || !(x.from || x.to)) return x; const at = rodEnds(x), out = { ...x }; let held = false;
+    if (!x.way) return x; if (!(x.from || x.to)) { if (!x.route) return x; const { route: _, ...loose } = x; return loose; } const at = rodEnds(x), out = { ...x }; delete out.route; let held = false;
     (['from', 'to'] as const).forEach((k, n) => { const on = x[k] && by.get(x[k].id); if (!on || on.way) delete out[k]; else { at[n] = sideOf(on, x[k]!.side, x[k]!.at); held = true; } });
-    if (!held) return out; const { back, ...place } = rodAt(...at); delete out.back; return { ...out, ...place, ...(back ? { back } : {}) };
+    if (!held) return out; const { back, ...place } = rodAt(...at); delete out.back; const route = out.bend === 'elbow' ? wayFor(out, at, list) : null; return { ...out, ...place, ...(back ? { back } : {}), ...(route ? { route } : {}) };
   });
 }
 /** What changes when one end of a line is hung on a shape, or let go with null: the sides that look at each other are chosen. */
@@ -107,7 +112,7 @@ export function cleanShape(raw: object): Omit<Shape, 'id'> {
     turn: ((Math.round(n(r.turn, 0, -3600, 3600)) % 360) + 360) % 360 || undefined, shadow: r.shadow === 1 ? 1 : undefined, dash: r.dash === 'dash' || r.dash === 'dot' ? r.dash : undefined, way: WAYS.find((k) => k === r.way), runs: r.cell ? undefined : cleanRuns(r.runs),
   };
   // A line has no filling and says nothing.
-  if (out.way) Object.assign(out, { shape: 'rect', text: '', runs: undefined, cell: undefined, box: undefined, fill: undefined, turn: undefined, line: out.line ?? '#1a202c', start: r.start === 1 ? 1 : undefined, end: r.end === 1 ? 1 : undefined, back: r.back === 1 ? 1 : undefined, bend: r.bend === 'elbow' || r.bend === 'curve' ? r.bend : undefined, axes: (r.bend === 'elbow' || r.bend === 'curve') && ['hh', 'vv', 'hv', 'vh'].includes(r.axes as string) ? r.axes : undefined, from: hold(r.from), to: hold(r.to) });
+  if (out.way) Object.assign(out, { shape: 'rect', text: '', runs: undefined, cell: undefined, box: undefined, fill: undefined, turn: undefined, line: out.line ?? '#1a202c', start: r.start === 1 ? 1 : undefined, end: r.end === 1 ? 1 : undefined, back: r.back === 1 ? 1 : undefined, bend: r.bend === 'elbow' || r.bend === 'curve' ? r.bend : undefined, axes: (r.bend === 'elbow' || r.bend === 'curve') && ['hh', 'vv', 'hv', 'vh'].includes(r.axes as string) ? r.axes : undefined, from: hold(r.from), to: hold(r.to), around: r.around === 1 && r.bend === 'elbow' ? 1 : undefined });
   for (const k of Object.keys(out) as (keyof typeof out)[]) if (out[k] === undefined) delete out[k]; return out;
 }
 

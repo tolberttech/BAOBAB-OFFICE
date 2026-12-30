@@ -265,8 +265,10 @@ class Reader {
       const preset = first((s) => child(child(s, 'spPr'), 'prstGeom'))?.attrs.prst ?? 'rect';
       if (c.name === 'cxnSp' || preset === 'line' || /^straightConnector/.test(preset)) {
         if (!ink) continue; const bent = bendOf(preset, box.rot), gd = findAll(child(pr, 'prstGeom') ?? pr!, 'gd'), [a, b] = ends(at);
-        if (bent && (bent.simpler || gd.some((g) => Math.abs(Number(g.attrs.fmla?.split(' ').pop()) - 50_000) > 4000))) this.warn('connectors');
-        const more2 = bent && { rot: undefined, flipH: undefined, flipV: undefined, ...lineOf(a, b), bend: bent.bend, axes: bent.axes }, about2 = child(child(c, 'nvCxnSpPr'), 'cNvCxnSpPr'), held = (n: string) => child(about2, n)?.attrs.id;
+        const hangs = !!findAll(c, 'stCxn').length || !!findAll(c, 'endCxn').length, own = bent && (bent.simpler || gd.some((g) => Math.abs(Number(g.attrs.fmla?.split(' ').pop()) - 50_000) > 4000));
+        // One that hangs on something finds its way again.
+        if (own && !(hangs && bent.bend === 'elbow')) this.warn('connectors');
+        const more2 = bent && { rot: undefined, flipH: undefined, flipV: undefined, ...lineOf(a, b), bend: bent.bend, axes: bent.axes, ...(own && hangs ? { around: 1 } : {}) }, about2 = child(child(c, 'nvCxnSpPr'), 'cNvCxnSpPr'), held = (n: string) => child(about2, n)?.attrs.id;
         this.held.set(at.id, [held('stCxn'), held('endCxn')]);
         const tip = (n: string) => { const t = child(ln, n)?.attrs.type; return t && t !== 'none' ? 1 as const : undefined; };
         out.push(cleanItem({ kind: 'line', ...at, ...more2, line: this.use(ink), lineW: Math.max(0.5, lineW), dash, start: tip('headEnd'), end: tip('tailEnd') })!); continue;

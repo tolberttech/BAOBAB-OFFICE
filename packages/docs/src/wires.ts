@@ -78,7 +78,7 @@ export function facing(a: Rect, b: Rect): [Side, Side] {
 /** Whether a line with corners leaves its start, and reaches its end, sideways (h) or upright (v). */
 export type Axes = 'hh' | 'vv' | 'hv' | 'vh';
 /** What decides how a line looks: `bend` is missing when it is straight. */
-export interface Wire { w: number; h: number; bend?: 'elbow' | 'curve'; axes?: Axes; from?: { side: Side }; to?: { side: Side }; start?: 1; end?: 1 }
+export interface Wire { w: number; h: number; bend?: 'elbow' | 'curve'; axes?: Axes; from?: { side: Side }; to?: { side: Side }; start?: 1; end?: 1; /** The corners of a way around something, in its own box (see route.ts). They may lie outside it. */ route?: Point[] }
 export function axesOf(i: Wire): Axes {
   const way = (s: Side | undefined) => (s === undefined ? undefined : s % 2 ? 'h' : 'v'), a = way(i.from?.side), b = way(i.to?.side);
   return a || b ? `${a ?? b!}${b ?? a!}` as Axes : i.axes ?? (i.w >= i.h ? 'hh' : 'vv');
@@ -86,6 +86,10 @@ export function axesOf(i: Wire): Axes {
 /** A line in its own box, from the top left to the bottom right: its path without the parts under the tips, and which way the tips look. */
 export function lineShape(i: Wire, tip: number): { d: string; start: [Point, Point]; end: [Point, Point]; reach: string } {
   const { w, h } = i, L = Math.hypot(w, h) || 1, axes = i.bend && w > 0.5 && h > 0.5 ? axesOf(i) : null, way = (c: string | undefined): Point => (!axes ? [w / L, h / L] : c === 'h' ? [1, 0] : [0, 1]), a = way(axes?.[0]), b = way(axes?.[1]);
+  if (i.bend === 'elbow' && i.route?.length) {
+    const pts: Point[] = [[0, 0], ...i.route, [w, h]], unit = (p: Point, q: Point): [Point, number] => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; return [[(q[0] - p[0]) / l, (q[1] - p[1]) / l], l]; }, [u, long] = unit(pts[0]!, pts[1]!), [v, last] = unit(pts.at(-2)!, pts.at(-1)!), path = (l: Point[]) => l.map((p, n) => `${n ? 'L' : 'M'}${p.map(near).join(' ')}`).join('');
+    const s = i.start ? Math.min(tip * 0.8, long) : 0, e = i.end ? Math.min(tip * 0.8, last) : 0; return { d: path([[u[0] * s, u[1] * s], ...i.route, [w - v[0] * e, h - v[1] * e]]), reach: path(pts), start: [[0, 0], [-u[0], -u[1]]], end: [[w, h], v] };
+  }
   const cut = (on: 1 | undefined) => (on ? tip * 0.8 : 0), p: Point = [a[0] * cut(i.start), a[1] * cut(i.start)], q: Point = [w - b[0] * cut(i.end), h - b[1] * cut(i.end)], n = (...v: number[]) => v.map(near).join(' ');
   let mid = '';
   if (axes && i.bend === 'elbow') mid = axes === 'hh' ? `L${n(w / 2, 0)}L${n(w / 2, h)}` : axes === 'vv' ? `L${n(0, h / 2)}L${n(w, h / 2)}` : axes === 'hv' ? `L${n(w, 0)}` : `L${n(0, h)}`;
@@ -98,18 +102,25 @@ const SPOTS: Partial<Record<ShapeName, number[]>> = { ellipse: [0, 2, 4, 6], tri
 export const spotNumber = (shape: ShapeName, side: Side) => SPOTS[shape]?.[side] ?? side;
 export const spotSide = (shape: ShapeName, n: number) => SIDES.find((s) => spotNumber(shape, s) === n);
 /** A line as Office keeps it. Office only knows lines with corners that start sideways; one that starts upright is such a line turned by a quarter. */
-export function connectorOf(i: Wire, [ax, ay]: Point, [bx, by]: Point, held: boolean): { box: Placed; preset: string } {
+export function connectorOf(i: Wire, [ax, ay]: Point, [bx, by]: Point, held: boolean): { box: Placed; preset: string; /** Where its corners are, when not in the middle. */ adjust: string } {
+  if (i.bend === 'elbow' && i.route?.length && i.route.length <= 4) {
+    // The way is told by parts of the width and height, so neither may be nothing.
+    const w = Math.max(0.1, Math.abs(bx - ax)), h = Math.max(0.1, Math.abs(by - ay)), up = Math.abs(i.route[0]![0]) < 0.01 && Math.abs(i.route[0]![1]) >= 0.01, mx = (ax + bx) / 2, my = (ay + by) / 2, flat = { x: mx - w / 2, y: my - h / 2, w, h, flipH: bx < ax ? 1 as const : undefined, flipV: by < ay ? 1 as const : undefined };
+    const adjust = i.route.slice(0, -1).map((p, n) => { const y = (n % 2 === 0) === up; return `<a:gd name="adj${n + 1}" fmla="val ${Math.round((y ? p[1] / h : p[0] / w) * 100_000)}"/>`; }).join('');
+    return { box: up ? { x: mx - h / 2, y: my - w / 2, w: h, h: w, rot: 90, flipH: by < ay ? 1 : undefined, flipV: bx >= ax ? 1 : undefined } : flat, preset: `bentConnector${i.route.length + 1}`, adjust };
+  }
   const axes = i.bend && axesOf(i), box = axes && axes[0] === 'v' ? { x: (ax + bx) / 2 - Math.abs(by - ay) / 2, y: (ay + by) / 2 - Math.abs(bx - ax) / 2, w: Math.abs(by - ay), h: Math.abs(bx - ax), rot: 90, flipH: by < ay ? 1 as const : undefined, flipV: bx > ax ? 1 as const : undefined } : lineOf([ax, ay], [bx, by]);
-  return { box, preset: axes ? `${i.bend === 'curve' ? 'curved' : 'bent'}Connector${axes[0] === axes[1] ? 3 : 2}` : held ? 'straightConnector1' : 'line' };
+  return { box, adjust: '', preset: axes ? `${i.bend === 'curve' ? 'curved' : 'bent'}Connector${axes[0] === axes[1] ? 3 : 2}` : held ? 'straightConnector1' : 'line' };
 }
 /** What the name of a line from Office says. `simpler` when it has more corners than Baobab draws. */
 export function bendOf(preset: string, turn: number): { bend: 'elbow' | 'curve'; axes: Axes; simpler: boolean } | null {
   const m = /^(bent|curved)Connector(\d)/.exec(preset), up = Math.round(turn / 90) % 2 !== 0, n = Number(m?.[2]);
   return m && { bend: m[1] === 'bent' ? 'elbow' : 'curve', axes: n % 2 ? (up ? 'vv' : 'hh') : up ? 'vh' : 'hv', simpler: n > 3 };
 }
-/** For paper: a line with corners as a drawn path in its own box. LibreOffice loses the way of one that hangs on nothing. `null` for a straight one. */
-export function drawnLine(i: Wire): string | null {
-  if (!i.bend || i.w <= 0.5 || i.h <= 0.5) return null; const e = (v: string) => Math.round(Number(v) * 9525);
-  const parts = [...lineShape(i, 0).reach.matchAll(/([MLC])([^MLC]+)/g)].map(([, c, v]) => { const n = v!.trim().split(/\s+/), pts = n.flatMap((x, k) => (k % 2 ? [] : [`<a:pt x="${e(x)}" y="${e(n[k + 1]!)}"/>`])).join(''), tag = { M: 'moveTo', L: 'lnTo', C: 'cubicBezTo' }[c as 'M']; return `<a:${tag}>${pts}</a:${tag}>`; });
-  return `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="${e(String(i.w))}" h="${e(String(i.h))}" fill="none">${parts.join('')}</a:path></a:pathLst></a:custGeom>`;
+/** For paper: a line with corners as a drawn path, and the box around all of it. LibreOffice loses the way of one that hangs on nothing. `null` for a straight one. */
+export function drawnLine(i: Wire & Placed): { box: Rect; path: string } | null {
+  if (!i.bend || (!i.route?.length && (i.w <= 0.5 || i.h <= 0.5))) return null; const all: Point[] = [];
+  const parts = [...lineShape(i, 0).reach.matchAll(/([MLC])([^MLC]+)/g)].map(([, c, v]) => { const n = v!.trim().split(/\s+/).map(Number), pts = n.flatMap((x, k): Point[] => (k % 2 ? [] : [[i.flipH ? i.x + i.w - x : i.x + x, i.flipV ? i.y + i.h - n[k + 1]! : i.y + n[k + 1]!]])); all.push(...pts); return { tag: { M: 'moveTo', L: 'lnTo', C: 'cubicBezTo' }[c as 'M'], pts }; });
+  const [x, y] = [0, 1].map((k) => Math.min(...all.map((p) => p[k]!))) as Point, w = Math.max(1, ...all.map((p) => p[0] - x)), h = Math.max(1, ...all.map((p) => p[1] - y)), e = (v: number) => Math.round(v * 9525);
+  return { box: { x, y, w, h }, path: `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="${e(w)}" h="${e(h)}" fill="none">${parts.map(({ tag, pts }) => `<a:${tag}>${pts.map((p) => `<a:pt x="${e(p[0] - x)}" y="${e(p[1] - y)}"/>`).join('')}</a:${tag}>`).join('')}</a:path></a:pathLst></a:custGeom>` };
 }

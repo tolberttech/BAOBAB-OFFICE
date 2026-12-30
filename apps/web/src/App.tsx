@@ -7,8 +7,6 @@ import { Reminders } from './calendar/Soon.tsx';
 import './forms/waiting.ts';
 import { calendarStore, endCalendar, here } from './calendar/store.ts';
 import { clock } from './calendar/say.ts';
-import { CommandPalette } from './CommandPalette.tsx';
-import { Home } from './Home.tsx';
 import { t } from './i18n.ts';
 import { pendingCount, useOwner, wipe } from './local.ts';
 import { sendAll, startOutbox } from './outbox.ts';
@@ -22,6 +20,11 @@ import { Button, Dialog, Field, Toasts } from './ui/kit.tsx';
 
 /** Not needed by anybody who signs in, so they come when they are opened. */
 const Settings = lazy(() => import('./Settings.tsx').then((m) => ({ default: m.Settings }))), MfaSetup = lazy(() => import('./Settings.tsx').then((m) => ({ default: m.MfaSetup })));
+// Who signs in, fills in a form or opens a link that was shared does not need these. They are fetched as soon as somebody is signed in.
+const fetchHome = () => import('./Home.tsx'), fetchPalette = () => import('./CommandPalette.tsx').then((m) => { ready = m.CommandPalette; return m; });
+/** The command window when it is there already. It opens at once then, so that no letter is lost of somebody who goes on typing. */
+let ready: typeof import('./CommandPalette.tsx').CommandPalette | undefined;
+const Home = lazy(() => fetchHome().then((m) => ({ default: m.Home }))), LatePalette = lazy(() => fetchPalette().then((m) => ({ default: m.CommandPalette })));
 const Shortcuts = lazy(() => import('./Shortcuts.tsx'));
 const Writer = lazy(() => import('./Writer.tsx'));
 const Sheets = lazy(() => import('./sheets/Sheets.tsx'));
@@ -79,7 +82,7 @@ function Office({ path }: { path: string }) {
   useEffect(() => { if (!id) { endCalendar(); endTeams(); return; } void checkNotices(); const store = teamStore({ id, name: name ?? '' }); store.onNews = (m, c) => tellNews(store, m, c); store.onAnswered = (file, title) => { if (document.visibilityState !== 'visible' || !document.hasFocus()) tell('forms', t('New answers'), { body: title, tag: file, data: { path: `/q/${file}` } }, t('New answers to a form')); }; store.onRing = (call, c) => tellCall(store, call, c); calendarStore({ id, name: name ?? '' }, store).onRemind = ({ id: tag, what: w }) => { if (document.visibilityState !== 'visible' || !document.hasFocus()) tell('events', w.title || t('Event'), { body: [w.allDay ? '' : clock(localTime(w.from, here)), w.place].filter(Boolean).join(', '), tag, data: { path: `/calendar/${w.event.id}` } }, t('A reminder')); }; let last = -1; return store.subscribe(() => { if (store.unread !== last) badge(last = store.unread); }); }, [id, name]);
   // From the icon of the installed app: something new at once.
   useEffect(() => { const make = user && !user.needs && /^\/new\/(document|spreadsheet|presentation|form|plan|notebook)$/.exec(path)?.[1]; if (!make || location.pathname !== path) return; go('/', true); void ({ document: newDocument, spreadsheet: newSpreadsheet, presentation: newPresentation, form: newForm, plan: newPlan, notebook: newNotebook } as Record<string, (u: User) => Promise<void>>)[make]!(user); }, [path, user]);
-  useEffect(() => { if (id) { askOlder(); startOutbox(); void sendAll(); /* Work kept here should outlast a full disk. The browser decides. */ void navigator.storage?.persist?.().catch(() => {}); } }, [id]);
+  useEffect(() => { if (id) { void fetchHome().catch(() => {}); void fetchPalette().catch(() => {}); askOlder(); startOutbox(); void sendAll(); /* Work kept here should outlast a full disk. The browser decides. */ void navigator.storage?.persist?.().catch(() => {}); } }, [id]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); } if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === '/' || e.key === '?')) { e.preventDefault(); setKeys((k) => !k); } };
     const show = () => setKeys(true); addEventListener('keydown', key); addEventListener('baobab-keys', show);
@@ -99,7 +102,7 @@ function Office({ path }: { path: string }) {
   if (!checked) return <div className="splash" aria-busy="true"><img src="/icon.svg" alt="Baobab Office" width="72" /></div>;
   if (!user) return <>{invite ? <Invited token={invite} onUser={setUser} /> : <AuthScreen onUser={setUser} />}<Toasts /></>;
   if (user.needs) return <><First user={user} again={again} onSignOut={leave} /><Toasts /></>;
-  const [, kind, doc, speaker] = /^\/([dspfq])\/([0-9a-f-]{36})(\/speaker)?$/.exec(path) ?? [], [, book, leaf] = /^\/n\/([0-9a-f-]{36})(?:\/([\w.~-]{1,64}))?$/.exec(path) ?? [], [, plan, task] = /^\/t\/([0-9a-f-]{36})(?:\/([\w.~-]{1,64}))?$/.exec(path) ?? [];
+  const Palette = ready ?? LatePalette, [, kind, doc, speaker] = /^\/([dspfq])\/([0-9a-f-]{36})(\/speaker)?$/.exec(path) ?? [], [, book, leaf] = /^\/n\/([0-9a-f-]{36})(?:\/([\w.~-]{1,64}))?$/.exec(path) ?? [], [, plan, task] = /^\/t\/([0-9a-f-]{36})(?:\/([\w.~-]{1,64}))?$/.exec(path) ?? [];
   return (
     <>
       <div className="under"><Suspense fallback={<div className="splash" aria-busy="true"><img src="/icon.svg" alt={t('Opening')} width="72" /></div>}>
@@ -107,7 +110,7 @@ function Office({ path }: { path: string }) {
       </Suspense></div>
       {!speaker && <><CallHere store={teamStore(user)} /><Reminders store={calendarStore(user, teamStore(user))} teams={teamStore(user)} /></>}
       <Arrivals user={user} path={path} />
-      {palette && <CommandPalette user={user} onClose={() => setPalette(false)} onSignOut={signOut} onKeys={() => setKeys(true)} />}
+      {palette && <Suspense><Palette user={user} onClose={() => setPalette(false)} onSignOut={signOut} onKeys={() => setKeys(true)} /></Suspense>}
       {keys && <Suspense><Shortcuts kind={path.split('/')[1] ?? ''} onClose={() => setKeys(false)} /></Suspense>}
       {leaving > 0 && (
         <Dialog title={t('Some work is only on this device')} onClose={() => setLeaving(0)}>
