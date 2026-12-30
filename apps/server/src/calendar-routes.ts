@@ -61,6 +61,8 @@ export function calendarRoutes(app: FastifyInstance, o: { me: (r: FastifyRequest
   app.put('/api/rooms/:id', async (r) => { const { user } = await me(r), b = z.object({ name: name.min(1, 'Give it a name.'), kind: z.enum(['room', 'thing']), place: z.string().trim().max(200).default(''), seats: z.number().int().min(1).max(100_000).nullable().default(null), note: z.string().trim().max(500).default('') }).parse(r.body); write(user.id); for (const c of await o.rooms.set(user, at(r, 'id'), b)) await tell(c); hub.tell([user.id], { t: 'calendar' }); return { ok: true }; });
   app.delete('/api/rooms/:id', async (r) => { const { user } = await me(r); write(user.id); for (const c of await o.rooms.remove(user, at(r, 'id'))) await tell(c); hub.tell([user.id], { t: 'calendar' }); return { ok: true }; });
 
+  app.post('/api/rooms/:id/end', async (r) => { const { user } = await me(r), b = z.object({ event: id, day: stamp.nullable().default(null), why: z.string().trim().max(200).default('') }).parse(r.body); write(user.id); const done = await o.rooms.end(user, at(r, 'id'), b.event, b.day, b.why); await tell(done.calendar, b.event); hub.tell([user.id], { t: 'calendar' }); if (done.person && done.person !== user.id) notices.bookingEnded(done.person, user.name, done.room, b.why, done.event); return { ok: true }; });
+
   // Read by programs that cannot sign in. The address itself is the secret.
   app.get('/api/ics/:file', async (r, reply) => { limiter.hit(`ics:${r.ip}`, 300, 600); const m = /^([\w-]{20,100})\.ics$/.exec((r.params as { file: string }).file); if (!m) throw notFound(); return reply.header('Content-Type', 'text/calendar; charset=utf-8').header('Cache-Control', 'private, max-age=300').send(await calendars.published(m[1]!)); });
 }

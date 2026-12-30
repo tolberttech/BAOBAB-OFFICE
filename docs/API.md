@@ -154,6 +154,7 @@ They belong to an organisation. An event takes them with `rooms`, a list of ids,
 | `GET /rooms` | → `{ rooms: [{ id, name, kind: room or thing, place, seats, note }] }` |
 | `GET /rooms/times?from=&to=` | At most 8 days, in milliseconds → each room with `taken: [{ from, to, who, mine }]`. Never with what for. |
 | `POST /rooms/free` | The time of an event as above, with `not`, an event that does not count → each room with `days`, `missing` and `who` has it first |
+| `POST /rooms/:id/end` | `{ event, day, why }`: ends a booking on one day of a repeating event (its start), or without `day` altogether → administrators, who get `event` and `key` with `GET /rooms/times`. The person gets a notice, and the room in the event has `ended: { by, why, days }`; `days` is empty when it is all of them. |
 | `PUT`, `DELETE /rooms/:id` | `{ name, kind, place, seats, note }` → administrators |
 
 ## When people are busy
