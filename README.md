@@ -18,7 +18,7 @@ What works today:
 - Mail merge from Excel, CSV or a Baobab spreadsheet, also as labels and envelopes; citations and bibliography in five styles, with BibTeX; columns; symbols and African letters.
 - Drive: folders, any kind of file, uploads that continue after a broken connection, previews, search by the words inside PDF, Office and text files, moving and downloading many at once, versions, a trash that gives everything back.
 - Links that open a file or folder for people without an account, with a password and a last day if you want.
-- PDF tools on the device: sign, write, draw, mark, add notes, fill in forms, turn, reorder, take out and add pages, join PDFs and photos into one, black out words for good, and read the words in scans in eight languages.
+- PDF tools on the device: make a document you can edit out of a PDF, with its headings, lists, columns, tables and pictures, sign, write, draw, mark, add notes, fill in forms, turn, reorder, take out and add pages, join PDFs and photos into one, black out words for good, and read the words in scans in eight languages.
 - One window for everything (Ctrl+K): files by any word in them, chats, new files, and in an open file every tool, also those inside the menus, found by typing what you want to do, also by the name it has in other office programs.
 - Offline: open the app, work, and create files without a connection. Changes merge when it returns, including when two people changed the same file.
 - Sharing with named people as viewer or editor, and working together live.

@@ -6,8 +6,8 @@ declare const __PDF_PARTS__: string;
 GlobalWorkerOptions.workerSrc = worker;
 export type { PDFDocumentProxy, PDFPageProxy };
 /** `ask` is called for a protected file, again with true when the password was wrong. */
-export function openPdf(bytes: Uint8Array, ask: (wrong: boolean) => Promise<string | null>): Promise<PDFDocumentProxy> {
-  const task = getDocument({ data: bytes.slice(), enableXfa: false, useWasm: false, wasmUrl: `${__PDF_PARTS__}wasm/`, standardFontDataUrl: `${__PDF_PARTS__}standard_fonts/`, cMapUrl: `${__PDF_PARTS__}cmaps/`, verbosity: 0 });
+export function openPdf(bytes: Uint8Array, ask: (wrong: boolean) => Promise<string | null>, /** Also what the fonts are called. */ fonts = false): Promise<PDFDocumentProxy> {
+  const task = getDocument({ data: bytes.slice(), enableXfa: false, useWasm: false, wasmUrl: `${__PDF_PARTS__}wasm/`, standardFontDataUrl: `${__PDF_PARTS__}standard_fonts/`, cMapUrl: `${__PDF_PARTS__}cmaps/`, verbosity: 0, fontExtraProperties: fonts });
   task.onPassword = (answer: (s: string) => void, reason: number) => { void ask(reason === PasswordResponses.INCORRECT_PASSWORD).then((p) => { if (p === null) void task.destroy(); else answer(p); }); };
   return task.promise;
 }

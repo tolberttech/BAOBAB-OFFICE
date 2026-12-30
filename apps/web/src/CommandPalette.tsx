@@ -77,7 +77,7 @@ export function CommandPalette({ user, onClose, onSignOut, onKeys }: { onKeys: (
     { id: 'new-deck', icon: <Presentation />, label: t('New blank presentation'), run: () => newPresentation(user) },
     { id: 'new-form', icon: <ListChecks />, label: t('New blank form'), run: () => newForm(user) },
     { id: 'new-plan', icon: <SquareKanban />, label: t('New blank plan'), run: () => newPlan(user) },
-    { id: 'import', icon: <Upload />, label: t('Open a Word, Excel, PowerPoint or CSV file from this device'), run: () => importPicked(user) },
+    { id: 'import', icon: <Upload />, label: t('Open a Word, Excel, PowerPoint, PDF or CSV file from this device'), run: () => importPicked(user) },
     ...TEMPLATES.map((x) => ({ id: x.id, icon: <FilePlus2 />, label: t('New: {name}', { name: t(x.name) }), run: () => newDocument(user, x.id) })),
     ...SHEET_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => ({ id: `sheet-${x.id}`, icon: <FileSpreadsheet />, label: t('New: {name}', { name: t(x.name) }), run: () => newSpreadsheet(user, x.id) })),
     ...SLIDE_TEMPLATES.filter((x) => x.id !== 'blank').map((x) => ({ id: `deck-${x.id}`, icon: <Presentation />, label: t('New: {name}', { name: t(x.name) }), run: () => newPresentation(user, x.id) })),

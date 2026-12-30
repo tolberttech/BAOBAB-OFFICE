@@ -1,5 +1,5 @@
 /** An uploaded file: looking at it, its versions, and for PDF files also changing them. */
-import { ArrowLeft, Cloud, CloudOff, Download, FileUp, HardDriveDownload, History, Pencil, RotateCcw, ScanText, Star, UserPlus } from 'lucide-react';
+import { ArrowLeft, Cloud, CloudOff, Download, FileText, FileUp, HardDriveDownload, History, Pencil, RotateCcw, ScanText, Star, UserPlus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { pickFile, isOffice } from './actions.ts';
 import { api, ApiError, messageOf, type FileInfo, type User } from './api.ts';
@@ -43,6 +43,7 @@ export default function Viewer({ file, user }: { file: string; user: User }) {
         <IconButton label={info.starred ? t('Remove star') : t('Star')} active={info.starred} className="star" onClick={() => void run(() => patchFile(file, { starred: !info.starred }))}><Star /></IconButton>
         <span className="saved" role="status" data-state={dirty ? 'saving' : away || !online ? 'offline' : 'saved'}>{dirty || away || !online ? <CloudOff /> : <Cloud />}<span>{dirty ? t('Not saved yet') : away ? (moving.state === 'failed' ? t(moving.message ?? '') : online ? t('Sending…') : t('Offline. Saved on this device')) : online ? t('Saved') : t('Offline')}</span></span><span className="space" />
         {isOffice(name) && <Button look="gold" icon={<Pencil />} onClick={() => void openUploaded(user, info).catch(fail)}>{t('Open to edit')}</Button>}
+        {lookOf(name) === 'pdf' && <Button look="gold" icon={<FileText />} title={t('Makes a new document whose words you can change. The PDF stays as it is.')} onClick={() => (dirty ? toast(t('Save your changes to the PDF first.')) : void openUploaded(user, info).catch(fail))}>{t('Edit as a document')}</Button>}
         {lookOf(name) === 'picture' && <IconButton label={t('Words in this picture')} onClick={() => setWords(true)}><ScanText /></IconButton>}<IconButton label={t('Keep on this device')} active={kept} onClick={() => void run(() => keepHere(info, !kept), kept ? t('No longer kept on this device.') : t('Kept on this device. It opens without a connection.'))}><HardDriveDownload /></IconButton><IconButton label={t('Versions')} active={panel} onClick={() => setPanel(!panel)}><History /></IconButton><IconButton label={t('Download')} onClick={() => void save()}><Download /></IconButton><Button look="primary" icon={<UserPlus />} onClick={() => setShare(true)}>{t('Share')}</Button></header>
       {!edit && <ReadingNotice info={info} />}
       <div className="viewer-body"><main><Shown key={source.key} name={name} size={info.size ?? 0} url={`/api/files/${file}/content?show`} here={source.here} load={() => contentOf(info)} onDownload={() => void save()}

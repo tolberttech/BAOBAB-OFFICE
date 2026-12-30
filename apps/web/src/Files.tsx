@@ -2,7 +2,7 @@
 import { ArrowDown, ChevronRight, CloudOff, Copy, Files as Files2, Download, Ellipsis, ExternalLink, File as FileIcon, FileArchive, FileImage, FileMusic, FileSpreadsheet, FileText, FileVideo, Folder as FolderIcon, FolderInput, FolderPlus, FolderSymlink, HardDriveDownload, LayoutGrid, Link, List, ListChecks, NotebookText, SquareKanban, LogOut, Pencil, Presentation, RotateCcw, Star, Trash2, Upload, UserPlus, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, lazy, Suspense } from 'react';
 import { api, ApiError, messageOf, pathOf, type FileInfo, type Folder, type User, type View } from './api.ts';
-import { importFile, isOffice } from './actions.ts';
+import { canEdit, importFile, isOffice } from './actions.ts';
 import { contentOf, createFolder, keepHere, known, lookOf, patchFile, patchFolder, pickFiles, refreshFolders, removeFile, renameFile, renewKept, upload, type Listing } from './drive.ts';
 import { size, t, when } from './i18n.ts';
 import { forget, keepInfo, local } from './local.ts';
@@ -113,7 +113,7 @@ export function Files({ user, view, at, label, empty, icon, listing }: { user: U
     if (view === 'trash') return <><MenuItem icon={<RotateCcw />} onClick={() => act(() => patch([x], { trashed: false }), t('Restored.'))}>{t('Restore')}</MenuItem><MenuItem icon={<Trash2 />} onClick={() => setDoing({ what: 'delete', things: [x] })}>{t('Delete for ever')}</MenuItem></>;
     return <>
       <MenuItem icon={<ExternalLink />} onClick={() => window.open(x.folder ? folderPath(x.folder.id) : pathOf(x.file), '_blank')}>{t('Open in a new tab')}</MenuItem>
-      {x.file?.kind === 'file' && isOffice(x.file.name ?? x.file.title) && <MenuItem icon={<FileText />} onClick={() => act(() => openUploaded(user, x.file!))}>{t('Open to edit')}</MenuItem>}
+      {x.file?.kind === 'file' && canEdit(x.file.name ?? x.file.title) && <MenuItem icon={<FileText />} onClick={() => act(() => openUploaded(user, x.file!))}>{t(isOffice(x.file.name ?? x.file.title) ? 'Open to edit' : 'Edit as a document')}</MenuItem>}
       <MenuItem icon={<UserPlus />} onClick={() => setDoing({ what: 'share', thing: x })}>{t('Share')}</MenuItem>
       <hr />
       {role !== 'viewer' && <MenuItem icon={<Pencil />} hint="F2" onClick={() => setDoing({ what: 'rename', thing: x })}>{t('Rename')}</MenuItem>}
