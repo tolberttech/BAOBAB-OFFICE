@@ -15,7 +15,7 @@ interface Seg { pieces: Piece[]; x0: number; x1: number; y: number; size: number
 interface Row { segs: Seg[]; y: number; size: number; x0: number; x1: number }
 interface Para { rows: Row[]; pieces: Piece[]; size: number; x0: number; x1: number; box: [number, number]; marker?: Marker; /** Ends with a line that fills its width, so it may go on. */ open: boolean; page: number }
 type Marker = { kind: 'bullet' | '1' | 'a' | 'A' | 'i' | 'I'; n: number; close: string; x: number };
-type Item = { para: Para } | { node: Node; page: number };
+type Item = { para: Para } | { node: Node; page: number; /** Where the columns of a table stand. */ cols?: [number, number][] };
 
 const median = (v: number[], at = 0.5) => { const s = [...v].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(s.length * at))]! : 0; };
 const textOf = (p: Piece[]) => p.map((x) => x.text).join('');
@@ -97,6 +97,21 @@ function headed(rows: Node[], borders: boolean): Node {
   if (rows.length > 1 && (first.content ?? []).filter((c) => bold(c.content ?? [])).length >= Math.max(1, (first.content ?? []).filter((c) => plain(c)).length) && !rows.slice(1).every((r) => bold(says(r)))) rows[0] = { ...first, content: (first.content ?? []).map((c) => ({ ...unbold(c), type: 'tableHeader' })) };
   return { type: 'table', attrs: { borders }, content: rows };
 }
+/** Whether a line that every page says again holds the headings of the columns under it. */
+const tops = (r: Row, next: Row) => r.segs.length > 1 && next.segs.length > 1 && next.y - r.y < (r.segs.length > 2 ? 4.2 : 2.2) * r.size && r.segs.filter((s) => next.segs.some((n) => s.x0 < n.x1 + 2 && s.x1 > n.x0 - 2)).length >= Math.max(2, Math.min(r.segs.length, next.segs.length) - 1);
+/** A table that goes on over the page is one, without the headings said again. False when these are two. */
+function onward(up: Item | undefined, it: Item): boolean {
+  if (!up || !('node' in up) || !('node' in it) || !up.cols || !it.cols || it.page <= up.page || it.page > up.page + 1 || up.node.attrs!.borders !== it.node.attrs!.borders) return false;
+  // Each column of the narrower part stands under one of the other: a page may have nothing in the last ones.
+  const a = up.cols, b = it.cols, [few, many] = a.length < b.length ? [a, b] : [b, a], place = few.map((c) => { const hit = many.flatMap((m, k) => (c[0] < m[1] + 2 && c[1] > m[0] - 2 ? [k] : [])); return hit.length === 1 ? hit[0]! : -1; }); if (few.length < 2 || many.length > few.length + 2 || place.includes(-1) || new Set(place).size < place.length) return false;
+  const top = up.node.content![0]!, next = it.node.content![0]!, says = (r: Node) => (r.content ?? []).map((c) => plain(c).replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n'), again = says(top) === says(next) && !!says(top), head = (r: Node) => r.content!.some((c) => c.type === 'tableHeader'); if (!again && head(next)) return false;
+  let first = up.node.content!, rest = it.node.content!.slice(again ? 1 : 0);
+  if (few.length < many.length) {
+    const short = few === a ? first : rest; if (short.some((r) => r.content!.length !== few.length)) return false; const wide = (few === a ? it : up).node.content!.find((r) => r.content!.length === many.length); if (!wide) return false;
+    const filled = short.map((r) => ({ ...r, content: many.map((_, k) => { const own = r.content![place.indexOf(k)]; return { type: own?.type ?? r.content![0]!.type, attrs: wide.content![k]!.attrs, content: own?.content ?? [{ type: 'paragraph' }] }; }) })); if (few === a) first = filled; else rest = filled;
+  } else { /* The widths are those of the first page. */ const as = first.find((r) => r.content!.length === a.length); if (as) rest = rest.map((r) => (r.content!.length === a.length ? { ...r, content: r.content!.map((c, k) => ({ ...c, attrs: { ...c.attrs, colwidth: as.content![k]!.attrs!.colwidth } })) } : r)); }
+  up.node = { ...up.node, content: [...first, ...rest] }; up.page = it.page; up.cols = many === a ? a.map((c, k) => { const o = b[place.indexOf(k)]; return o ? [Math.min(c[0], o[0]), Math.max(c[1], o[1])] : c; }) : b; return true;
+}
 const plain = (n: Node): string => n.text ?? (n.content ?? []).map(plain).join('');
 
 class Maker {
@@ -152,7 +167,7 @@ class Maker {
     const out: Item[] = [], wait = [...pictures].sort((a, b) => a.y - b.y); let text: Row[] = [];
     const flush = () => { out.push(...this.paras(text, box, page).map((para) => ({ para }))); text = []; }, show = (y: number) => { while (wait.length && wait[0]!.y < y) { flush(); out.push({ node: this.picture(wait.shift()!, box), page }); } };
     for (let i = 0; i < rows.length; i++) {
-      show(rows[i]!.y - rows[i]!.size); const n = this.loose(rows, i); if (n) { flush(); out.push({ node: this.looseTable(rows.slice(i, i + n), page), page }); i += n - 1; continue; } text.push(rows[i]!);
+      show(rows[i]!.y - rows[i]!.size); const n = this.loose(rows, i); if (n) { flush(); out.push({ node: this.looseTable(rows.slice(i, i + n), page), page, cols: this.columnsOf(rows.slice(i, i + n)) }); i += n - 1; continue; } text.push(rows[i]!);
     }
     flush(); show(Infinity); return out;
   }
@@ -196,7 +211,7 @@ class Maker {
     const pages = this.pages, N = pages.length;
     if (N < 2) { const r = rows[0]?.at(-1), m = r && r.segs.length === 1 && r.y > pages[0]!.h * 0.88 && /^1( ?\/ ?1)?$/.exec(textOf(r.segs[0]!.pieces).trim()); if (m) { const mid = (r.x0 + r.x1) / 2 / pages[0]!.w; rows[0]!.pop(); meta.pageNumbers = mid < 0.4 ? 'left' : mid > 0.6 ? 'right' : 'center'; meta.pageTotal = !!m[1]; } return; } const same = (r: Row) => textOf(r.segs.flatMap((s) => [...s.pieces, { text: '\t' } as Piece])).trim().replace(/\d+/g, '#').replace(/\s+/g, ' ');
     for (const low of [false, true]) for (let round = 0; round < 3; round++) {
-      const ends = rows.map((l, i) => { const r = low ? l.at(-1) : l[0]; if (!r || (low ? r.y < pages[i]!.h * 0.88 : r.y > pages[i]!.h * 0.12)) return null; const near = low ? l.at(-2) : l[1]; return near && Math.abs(near.y - r.y) < 1.55 * Math.max(near.size, r.size) && Math.abs(near.size - r.size) < 1 ? null : r; }), count = new Map<string, number>(); for (const r of ends) if (r) { const k = same(r); count.set(k, (count.get(k) ?? 0) + 1); }
+      const ends = rows.map((l, i) => { const r = low ? l.at(-1) : l[0]; if (!r || (low ? r.y < pages[i]!.h * 0.88 : r.y > pages[i]!.h * 0.12)) return null; const near = low ? l.at(-2) : l[1]; return near && !low && tops(r, near) || near && Math.abs(near.y - r.y) < 1.55 * Math.max(near.size, r.size) && Math.abs(near.size - r.size) < 1 ? null : r; }), count = new Map<string, number>(); for (const r of ends) if (r) { const k = same(r); count.set(k, (count.get(k) ?? 0) + 1); }
       const keys = [...count].filter(([, n]) => n >= 2 && n >= N * (N < 4 ? 0.6 : 0.4)).map(([k]) => k); if (!keys.length) break;
       ends.forEach((r, i) => { if (r && keys.includes(same(r))) rows[i]!.splice(rows[i]!.indexOf(r), 1); }); const i = ends.findIndex((r, n) => r && keys.includes(same(r)) && n > 0), at = i < 0 ? ends.findIndex((r) => r && keys.includes(same(r))) : i, r = ends[at]!, page = pages[at]!;
       const zones: [string, string, string] = ['', '', '']; for (const s of r.segs) { const mid = (s.x0 + s.x1) / 2 / page.w, k = r.segs.length > 1 ? (mid < 0.36 ? 0 : mid > 0.64 ? 2 : 1) : Math.abs(mid - 0.5) < 0.04 ? 1 : mid < 0.5 ? 0 : 2; zones[k] = `${zones[k]} ${textOf(s.pieces)}`.trim(); }
@@ -221,13 +236,13 @@ class Maker {
       const list = grids[i]!, loose = p.pictures.filter((q) => !list.some((g) => within(g, q.x + q.w / 2, q.y + q.h / 2))); let from = -Infinity;
       for (const g of [...list, null]) {
         const to = g ? g.y : Infinity, mine = rows[i]!.filter((r) => r.y > from && r.y <= to + 2); items.push(...this.flow(mine, loose.filter((q) => q.y + q.h / 2 > from && q.y + q.h / 2 <= to), places.get(sort(p))!, i));
-        if (g) { items.push({ node: this.ruledTable(g, p.pieces, p.pictures, i), page: i }); from = g.y + 2; }
+        if (g) { items.push({ node: this.ruledTable(g, p.pieces, p.pictures, i), page: i, cols: g.xs.slice(1).map((x, k) => [g.xs[k]! + 1, x - 1]) }); from = g.y + 2; }
       }
       // A page that ends early on purpose stays so.
       const next = rows[i + 1]?.[0], end = Math.max(0, ...rows[i]!.map((r) => r.y), ...list.map(foot), ...loose.map(foot)); if (next && end > 0 && end < p.h * 0.6 && i + 1 < this.pages.length) items.push({ node: { type: 'pageBreak' }, page: i });
     });
     // A paragraph that goes on over the page, or in the next column, is one again.
-    const whole: Item[] = []; for (const it of items) { const up = whole.at(-1); if (up && 'para' in up && 'para' in it && (up.para.page !== it.para.page || up.para.box !== it.para.box) && up.para.open && !it.para.marker && Math.abs(up.para.size - it.para.size) < 0.6 && Math.abs(it.para.rows[0]!.x0 - it.para.box[0]) < 4 && !!up.para.pieces.at(-1)!.bold === !!it.para.pieces[0]!.bold && goesOn(up.para, it.para)) { glue(up.para.pieces, it.para.pieces); up.para.rows.push(...it.para.rows); up.para.open = it.para.open; up.para.box = it.para.box; up.para.page = it.para.page; } else whole.push(it); }
+    const whole: Item[] = []; for (const it of items) { const up = whole.at(-1); if (onward(up, it)) continue; if (up && 'para' in up && 'para' in it && (up.para.page !== it.para.page || up.para.box !== it.para.box) && up.para.open && !it.para.marker && Math.abs(up.para.size - it.para.size) < 0.6 && Math.abs(it.para.rows[0]!.x0 - it.para.box[0]) < 4 && !!up.para.pieces.at(-1)!.bold === !!it.para.pieces[0]!.bold && goesOn(up.para, it.para)) { glue(up.para.pieces, it.para.pieces); up.para.rows.push(...it.para.rows); up.para.open = it.para.open; up.para.box = it.para.box; up.para.page = it.para.page; } else whole.push(it); }
     // The lines of a table of contents, with their dots, make place for one that keeps itself up to date.
     const dots = (x: Item | undefined) => !!x && 'para' in x && /[.…·_ ]{6,}\s*\d+\s*$/.test(textOf(x.para.pieces)) && /[.…]{4}/.test(textOf(x.para.pieces)); for (let i = 0; i < whole.length; i++) { let n = 0; while (dots(whole[i + n])) n++; if (n > 1) { const up = whole[i - 1], head = up && 'para' in up && up.para.rows.length === 1 && up.para.pieces.length < 6 && textOf(up.para.pieces).length < 40 ? 1 : 0; whole.splice(i - head, n + head, { node: { type: 'tableOfContents' }, page: 0 }); } }
     this.heads = steps(whole.flatMap((x) => ('para' in x && this.large(x.para) ? [x.para.size] : [])).map((s) => s * 10)).map((s) => s / 10).reverse().slice(0, 4);

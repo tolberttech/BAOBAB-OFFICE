@@ -2,6 +2,7 @@
 import { OPS } from 'pdfjs-dist';
 import { DEFAULT_META, sha256Hex, type Meta, type Node } from '@baobab/docs';
 import { figuresOf, outside, reflow, type Box, type Page } from '@baobab/docs/reflow';
+import { tablesWorkbook, type Workbook } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { readPage } from './pieces.ts';
 import { draw, openPdf, type PDFPageProxy } from './read.ts';
@@ -22,12 +23,25 @@ async function cut(page: PDFPageProxy, boxes: Box[], assets: Map<string, Uint8Ar
   canvas.width = canvas.height = 0; return out;
 }
 
+const SCAN = 'This PDF holds only pictures of its pages. Open it from your files and use “Read the words in scans” first.';
+async function opened(bytes: Uint8Array) { let locked = false; return openPdf(bytes, async () => { locked = true; return null; }, true).catch(() => { throw new Error(locked ? t('This PDF needs a password to open.') : t('This PDF is damaged and could not be opened.')); }); }
+
+/** Only the tables, each on a sheet of its own. */
+export async function tablesFrom(bytes: Uint8Array, title: string): Promise<{ workbook: Workbook; warnings: { code: string; message: string }[] }> {
+  const file = await opened(bytes);
+  try {
+    const pages: Page[] = []; for (let n = 1; n <= Math.min(file.numPages, MOST_PAGES); n++) pages.push((await readPage(await file.getPage(n), OPS)).page);
+    if (pages.every((p) => letters(p) < 10)) throw new Error(t(SCAN)); const workbook = tablesWorkbook(reflow(pages, title).doc, title, t('Table')); if (!workbook) throw new Error(t('No table was found in this PDF. “Edit as a document” takes all its words.'));
+    return { workbook, warnings: [{ code: 'pdf', message: 'Only the tables of the PDF are here, each on a sheet of its own. Where rows and columns stand was worked out from the places of the words, so compare the numbers with the PDF.' }, ...(file.numPages > MOST_PAGES ? [{ code: 'long', message: 'Only the first 500 pages were taken.' }] : [])] };
+  } finally { void file.loadingTask.destroy(); }
+}
+
 export async function documentFrom(bytes: Uint8Array, title: string): Promise<{ doc: Node; meta: Meta; assets: Map<string, Uint8Array>; warnings: { code: string; message: string }[] }> {
-  let locked = false; const file = await openPdf(bytes, async () => { locked = true; return null; }, true).catch(() => { throw new Error(locked ? t('This PDF needs a password to open.') : t('This PDF is damaged and could not be opened.')); }), assets = new Map<string, Uint8Array>(), warnings: { code: string; message: string }[] = [], warn = (code: string, message: string) => { if (!warnings.some((w) => w.code === code)) warnings.push({ code, message }); };
+  const file = await opened(bytes), assets = new Map<string, Uint8Array>(), warnings: { code: string; message: string }[] = [], warn = (code: string, message: string) => { if (!warnings.some((w) => w.code === code)) warnings.push({ code, message }); };
   try {
     const pages: Page[] = [], shots: Box[][] = []; let turned = false, bare = 0;
     for (let n = 1; n <= Math.min(file.numPages, MOST_PAGES); n++) { const r = await readPage(await file.getPage(n), OPS); pages.push(r.page); shots.push(joined(r.shots)); turned ||= r.turned; if (letters(r.page) < 10) bare++; }
-    if (bare === pages.length && shots.some((s) => s.length)) throw new Error(t('This PDF holds only pictures of its pages. Open it from your files and use “Read the words in scans” first.'));
+    if (bare === pages.length && shots.some((s) => s.length)) throw new Error(t(SCAN));
     warn('pdf', 'This document was made from a PDF, which only says where each word stands. Paragraphs, headings, lists and tables were worked out from that, and the colours of words did not come along. Look through it once.');
     // The same picture in the same place at the edge of the pages is a letterhead.
     const count = new Map<string, number>(), place = (b: Box) => [b.x, b.y, b.w, b.h].map(Math.round).join(), edge = (b: Box, p: Page) => b.y + b.h < p.h * 0.18 || b.y > p.h * 0.85; shots.forEach((s, i) => s.forEach((b) => { if (edge(b, pages[i]!)) count.set(place(b), (count.get(place(b)) ?? 0) + 1); }));

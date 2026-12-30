@@ -56,7 +56,7 @@ const OLDER = 'doc dot docm dotx dotm odt ott fodt rtf wps wpd xls xlt xltx xltm
 /** Some servers cannot; there such files are kept as they are. */
 export const askOlder = () => void api<{ older: boolean }>('GET', '/info').then((i) => { older = i.older; }).catch(() => {});
 export const IMPORTS = [...DIRECT, ...OLDER, 'pdf'].map((e) => `.${e}`).join(',');
-export async function importFile(user: User, file: File, folder = here) {
+export async function importFile(user: User, file: File, folder = here, /** Only the tables of a PDF. */ tables = false) {
   let opened = () => {};
   try {
     let type = endOf(file.name); const old = OLDER.includes(type);
@@ -65,6 +65,7 @@ export async function importFile(user: User, file: File, folder = here) {
     opened = toast(t('Opening {name}…', { name: file.name }), { stay: true });
     let bytes = new Uint8Array(await file.arrayBuffer()), name = file.name; if (old) { const made = await request('POST', `/newer?from=${type}`, new Blob([bytes])).catch((e) => { throw e instanceof ApiError && e.offline ? new Error(t('Files of older programs need a connection to be opened.')) : e; }); type = made.headers.get('content-type')!.includes('wordprocessing') ? 'docx' : made.headers.get('content-type')!.includes('spreadsheet') ? 'xlsx' : 'pptx'; bytes = new Uint8Array(await made.arrayBuffer()); name = name.replace(/\.[^.]+$/, `.${type}`); }
     const done = (id: string, path: string, warnings: { code: string; message: string }[]) => { if (old) warnings = [{ code: 'older', message: 'This file came from an older or another program and was turned into a new one first. Look through it once.' }, ...warnings]; if (warnings.length) importNotes.set(id, warnings); go(path); };
+    if (type === 'pdf' && tables) { const { tablesFrom } = await import('./pdf/words.ts'), { workbook, warnings } = await tablesFrom(bytes, name.replace(/\.pdf$/i, '')), id = await createSpreadsheet(workbook, { original: file, owner: user.name, folder }); return done(id, `/s/${id}`, warnings); }
     if (type === 'pdf') { const { documentFrom } = await import('./pdf/words.ts'), { warnings, assets, ...content } = await documentFrom(bytes, name.replace(/\.pdf$/i, '')), id = await createDocument(content, { assets, original: file, owner: user.name, folder }); return done(id, `/d/${id}`, warnings); }
     if (type === 'docx') {
       const { importDocx } = await import('@baobab/docs/docx'), { warnings, assets, ...content } = await importDocx(bytes, name, { chart: chartIn, diagram: diagramIn }), id = await createDocument(content, { assets, original: file, owner: user.name, folder });

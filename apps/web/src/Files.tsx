@@ -114,6 +114,7 @@ export function Files({ user, view, at, label, empty, icon, listing }: { user: U
     return <>
       <MenuItem icon={<ExternalLink />} onClick={() => window.open(x.folder ? folderPath(x.folder.id) : pathOf(x.file), '_blank')}>{t('Open in a new tab')}</MenuItem>
       {x.file?.kind === 'file' && canEdit(x.file.name ?? x.file.title) && <MenuItem icon={<FileText />} onClick={() => act(() => openUploaded(user, x.file!))}>{t(isOffice(x.file.name ?? x.file.title) ? 'Open to edit' : 'Edit as a document')}</MenuItem>}
+      {x.file?.kind === 'file' && /\.pdf$/i.test(x.file.name ?? x.file.title) && <MenuItem icon={<FileSpreadsheet />} onClick={() => act(() => openUploaded(user, x.file!, true))}>{t('Edit as a spreadsheet')}</MenuItem>}
       <MenuItem icon={<UserPlus />} onClick={() => setDoing({ what: 'share', thing: x })}>{t('Share')}</MenuItem>
       <hr />
       {role !== 'viewer' && <MenuItem icon={<Pencil />} hint="F2" onClick={() => setDoing({ what: 'rename', thing: x })}>{t('Rename')}</MenuItem>}
@@ -183,7 +184,8 @@ export function Files({ user, view, at, label, empty, icon, listing }: { user: U
 async function upright(blob: Blob): Promise<Uint8Array> { const map = await createImageBitmap(blob), s = Math.min(1, 2200 / Math.max(map.width, map.height)), c = document.createElement('canvas'); c.width = Math.round(map.width * s); c.height = Math.round(map.height * s); const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(map, 0, 0, c.width, c.height); return new Uint8Array(await (await new Promise<Blob>((ok) => c.toBlob((b) => ok(b!), 'image/jpeg', 0.88))).arrayBuffer()); }
 
 /** An uploaded Office file becomes a new Baobab file next to it. The upload stays as it is. */
-export async function openUploaded(user: User, f: FileInfo) { const blob = await contentOf(f); if (blob) await importFile(user, new File([blob], f.name ?? f.title), f.folder ?? null); }
+/** `tables`: only the tables of a PDF, as a spreadsheet. */
+export async function openUploaded(user: User, f: FileInfo, tables = false) { const blob = await contentOf(f); if (blob) await importFile(user, new File([blob], f.name ?? f.title), f.folder ?? null, tables); }
 
 function NameDialog({ title, value, button, onName, onClose }: { title: string; value: string; button: string; onName: (s: string) => void; onClose: () => void }) {
   // The ending says what kind of file it is, so only the part before it is marked.

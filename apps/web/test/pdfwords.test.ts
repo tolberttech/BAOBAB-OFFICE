@@ -10,6 +10,7 @@ import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { DEFAULT_META, type Node } from '@baobab/docs';
 import { exportDocx } from '@baobab/docs/docx';
 import { figuresOf, outside, reflow, type Page, type Piece } from '@baobab/docs/reflow';
+import { tablesWorkbook } from '@baobab/sheets';
 import { fontOf, readPage } from '../src/pdf/pieces.ts';
 
 const soffice = process.env.SOFFICE_PATH ?? ['/usr/bin/soffice', '/usr/bin/libreoffice'].find((p) => existsSync(p));
@@ -54,4 +55,12 @@ test('through LibreOffice: a document that became a PDF comes back with its stru
     const pdf = await getDocument({ data: new Uint8Array(readFileSync(join(dir, 'in.pdf'))), verbosity: 0, fontExtraProperties: true }).promise, pages: Page[] = []; for (let n = 1; n <= pdf.numPages; n++) pages.push((await readPage(await pdf.getPage(n), OPS)).page);
     const back = reflow(pages, 'x'); assert.ok(pdf.numPages > 1); assert.deepEqual(kinds(back.doc), kinds(doc)); assert.equal(said(back.doc), said(doc)); assert.deepEqual(all(back.doc, 'tableHeader').length, 3); assert.equal(back.doc.content![1]!.attrs!.textAlign, 'center'); assert.deepEqual([back.meta.header, back.meta.pageNumbers, back.meta.font, back.meta.fontSize], ['The valley', 'center', DEFAULT_META.font, DEFAULT_META.fontSize]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('a table over several pages is one, without its headings said again, also where a page has nothing in a column', () => {
+  const xs = [72, 170, 380, 540], row = (y: number, v: string[], more = {}) => v.flatMap((s, c) => (s ? [at(s, c < 2 ? xs[c]! : xs[c]! - s.length * 5, y, more)] : [])), head = (y: number) => row(y, ['Date', 'Details', 'Paid', 'Got'], { bold: true });
+  const sheet = (k: number, n: number, got: boolean) => page([at('Savanna Bank', 72, 40, { size: 14, w: 100 }), ...head(80), ...Array.from({ length: n }, (_, i) => row(100 + i * 16, [`${String(i + 1).padStart(2, '0')}/03/2026`, `Rent ${k}`, i % 2 && got ? '' : '1,250.50', i % 2 && got ? '(300.00)' : ''])).flat()]);
+  const { doc, meta } = reflow([sheet(1, 31, true), sheet(2, 31, true), sheet(3, 3, false)], 'x'), rows = all(doc, 'tableRow'); assert.equal(meta.header, 'Savanna Bank'); assert.equal(all(doc, 'table').length, 1); assert.equal(rows.length, 66); assert.ok(rows.every((r) => r.content!.length === 4)); assert.equal(rows.filter((r) => said(r).startsWith('Date')).length, 1);
+  const s = tablesWorkbook(doc, 'May')!.sheets[0]!; assert.deepEqual(['A1', 'A2', 'C2', 'D3', 'D2', 'B66', 'C66'].map((a) => s.cells[a]?.v), ['Date', 46082, 1250.5, -300, undefined, 'Rent 3', 1250.5]); assert.deepEqual([s.cells.A1!.s, s.cells.A2!.s!.nf, s.frozen.rows], [{ b: 1 }, 'dd/mm/yyyy', 1]);
+  // Two tables on two pages stay two when their headings differ.
+  const other = page([...row(80, ['Town', 'Shop', 'Rent', 'Size'], { bold: true }), ...row(96, ['Accra', 'Osu', '5', '7']), ...row(112, ['Lagos', 'Lekki', '6', '8'])]); assert.equal(all(reflow([sheet(1, 31, true), other], 'x').doc, 'table').length, 2);
 });

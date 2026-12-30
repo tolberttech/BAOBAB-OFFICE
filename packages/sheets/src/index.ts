@@ -14,6 +14,7 @@ export { fromSerial, nowSerial, serial, CURRENCIES, currencyFormat, dayFirst, is
 export { CHART_COLORS, chartData, ownColors, type ChartData } from './chart.ts';
 export { inputIn, inputOut, limitOut, numberSigns, said, setWriting, writing, type Writing } from './writing.ts';
 export { csvWorkbook, readCsv, writeCsv, writeTsv } from './csv.ts';
+export { tablesWorkbook } from './taken.ts';
 export { cleanTexts, formatted, TEXTS, writingAs, type Texts } from './texts.ts';
 export { typedText } from './text.ts';
 export { lookAt, lookRuns, movedRuns, PART_KEYS, partsOfText, partsOfWords, WORDS, type PartLook, type Runs } from './runs.ts';
