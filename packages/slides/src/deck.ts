@@ -4,6 +4,10 @@
  */
 import * as Y from 'yjs';
 import { cleanCell, type CellStyle, cleanItem, cleanMaster, cleanPresentation, cleanSize, cleanSlide, cleanTalk, cleanTheme, isOwn, MAX_OWN, type OwnLayout, joinAt, layoutBack, layoutItems, isEmptyText, MAX_COLS, MAX_ITEMS, MAX_ROWS, MAX_SLIDES, newId, newSlide, type Item, type Join, type Layout, type Para, type Presentation, type Said, type ShapeItem, type Slide, type TableItem, type Theme } from './model.ts';
+import type { Line } from './skins.ts';
+
+/** Which lines of an area are meant. */
+export type Edges = 'all' | 'outer' | 'inner' | 'top' | 'bottom' | 'left' | 'right';
 import { backed, following, layoutFrom, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, plainMaster, type MasterPage } from './masters.ts';
 import { loosen, settle } from './lines.ts';
 import { inOrder, readItem, writeText } from './text.ts';
@@ -258,6 +262,14 @@ export class Deck {
   styleCells(slide: string, id: string, [r1, c1, r2, c2]: Join, part: { [K in keyof CellStyle]?: CellStyle[K] | undefined }) {
     const m = this.item(slide, id); if (!m) return; const rid = inOrder(m.get('rows')).map(([x]) => x).slice(r1, r2 + 1), cid = inOrder(m.get('cols')).map(([x]) => x).slice(c1, c2 + 1);
     this.run(() => { for (const r of rid) for (const c of cid) { const k = `s:${r}:${c}`, next = cleanCell({ ...m.get(k), ...part }); if (Object.keys(next).length) m.set(k, next); else m.delete(k); } });
+  }
+  /** Lines of an area of cells. Without a line they are those of the ready-made look again. The cells around are changed too, because they share their lines. */
+  edgeCells(slide: string, id: string, [r1, c1, r2, c2]: Join, where: Edges, line: Line | 'none' | undefined) {
+    const m = this.item(slide, id); if (!m) return; const rid = inOrder(m.get('rows')).map(([x]) => x), cid = inOrder(m.get('cols')).map(([x]) => x), parts = new Map<string, CellStyle>();
+    const out = where === 'all' || where === 'outer', inside = where === 'all' || where === 'inner', set = (r: number, c: number, side: 'et' | 'er' | 'eb' | 'el') => { if (rid[r] && cid[c]) { const k = `s:${rid[r]}:${cid[c]}`; parts.set(k, { ...parts.get(k), [side]: line }); } };
+    for (let c = c1; c <= c2; c++) for (let r = r1; r <= r2 + 1; r++) if (r === r1 ? out || where === 'top' : r > r2 ? out || where === 'bottom' : inside) { set(r, c, 'et'); set(r - 1, c, 'eb'); }
+    for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2 + 1; c++) if (c === c1 ? out || where === 'left' : c > c2 ? out || where === 'right' : inside) { set(r, c, 'el'); set(r, c - 1, 'er'); }
+    this.run(() => { for (const [k, part] of parts) { const next = cleanCell({ ...m.get(k), ...part }); if (Object.keys(next).length) m.set(k, next); else m.delete(k); } });
   }
   /** What a cell becomes when it is joined with the next one, or nothing when the table ends there. */
   reach(i: TableItem, r: number, c: number, way: 'right' | 'down'): Join | null {

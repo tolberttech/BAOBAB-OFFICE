@@ -33,8 +33,8 @@ const COMMON: Record<'en' | 'fr', Set<string>> = {
   fr: new Set('le de et à les des est un une du en que qui dans pour il elle ne pas ce se sur avec plus par je nous vous ils elles son sa ses mais ou où cette ces la au aux été être sont ont leur leurs comme tout très sans si même aussi deux notre votre mon ma mes c\'est d\'un d\'une qu\'il l\'on n\'est j\'ai'.split(' ')) };
 /** The language of a piece of text, by its small words. Null when it is too short to tell. */
 export function languageOf(text: string): Lang | null {
-  const words = text.toLowerCase().replaceAll('’', "'").match(/[\p{L}\p{M}'-]+/gu) ?? []; if (words.length < 5) return null; let e = 0, f = 0; for (const w of words) { if (COMMON.en.has(w)) e++; if (COMMON.fr.has(w) || /^[dljnmts]'\p{L}|^qu'/u.test(w)) f++; }
-  const n = words.length; if (e > f && e / n >= 0.2) return 'en'; if (f > e && f / n >= 0.2) return 'fr'; return words.length < 12 || e === f && e ? null : 'other';
+  const words = text.toLowerCase().replaceAll('’', "'").match(/[\p{L}\p{M}'-]+/gu) ?? []; if (words.length < 2) return null; let e = 0, f = 0; for (const w of words) { if (COMMON.en.has(w)) e++; if (COMMON.fr.has(w) || /^[dljnmts]'\p{L}|^qu'/u.test(w)) f++; }
+  /* A few words must be surer than many. */ const n = words.length, part = n < 5 ? 0.5 : 0.2; if (e > f && e / n >= part) return 'en'; if (f > e && f / n >= part) return 'fr'; return words.length < 12 || e === f && e ? null : 'other';
 }
 
 /** Sentences with their places. “Dr. Mensah” is not the end of one. */

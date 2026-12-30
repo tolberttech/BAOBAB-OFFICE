@@ -1,12 +1,12 @@
 /** Reads PowerPoint files. What Baobab cannot keep is left out and named, never dropped in silence. */
-import { skinOf } from '../skins.ts';
+import { leftLine, lineAbove, lineBefore, skinOf } from '../skins.ts';
 import { bendFrom, type Art } from '../art.ts';
 import { ends, holds, lineOf, sidePoint, SIDES } from '../lines.ts';
 import { strFromU8, unzipSync } from 'fflate';
 import { imageType, mediaType, NEAR_SHAPES as CLOSE, PRESET_SHAPES as NAMES, safeLink, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
 import { readChart } from '@baobab/sheets/xlsx';
-import { cellLook, type CellStyle, cleanItem, cleanPresentation, hexOf, isOwn, LAYOUTS, LINE, MAX_OWN, newId, plain, SLOTS, THEMES, TRANSITIONS, usual, type Align, type Color, type DiagramItem, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type Slide, type Slot, type Theme } from '../model.ts';
+import { cellLook, type CellStyle, joinAt, type Join, cleanItem, cleanPresentation, hexOf, isOwn, LAYOUTS, LINE, MAX_OWN, newId, plain, SLOTS, THEMES, TRANSITIONS, usual, type Align, type Color, type DiagramItem, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type Slide, type Slot, type Theme } from '../model.ts';
 import { partsOf } from '../diagram.ts';
 import { changedMasters, masterId, type MasterPage } from '../masters.ts';
 import { readTiming } from './timing.ts';
@@ -25,7 +25,7 @@ const WARNINGS = {
   smartart: 'SmartArt became ordinary shapes and text.',
   charts: 'Some charts are of a kind Baobab Slides cannot draw. They were left out.',
   chartStyle: 'Charts keep their numbers and kind, but not their colours and fonts.',
-  tableLook: 'Tables keep their words and the look of each cell. Their lines and ready-made styles are those of the theme.',
+  tableLook: 'Tables keep their words, their lines and one look for each cell. A ready-made style that Baobab does not have becomes that of the theme.',
   objects: 'Embedded files and equations were left out, or became pictures.',
   background: 'Some backgrounds with a pattern became one colour.',
   macros: 'Macros were left out.',
@@ -364,7 +364,7 @@ class Reader {
   // ---- Tables, charts, SmartArt ---------------------------------------------------------------------------------------------------
 
   /** What each cell of a table has by itself, compared with what Baobab gives it anyway. */
-  private cells(trs: El[], table: Parameters<typeof cellLook>[0], size: number, known: boolean, p: Page, o: { layout?: Page; master?: Page }): Record<string, CellStyle> {
+  private cells(trs: El[], table: Parameters<typeof leftLine>[0] & Parameters<typeof cellLook>[0] & { joins: Join[] }, size: number, known: boolean, p: Page, o: { layout?: Page; master?: Page }): Record<string, CellStyle> {
     const out: Record<string, CellStyle> = {}, back = [p, o.layout, o.master].map((x) => x && this.back(x)).find(Boolean), slide: Pick<Slide, 'bg' | 'blend'> = {}; if (back) { const b = this.both(back); slide.bg = b.color; if (b.blend) slide.blend = b.blend; }
     let lost = !known;
     trs.forEach((tr, r) => all(tr, 'tc').forEach((tc, c) => {
@@ -372,8 +372,14 @@ class Reader {
       const f = this.fill(tp, p), hex = (k: Color | undefined) => k && hexOf(k, this.theme); if (f ? f.hex !== hex(was.fill) : was.fill && f === null) x.fill = f ? this.use(f) : 'none';
       const now = cellLook({ ...table, styles: { [`${r}:${c}`]: x } }, r, c, slide, this.theme); if (l.color && l.color.hex !== hex(now.color)) x.color = this.use(l.color);
       if (l.b !== undefined && l.b !== now.b) x.b = l.b ? 1 : 0; if (l.i) x.i = 1; if (l.u) x.u = 1; if (l.s) x.s = 1; if (l.size && l.size !== size) x.size = l.size; if (l.font && l.font !== this.theme.body) x.font = l.font; if (l.align && l.align !== 'left') x.align = l.align;
-      const v = tp?.attrs.anchor; if (v === 'b') x.v = 'bottom'; else if (v !== 'ctr') x.v = 'top'; if (Object.keys(x).length) out[`${r}:${c}`] = x;
-      const same = (y: TextLook) => JSON.stringify([y.b, y.i, y.u, y.s, y.size, y.font, y.color?.hex, y.align]); if (looks.some((y) => same(y) !== same(l)) || ['lnL', 'lnR', 'lnT', 'lnB'].some((n) => child(child(tp, n), 'solidFill'))) lost = true;
+      const v = tp?.attrs.anchor; if (v === 'b') x.v = 'bottom'; else if (v !== 'ctr') x.v = 'top';
+      // Lines of its own. Inside of joined cells there are none.
+      const [r1, c1, r2, c2] = joinAt(table, r, c) ?? [r, c, r, c]; for (const [key, name, here, usual] of [['et', 'lnT', r === r1, lineAbove(table, r, slide, this.theme)], ['eb', 'lnB', r === r2, lineAbove(table, r + 1, slide, this.theme)], ['el', 'lnL', c === c1, lineBefore(table, c, slide, this.theme)], ['er', 'lnR', c === c2, lineBefore(table, c + 1, slide, this.theme)]] as const) {
+        const ln = here ? child(tp, name) : undefined, ink = this.fill(ln, p), w = ln?.attrs.w ? px(ln.attrs.w) : 1.33, dash = val(ln, 'prstDash') ?? 'solid', kind = /dot$/i.test(dash) && !/dash/i.test(dash) ? 'dot' as const : dash === 'solid' ? undefined : 'dash' as const;
+        if (ink === null ? usual : ink && !(usual && !kind && ink.hex === hex(usual.color) && Math.abs(w - usual.w) < 0.1 && Math.round(ink.clear) === (usual.clear ?? 0))) x[key] = ink ? { color: this.use(ink), w: near(w), ...(Math.round(ink.clear) ? { clear: Math.round(ink.clear) } : {}), ...(kind ? { dash: kind } : {}) } : 'none';
+      }
+      if (Object.keys(x).length) out[`${r}:${c}`] = x;
+      const same = (y: TextLook) => JSON.stringify([y.b, y.i, y.u, y.s, y.size, y.font, y.color?.hex, y.align]); if (looks.some((y) => same(y) !== same(l))) lost = true;
     }));
     if (lost && !this.ours) this.warn('tableLook'); return out;
   }
@@ -382,7 +388,7 @@ class Reader {
     if (tbl) {
       const cols = all(child(tbl, 'tblGrid'), 'gridCol').map((g) => px(g.attrs.w)), trs = all(tbl, 'tr'), size = findAll(tbl, 'rPr').map((r) => Number(r.attrs.sz)).find(Boolean);
       const rows = trs.map((r) => ({ h: px(r.attrs.h), cells: all(r, 'tc').map((x) => { return all(child(x, 'txBody'), 'p').map((q) => q.children.map((v) => (v.name === 'br' ? '\n' : v.name === 'r' || v.name === 'fld' ? textOf(child(v, 't') ?? v) : '')).join('')).join('\n'); }) }));
-      const joins = trs.flatMap((r, y) => all(r, 'tc').flatMap((x, k) => { const a = Number(x.attrs.rowSpan) || 1, b = Number(x.attrs.gridSpan) || 1; return !on(x.attrs.hMerge) && !on(x.attrs.vMerge) && a * b > 1 ? [[y, k, y + a - 1, k + b - 1]] : []; }));
+      const joins = trs.flatMap((r, y) => all(r, 'tc').flatMap((x, k) => { const a = Number(x.attrs.rowSpan) || 1, b = Number(x.attrs.gridSpan) || 1; return !on(x.attrs.hMerge) && !on(x.attrs.vMerge) && a * b > 1 ? [[y, k, y + a - 1, k + b - 1] satisfies Join] : []; }));
       const pr = child(tbl, 'tblPr'), said = (k: string) => (on(pr?.attrs[k]) ? 1 as const : undefined), id = child(pr, 'tableStyleId'), was = id ? textOf(id) : '', skin = !was && this.ours ? {} : skinOf(was), w = cols.reduce((a, v) => a + v, 0), h = rows.reduce((a, r) => a + r.h, 0), plainTable = { kind: 'table', ...at, w: w || at.w, h: h || at.h, cols, rows, joins, head: said('firstRow'), last: said('lastRow'), side: said('firstCol'), flat: said('bandRow') ? undefined : 1 as const, ...skin, size: size && size !== 1600 ? size / 100 : size ? undefined : 18 };
       const made = cleanItem({ ...plainTable, styles: this.cells(trs, { ...plainTable, size: size ? size / 100 : 18 }, size ? size / 100 : 18, !!skin, p, o) }); return made ? [made] : [];
     }

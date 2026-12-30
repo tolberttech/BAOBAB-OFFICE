@@ -61,3 +61,9 @@ test('words of a page are discussed, also from other pages, by two people, and g
   const wait = page.waitForEvent('download'); await page.getByRole('button', { name: 'Download' }).click(); await page.getByRole('menuitem', { name: 'This page for Word (.docx)' }).click(); const { importDocx } = await import('../packages/docs/src/docx/index.ts'), back = await importDocx(new Uint8Array(readFileSync((await (await wait).path())!)), 'x.docx'); expect(back.comments.map((c) => c.text).join()).toMatch(/Which seed\?[\s\S]*Maize/);
   await k.getByRole('button', { name: 'Mark as done' }).click(); await expect(side.locator('article')).toHaveCount(0); await expect(words).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)'); await expect(page.getByRole('button', { name: 'Comments', exact: true })).toBeVisible(); await other.close();
 });
+
+test('the text of a page is checked with F7, and each page by itself', async ({ page }) => {
+  await register(page); await page.getByRole('button', { name: 'New notebook' }).click(); await page.getByLabel('Name of the file').fill('Letters'); await page.keyboard.press('Enter'); await title(page).fill('First'); await page.keyboard.press('Enter'); await page.keyboard.insertText('She bought a orange at the the market.'); await add(page, 'Second', 'He could of come.');
+  await page.keyboard.press('F7'); const panel = page.locator('.proof'); await expect(panel.getByRole('status')).toHaveText('1 suggestion'); await panel.getByRole('button', { name: 'Change to: could have' }).click(); await expect(text(page)).toHaveText('He could have come.');
+  await names(page).first().click(); await expect(panel.getByRole('status')).toHaveText('2 suggestions'); await panel.getByRole('button', { name: 'Change to: an' }).click(); await expect(text(page)).toContainText('an orange'); await scan(page, 'proof');
+});

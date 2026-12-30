@@ -2,7 +2,7 @@
  * The Baobab presentation: a plain description used for versions, templates and file conversion. The live, shared form is in deck.ts.
  * Places and sizes are in units of 1/96 inch, so a wide slide is 1280 by 720. Text sizes are in points.
  */
-import { SKINS, skinCell, type Skin } from './skins.ts';
+import { SKINS, skinCell, type Line, type Skin } from './skins.ts';
 import { DIAGRAMS, type DiagramForm } from './diagram.ts';
 import { cleanLook, type ChartLook } from '@baobab/sheets/look';
 import { cleanGrid, type ChartGrid } from '@baobab/sheets/gridchart';
@@ -47,7 +47,7 @@ export interface Media { asset: string; sound?: 1; /** Starts by itself. */ auto
 /** `joins` are cells that became one: the first and last row and column of each. The words are in the first cell. */
 export type Join = [r1: number, c1: number, r2: number, c2: number];
 /** What one cell of a table has by itself. What is not said comes from the theme. `fill: 'none'` lets the slide show through. */
-export interface CellStyle { fill?: Color | 'none'; color?: Color; b?: 0 | 1; i?: 1; u?: 1; s?: 1; size?: number; font?: string; align?: Exclude<Align, 'left'>; v?: 'top' | 'bottom' }
+export interface CellStyle { fill?: Color | 'none'; color?: Color; b?: 0 | 1; i?: 1; u?: 1; s?: 1; size?: number; font?: string; align?: Exclude<Align, 'left'>; v?: 'top' | 'bottom'; /** Lines of its own: above, at the right, under it, at the left. */ et?: Line | 'none'; er?: Line | 'none'; eb?: Line | 'none'; el?: Line | 'none' }
 export interface TableItem extends Box { /** By row and column, such as "0:2". */ styles?: Record<string, CellStyle>; kind: 'table'; cols: number[]; rows: { h: number; cells: string[] }[]; joins?: Join[]; head?: 1; size?: number; /** The ready-made look, and its colour. */ skin?: Exclude<Skin, 'bands'>; tint?: Slot; /** The last row adds up. */ last?: 1; /** The first column stands out. */ side?: 1; /** Rows are not shaded by turns. */ flat?: 1 }
 export interface ChartItem extends Box, ChartLook { kind: 'chart'; chart: ChartKind; title: string; grid: ChartGrid }
 /** A diagram that draws itself from a list: see diagram.ts. Points are lines, and a tab sets one under the line before it. */
@@ -187,8 +187,9 @@ const cleanArt = (v: unknown): Art | undefined => {
   return to || edge || glow || bend ? { ...(to ? { to, dir: ((Math.round(num(o.dir, -3600, 3600, 0)) % 360) + 360) % 360 } : {}), ...(edge ? { edge, edgeW: num(o.edgeW, 0.25, 20, 1) } : {}), ...(glow ? { glow, glowR: num(o.glowR, 1, 60, 8) } : {}), ...(bend ? { bend } : {}) } : undefined;
 };
 const cleanShadow = (v: unknown): Shadow | undefined => (v && typeof v === 'object' ? (({ blur, far, dir, color, clear }: Raw) => ({ blur: num(blur, 0, 200, 10), far: num(far, 0, 200, 4), dir: ((num(dir, -3600, 3600, 90) % 360) + 360) % 360, color: cleanColor(color) ?? '#000000', clear: num(clear, 0, 100, 65) }))(obj(v)) : undefined);
+const cleanLine = (v: unknown): Line | 'none' | undefined => { if (v === 'none') return v; const o = obj(v), color = cleanColor(o.color), clear = Math.round(num(o.clear, 0, 100, 0)); return color && { color, w: num(o.w, 0.25, 20, 1), ...(clear ? { clear } : {}), ...(o.dash === 'dash' || o.dash === 'dot' ? { dash: o.dash } : {}) }; };
 export function cleanCell(v: unknown): CellStyle {
-  const o = obj(v); return tidy({ fill: o.fill === 'none' ? 'none' as const : cleanColor(o.fill), color: cleanColor(o.color), b: o.b === 0 || o.b === 1 ? o.b as 0 | 1 : undefined, i: flag(o.i), u: flag(o.u), s: flag(o.s), size: typeof o.size === 'number' ? num(o.size, 4, 100, 16) : undefined, font: cleanFont(o.font) ?? undefined, align: one(o.align, ['center', 'right', 'justify'] as const), v: one(o.v, ['top', 'bottom'] as const) }) as CellStyle;
+  const o = obj(v); return tidy({ fill: o.fill === 'none' ? 'none' as const : cleanColor(o.fill), color: cleanColor(o.color), b: o.b === 0 || o.b === 1 ? o.b as 0 | 1 : undefined, i: flag(o.i), u: flag(o.u), s: flag(o.s), size: typeof o.size === 'number' ? num(o.size, 4, 100, 16) : undefined, font: cleanFont(o.font) ?? undefined, align: one(o.align, ['center', 'right', 'justify'] as const), v: one(o.v, ['top', 'bottom'] as const), et: cleanLine(o.et), er: cleanLine(o.er), eb: cleanLine(o.eb), el: cleanLine(o.el) }) as CellStyle;
 }
 const cleanCells = (v: unknown, rows: number, cols: number): Record<string, CellStyle> | undefined => {
   const o = obj(v), out: Record<string, CellStyle> = {}; for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const k = `${r}:${c}`; if (!Object.hasOwn(o, k)) continue; const x = cleanCell(o[k]); if (Object.keys(x).length) out[k] = x; } return Object.keys(out).length ? out : undefined;

@@ -1,5 +1,5 @@
 import './look.css';
-import { Sparkles, AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, BringToFront, ChartColumn, ChevronDown, Crop, Film, FlipHorizontal2, FlipVertical2, FoldVertical, Image, IndentDecrease, IndentIncrease, Italic, Layers, LayoutTemplate, Link, Mic, List, ListOrdered, MoveRight, Network, PaintBucket, PenLine, Plus, Redo2, SendToBack, Shapes, Slash, Strikethrough, Table, Trash2, Type, Underline, Undo2, UnfoldVertical, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, CornerDownRight, Spline, Workflow , Palette } from 'lucide-react';
+import { Sparkles, AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, BringToFront, ChartColumn, ChevronDown, Crop, Film, FlipHorizontal2, FlipVertical2, FoldVertical, Grid2x2, Image, IndentDecrease, IndentIncrease, Italic, Layers, LayoutTemplate, Link, Mic, List, ListOrdered, MoveRight, Network, PaintBucket, PenLine, Plus, Redo2, SendToBack, Shapes, Slash, Strikethrough, Table, Trash2, Type, Underline, Undo2, UnfoldVertical, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, CornerDownRight, Spline, Workflow , Palette } from 'lucide-react';
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { safeLink } from '@baobab/docs';
 import { CHART_KINDS, groundOf, hexOf, joinAt, layoutsOf, newSlide, outline, SHAPES, SLOTS, type ChartItem, type Color, type Layout, type LineItem, type ShapeItem, type ShapeName, type Theme } from '@baobab/slides';
@@ -13,6 +13,7 @@ import { examples } from '../sheets/GridEdit.tsx';
 import { Button, IconButton, MenuItem, Popover, toast } from '../ui/kit.tsx';
 import type { SlideDesk } from './desk.ts';
 import { addDiagram, DiagramPick } from './Diagram.tsx';
+import { CellLines } from './CellLines.tsx';
 import { Looks } from './Lettering.tsx';
 import type { Line } from './place.ts';
 import { Thumb } from './View.tsx';
@@ -66,6 +67,7 @@ export function Toolbar({ desk, onPicture, onMedia, onRecord, onLink, onDiagram,
           <Popover label={t('Text colour')} button={<span className="color-icon" style={tint(now.color)}><Baseline /></span>}>{(close) => <Colors theme={theme} none={t('Automatic')} onPick={(c) => { desk.dress({ color: c }); close(); }} />}</Popover>
           {!cells && plain(t('Link'), <Link />, onLink, !desk.editing)}
           {cells && <Popover label={t('Fill')} button={<span className="color-icon" style={tint(cells.fill)}><PaintBucket /></span>}>{(close) => <><Colors theme={theme} none={t('No fill')} onPick={(c) => { desk.styleCells({ fill: c ?? 'none' }); close(); }} /><Button className="wide" onClick={() => { desk.styleCells({ fill: undefined }); close(); }}>{t('As the theme has it')}</Button></>}</Popover>}
+          {cells && <Popover label={t('Lines of the cells')} button={<Grid2x2 />}>{() => <CellLines desk={desk} />}</Popover>}
         </span>
         <span className="group">
           {!cells && <>{toggle(t('Bullet list'), now.para.list === 'bullet', <List />, () => desk.para({ list: now.para.list === 'bullet' ? undefined : 'bullet' }))}{toggle(t('Numbered list'), now.para.list === 'number', <ListOrdered />, () => desk.para({ list: now.para.list === 'number' ? undefined : 'number' }))}

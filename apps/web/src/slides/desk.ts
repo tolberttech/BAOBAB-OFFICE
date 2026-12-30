@@ -2,7 +2,7 @@
 import type { Editor } from '@tiptap/core';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
-import { cellLook, type CellLook, type CellStyle, type Join, assetsOf, cleanItem, cleanSlide, Deck, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type OwnLayout, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn, type Way } from '@baobab/slides';
+import { cellLook, type Edges, type Line as Edge, type CellLook, type CellStyle, type Join, assetsOf, cleanItem, cleanSlide, Deck, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type OwnLayout, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn, type Way } from '@baobab/slides';
 import { align, around, type Line } from './place.ts';
 
 export type RunKey = 'b' | 'i' | 'u' | 's';
@@ -82,7 +82,9 @@ export class SlideDesk {
     return { i, area: this.deck.whole(i, [Math.min(y.r, z.r), Math.min(y.c, z.c), Math.min(i.rows.length - 1, Math.max(y.r, z.r)), Math.min(i.cols.length - 1, Math.max(y.c, z.c))]), all: false };
   }
   get tableLook(): CellLook | null { const x = this.table, s = this.s; return x && s ? cellLook(x.i, x.area[0], x.area[1], s, this.deck.read().theme) : null; }
-  clearCells() { this.styleCells({ fill: undefined, color: undefined, b: undefined, i: undefined, u: undefined, s: undefined, size: undefined, font: undefined, align: undefined, v: undefined }); }
+  clearCells() { this.styleCells({ fill: undefined, color: undefined, b: undefined, i: undefined, u: undefined, s: undefined, size: undefined, font: undefined, align: undefined, v: undefined }); this.edge('all', undefined); }
+  /** Lines for the chosen cells. */
+  edge(where: Edges, line: Edge | 'none' | undefined) { const x = this.table, s = this.s; if (x && s) this.deck.edgeCells(s.id, x.i.id, x.area, where, line); }
   /** A look for the chosen cells. The size of a whole table is kept once, so that new rows have it too. */
   styleCells(part: { [K in keyof CellStyle]?: CellStyle[K] | undefined }) {
     const x = this.table, s = this.s; if (!x || !s) return;

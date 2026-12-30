@@ -43,7 +43,7 @@ export default function Proof({ editor, editable, file }: { editor: Editor; edit
   const all = useMemo(() => readAll(doc, engine, asked), [doc, asked]), found = useMemo(() => all.found.filter((f) => !wishes.off.includes(f.rule) && (wishes.formal || f.rule !== 'formal') && !wishes.ignored.includes(nameOf(f))), [all, wishes]), read = useMemo(() => ease(all.paragraphs), [all]), says = useMemo(words, []);
   const key = (f: Found) => `${f.from} ${f.rule}`, current = found.find((f) => key(f) === now) ?? null;
   // Reading waits for a short pause in the typing.
-  useEffect(() => { let timer = 0; const changed = () => { clearTimeout(timer); timer = window.setTimeout(() => setDoc(editor.state.doc), 450); }; editor.on('update', changed); return () => { clearTimeout(timer); editor.off('update', changed); }; }, [editor]);
+  useEffect(() => { let timer = 0; /* Another page of a notebook has another editor. */ setDoc(editor.state.doc); const changed = () => { clearTimeout(timer); timer = window.setTimeout(() => setDoc(editor.state.doc), 450); }; editor.on('update', changed); return () => { clearTimeout(timer); editor.off('update', changed); }; }, [editor]);
   const mark = useCallback((d: DecorationSet) => { if (!editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(proofKey, d).setMeta('addToHistory', false)); }, [editor]);
   useEffect(() => { if (editor.state.doc === doc) mark(marksOf(doc, found, current)); }, [found, current, doc, mark, editor]); useEffect(() => () => mark(DecorationSet.empty), [mark]);
   // The card belongs to the words in which the cursor stands.

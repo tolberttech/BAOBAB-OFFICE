@@ -3,7 +3,7 @@ import { contrast, groundOf, hexOf, inkOn, type Color, type Slide, type Slot, ty
 
 export const SKINS = ['bands', 'lines', 'grid', 'soft', 'strong', 'none'] as const;
 export type Skin = (typeof SKINS)[number];
-export interface Line { color: Color; w: number; /** How much shows through. */ clear?: number }
+export interface Line { color: Color; w: number; /** How much shows through. */ clear?: number; dash?: 'dash' | 'dot' }
 type Page = Pick<Slide, 'bg' | 'blend'>;
 type Table = Pick<TableItem, 'head' | 'skin' | 'tint' | 'last' | 'side' | 'flat'> & { rows?: unknown[] };
 
@@ -33,6 +33,11 @@ export function lineAbove(i: Table, r: number, s: Page, t: Theme): Line | undefi
 }
 /** The line to the left of column `c`; the one after the last column is at the right end. */
 export function lineBefore(i: Table & { cols: unknown[] }, c: number, s: Page, t: Theme): Line | undefined { const skin = i.skin ?? 'bands'; return skin === 'grid' ? { color: i.tint ?? 'a1', w: 1 } : skin === 'soft' && c && c < i.cols.length ? { color: groundOf(s, t) as Color, w: 1 } : undefined; }
+
+/** The line above one cell, or under the one before it: its own, else that of the ready-made look. Two cells share a line, so both are asked. */
+export function topLine(i: Table & Pick<TableItem, 'styles'>, r: number, c: number, s: Page, t: Theme): Line | undefined { const x = i.styles?.[`${r}:${c}`]?.et ?? i.styles?.[`${r - 1}:${c}`]?.eb; return x === 'none' ? undefined : x ?? lineAbove(i, r, s, t); }
+/** The line at the left of one cell, or at the right of the one before it. */
+export function leftLine(i: Table & Pick<TableItem, 'styles'> & { cols: unknown[] }, r: number, c: number, s: Page, t: Theme): Line | undefined { const x = i.styles?.[`${r}:${c}`]?.el ?? i.styles?.[`${r}:${c - 1}`]?.er; return x === 'none' ? undefined : x ?? lineBefore(i, c, s, t); }
 
 // ---- The styles of PowerPoint ------------------------------------------------------------------------------------------------
 

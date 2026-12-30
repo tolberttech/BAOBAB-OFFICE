@@ -16,7 +16,7 @@ const LISTS: Record<string, Group[]> = {
   p: [['Slides', [['Ctrl M', 'New slide'], ['PgDn', 'Next slide'], ['PgUp', 'Previous slide'], ['F5', 'Present from the first slide'], ['Shift F5', 'Present from this slide'], ['Ctrl P', 'Print the slides'], ['Ctrl Alt M', 'Comment']]],
     ['Things on a slide', [['Tab', 'Choose the next thing'], ['Enter', 'Write in it'], ['Ctrl D', 'Duplicate'], ['→', 'Move it'], ['Shift →', 'Make it larger or smaller'], ['Ctrl ]', 'Bring forward'], ['Ctrl [', 'Send backward'], ['Ctrl B', 'Bold'], ['Ctrl I', 'Italic'], ['Ctrl U', 'Underline']]],
     ['While presenting', [['→', 'Go on'], ['←', 'Go back'], ['B', 'Black screen'], ['E', 'Wipe off the drawings'], ['Alt P', 'Play or stop sound and video'], ['Esc', 'End the presentation']]]],
-  n: [LETTERS, PARAGRAPHS, ['Notes', [['Ctrl Enter', 'To-do, then done'], ['Ctrl Alt M', 'Comment'], ['Alt ↑', 'Move the page up'], ['Alt ↓', 'Move the page down'], ['Alt →', 'Put the page under the one above']]]],
+  n: [LETTERS, PARAGRAPHS, ['Notes', [['Ctrl Enter', 'To-do, then done'], ['F7', 'Check the text'], ['Ctrl Alt M', 'Comment'], ['Alt ↑', 'Move the page up'], ['Alt ↓', 'Move the page down'], ['Alt →', 'Put the page under the one above']]]],
 };
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const NAMES: Record<string, string> = MAC ? { Ctrl: '⌘', Alt: '⌥', Shift: '⇧', Enter: '↵' } : { Enter: '↵' };

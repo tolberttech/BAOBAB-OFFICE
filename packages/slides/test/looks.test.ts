@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as Y from 'yjs';
-import { cleanItem, cellLook, contrast, groundOf, hexOf, lineAbove, skinId, skinOf, SKINS, Deck, fillDeck, inkOn, newId, SHADOWS, THEMES, usual, words, type Item, type Presentation, type TableItem } from '../src/index.ts';
+import { cleanItem, leftLine, topLine, cellLook, contrast, groundOf, hexOf, lineAbove, skinId, skinOf, SKINS, Deck, fillDeck, inkOn, newId, SHADOWS, THEMES, usual, words, type Item, type Presentation, type TableItem } from '../src/index.ts';
 import { exportPptx, importPptx } from '../src/pptx/index.ts';
 
 const show = (items: object[], more: object = {}): Presentation => ({ meta: { title: 'x' }, size: { w: 1280, h: 720 }, theme: THEMES[0]!, slides: [{ id: 's1', layout: 'blank', notes: '', items: items.map((i) => ({ id: newId(), x: 100, y: 100, w: 400, h: 200, ...i }) as Item), ...more }] });
@@ -52,4 +52,17 @@ test('ready-made looks of tables: readable in every theme, and the same after Po
   const g = (skin: 'grid' | 'lines' | 'none', r: number) => lineAbove({ ...(all[0] as unknown as TableItem), skin, last: 1 }, r, {}, THEMES[0]!)?.w; assert.deepEqual([0, 1, 2, 3, 4].map((r) => g('grid', r)), [1, 2, 1, 2, 1]); assert.deepEqual([0, 1, 2, 3, 4].map((r) => g('lines', r)), [2, 1, undefined, 1, 2]); assert.equal(g('none', 1), undefined);
   // The styles of PowerPoint are known by their numbers, each once.
   const ids = SKINS.flatMap((skin) => (['dk1', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6'] as const).map((tint) => skinId({ skin: skin === 'bands' ? undefined : skin, tint }))); assert.equal(new Set(ids).size, 36); assert.deepEqual(skinOf('{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}'), { skin: 'soft' }); assert.deepEqual(skinOf(''), { skin: 'none' }); assert.equal(skinOf('{00000000-0000-0000-0000-000000000000}'), null);
+});
+
+test('cells of a table have lines of their own: shared with the next cell, back to the look of the table, and the same after PowerPoint', async () => {
+  const doc = new Y.Doc(); fillDeck(doc, show([{ ...table, id: 't', skin: 'grid', head: 1, joins: [[2, 0, 2, 1]] }])); const d = new Deck(doc), at = () => d.slide('s1')!.items[0] as TableItem, red = { color: '#cc0000' as const, w: 3, dash: 'dash' as const }, theme = d.read().theme;
+  const top = (r: number, c: number) => topLine(at(), r, c, {}, theme), left = (r: number, c: number) => leftLine(at(), r, c, {}, theme);
+  d.edgeCells('s1', 't', [1, 1, 1, 1], 'outer', red); assert.deepEqual([top(1, 1), top(2, 1), left(1, 1), left(1, 2)], [red, red, red, red]); assert.notDeepEqual(top(1, 0), red);
+  // The cell below takes the shared line away for both.
+  d.edgeCells('s1', 't', [2, 0, 2, 2], 'top', 'none'); assert.equal(top(2, 1), undefined); d.undoer.undo(); assert.deepEqual(top(2, 1), red);
+  d.edgeCells('s1', 't', [0, 0, 0, 2], 'bottom', { color: 'a3', w: 2, dash: 'dot' }); d.edgeCells('s1', 't', [0, 0, 3, 2], 'left', 'none');
+  const { presentation, warnings } = await importPptx(await exportPptx(d.read(), { asset: async () => null }), 'x.pptx'); assert.deepEqual(warnings, []); const back = presentation.slides[0]!.items[0] as TableItem;
+  for (let r = 0; r <= 4; r++) for (let c = 0; c < 3; c++) assert.deepEqual(topLine(back, r, c, {}, theme), top(r, c), `above ${r}:${c}`); for (let r = 0; r < 4; r++) for (let c = 0; c <= 3; c++) if (!(r === 2 && c === 1)) assert.deepEqual(leftLine(back, r, c, {}, theme), left(r, c), `left of ${r}:${c}`);
+  d.edgeCells('s1', 't', [0, 0, 3, 2], 'all', undefined); assert.equal(at().styles, undefined);
+  assert.deepEqual((cleanItem({ ...table, styles: { '0:0': { et: { color: 'url(x)' }, eb: { color: 'a1', w: 999, dash: 'x' } } } } as never) as TableItem).styles, { '0:0': { eb: { color: 'a1', w: 20 } } });
 });
