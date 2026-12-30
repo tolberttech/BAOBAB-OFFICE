@@ -34,7 +34,7 @@ import { AheadDialog, DuplicatesDialog, EntryDialog, LinkDialog, LockDialog, See
 const show = (v: number, nf?: string) => said(plainShow(v, nf), v, nf);
 
 const FollowPanel = lazy(() => import('./Follow.tsx').then((m) => ({ default: m.FollowPanel }))), MistakesPanel = lazy(() => import('./Follow.tsx').then((m) => ({ default: m.MistakesPanel })));
-const Dictate = lazy(() => import('./Dictate.tsx'));
+const BestDialog = lazy(() => import('./Best.tsx')), Dictate = lazy(() => import('./Dictate.tsx'));
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 /** For the places a formula names, in the order they appear. */
 const PLACES = ['#1b63d1', '#b3321f', '#1d7a46', '#8a4fc4', '#a86500', '#0f7a87', '#c2307c'];
@@ -209,7 +209,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   if (trace && !followed) for (const x of trace.from) if (x.sheet === s) marks.push({ q: x.q, color: x.color });
   const cut = desk.marked; if (cut?.sheet === s.id) marks.push({ q: cut.q, color: '#1d7a46', dashed: true });
   const cells = <CellMenu desk={desk} s={s} onCopy={(c) => void copy(c)} onPaste={(o) => void paste(o)} onSize={setDialog} onComment={comment} onFollow={() => setPanel('follow')} />, y = desk.typing;
-  const Asked = dialog && dialog !== 'rows' && dialog !== 'cols' && dialog !== 'paper' ? { entry: EntryDialog, link: LinkDialog, spark: SparkDialog, duplicates: DuplicatesDialog, split: SplitDialog, seek: SeekDialog, table: TableDialog, lock: LockDialog, texts: TextsDialog, ahead: AheadDialog }[dialog] : null;
+  const Asked = dialog && dialog !== 'rows' && dialog !== 'cols' && dialog !== 'paper' ? { entry: EntryDialog, link: LinkDialog, spark: SparkDialog, duplicates: DuplicatesDialog, split: SplitDialog, seek: SeekDialog, table: TableDialog, lock: LockDialog, texts: TextsDialog, ahead: AheadDialog, best: BestDialog }[dialog] : null;
   const over = (p: Pane) => <>
     {trace && <Arrows s={s} at={sel} from={trace.from.filter((x) => x.sheet === s)} to={trace.to.filter((x) => x.sheet === s).slice(0, 40)} />}
     {s.paper.rowBreaks?.map((r) => (r < s.rows.length && r >= p.r1 && r <= p.r2 + 1 ? <i key={`r${r}`} className="page-line" style={{ top: s.tops[r]!, left: 0, width: s.lefts[s.cols.length]! }} /> : null))}{s.paper.colBreaks?.map((c) => (c < s.cols.length && c >= p.c1 && c <= p.c2 + 1 ? <i key={`c${c}`} className="page-line up" style={{ left: s.lefts[c]!, top: 0, height: s.tops[s.rows.length]! }} /> : null))}
@@ -250,7 +250,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       {menu && <Floating at={menu} label={t('Cells')} menu onClose={() => { setMenu(null); back(); }}>{cells}</Floating>}
       {filter && <Floating at={filter.at} label={t('Filter')} onClose={() => { setFilter(null); back(); }}><FilterMenu desk={desk} c={filter.c} onButtons={reveal} onClose={() => { setFilter(null); back(); }} /></Floating>}
       {list && <Floating at={list} label={t('Choices')} menu onClose={() => { setList(null); back(); }}>{(book.listAt(s, sel.r, sel.c) ?? []).map((x) => <MenuItem key={x} onClick={() => desk.run(() => book.type(s, sel.r, sel.c, x))}>{x}</MenuItem>)}</Floating>}
-      {Asked && <Asked desk={desk} onClose={() => { setDialog(null); back(); }} />}{(dialog === 'rows' || dialog === 'cols') && <SizeDialog desk={desk} axis={dialog} onClose={() => { setDialog(null); back(); }} />}
+      {Asked && <Suspense fallback={null}><Asked desk={desk} onClose={() => { setDialog(null); back(); }} /></Suspense>}{(dialog === 'rows' || dialog === 'cols') && <SizeDialog desk={desk} axis={dialog} onClose={() => { setDialog(null); back(); }} />}
       {dialog === 'paper' && <PaperDialog desk={desk} file={file} title={meta.title} all={allSheets} onAll={setAllSheets} making={making} onPdf={() => void makePdf(allSheets ? undefined : s.id)} onClose={() => { setDialog(null); back(); }} />}
       {printing && <div className="print-area"><PrintPages desk={desk} sheets={allSheets ? book.order.filter((x) => !x.hiddenSheet) : [s]} file={file} title={meta.title} /></div>}
     </div>

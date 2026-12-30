@@ -891,6 +891,11 @@ export class Book {
     const key = s.key(r, c), was = s.raw.get(key), put = (x: Raw | undefined) => { this.calc.set(s, key, x); this.calc.changed([{ sheet: s, key }]); };
     put(raw ?? undefined); try { return work(); } finally { put(was); }
   }
+  /** The same with several cells at once. */
+  trials<T>(s: SheetView, cells: { r: number; c: number; raw: Raw }[], work: () => T): T {
+    const list = cells.map((x) => ({ sheet: s, key: s.key(x.r, x.c) })), was = list.map((x) => s.raw.get(x.key)), put = (of: (Raw | undefined)[]) => { list.forEach((x, i) => this.calc.set(s, x.key, of[i])); this.calc.changed(list); };
+    put(cells.map((x) => x.raw)); try { return work(); } finally { put(was); }
+  }
   /** What the rule for a cell says against an entry, or null when it is fine. Choices from a list are checked where they are typed. */
   refuses(s: SheetView, r: number, c: number, text: string): { message: string; soft: boolean } | null {
     const l = this.entryFor(s, r, c); if (!l?.rule.kind || text === '') return null;

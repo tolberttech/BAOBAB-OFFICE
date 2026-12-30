@@ -8,6 +8,7 @@ export { addSlicers, isTimeline, OPEN_END, periodsOf, pickSlicer, pickTimeline, 
 export { validName } from './names.ts';
 export { entryText, type Drawn } from './book.ts';
 export { aheadIn, lookAhead, type AheadList } from './ahead.ts';
+export { findBest, MOST_CHANGED, MOST_LIMITS, type Best, type Limit, type LimitKind, type Wish } from './best.ts';
 export { goalSeek, linkAt, linkFormula, partsOf, removeDuplicates, safeLink, SPARKS, splitText, tidyText, type Spark, type Tidy } from './tools.ts';
 export { canMend, headingOf, mend, MOST_TROUBLES, readersOf, readsOf, troublesOf, workedOut, type Source, type WorkStep, type Trouble, type TroubleKind } from './follow.ts';
 export { FormulaSyntax, placesIn, shift, tokens } from './formula.ts';
