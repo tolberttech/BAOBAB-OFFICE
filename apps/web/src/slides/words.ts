@@ -22,7 +22,7 @@ const Paragraph = Node.create({
     ...['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'tr'].map((tag) => ({ tag })),
   ],
   renderHTML({ node }) {
-    const { align, list, line, before, after } = node.attrs, level = num(node.attrs.level) ?? 0, style = [align && `text-align:${align}`, line && `line-height:${line * LINE}`, level && `font-size:calc(var(--s${level})*var(--fit,1))`, `margin-top:${before === null ? `var(--b${level})` : `${before}pt`}`, after && `margin-bottom:${after}pt`, (level || list) && `padding-inline-start:${level * INDENT + (list ? HANG : 0)}px`, `--in:${level * INDENT}px`].filter(Boolean).join(';');
+    const { align, list, line, before, after } = node.attrs, level = num(node.attrs.level) ?? 0, style = [align && `text-align:${align}`, line && `line-height:${line * LINE}`, level && `font-size:calc(var(--s${level})*var(--fit,1))`, `margin-top:${before === null ? `var(--b${level})` : `${before}pt`}`, after && `margin-bottom:${after}pt`, (level || list) && `padding-inline-start:calc(${level * INDENT + (list ? HANG : 0)}px*var(--inset,1))`, `--in:calc(${level * INDENT}px*var(--inset,1))`].filter(Boolean).join(';');
     return ['p', { style, 'data-level': level, ...(list ? { 'data-list': list } : {}) }, 0];
   },
 });

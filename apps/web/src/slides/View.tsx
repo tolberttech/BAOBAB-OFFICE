@@ -1,5 +1,6 @@
 /** Draws a slide. The editor, the small pictures, the show, the speaker's window and printing all use this, so a slide looks the same everywhere. */
 import './look.css';
+import '../marks.css';
 import { ImagePlus } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
 import { showOf, leftLine, topLine, type Line, type CellLook, backOf, behind, cellLook, chartOf, decoration, DIMMED, GROWN, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, partsOf, shapePath, SLOTS, stepsOf, usual, type Art, type Blend, type ChartItem, type Color, type DiagramItem, type Item, type Moment, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';

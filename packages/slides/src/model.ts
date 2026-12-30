@@ -5,6 +5,8 @@
 import { SKINS, skinCell, type Line, type Skin } from './skins.ts';
 import { DIAGRAMS, type DiagramForm } from './diagram.ts';
 import { cleanLook, type ChartLook } from '@baobab/sheets/look';
+import { cleanParas, movedParas, type TextPara } from '@baobab/sheets/paras';
+export { movedParas };
 import { cleanRuns, partsOfText, type Runs } from '@baobab/sheets/runs';
 import { cleanGrid, type ChartGrid } from '@baobab/sheets/gridchart';
 export { cleanGrid, type ChartGrid };
@@ -48,7 +50,7 @@ export interface Media { asset: string; sound?: 1; /** Starts by itself. */ auto
 /** `joins` are cells that became one: the first and last row and column of each. The words are in the first cell. */
 export type Join = [r1: number, c1: number, r2: number, c2: number];
 /** What a paragraph in a cell has by itself. */
-export interface CellPara { list?: 'bullet' | 'number'; level?: number; align?: Align }
+export type CellPara = TextPara;
 /** What one cell of a table has by itself. What is not said comes from the theme. `fill: 'none'` lets the slide show through. */
 export interface CellStyle { fill?: Color | 'none'; color?: Color; b?: 0 | 1; i?: 1; u?: 1; s?: 1; size?: number; font?: string; align?: Exclude<Align, 'left'>; v?: 'top' | 'bottom'; /** Lines of its own: above, at the right, under it, at the left. */ et?: Line | 'none'; er?: Line | 'none'; eb?: Line | 'none'; el?: Line | 'none'; /** Words in it that look different from the rest. */ runs?: Runs; /** Paragraphs that are in a list, moved in or aligned by themselves, by their number from 0. */ paras?: [number, CellPara][] }
 export interface TableItem extends Box { /** By row and column, such as "0:2". */ styles?: Record<string, CellStyle>; kind: 'table'; cols: number[]; rows: { h: number; cells: string[] }[]; joins?: Join[]; head?: 1; size?: number; /** The ready-made look, and its colour. */ skin?: Exclude<Skin, 'bands'>; tint?: Slot; /** The last row adds up. */ last?: 1; /** The first column stands out. */ side?: 1; /** Rows are not shaded by turns. */ flat?: 1 }
@@ -209,17 +211,6 @@ const cleanShadow = (v: unknown): Shadow | undefined => (v && typeof v === 'obje
 const cleanLine = (v: unknown): Line | 'none' | undefined => { if (v === 'none') return v; const o = obj(v), color = cleanColor(o.color), clear = Math.round(num(o.clear, 0, 100, 0)); return color && { color, w: num(o.w, 0.25, 20, 1), ...(clear ? { clear } : {}), ...(o.dash === 'dash' || o.dash === 'dot' ? { dash: o.dash } : {}) }; };
 export function cleanCell(v: unknown): CellStyle {
   const o = obj(v); return tidy({ fill: o.fill === 'none' ? 'none' as const : cleanColor(o.fill), color: cleanColor(o.color), b: o.b === 0 || o.b === 1 ? o.b as 0 | 1 : undefined, i: flag(o.i), u: flag(o.u), s: flag(o.s), size: typeof o.size === 'number' ? num(o.size, 4, 100, 16) : undefined, font: cleanFont(o.font) ?? undefined, align: one(o.align, ['center', 'right', 'justify'] as const), v: one(o.v, ['top', 'bottom'] as const), et: cleanLine(o.et), er: cleanLine(o.er), eb: cleanLine(o.eb), el: cleanLine(o.el), runs: cleanRuns(o.runs, true), paras: cleanParas(o.paras) }) as CellStyle;
-}
-function cleanParas(v: unknown): CellStyle['paras'] {
-  const out = new Map<number, CellPara>(); if (!Array.isArray(v)) return undefined;
-  for (const e of v.slice(0, 1000)) { if (!Array.isArray(e) || !Number.isInteger(e[0]) || e[0] < 0 || e[0] > 10_000) continue; const o = obj(e[1]), x = tidy({ list: one(o.list, ['bullet', 'number'] as const), level: Math.round(num(o.level, 0, 4, 0)) || undefined, align: one(o.align, ['left', 'center', 'right', 'justify'] as const) }) as CellPara; if (Object.keys(x).length) out.set(e[0], x); }
-  return out.size ? [...out].sort((a, b) => a[0] - b[0]) : undefined;
-}
-/** The paragraphs of a cell after its text was changed from outside, as by finding and replacing. Those at the top and at the end stay what they were. */
-export function movedParas(paras: CellStyle['paras'], was: string, now: string): CellStyle['paras'] {
-  if (!paras) return undefined; const a = was.split('\n'), b = now.split('\n'); if (a.length === b.length) return paras;
-  let top = 0, end = 0; const most = Math.min(a.length, b.length); while (top < most && a[top] === b[top]) top++; while (end < most - top && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
-  return cleanParas(paras.flatMap(([n, x]) => (n < top || (n === top && top < b.length - end) ? [[n, x]] : n >= a.length - end ? [[n + b.length - a.length, x]] : [])));
 }
 const cleanCells = (v: unknown, rows: number, cols: number): Record<string, CellStyle> | undefined => {
   const o = obj(v), out: Record<string, CellStyle> = {}; for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const k = `${r}:${c}`; if (!Object.hasOwn(o, k)) continue; const x = cleanCell(o[k]); if (Object.keys(x).length) out[k] = x; } return Object.keys(out).length ? out : undefined;

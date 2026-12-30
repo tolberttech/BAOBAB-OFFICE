@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { bookOf, cleanShape, csvWorkbook, dockOn, hang, rodAt, rodEnds, partsOfText, partsOfWords, SheetError, wayAt, type Shape } from '../src/index.ts';
+import { bookOf, cleanShape, marksOf, csvWorkbook, dockOn, hang, rodAt, rodEnds, partsOfText, partsOfWords, SheetError, wayAt, type Shape } from '../src/index.ts';
 import { exportXlsx, importXlsx } from '../src/xlsx/index.ts';
 
 const bare = ({ id: _i, ...x }: Shape) => x, start = () => { const b = bookOf(csvWorkbook('Maize,12\nBeans,30\n', 'x')); return { b, s: b.order[0]! }; };
@@ -138,4 +138,16 @@ test('a line hangs on charts and pictures, goes around them, and stays where it 
   const file = exportXlsx(b, { assets: new Map([[png, new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'))]]) }), xml = strFromU8(unzipSync(file)['xl/drawings/drawing1.xml']!);
   assert.match(xml, /<a:stCxn id="4" idx="3"\/><a:endCxn id="2" idx="1"\/>/); assert.match(xml, /<a:stCxn id="3" idx="0"\/><a:endCxn id="2" idx="2"\/>/); const back = await importXlsx(file); assert.deepEqual(back.warnings, []); assert.deepEqual(say(bookOf(back.workbook), 0), want);
   b.removeChart(s, chart); assert.deepEqual([now().to, at()[1], other().to, rodEnds(other())[1]], [undefined, [600, 160], undefined, [750, 260]]); b.removePicture(pic); assert.deepEqual([other().from, rodEnds(other())[0]], [undefined, [220, 540]]);
+});
+test('lines of a shape are in lists, moved in and aligned by themselves, stay so when the text changes, and go to Excel and back', async () => {
+  const { b, s } = start(), id = b.addShape(s, { ...BOX, text: 'To do\nSeeds\nMaize\nPay\n', align: 'center', paras: [[1, { list: 'bullet', align: 'left' }], [2, { list: 'bullet', level: 1, align: 'left' }], [3, { list: 'number', align: 'right' }], [9, { level: 7 }], ['x', {}]] } as never), now = () => b.shapesOf(s).find((x) => x.id === id)!;
+  assert.deepEqual(now().paras, [[1, { list: 'bullet', align: 'left' }], [2, { list: 'bullet', level: 1, align: 'left' }], [3, { list: 'number', align: 'right' }], [9, { level: 4 }]]); b.updateShape(id, { paras: now().paras!.slice(0, 3) });
+  const trip = async () => { const r = await importXlsx(exportXlsx(b)); assert.deepEqual(r.warnings, []); const x = r.workbook.sheets[0]!.shapes![0]!; return [x.text, x.align, x.paras]; }; assert.deepEqual(await trip(), [now().text, 'center', now().paras]);
+  assert.match(strFromU8(unzipSync(exportXlsx(b))['xl/drawings/drawing1.xml']!), /<a:pPr marL="400050" indent="-171450" algn="l" lvl="1"><a:buFont typeface="Arial"\/><a:buChar char="•"\/>/);
+  // On paper the marks are words, because LibreOffice leaves them out. Each step has numbers of its own, and an empty line takes none.
+  assert.match(strFromU8(unzipSync(exportXlsx(b, { values: true }))['xl/drawings/drawing1.xml']!), /<a:pPr marL="400050" indent="-171450" algn="l"><a:buNone\/><\/a:pPr><a:r><a:rPr[^>]*>.*?<a:t>•\t<\/a:t>/);
+  const n = (level = 0) => ({ list: 'number' as const, ...(level ? { level } : {}) }); assert.deepEqual(marksOf([[0, n()], [1, n(1)], [2, n(1)], [3, n(1)], [4, n()], [5, n(1)], [7, n()]], 'a\nb\n\nc\nd\ne\nf\ng'), ['1.', '1.', '', '2.', '2.', '1.', '', '1.']);
+  // A line put in above moves them; another alignment is for all lines.
+  b.updateShape(id, { text: `First\n${now().text}` }); assert.deepEqual(now().paras!.map(([n]) => n), [2, 3, 4]); b.updateShape(id, { align: 'right' }); assert.deepEqual([now().align, now().paras], ['right', [[2, { list: 'bullet' }], [3, { list: 'bullet', level: 1 }], [4, { list: 'number' }]]]);
+  const t = b.sheet(b.copySheet(s))!; assert.deepEqual(b.shapesOf(t)[0]!.paras, now().paras); b.updateShape(id, b.sayingIn(s, '=B2')); assert.equal(now().paras, undefined); assert.equal(cleanShape({ way: 'flat', paras: [[0, { list: 'bullet' }]] }).paras, undefined);
 });

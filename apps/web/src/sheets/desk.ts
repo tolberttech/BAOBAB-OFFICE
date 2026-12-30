@@ -7,6 +7,7 @@ import {
   lookAt, lookRuns, movedRuns, PART_KEYS, partsOfText, type Runs, tidyText, validName, type Tidy,  address, cleanScalar, cleanStyle, colName, FormulaSyntax, inside, parseRange, placesIn, quoteSheet, rangeName, readCsv, rect, SheetError, writeTsv,
   type Book, type Edit, type Rect, type Scalar, type Shape, type SheetView, type Style, WORDS,
   addRow, dataOf, inputOut, valueText, type Group,
+  allParas, type TextPara,
 } from '@baobab/sheets';
 import type { Editor } from '@tiptap/core';
 import { t } from '../i18n.ts';
@@ -237,8 +238,19 @@ export class Desk {
   /** The chosen shape, unless it is a line. What the toolbar does is for its words then. */
   get form(): Shape | null { const x = this.chart && this.s ? this.book.shapesOf(this.s).find((y) => y.id === this.chart) : null; return x && !x.way ? x : null; }
   private ownLook(x: Shape): Style { return { b: x.b, i: x.i, color: x.color ?? WORDS.color, size: x.size ?? WORDS.size, font: x.font ?? WORDS.font }; }
+  private get openWords() { const e = this.shapeWords; return e && !e.isDestroyed ? e : null; }
+  /** How the line with the cursor is, or the first line with words of the chosen shape. */
+  get formPara(): TextPara | null {
+    const x = this.form, e = this.openWords; if (!x || (x.cell && !e)) return null; if (e) { const { list, level, align } = e.getAttributes('paragraph'); return { list: list ?? undefined, level: level ?? undefined, align: align ?? undefined } as TextPara; }
+    return new Map(x.paras).get(Math.max(0, x.text.split('\n').findIndex(Boolean))) ?? {};
+  }
+  /** Lists and steps in are for the lines the cursor is in, or for all lines of the chosen shape. */
+  para(part: { [K in keyof TextPara]?: TextPara[K] | undefined }) {
+    const x = this.form, e = this.openWords; if (!x) return; if (e) { e.chain().focus().updateAttributes('paragraph', Object.fromEntries(Object.entries(part).map(([k, v]) => [k, v ?? null]))).run(); this.tell(); return; }
+    this.run(() => this.book.updateShape(x.id, { paras: allParas(x.paras, x.text, (p) => ({ ...p, ...part }) as TextPara) })); this.tell();
+  }
   private formLook(x: Shape): Style {
-    const own = this.ownLook(x), rest: Style = { h: x.align ?? 'left', v: x.v === 'middle' ? 'middle' : x.v === 'bottom' ? 'bottom' : 'top', fill: x.fill }, e = this.shapeWords;
+    const own = this.ownLook(x), rest: Style = { h: (this.formPara?.align as Style['h']) ?? x.align ?? 'left', v: x.v === 'middle' ? 'middle' : x.v === 'bottom' ? 'bottom' : 'top', fill: x.fill }, e = this.shapeWords;
     if (e && !e.isDestroyed) { const a = e.getAttributes('look'), has = (k: string) => (e.isActive(k) ? 1 : undefined); return { ...rest, b: has('bold'), i: has('italic'), u: has('underline'), s: has('strike'), color: a.color ?? own.color, size: a.size ?? own.size, font: a.font ?? own.font }; }
     const { up: _u, runs: _r, ...look } = lookAt({ ...own, runs: x.runs }, x.text, 0, x.text.length); return { ...look, ...rest };
   }
@@ -247,7 +259,7 @@ export class Desk {
     const e = this.shapeWords, { b, i, u, s, color, size, font, h, v, fill, ...other } = part as Style & Record<string, unknown>, set: Partial<Omit<Shape, 'id'>> = {}; if (Object.keys(other).length) this.say(t('This is for cells. Click a cell first.'));
     if (e && !e.isDestroyed) { const c = e.chain().focus(); for (const [k, name] of [['b', 'bold'], ['i', 'italic'], ['u', 'underline'], ['s', 'strike']] as const) if (k in part) { if (part[k]) c.setMark(name); else c.unsetMark(name); } if ('color' in part || 'size' in part || 'font' in part) c.setMark('look', Object.fromEntries(['color', 'size', 'font'].filter((k) => k in part).map((k) => [k, part[k] ?? null]))); c.run(); }
     else { if ('b' in part) set.b = b ? 1 : undefined; if ('i' in part) set.i = i ? 1 : undefined; if ('color' in part) set.color = color; if ('size' in part) set.size = size; if ('font' in part) set.font = font; if ('u' in part || 's' in part) set.runs = x.cell ? undefined : lookRuns({ ...this.ownLook(x), runs: x.runs }, x.text, 0, x.text.length, { ...('u' in part ? { u: u ? 1 : 0 } : {}), ...('s' in part ? { s: s ? 1 : 0 } : {}) }); }
-    if ('h' in part) set.align = h === 'center' || h === 'right' ? h : undefined; if ('v' in part) set.v = v === 'middle' || v === 'bottom' ? v : undefined; if ('fill' in part) set.fill = fill; if (Object.keys(set).length) this.run(() => this.book.updateShape(x.id, set)); this.tell();
+    if ('h' in part && this.openWords) this.para({ align: h === 'center' || h === 'right' ? h : x.align ? 'left' : undefined }); else if ('h' in part) set.align = h === 'center' || h === 'right' ? h : undefined; if ('v' in part) set.v = v === 'middle' || v === 'bottom' ? v : undefined; if ('fill' in part) set.fill = fill; if (Object.keys(set).length) this.run(() => this.book.updateShape(x.id, set)); this.tell();
   }
   private formatLetters(part: Record<string, unknown>): boolean {
     const x = this.form; if (x) { this.formatForm(x, part); return true; }

@@ -5,6 +5,7 @@
  * columns as lists of permanent ids, and its cells under "row:column" ids, so that people who changed the same sheet without a
  * connection do not push each other's work into the wrong cells.
  */
+import { alignedParas, movedParas } from './paras.ts';
 import { movedRuns, without, WORDS, type Runs } from './runs.ts';
 import { isAssetId, pictureAttrs, type PictureLook } from '@baobab/docs';
 import * as Y from 'yjs';
@@ -778,6 +779,8 @@ export class Book {
   updateShape(id: string, part: Partial<Omit<Shape, 'id'>>) { const old = this.shapes.get(id), s = old && this.sheet(old.sheet); if (!old || !s) return; this.allow(s); const now = this.shapesOf(s).find((x) => x.id === id)!;
     // Single words keep their look when the text changes around them, and give way when the whole shape gets one.
     if (now.runs && !('runs' in part)) { const { color, size, font, b, i } = { ...WORDS, ...now }; part = { ...part, runs: without(part.text === undefined ? now.runs : movedRuns({ color, size, font, b, i, runs: now.runs }, now.text, part.text), Object.keys(part)) }; }
+    // So do the lists and places of its lines.
+    if (now.paras && !('paras' in part)) { if (part.text !== undefined) part = { ...part, paras: movedParas(now.paras, now.text, part.text) }; if ('align' in part) part = { ...part, paras: alignedParas(part.paras ?? now.paras) }; }
     // A line that is moved by itself lets go of what it hung on.
     if ((now.from || now.to) && !('from' in part) && !('to' in part) && ['x', 'y', 'w', 'h', 'way'].some((k) => k in part)) part = { ...part, from: undefined, to: undefined };
     const made = this.kept(s, { ...now, ...part }); this.change(() => this.shapes.set(id, { ...made, sheet: old.sheet, z: old.z })); }

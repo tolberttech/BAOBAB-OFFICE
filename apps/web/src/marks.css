@@ -1,0 +1,10 @@
+/* The marks of lists in Slides, and in the shapes of Sheets. */
+.deck-words { counter-reset: n0 n1 n2 n3 n4; }
+.deck-words p[data-list]::before { position: absolute; inset-inline-start: var(--in, 0); } .deck-words p[data-list=bullet]::before { content: "•"; font-family: Arial, "Liberation Sans", sans-serif; }
+.deck-words p[data-level="0"] { counter-set: n1 n2 n3 n4; } .deck-words p[data-level="0"]:not([data-list=number]) { counter-set: n0 n1 n2 n3 n4; } .deck-words p[data-level="0"][data-list=number] { counter-increment: n0; } .deck-words p[data-level="0"][data-list=number]::before { content: counter(n0) "."; }
+.deck-words p[data-level="1"] { counter-set: n2 n3 n4; } .deck-words p[data-level="1"]:not([data-list=number]) { counter-set: n1 n2 n3 n4; } .deck-words p[data-level="1"][data-list=number] { counter-increment: n1; } .deck-words p[data-level="1"][data-list=number]::before { content: counter(n1) "."; }
+.deck-words p[data-level="2"] { counter-set: n3 n4; } .deck-words p[data-level="2"]:not([data-list=number]) { counter-set: n2 n3 n4; } .deck-words p[data-level="2"][data-list=number] { counter-increment: n2; } .deck-words p[data-level="2"][data-list=number]::before { content: counter(n2) "."; }
+.deck-words p[data-level="3"] { counter-set: n4; } .deck-words p[data-level="3"]:not([data-list=number]) { counter-set: n3 n4; } .deck-words p[data-level="3"][data-list=number] { counter-increment: n3; } .deck-words p[data-level="3"][data-list=number]::before { content: counter(n3) "."; }
+.deck-words p[data-level="4"]:not([data-list=number]) { counter-set: n4; } .deck-words p[data-level="4"][data-list=number] { counter-increment: n4; } .deck-words p[data-level="4"][data-list=number]::before { content: counter(n4) "."; }
+/* A line without words has no bullet and takes no number, as in PowerPoint. While it is written in, it has. */
+.deck-words p[data-empty][data-level][data-list] { counter-increment: none; } .deck-words p[data-empty][data-level][data-list]::before { content: none; }
