@@ -18,6 +18,7 @@ export interface SheetPaper {
   /** Only these cells, such as A1:D20. */ area?: string; /** Rows and columns that stand again on every page: 1:2, A:A. */ rows?: string; cols?: string;
   /** Lines between the cells, the numbers and letters beside them, and in the middle of the page. */ grid?: 1; heads?: 1; middle?: 1;
   header?: Zones; footer?: Zones; /** The first page has others, or none. */ first?: 1; firstHeader?: Zones; firstFooter?: Zones; logo?: PaperLogo; /** Rows and columns that begin a new page, counted from 0. */ rowBreaks?: number[]; colBreaks?: number[];
+  /** Pages with an even number, the left ones of a book, have others too. */ even?: 1; evenHeader?: Zones; evenFooter?: Zones;
 }
 export const PX = 96 / 25.4;
 /** What stands for something in a header or footer. */
@@ -33,19 +34,19 @@ export function cleanPaper(raw: unknown): SheetPaper {
     size: typeof r.size === 'string' && r.size !== 'A4' && Object.hasOwn(PAPERS, r.size) ? r.size as PaperSize : undefined, turn: r.turn === 'upright' || r.turn === 'side' ? r.turn : undefined, margins: m === 'narrow' || m === 'wide' ? m : own?.some((n, i) => Math.abs(n - MARGINS.usual[i]!) > 0.02) ? own : undefined,
     fit: r.fit === 'page' || r.fit === 'none' || r.fit === 'pages' ? r.fit : undefined, wide: r.fit === 'pages' ? count(r.wide) ?? 1 : undefined, tall: r.fit === 'pages' ? count(r.tall) : undefined, scale: r.fit === 'none' && typeof r.scale === 'number' && r.scale >= 10 && r.scale <= 400 && Math.round(r.scale) !== 100 ? Math.round(r.scale) : undefined,
     area: text(r.area, /^[A-Z]{1,3}\d+(:[A-Z]{1,3}\d+)?$/), rows: text(r.rows, /^\d+:\d+$/), cols: text(r.cols, /^[A-Z]{1,3}:[A-Z]{1,3}$/), grid: r.grid === 1 ? 1 : undefined, heads: r.heads === 1 ? 1 : undefined, middle: r.middle === 1 ? 1 : undefined,
-    header: zones(r.header), footer: zones(r.footer), first: r.first === 1 ? 1 : undefined, firstHeader: r.first === 1 ? zones(r.firstHeader) : undefined, firstFooter: r.first === 1 ? zones(r.firstFooter) : undefined, logo: logoOf(r.logo), rowBreaks: breaks(r.rowBreaks), colBreaks: breaks(r.colBreaks),
+    header: zones(r.header), footer: zones(r.footer), first: r.first === 1 ? 1 : undefined, even: r.even === 1 ? 1 : undefined, evenHeader: r.even === 1 ? zones(r.evenHeader) : undefined, evenFooter: r.even === 1 ? zones(r.evenFooter) : undefined, firstHeader: r.first === 1 ? zones(r.firstHeader) : undefined, firstFooter: r.first === 1 ? zones(r.firstFooter) : undefined, logo: logoOf(r.logo), rowBreaks: breaks(r.rowBreaks), colBreaks: breaks(r.colBreaks),
   };
   for (const k of Object.keys(out) as (keyof SheetPaper)[]) if (out[k] === undefined) delete out[k]; return out;
 }
 
 /** What stands at the top or bottom of a page. */
-export const zonesOn = (p: SheetPaper, foot: boolean, first: boolean): Zones | undefined => (p.first && first ? (foot ? p.firstFooter : p.firstHeader) : foot ? p.footer : p.header);
+export const zonesOn = (p: SheetPaper, foot: boolean, first: boolean, /** The number of the page can be divided by two: a left page of a book. */ even = false): Zones | undefined => (p.first && first ? (foot ? p.firstFooter : p.firstHeader) : p.even && even ? (foot ? p.evenFooter : p.evenHeader) : foot ? p.footer : p.header);
 /** How far headers and footers stand from the edge, and how high a line of them is. */
 export const EDGE = 7.62, EDGE_LINE = 4.4;
 /** The margins with room for a picture in the header or footer, and for the words under it. */
 export function marginsOf(p: SheetPaper): Margins {
   const m = [...(Array.isArray(p.margins) ? p.margins : MARGINS[p.margins ?? 'usual'])] as Margins, l = p.logo; if (!l) return m;
-  const i = l.foot ? 2 : 0, words = [true, false].some((first) => zonesOn(p, !!l.foot, first)?.[l.at].trim()); m[i] = Math.max(m[i], Math.round((EDGE + l.h + (words ? EDGE_LINE : 0) + 2) * 100) / 100); return m;
+  const i = l.foot ? 2 : 0, words = [[true, false], [false, false], [false, true]].some(([first, even]) => zonesOn(p, !!l.foot, first!, even)?.[l.at].trim()); m[i] = Math.max(m[i], Math.round((EDGE + l.h + (words ? EDGE_LINE : 0) + 2) * 100) / 100); return m;
 }
 
 /** From 0, both ends counted. */
@@ -82,11 +83,12 @@ export function layOut(s: { lefts: Float64Array; tops: Float64Array }, p: SheetP
 // ---- Headers and footers in Excel files ---------------------------------------------------------------------------------
 const CODES: Record<(typeof PAGE_WORDS)[number], string> = { page: '&P', pages: '&N', date: '&D', file: '&F', sheet: '&A' };
 /** `picture` is where a picture stands above the words. `drawn` is for a program that leaves such pictures out and shrinks the words together with the cells: they get their size back, and an empty line keeps the place of the picture free. */
-export function zonesOut(z: Zones, { picture, drawn }: { picture?: number | undefined; drawn?: { scale: number; at?: number | undefined; h?: number; foot?: boolean } | undefined } = {}): string {
+export function zonesOut(z: Zones, { picture, drawn }: { picture?: number | undefined; drawn?: { scale: number; at?: number | undefined; h?: number; foot?: boolean; /** The place of the picture, also on pages without it. */ zone?: number } | undefined } = {}): string {
   // The size comes before the name of the font, or numbers at the beginning of the words would be taken for a part of it.
   const size = (pt: number) => `&${Math.max(1, Math.min(409, Math.round(pt / drawn!.scale)))}`;
   return z.map((x, i) => {
-    if (!x.trim() && picture !== i) return ''; const room = drawn?.h ? size(((drawn.h / 25.4) * 72) / 1.22) : '', above = room && (drawn!.at === i || drawn!.foot);
+    if (!x.trim() && picture !== i) return ''; // Words beside the picture take their line out of its height.
+    const high = !drawn?.h ? 0 : drawn.zone !== undefined && drawn.zone !== i ? drawn.h - EDGE_LINE : drawn.h, room = high > 0.5 ? size(((high / 25.4) * 72) / 1.22) : '', above = room && (drawn!.at === i || drawn!.foot);
     return `&${'LCR'[i]}${picture === i ? `&G${x.trim() ? '\n' : ''}` : ''}${drawn ? `${above ? `${room}\n` : ''}${size(10)}&"Calibri,Regular"` : ''}${x.replaceAll('&', '&&').replace(/\{(page|pages|date|file|sheet)\}/g, (_m, k: (typeof PAGE_WORDS)[number]) => CODES[k])}${room && !above ? `\n${room} ` : ''}`;
   }).join('');
 }

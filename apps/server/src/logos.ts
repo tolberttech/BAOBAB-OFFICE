@@ -18,7 +18,7 @@ export async function stampLogos(made: Buffer, logos: ReturnType<typeof logosOf>
     if (!known.has(l.asset)) { const b = await picture(l.asset), type = b && imageType(b); try { known.set(l.asset, type === 'image/png' ? await pdf.embedPng(b!) : type === 'image/jpeg' ? await pdf.embedJpg(b!) : null); } catch { known.set(l.asset, null); } }
     const image = known.get(l.asset), [, right, , left] = marginsOf(paper), h = l.h * MM, w = h * l.r; if (!image) continue;
     for (const [n, page] of pages.slice(from, l.first ? from + 1 : begin[i + 1]?.[1]).entries()) {
-      const size = page.getSize(), under = l.foot && zonesOn(paper, true, n === 0)?.[l.at].trim() ? EDGE_LINE : 0, a = left * MM, b = size.width - right * MM;
+      const size = page.getSize(), under = l.foot && zonesOn(paper, true, n === 0, (from + n) % 2 === 1)?.[l.at].trim() ? EDGE_LINE : 0, a = left * MM, b = size.width - right * MM;
       page.drawImage(image, { width: w, height: h, x: l.at === 0 ? a : l.at === 2 ? b - w : (a + b - w) / 2, y: l.foot ? (EDGE + under) * MM : size.height - EDGE * MM - h });
     }
   }
