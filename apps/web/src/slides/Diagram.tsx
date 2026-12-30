@@ -17,7 +17,7 @@ export function exampleOf(form: DiagramForm): string {
 }
 /** A new diagram. It takes the place of an empty text of the layout, as in PowerPoint. */
 export function addDiagram(desk: SlideDesk, form: DiagramForm) {
-  const s = desk.s; if (!s) return; const { size } = desk.deck.read(), free = desk.master ? undefined : s.items.find((i): i is ShapeItem => i.kind === 'shape' && (i.role === 'body' || i.role === 'body2') && isEmptyText(i.text)), at = free ? { x: free.x, y: free.y, w: free.w, h: free.h } : desk.place(Math.min(960, size.w - 160), Math.min(440, size.h - 200));
+  const s = desk.s; if (!s) return; const { size } = desk.show, free = desk.master ? undefined : s.items.find((i): i is ShapeItem => i.kind === 'shape' && (i.role === 'body' || i.role === 'body2') && isEmptyText(i.text)), at = free ? { x: free.x, y: free.y, w: free.w, h: free.h } : desk.place(Math.min(960, size.w - 160), Math.min(440, size.h - 200));
   desk.done(); desk.deck.run(() => { if (free) desk.deck.removeItems(s.id, [free.id]); desk.add([{ kind: 'diagram', form, words: exampleOf(form), ...at } as Omit<DiagramItem, 'id'>]); });
 }
 const MINI: Record<DiagramForm, string> = { boxes: 'a\nb\nc\nd', steps: 'a\nb\nc', chevrons: 'a\nb\nc', timeline: 'a\nb\nc\nd', stairs: 'a\nb\nc\nd', cycle: 'a\nb\nc\nd', hub: 'a\nb\nc\nd\ne', tree: 'a\n\tb\n\tc\n\td', pyramid: 'a\nb\nc', funnel: 'a\nb\nc', venn: 'a\nb\nc', matrix: 'a\nb\nc\nd' };
@@ -41,7 +41,7 @@ export function DiagramEdit({ desk, i, set }: { desk: SlideDesk; i: DiagramItem;
   const free = () => { const s = desk.s; if (!s) return; desk.deck.run(() => { const ids = desk.deck.addItems(s.id, placed(i).map(({ id: _, ...p }) => p as Omit<Item, 'id'>)); desk.deck.removeItems(s.id, [i.id]); desk.select(ids); }); };
   return <><PointList text={text} write={write} save={save} />
     <section><h3>{t('How it is drawn')}</h3><DiagramPick now={i.form} onPick={(form) => set({ form })} /></section>
-    <section><h3>{t('Colours')}</h3><div className="buttons"><Popover label={t('Colour')} disabled={!!i.mixed} button={<><span className="dot" style={{ background: css(i.tint ?? 'a1') }} />{t('Colour')}</>}>{(close) => <Colors theme={desk.deck.read().theme} onPick={(c) => { set({ tint: c ?? undefined }); close(); }} />}</Popover></div>
+    <section><h3>{t('Colours')}</h3><div className="buttons"><Popover label={t('Colour')} disabled={!!i.mixed} button={<><span className="dot" style={{ background: css(i.tint ?? 'a1') }} />{t('Colour')}</>}>{(close) => <Colors theme={desk.show.theme} onPick={(c) => { set({ tint: c ?? undefined }); close(); }} />}</Popover></div>
       <label className="check"><input type="checkbox" checked={!!i.mixed} onChange={(e) => set({ mixed: e.target.checked ? 1 : undefined })} />{t('Each point in another colour')}</label><label className="check"><input type="checkbox" checked={!!i.soft} onChange={(e) => set({ soft: e.target.checked ? 1 : undefined })} />{t('Light boxes with a coloured edge')}</label>
       <Button icon={<Shapes />} onClick={free}>{t('Turn into single shapes')}</Button><p className="hint">{t('Then each shape can be moved by itself, but it no longer follows a list.')}</p></section></>;
 }

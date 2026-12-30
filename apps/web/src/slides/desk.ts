@@ -2,7 +2,7 @@
 import type { Editor } from '@tiptap/core';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
-import { cellLook, type Edges, type Line as Edge, type CellLook, type CellPara, type CellStyle, type Join, assetsOf, cleanItem, cleanSlide, Deck, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type OwnLayout, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn, type Way } from '@baobab/slides';
+import { cellLook, type Edges, type Line as Edge, type CellLook, type CellPara, type CellStyle, type Join, assetsOf, cleanItem, cleanSlide, Deck, designOf, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, showOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type OwnLayout, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn, type Way } from '@baobab/slides';
 import { align, around, type Line } from './place.ts';
 
 export type RunKey = 'b' | 'i' | 'u' | 's';
@@ -30,17 +30,19 @@ export class SlideDesk {
   tell = () => { this.version++; for (const f of this.listeners) f(); };
 
   /** Whether the master pages are on the stage instead of the slides. */
-  master = false; private left: string[] = []; private pages: { of: Presentation; list: Slide[] } | null = null;
+  master = false; /** Whose master pages those are: one of the other designs, or "" for the main one. */ design = ''; private left: string[] = []; private pages: { of: Presentation; list: Slide[] } | null = null;
+  /** The presentation as the slide on the stage sees it, with the theme and the masters of its design. */
+  get show(): Presentation { return showOf(this.deck.read(), this.s); }
   get slides() {
-    const p = this.deck.read(); if (!this.master) return p.slides;
-    if (this.pages?.of !== p) this.pages = { of: p, list: [...MASTER_PAGES, ...ownLayouts(p)].map((k) => masterOf(p, k) ?? plainMaster(k, p.size, p.theme, p.masters)) }; return this.pages.list;
+    const p = designOf(this.deck.read(), this.master ? this.design : ''); if (!this.master) return p.slides;
+    if (this.pages?.of !== p) this.pages = { of: p, list: [...MASTER_PAGES, ...ownLayouts(p)].map((k) => masterOf(p, k) ?? plainMaster(k, p.size, p.theme, p.masters, p.design)) }; return this.pages.list;
   }
-  enterMasters(page: MasterPage = 'all') { if (!this.editable) return; if (!this.master) this.left = this.picked; this.master = true; this.lastIndex = 0; this.go(masterId(page)); }
+  enterMasters(page: MasterPage = 'all', design = this.show.design ?? '') { if (!this.editable) return; if (!this.master) this.left = this.picked; this.master = true; this.design = design; this.lastIndex = 0; this.go(masterId(page, design)); }
   leaveMasters() { if (!this.master) return; this.master = false; this.picked = this.left; this.lastIndex = 0; this.clean(); this.tell(); }
   /** Makes a layout like the slide or the page on the stage, and shows it so that it can be changed. */
-  addLayout(name: string): boolean { const s = this.s, p = this.deck.read(); if (!s) return false; const id = this.deck.addLayout(s.id === masterId('all') ? masterOf(p, 'titleOnly') ?? plainMaster('titleOnly', p.size, p.theme, p.masters) : s, name); if (id) this.enterMasters(id); return !!id; }
-  removeLayout(l: OwnLayout): boolean { const at = this.index; if (!this.deck.removeLayout(l)) return false; this.lastIndex = Math.max(0, at - 1); this.go(this.slides[this.lastIndex]!.id); return true; }
-  resetPage(page: MasterPage) { this.clean(); this.deck.resetMaster(page); this.deck.openMaster(page); this.tell(); }
+  addLayout(name: string): boolean { const s = this.s, p = this.show; if (!s) return false; const id = this.deck.addLayout(pageOf(s.id) === 'all' ? masterOf(p, 'titleOnly') ?? plainMaster('titleOnly', p.size, p.theme, p.masters, p.design) : s, name); if (id) this.enterMasters(id); return !!id; }
+  removeLayout(l: OwnLayout): boolean { const at = this.index; if (!this.deck.removeLayout(l, this.design)) return false; this.lastIndex = Math.max(0, at - 1); this.go(this.slides[this.lastIndex]!.id); return true; }
+  resetPage(page: MasterPage) { this.clean(); this.deck.resetMaster(page, this.design); this.deck.openMaster(page, this.design); this.tell(); }
   /** The slide on the stage. When somebody deletes it, the one that took its place. */
   get s(): Slide | undefined {
     const all = this.slides, i = all.findIndex((s) => s.id === this.picked.at(-1)); if (i >= 0) { this.lastIndex = i; return all[i]; }
@@ -59,7 +61,7 @@ export class SlideDesk {
     const all = this.slides.map((s) => s.id);
     if (how === 'add') { const has = this.picked.includes(id); this.picked = has && this.picked.length > 1 ? this.picked.filter((x) => x !== id) : [...this.picked.filter((x) => x !== id), id]; } else if (how === 'until') { const a = all.indexOf(this.s?.id ?? id), b = all.indexOf(id), r = all.slice(Math.min(a, b), Math.max(a, b) + 1); this.picked = a <= b ? r : r.reverse(); } else this.picked = [id];
     // A master page can be changed as soon as it is on the stage.
-    if (this.master) { this.picked = [id]; const k = pageOf(id); if (k) this.deck.openMaster(k); }
+    if (this.master) { this.picked = [id]; const k = pageOf(id); if (k) this.deck.openMaster(k, this.show.design); }
     this.clean(); this.tell();
   }
   step(by: number) { const s = this.slides[Math.min(this.slides.length - 1, Math.max(0, this.index + by))]; if (s) this.go(s.id); }
@@ -81,7 +83,7 @@ export class SlideDesk {
     const i = this.one, y = this.cell, z = this.cellTo ?? y; if (i?.kind !== 'table') return null; if (!y || !z || y.id !== i.id) return { i, area: [0, 0, i.rows.length - 1, i.cols.length - 1], all: true };
     return { i, area: this.deck.whole(i, [Math.min(y.r, z.r), Math.min(y.c, z.c), Math.min(i.rows.length - 1, Math.max(y.r, z.r)), Math.min(i.cols.length - 1, Math.max(y.c, z.c))]), all: false };
   }
-  get tableLook(): CellLook | null { const x = this.table, s = this.s; return x && s ? cellLook(x.i, x.area[0], x.area[1], s, this.deck.read().theme) : null; }
+  get tableLook(): CellLook | null { const x = this.table, s = this.s; return x && s ? cellLook(x.i, x.area[0], x.area[1], s, this.show.theme) : null; }
   /** Some of the words in the open cell, but not all of them: a look is then for these alone. */
   private get letters(): Editor | null { const e = this.cellWords; if (!e || e.isDestroyed || !this.cell || this.cellTo) return null; const { from, to } = e.state.selection, s = e.state.doc.textBetween(from, to), all = e.state.doc.textContent; return s && s.length < all.length ? e : null; }
   /** How the chosen words of a cell look, or the whole cell. */
@@ -138,11 +140,11 @@ export class SlideDesk {
   setAll(part: object, only: (i: Item) => boolean = () => true) { this.set(Object.fromEntries(this.items.filter(only).map((i) => [i.id, part]))); }
   add(list: Omit<Item, 'id'>[], edit = false): string[] { if (!this.s) return []; const ids = this.deck.addItems(this.s.id, list); this.select(ids); if (edit && ids[0]) this.edit(ids[0]); return ids; }
   /** A new thing in the middle of the slide, a little lower when something is there already. */
-  place(w: number, h: number, corner = false) { const { size } = this.deck.read(), taken = this.s?.items ?? []; let x = corner ? size.w - w - 90 : Math.round((size.w - w) / 2), y = corner ? size.h - h - 60 : Math.round((size.h - h) / 2); while (taken.some((i) => Math.abs(i.x - x) < 4 && Math.abs(i.y - y) < 4) && y + h < size.h + 200) { x += corner ? -w - 24 : 24; y += corner ? 0 : 24; } return { x, y, w, h }; }
+  place(w: number, h: number, corner = false) { const { size } = this.show, taken = this.s?.items ?? []; let x = corner ? size.w - w - 90 : Math.round((size.w - w) / 2), y = corner ? size.h - h - 60 : Math.round((size.h - h) / 2); while (taken.some((i) => Math.abs(i.x - x) < 4 && Math.abs(i.y - y) < 4) && y + h < size.h + 200) { x += corner ? -w - 24 : 24; y += corner ? 0 : 24; } return { x, y, w, h }; }
   addText(text: Para[] = [{ runs: [] }], w = 480) { return this.add([{ kind: 'shape', shape: 'rect', ...this.place(w, 60), text, v: 'top' } as Omit<ShapeItem, 'id'>], isEmptyText(text)); }
-  addTable(rows: number, cols: number, cells?: string[][]) { const { size } = this.deck.read(), w = Math.min(size.w - 140, Math.max(300, cols * 190)), h = rows * 44, id = this.add([{ kind: 'table', ...this.place(w, h), cols: Array.from({ length: cols }, () => w / cols), rows: Array.from({ length: rows }, (_, r) => ({ h: 44, cells: Array.from({ length: cols }, (_, c) => cells?.[r]?.[c] ?? '') })), head: 1 } as Omit<TableItem, 'id'>])[0]; if (id && !cells) this.editCell(id, 0, 0); }
+  addTable(rows: number, cols: number, cells?: string[][]) { const { size } = this.show, w = Math.min(size.w - 140, Math.max(300, cols * 190)), h = rows * 44, id = this.add([{ kind: 'table', ...this.place(w, h), cols: Array.from({ length: cols }, () => w / cols), rows: Array.from({ length: rows }, (_, r) => ({ h: 44, cells: Array.from({ length: cols }, (_, c) => cells?.[r]?.[c] ?? '') })), head: 1 } as Omit<TableItem, 'id'>])[0]; if (id && !cells) this.editCell(id, 0, 0); }
   remove() {
-    if (!this.s || !this.sel.length) return; const s = this.s, items = this.items, { size, masters } = this.deck.read(), empty = this.master ? [] : layoutItems(s.layout, size, masters);
+    if (!this.s || !this.sel.length) return; const s = this.s, items = this.items, { size, masters } = this.show, empty = this.master ? [] : layoutItems(s.layout, size, masters);
     // The first deletion empties a place of the layout and the second takes it away, as in PowerPoint.
     const full = items.filter((i) => i.role && (i.kind === 'shape' ? !isEmptyText(i.text) : i.kind === 'picture' && i.asset) && empty.some((e) => e.role === i.role));
     this.deck.run(() => { for (const i of full) if (i.kind === 'shape') this.deck.setText(s.id, i.id, (t) => [{ ...t[0]!, runs: [] }]); else this.deck.setItems(s.id, { [i.id]: { asset: '', crop: undefined } }); this.deck.removeItems(s.id, items.filter((i) => !full.includes(i)).map((i) => i.id)); });
@@ -153,9 +155,9 @@ export class SlideDesk {
   /** Two chosen things, and a line that stays between them. */
   get pair(): [Item, Item] | null { const l = this.items.filter(holds); return l.length === 2 && this.items.length === 2 ? [l[0]!, l[1]!] : null; }
   /** A colour that can be seen on this slide. */
-  get ink(): Color { const { theme } = this.deck.read(); return this.s ? inkOn(groundOf(this.s, theme), theme) : 'dk2'; }
+  get ink(): Color { const { theme } = this.show; return this.s ? inkOn(groundOf(this.s, theme), theme) : 'dk2'; }
   connect(more: Partial<LineItem> = {}) { const p = this.sel.map((id) => this.items.find((i) => i.id === id)!); if (!this.pair) return; const [a, b] = facing(p[0]!, p[1]!); this.add([{ kind: 'line', x: 0, y: 0, w: 1, h: 1, line: this.ink, lineW: 3, end: 1, ...more, from: { id: p[0]!.id, side: a }, to: { id: p[1]!.id, side: b } } as Omit<LineItem, 'id'>]); }
-  align(how: Line) { this.set(align(this.items, how, this.deck.read().size)); }
+  align(how: Line) { this.set(align(this.items, how, this.show.size)); }
   flip(k: 'flipH' | 'flipV') { this.set(Object.fromEntries(this.items.map((i) => [i.id, { [k]: i[k] ? undefined : 1 }]))); }
 
   // ---- The order in which things come in ------------------------------------------------------------------------------------------
@@ -184,7 +186,7 @@ export class SlideDesk {
 
   /** How the chosen words look now, for the buttons above. */
   look(): (Look & { i: boolean; u: boolean; s: boolean; para: Partial<Para> }) | null {
-    const item = this.textItems[0], s = this.s; if (!item || !s) return null; const { theme } = this.deck.read();
+    const item = this.textItems[0], s = this.s; if (!item || !s) return null; const { theme } = this.show;
     if (this.editing && this.editor) { const e = this.editor, p = e.getAttributes('paragraph'), l = e.getAttributes('look'), u = usual(item, p.level ?? 0, s, theme); return { ...u, size: l.size ?? u.size, color: l.color ?? u.color, font: l.font ?? u.font, b: u.b || e.isActive('bold'), i: e.isActive('italic'), u: e.isActive('underline'), s: e.isActive('strike'), para: { align: p.align ?? undefined, list: p.list ?? undefined, level: p.level ?? undefined, line: p.line ?? undefined, before: p.before ?? undefined, after: p.after ?? undefined } }; }
     const p = item.text.find((x) => x.runs.length) ?? item.text[0]!, r: Partial<Run> = p.runs[0] ?? {}, u = usual(item, p.level ?? 0, s, theme), { runs: _, ...para } = p;
     return { ...u, size: r.size ?? u.size, color: r.color ?? u.color, font: r.font ?? u.font, b: u.b || !!r.b, i: !!r.i, u: !!r.u, s: !!r.s, para };
@@ -194,7 +196,7 @@ export class SlideDesk {
     const some = this.letters; if (some) { some.chain().focus().toggleMark(MARKS[k]).run(); return; }
     const cell = this.tableLook; if (cell) { this.styleCells(k === 'b' ? { b: cell.b ? 0 : 1 } : { [k]: cell[k] ? undefined : 1 }); return; }
     const now = this.look(), s = this.s; if (!now || !s) return; const on = !now[k];
-    if (this.editing && this.editor && !(k === 'b' && usual(this.textItems[0]!, 0, s, this.deck.read().theme).b)) { this.editor.chain().focus().toggleMark(MARKS[k]).run(); return; }
+    if (this.editing && this.editor && !(k === 'b' && usual(this.textItems[0]!, 0, s, this.show.theme).b)) { this.editor.chain().focus().toggleMark(MARKS[k]).run(); return; }
     if (k === 'b') this.deck.run(() => { this.setAll({ bold: on ? 1 : 0 }, (i) => i.kind === 'shape'); this.runs(({ b: _, ...r }) => r); }); else this.runs(({ [k]: _, ...r }) => (on ? { ...r, [k]: 1 } : r));
   }
   /** Colour, size or font. For a whole shape it is kept once, and for chosen words with those words. */
@@ -229,7 +231,7 @@ export class SlideDesk {
     if (Array.isArray(c.slides)) { if (this.master) return false; const l = c.slides.slice(0, 200).map(cleanSlide); if (!l.length) return false; for (const s of l) claim(s.items); this.picked = this.deck.insertSlides(l, this.chosen.at(-1) ?? null); this.clean(); this.tell(); return true; }
     if (!Array.isArray(c.items) || !this.s) return false; const list = c.items.slice(0, 500).map(cleanItem).filter((i): i is Item => i !== null); if (!list.length) return false; claim(list); if (this.master) for (const i of list) delete i.role;
     // On the slide it came from, a copy moves aside so that it can be seen.
-    const same = list.some((i) => this.s!.items.some((x) => Math.abs(x.x - i.x) < 1 && Math.abs(x.y - i.y) < 1 && x.kind === i.kind && x.w === i.w)), d = same ? 24 : 0, b = around(list), { size } = this.deck.read(), dx = b.x + d > size.w - 20 ? -b.x : d, dy = b.y + d > size.h - 20 ? -b.y : d;
+    const same = list.some((i) => this.s!.items.some((x) => Math.abs(x.x - i.x) < 1 && Math.abs(x.y - i.y) < 1 && x.kind === i.kind && x.w === i.w)), d = same ? 24 : 0, b = around(list), { size } = this.show, dx = b.x + d > size.w - 20 ? -b.x : d, dy = b.y + d > size.h - 20 ? -b.y : d;
     this.add(list.map((i) => ({ ...i, role: undefined, x: i.x + dx, y: i.y + dy }))); return true;
   }
   pasteText(text: string) {

@@ -4,7 +4,7 @@ import { connectorOf, imageType, MEDIA_TYPES, mediaType, SHAPE_PRESETS, spotNumb
 import { chartPart } from '@baobab/sheets/xlsx';
 import { leftLine, topLine, skinId, type Line } from '../skins.ts';
 import { backOf, cellLook, cellParas, decoration, HANG, INDENT, isOwn, joinAt, layoutItems, SLOTS, slideName, usual, type Blend, type Color, type DiagramItem, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
-import { changedMasters, layoutName, layoutsOf, masterOf, plainMaster } from '../masters.ts';
+import { designOf, showOf, changedMasters, layoutName, layoutsOf, masterOf, plainMaster } from '../masters.ts';
 import { ends } from '../lines.ts';
 import { placed } from '../diagram.ts';
 import { timingXml, transitionXml } from './timing.ts';
@@ -22,7 +22,7 @@ export interface PptxOptions { asset: (hash: string) => Promise<Uint8Array | nul
 export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8Array> {
   const zip: Record<string, Uint8Array> = {}, types: string[] = [], put = (path: string, xml: string, type?: string) => { zip[path] = strToU8(HEAD + xml); if (type) types.push(`<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.${type}+xml"/>`); };
   const rels = (path: string, list: [string, string, boolean?][]) => put(path, `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.map(([type, target, out], i) => `<Relationship Id="rId${i + 1}" Type="${type.includes(':') ? type : `${REL}/${type}`}" Target="${esc(target)}"${out ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`);
-  const { theme, size } = p, media = new Map<string, string | null>(); const writers = new Map<string, { id: number; last: number }>(); let charts = 0, notes = 0;
+  const { size } = p, media = new Map<string, string | null>(); const writers = new Map<string, { id: number; last: number }>(); let charts = 0, notes = 0;
   /** A sound or a video. It is written once, however often it is used. */
   const played = async (hash: string) => {
     if (!media.has(hash)) { const b = await o.asset(hash), type = b && mediaType(b), path = type ? `media/${hash.slice(0, 40)}.${MEDIA_TYPES[type]}` : null; media.set(hash, path); if (path) zip[`ppt/${path}`] = b!; }
@@ -33,27 +33,33 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
     return media.get(hash) ?? null;
   };
 
-  put('ppt/theme/theme1.xml', themeXml(theme), 'theme'); put('ppt/theme/theme2.xml', themeXml(theme), 'theme');
+  put('ppt/theme/theme1.xml', themeXml(p.theme), 'theme'); put('ppt/theme/theme2.xml', themeXml(p.theme), 'theme');
   // Master pages: what stands on every slide goes into the master, and the rest into its layout.
   type Links = [string, string, boolean?][]; const linking = (links: Links) => (type: string, target: string, out?: boolean) => { links.push([type, target, out]); return `rId${links.length}`; };
-  const behindXml = async (items: Item[], from: number, s: Slide, link: ReturnType<typeof linking>, every = false) => {
+  const behindXml = async (items: Item[], from: number, s: Slide, link: ReturnType<typeof linking>, theme: Theme, every = false) => {
     const out: string[] = []; for (const [n, i] of items.entries()) { const id = from + n, x = i.role ? null : i.kind === 'picture' ? await picture(i.asset).then((f) => f && pictureXml(i, id, link('image', `../${f}`), theme)) : i.kind === 'line' ? lineXml(i, id, theme, { ...s, items }) : i.kind === 'diagram' ? diagramXml(i, id, theme, s) : i.kind === 'table' ? frame(i, id, tableXml(i, s, theme, (href) => link('hyperlink', href, true))) : i.kind === 'shape' ? shapeXml(i, id, s, theme, (href) => link('hyperlink', href, true)) : null; if (x) out.push(every ? x.replace(/ name="/, ' name="Every slide: ') : x); } return out;
   };
-  const masters = changedMasters(p), every = masterOf({ masters }, 'all'), ground: Slide = every ?? plainMaster('all', size, theme), layouts = layoutsOf({ masters }), first0: Links = [...layouts.map((_, i): [string, string] => ['slideLayout', `../slideLayouts/slideLayout${i + 1}.xml`]), ['theme', '../theme/theme1.xml']];
+  // Each design is a master of its own, with its theme and its layouts, which are counted through all of them.
+  const looks = [p, ...(p.designs ?? []).map((d) => designOf(p, d.id))], first1 = new Map<string, { from: number; layouts: Slide['layout'][] }>(); let made = 0;
+  for (const [n, look] of looks.entries()) {
+  const { theme } = look, from = made, ownTheme = `theme${n ? n + 2 : 1}.xml`; if (n) put(`ppt/theme/${ownTheme}`, themeXml(theme), 'theme');
+  const masters = changedMasters(look), every = masterOf({ masters }, 'all'), ground: Slide = every ?? plainMaster('all', size, theme), layouts = layoutsOf({ masters }), first0: Links = [...layouts.map((_, i): [string, string] => ['slideLayout', `../slideLayouts/slideLayout${from + i + 1}.xml`]), ['theme', `../theme/${ownTheme}`]];
+  first1.set(look.design ?? '', { from, layouts }); made += layouts.length;
   const ink = (s: Pick<Slide, 'bg' | 'blend'>) => usual({}, 0, s, theme).color, inked = !!every?.items.some((i) => i.kind === 'shape' && !i.color && i.text.length);
-  const masterXml = master(theme, size, layouts.length, ground, await behindXml(every?.items ?? [], 100, ground, linking(first0)));
-  put('ppt/slideMasters/slideMaster1.xml', masterXml, 'presentationml.slideMaster');
-  rels('ppt/slideMasters/_rels/slideMaster1.xml.rels', first0);
+  const masterXml = master(theme, size, layouts.length, ground, await behindXml(every?.items ?? [], 100, ground, linking(first0), theme), 2147483649 + from + n, n ? p.designs![n - 1]!.name : '');
+  put(`ppt/slideMasters/slideMaster${n + 1}.xml`, masterXml, 'presentationml.slideMaster');
+  rels(`ppt/slideMasters/_rels/slideMaster${n + 1}.xml.rels`, first0);
   for (const [i, l] of layouts.entries()) {
-    const m = masterOf({ masters }, l), s = m ?? plainMaster(l, size, theme, masters), links: Links = [['slideMaster', '../slideMasters/slideMaster1.xml']], link = linking(links);
+    const m = masterOf({ masters }, l), s = m ?? plainMaster(l, size, theme, masters), links: Links = [['slideMaster', `../slideMasters/slideMaster${n + 1}.xml`]], link = linking(links);
     // A number that is dark on most slides could not be read on a dark title. Such a layout gets its own copy of what stands on every slide.
-    const apart = inked && !m?.plain && ink(s) !== ink(ground), parts = [...(apart ? await behindXml(every!.items, 200, s, link, true) : []), ...(m ? await behindXml(m.items, 400, s, link) : [])];
-    put(`ppt/slideLayouts/slideLayout${i + 1}.xml`, layout(l, layoutName({ masters }, l), theme, size, s, parts, !!m?.plain || apart), 'presentationml.slideLayout'); rels(`ppt/slideLayouts/_rels/slideLayout${i + 1}.xml.rels`, links);
+    const apart = inked && !m?.plain && ink(s) !== ink(ground), parts = [...(apart ? await behindXml(every!.items, 200, s, link, theme, true) : []), ...(m ? await behindXml(m.items, 400, s, link, theme) : [])];
+    put(`ppt/slideLayouts/slideLayout${from + i + 1}.xml`, layout(l, layoutName({ masters }, l), theme, size, s, parts, !!m?.plain || apart), 'presentationml.slideLayout'); rels(`ppt/slideLayouts/_rels/slideLayout${from + i + 1}.xml.rels`, links);
+  }
   }
   put('ppt/notesMasters/notesMaster1.xml', notesMaster(), 'presentationml.notesMaster'); rels('ppt/notesMasters/_rels/notesMaster1.xml.rels', [['theme', '../theme/theme2.xml']]);
 
   for (const [n, s] of p.slides.entries()) {
-    const links: [string, string, boolean?][] = [['slideLayout', `../slideLayouts/slideLayout${Math.max(0, layouts.includes(s.layout) ? layouts.indexOf(s.layout) : layouts.indexOf('blank')) + 1}.xml`]], link = (type: string, target: string, out?: boolean) => { links.push([type, target, out]); return `rId${links.length}`; }, parts: string[] = [], plays = new Set<string>();
+    const { theme, design } = showOf(p, s), { from, layouts } = first1.get(design ?? '')!, links: [string, string, boolean?][] = [['slideLayout', `../slideLayouts/slideLayout${from + Math.max(0, layouts.includes(s.layout) ? layouts.indexOf(s.layout) : layouts.indexOf('blank')) + 1}.xml`]], link = (type: string, target: string, out?: boolean) => { links.push([type, target, out]); return `rId${links.length}`; }, parts: string[] = [], plays = new Set<string>();
     for (const [k, i] of s.items.entries()) {
       const id = k + 2;
       if (i.kind === 'picture') {
@@ -82,11 +88,12 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
     rels(`ppt/slides/_rels/slide${n + 1}.xml.rels`, links);
   }
 
-  const first = 3;
+  // Masters after the first come last, so that the slides keep their numbers.
+  const first = 3, extra = first + p.slides.length + (writers.size ? 1 : 0) + (p.meta.loop ? 1 : 0);
   if (writers.size) put('ppt/commentAuthors.xml', `<p:cmAuthorLst ${NS}>${[...writers].map(([name, w]) => `<p:cmAuthor id="${w.id}" name="${esc(name)}" initials="${esc(name.split(/\s+/).map((v) => [...v][0] ?? '').join('').slice(0, 3))}" lastIdx="${w.last}" clrIdx="${w.id}"/>`).join('')}</p:cmAuthorLst>`, 'presentationml.commentAuthors');
-  put('ppt/presentation.xml', `<p:presentation ${NS} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:notesMasterIdLst><p:notesMasterId r:id="rId2"/></p:notesMasterIdLst>${p.slides.length ? `<p:sldIdLst>${p.slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${first + i}"/>`).join('')}</p:sldIdLst>` : ''}<p:sldSz cx="${emu(size.w)}" cy="${emu(size.h)}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`, 'presentationml.presentation.main');
+  put('ppt/presentation.xml', `<p:presentation ${NS} saveSubsetFonts="1"><p:sldMasterIdLst>${looks.map((_, n) => `<p:sldMasterId id="${2147483648 + n + (n ? first1.get(looks[n]!.design!)!.from : 0)}" r:id="rId${n ? extra + n : 1}"/>`).join('')}</p:sldMasterIdLst><p:notesMasterIdLst><p:notesMasterId r:id="rId2"/></p:notesMasterIdLst>${p.slides.length ? `<p:sldIdLst>${p.slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${first + i}"/>`).join('')}</p:sldIdLst>` : ''}<p:sldSz cx="${emu(size.w)}" cy="${emu(size.h)}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`, 'presentationml.presentation.main');
   if (p.meta.loop) put('ppt/presProps.xml', `<p:presentationPr ${NS}><p:showPr loop="1"/></p:presentationPr>`, 'presentationml.presProps');
-  rels('ppt/_rels/presentation.xml.rels', [['slideMaster', 'slideMasters/slideMaster1.xml'], ['notesMaster', 'notesMasters/notesMaster1.xml'], ...p.slides.map((_, i): [string, string] => ['slide', `slides/slide${i + 1}.xml`]), ['theme', 'theme/theme1.xml'], ...(writers.size ? [['commentAuthors', 'commentAuthors.xml'] as [string, string]] : []), ...(p.meta.loop ? [['presProps', 'presProps.xml'] as [string, string]] : [])]);
+  rels('ppt/_rels/presentation.xml.rels', [['slideMaster', 'slideMasters/slideMaster1.xml'], ['notesMaster', 'notesMasters/notesMaster1.xml'], ...p.slides.map((_, i): [string, string] => ['slide', `slides/slide${i + 1}.xml`]), ['theme', 'theme/theme1.xml'], ...(writers.size ? [['commentAuthors', 'commentAuthors.xml'] as [string, string]] : []), ...(p.meta.loop ? [['presProps', 'presProps.xml'] as [string, string]] : []), ...looks.slice(1).map((_, n): [string, string] => ['slideMaster', `slideMasters/slideMaster${n + 2}.xml`])]);
   const now = new Date().toISOString().replace(/\.\d+/, '');
   zip['docProps/core.xml'] = strToU8(`${HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${esc(p.meta.title)}</dc:title><dc:creator>${esc(o.author ?? '')}</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`);
   zip['docProps/app.xml'] = strToU8(`${HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Baobab Slides</Application></Properties>`);
@@ -181,9 +188,9 @@ function layout(l: Slide['layout'], name: string, t: Theme, size: Presentation['
   const type = { title: 'title', content: 'obj', two: 'twoObj', section: 'secHead', picture: 'picTx', titleOnly: 'titleOnly', quote: 'cust', blank: 'blank' }[isOwn(l) ? 'quote' : l], items = layoutItems(l, size, [s]);
   return `<p:sldLayout ${NS} type="${type}" preserve="1"${isOwn(l) ? ' userDrawn="1"' : ''}${alone ? ' showMasterSp="0"' : ''}><p:cSld name="${esc(name)}">${s.bg ? back(s.bg, t, s.blend) : ''}${tree([...decor(t, l, size, 50), ...parts, ...items.map((i, n) => holder(i, n + 2, t, s))])}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
 }
-function master(t: Theme, size: Presentation['size'], layouts: number, ground: Slide, parts: string[]): string {
+function master(t: Theme, size: Presentation['size'], layouts: number, ground: Slide, parts: string[], ids: number, name: string): string {
   const m = names(t), [title, content] = layoutItems('content', size), lvl = (n: number, pt: number, extra: string, font: string) => `<a:lvl${n}pPr marL="${emu((n - 1) * INDENT + HANG)}" indent="${-emu(HANG)}" algn="l">${extra}<a:defRPr sz="${pt * 100}"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="${font}"/></a:defRPr></a:lvl${n}pPr>`;
-  return `<p:sldMaster ${NS}><p:cSld>${back(backOf(ground, t), t, ground.blend)}${tree([holder(title!, 2, t, {}), holder(content!, 3, t, {}), ...parts])}</p:cSld><p:clrMap bg1="${m.lt1 === 'bg1' ? 'lt1' : 'dk1'}" tx1="${m.lt1 === 'bg1' ? 'dk1' : 'lt1'}" bg2="${m.lt1 === 'bg1' ? 'lt2' : 'dk2'}" tx2="${m.lt1 === 'bg1' ? 'dk2' : 'lt2'}" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst>${Array.from({ length: layouts }, (_, i) => `<p:sldLayoutId id="${2147483649 + i}" r:id="rId${i + 1}"/>`).join('')}</p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr algn="l"><a:buNone/><a:defRPr sz="3600"${t.headBold ? ' b="1"' : ''}><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>${[24, 21, 18, 17, 17].map((pt, i) => lvl(i + 1, pt, '<a:buFont typeface="Arial"/><a:buChar char="•"/>', '+mn-lt')).join('')}</p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>`;
+  return `<p:sldMaster ${NS}><p:cSld${name ? ` name="${esc(name)}"` : ''}>${back(backOf(ground, t), t, ground.blend)}${tree([holder(title!, 2, t, {}), holder(content!, 3, t, {}), ...parts])}</p:cSld><p:clrMap bg1="${m.lt1 === 'bg1' ? 'lt1' : 'dk1'}" tx1="${m.lt1 === 'bg1' ? 'dk1' : 'lt1'}" bg2="${m.lt1 === 'bg1' ? 'lt2' : 'dk2'}" tx2="${m.lt1 === 'bg1' ? 'dk2' : 'lt2'}" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst>${Array.from({ length: layouts }, (_, i) => `<p:sldLayoutId id="${ids + i}" r:id="rId${i + 1}"/>`).join('')}</p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr algn="l"><a:buNone/><a:defRPr sz="3600"${t.headBold ? ' b="1"' : ''}><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>${[24, 21, 18, 17, 17].map((pt, i) => lvl(i + 1, pt, '<a:buFont typeface="Arial"/><a:buChar char="•"/>', '+mn-lt')).join('')}</p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>`;
 }
 const noteShape = (id: number, name: string, ph: string, y: number, h: number, inner: string) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr><a:spLocks noGrp="1"${ph.includes('sldImg') ? ' noRot="1" noChangeAspect="1"' : ''}/></p:cNvSpPr><p:nvPr><p:ph ${ph}/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="${y}"/><a:ext cx="5486400" cy="${h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>${inner}</p:sp>`;
 const notesMaster = () => `<p:notesMaster ${NS}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>${tree([noteShape(2, 'Slide', 'type="sldImg" idx="2"', 1143000, 3086100, ''), noteShape(3, 'Notes', 'type="body" sz="quarter" idx="3"', 4400550, 3600450, '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB"/><a:t>Notes</a:t></a:r></a:p></p:txBody>')])}</p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:notesStyle><a:lvl1pPr><a:defRPr sz="1200"/></a:lvl1pPr></p:notesStyle></p:notesMaster>`;

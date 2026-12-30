@@ -2,7 +2,7 @@
 import './look.css';
 import { ImagePlus } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react';
-import { leftLine, topLine, type Line, type CellLook, backOf, behind, cellLook, chartOf, decoration, DIMMED, GROWN, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, partsOf, shapePath, SLOTS, stepsOf, usual, type Art, type Blend, type ChartItem, type Color, type DiagramItem, type Item, type Moment, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
+import { showOf, leftLine, topLine, type Line, type CellLook, backOf, behind, cellLook, chartOf, decoration, DIMMED, GROWN, HANG, INDENT, isEmptyText, joinAt, LINE, lineShape, partsOf, shapePath, SLOTS, stepsOf, usual, type Art, type Blend, type ChartItem, type Color, type DiagramItem, type Item, type Moment, type Para, type PictureItem, type Presentation, type Role, type Run, type ShapeItem, type Slide, spoken, type TableItem, type Theme } from '@baobab/slides';
 import { BentWords } from './Bent.tsx';
 import { assetUrl } from '../assets.ts';
 import { partsOfText, type PartLook } from '@baobab/sheets/runs';
@@ -118,8 +118,8 @@ const ItemView = memo(function ItemView({ i, slide, theme, file, hide, hints, li
 /** What a master page puts there cannot be touched on the slide. */
 const BEHIND: HTMLAttributes<HTMLDivElement> = { 'aria-hidden': true, className: 'item behind' };
 /** The slide itself, `scale` times its real size. `over` are places that differ for the moment, while something is dragged. */
-export function SlideView({ slide, show, file, scale, over, itemProps, children, state, ...extra }: Extra & { slide: Slide; show: Pick<Presentation, 'size' | 'theme'> & Partial<Pick<Presentation, 'slides' | 'masters'>>; file: string; scale: number; over?: Record<string, Partial<Item>> | null; itemProps?: (i: Item) => HTMLAttributes<HTMLDivElement>; children?: ReactNode; state?: StateOf }) {
-  const { size, theme } = show, day = new Date().toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' });
+export function SlideView({ slide, show: any, file, scale, over, itemProps, children, state, ...extra }: Extra & { slide: Slide; show: Pick<Presentation, 'size' | 'theme'> & Partial<Pick<Presentation, 'slides' | 'masters' | 'designs' | 'design'>>; file: string; scale: number; over?: Record<string, Partial<Item>> | null; itemProps?: (i: Item) => HTMLAttributes<HTMLDivElement>; children?: ReactNode; state?: StateOf }) {
+  const show = showOf(any, slide), { size, theme } = show, day = new Date().toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric' });
   return (
     <div className="slide-frame" style={{ width: size.w * scale, height: size.h * scale }}>
       <div className="slide" style={{ ...themeVars(theme), width: size.w, height: size.h, transform: `scale(${scale})`, background: ground(backOf(slide, theme), slide.blend) }}>

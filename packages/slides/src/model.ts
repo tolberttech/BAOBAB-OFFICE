@@ -62,15 +62,20 @@ export type OwnLayout = `own-${string}`;
 export type Layout = (typeof LAYOUTS)[number] | OwnLayout;
 /** Layouts that people made. Their places are those of their master page, which also has their name. */
 export const isOwn = (l: unknown): l is OwnLayout => typeof l === 'string' && /^own-[\w-]{1,40}$/.test(l);
-export const MAX_OWN = 60;
+export const MAX_OWN = 60, MAX_DESIGNS = 20;
+/** The design and the page that an id of a master page stands for. */
+export function partsOfPage(id: string): [design: string, page: string] | null { const m = /^(?:in-([a-z0-9]{1,12})-)?master-(.+)$/.exec(id); return m ? [m[1] ?? '', m[2]!] : null; }
+const pageIn = (masters: Slide[] | undefined, k: string) => masters?.find((s) => partsOfPage(s.id)?.[1] === k);
 export const LAYOUT_NAMES: Record<(typeof LAYOUTS)[number], string> = { title: 'Title slide', content: 'Title and text', two: 'Two columns', section: 'New section', picture: 'Text and picture', titleOnly: 'Title only', quote: 'Big words', blank: 'Blank' };
 export const TRANSITIONS = ['none', 'fade', 'push', 'wipe', 'cover', 'zoom'] as const;
 export type Transition = (typeof TRANSITIONS)[number];
 /** `plain` leaves out the decoration of the theme. */
 /** A comment on a slide, on a thing on it, or an answer `to` another comment. */
 export interface Said { id: string; by: string; name: string; at: number; text: string; item?: string; to?: string; done?: 1 }
-export interface Slide { talk?: Said[]; id: string; layout: Layout; /** Only on the master page of an own layout. */ name?: string; bg?: Color; blend?: Blend; plain?: 1; hidden?: 1; transition?: Transition; /** In a show that runs by itself: how many seconds it stays. */ wait?: number; /** At which second each click comes, when the show was recorded. Without them the clicks share the time. */ beats?: number[]; notes: string; items: Item[] }
-export interface Presentation { meta: { title: string; /** After the last slide it begins again. */ loop?: 1 }; size: { w: number; h: number }; theme: Theme; slides: Slide[]; /** Pages with fixed ids that stand behind the slides: see masters.ts. */ masters?: Slide[] }
+export interface Slide { talk?: Said[]; id: string; layout: Layout; /** Only on the master page of an own layout. */ name?: string; /** Which of the other designs it has. Without it, or when that is gone, the main one. */ design?: string; bg?: Color; blend?: Blend; plain?: 1; hidden?: 1; transition?: Transition; /** In a show that runs by itself: how many seconds it stays. */ wait?: number; /** At which second each click comes, when the show was recorded. Without them the clicks share the time. */ beats?: number[]; notes: string; items: Item[] }
+/** Another theme with master pages of its own, for some of the slides. */
+export interface Design { id: string; name: string; theme: Theme; masters?: Slide[] }
+export interface Presentation { meta: { title: string; /** After the last slide it begins again. */ loop?: 1 }; size: { w: number; h: number }; theme: Theme; slides: Slide[]; /** Pages with fixed ids that stand behind the slides: see masters.ts. */ masters?: Slide[]; designs?: Design[]; /** Only while looking through the eyes of one design (see `designOf`): which one. Theme and masters are then its own. */ design?: string }
 
 export const WIDE = { w: 1280, h: 720 }, OLD = { w: 960, h: 720 };
 export const MAX_SLIDES = 1000, MAX_ITEMS = 500, MAX_ROWS = 100, MAX_COLS = 26;
@@ -130,9 +135,9 @@ const PLACES: Record<(typeof LAYOUTS)[number], Place[]> = {
   blank: [],
 };
 /** Title slides and sections stand out by their dark background. */
-export const layoutBack = (l: Layout, t: Theme, masters?: Slide[]): Color | undefined => masters?.find((s) => s.id === `master-${l}`)?.bg ?? ((l === 'title' || l === 'section') && t.bg !== 'dk1' ? 'dk2' : masters?.find((s) => s.id === 'master-all')?.bg);
+export const layoutBack = (l: Layout, t: Theme, masters?: Slide[]): Color | undefined => pageIn(masters, l)?.bg ?? ((l === 'title' || l === 'section') && t.bg !== 'dk1' ? 'dk2' : pageIn(masters, 'all')?.bg);
 export function layoutItems(l: Layout, size: { w: number; h: number }, masters?: Slide[]): Omit<ShapeItem | PictureItem, 'id'>[] {
-  const own = masters?.find((s) => s.id === `master-${l}`);
+  const own = pageIn(masters, l);
   if (own) return own.items.filter((i): i is ShapeItem | PictureItem => !!i.role && (i.kind === 'shape' || i.kind === 'picture')).map(({ id: _, ...i }) => (i.kind === 'shape' ? { ...i, text: [{ ...i.text[0], runs: [] }] } : ({ ...i, asset: '', media: undefined } as object)) as Omit<ShapeItem | PictureItem, 'id'>);
   const fx = size.w / WIDE.w, fy = size.h / WIDE.h;
   return (isOwn(l) ? [] : PLACES[l]).map(({ role, box: [x, y, w, h], v, align, size: pt, list }) => {
@@ -154,7 +159,7 @@ export function decoration(t: Theme, s: Pick<Slide, 'layout' | 'plain'>, { w, h 
 
 export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => 'abcdefghijklmnopqrstuvwxyz012345'[b % 32]).join('');
 export const words = (text: string, more: Omit<Para, 'runs'> = {}): Para[] => text.split('\n').map((x) => ({ runs: x ? [{ text: x }] : [], ...more }));
-export const newSlide = (layout: Layout, size: { w: number; h: number }, t: Theme, masters?: Slide[]): Slide => { const bg = layoutBack(layout, t, masters), from = [`master-${layout}`, 'master-all'].map((id) => masters?.find((s) => s.id === id)).find((s) => s?.bg), blend = from?.bg === bg ? from?.blend : undefined; return { id: newId(), layout, notes: '', items: layoutItems(layout, size, masters).map((i) => ({ ...i, id: newId() }) as Item), ...(bg ? { bg } : {}), ...(blend ? { blend } : {}) }; };
+export const newSlide = (layout: Layout, size: { w: number; h: number }, t: Theme, masters?: Slide[]): Slide => { const bg = layoutBack(layout, t, masters), from = [layout, 'all'].map((k) => pageIn(masters, k)).find((s) => s?.bg), blend = from?.bg === bg ? from?.blend : undefined; return { id: newId(), layout, notes: '', items: layoutItems(layout, size, masters).map((i) => ({ ...i, id: newId() }) as Item), ...(bg ? { bg } : {}), ...(blend ? { blend } : {}) }; };
 export const emptyPresentation = (title = 'Untitled presentation'): Presentation => ({ meta: { title }, size: { ...WIDE }, theme: THEMES[0]!, slides: [newSlide('title', WIDE, THEMES[0]!)] });
 export const isEmptyText = (p: Para[]) => p.every((x) => x.runs.every((r) => !r.text));
 export const plain = (p: Para[]) => p.map((x) => x.runs.map((r) => r.text).join('')).join('\n');
@@ -299,19 +304,25 @@ export function cleanTalk(raw: unknown): Said[] | undefined {
 /** Comments with the answers to them. */
 export const threadsOf = (s: Pick<Slide, 'talk'>): Said[][] => (s.talk ?? []).filter((x) => !x.to).map((x) => [x, ...s.talk!.filter((y) => y.to === x.id)]);
 const cleanBeats = (v: unknown): number[] | undefined => { let last = 0; return Array.isArray(v) && v.length ? v.slice(0, 1000).map((n) => (last = Math.max(last, Math.round(num(n, 0, 3600, last) * 10) / 10))) : undefined; };
+const DESIGN = /^[a-z0-9]{1,12}$/;
 export function cleanSlide(raw: unknown): Slide {
   const r = obj(raw);
-  return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: isOwn(r.layout) ? r.layout : one(r.layout, LAYOUTS) ?? 'blank', name: typeof r.id === 'string' && isOwn(r.id.slice(7)) ? str(r.name, 80).trim() || undefined : undefined, bg: cleanColor(r.bg), blend: cleanBlend(r.blend), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), wait: typeof r.wait === 'number' && r.wait > 0 ? Math.round(num(r.wait, 0.5, 3600, 5) * 10) / 10 : undefined, beats: r.wait ? cleanBeats(r.beats) : undefined, notes: str(r.notes, 50_000), items: settle((Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null)), talk: cleanTalk(r.talk) }) as Slide;
+  return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: isOwn(r.layout) ? r.layout : one(r.layout, LAYOUTS) ?? 'blank', name: typeof r.id === 'string' && isOwn(partsOfPage(r.id)?.[1]) ? str(r.name, 80).trim() || undefined : undefined, design: typeof r.design === 'string' && DESIGN.test(r.design) ? r.design : undefined, bg: cleanColor(r.bg), blend: cleanBlend(r.blend), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), wait: typeof r.wait === 'number' && r.wait > 0 ? Math.round(num(r.wait, 0.5, 3600, 5) * 10) / 10 : undefined, beats: r.wait ? cleanBeats(r.beats) : undefined, notes: str(r.notes, 50_000), items: settle((Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null)), talk: cleanTalk(r.talk) }) as Slide;
 }
 export const cleanSize = (raw: unknown) => { const r = obj(raw); return { w: Math.round(num(r.w, 200, 6000, WIDE.w)), h: Math.round(num(r.h, 200, 6000, WIDE.h)) }; };
 /** A master page is a slide without notes, comments and movement. */
-export const cleanMaster = (raw: unknown): Slide => { const { id, layout, name, bg, blend, plain, items } = cleanSlide(raw), key = id.slice(7), l = LAYOUTS.find((x) => x === key) ?? (isOwn(key) ? key : key === 'all' ? 'blank' : layout); return tidy({ id, layout: l, name: isOwn(key) ? name ?? 'Layout' : undefined, bg, blend, plain, notes: '', items: items.map((i) => tidy({ ...i, ...STILL, ...(id === 'master-all' ? { role: undefined } : {}) }) as Item) }) as Slide; };
-export function cleanMasters(raw: unknown): Slide[] {
-  const all = (Array.isArray(raw) ? raw : []).slice(0, 100), ids = all.map((x) => String(obj(x).id)), own = [...new Set(ids.filter((id) => id.startsWith('master-') && isOwn(id.slice(7))))].slice(0, MAX_OWN);
-  return [...['all', ...LAYOUTS].map((k) => `master-${k}`), ...own].flatMap((id) => { const n = ids.indexOf(id); return n < 0 ? [] : [cleanMaster(all[n])]; });
+export const cleanMaster = (raw: unknown): Slide => { const { id, layout, name, bg, blend, plain, items } = cleanSlide(raw), key = partsOfPage(id)?.[1] ?? '', l = LAYOUTS.find((x) => x === key) ?? (isOwn(key) ? key : key === 'all' ? 'blank' : layout); return tidy({ id, layout: l, name: isOwn(key) ? name ?? 'Layout' : undefined, bg, blend, plain, notes: '', items: items.map((i) => tidy({ ...i, ...STILL, ...(key === 'all' ? { role: undefined } : {}) }) as Item) }) as Slide; };
+export function cleanMasters(raw: unknown, design = ''): Slide[] {
+  const all = (Array.isArray(raw) ? raw : []).slice(0, 100), keys = all.map((x) => partsOfPage(String(obj(x).id))?.[1] ?? ''), own = [...new Set(keys.filter(isOwn))].slice(0, MAX_OWN);
+  return ['all', ...LAYOUTS, ...own].flatMap((k) => { const n = keys.indexOf(k); return n < 0 ? [] : [cleanMaster({ ...obj(all[n]), id: `${design ? `in-${design}-` : ''}master-${k}` })]; });
+}
+export const cleanDesign = (raw: unknown): Omit<Design, 'masters'> => { const r = obj(raw); return { id: typeof r.id === 'string' && DESIGN.test(r.id) ? r.id : newId(), name: str(r.name, 80).trim() || 'Design', theme: cleanTheme(r.theme) }; };
+function cleanDesigns(raw: unknown): Design[] {
+  const had = new Set<string>(); return (Array.isArray(raw) ? raw : []).slice(0, MAX_DESIGNS).flatMap((x) => { const d = cleanDesign(x), masters = cleanMasters(obj(x).masters, d.id); if (had.has(d.id)) return []; had.add(d.id); return [{ ...d, ...(masters.length ? { masters } : {}) }]; });
 }
 export function cleanPresentation(raw: unknown): Presentation {
   const r = obj(raw), theme = cleanTheme(r.theme), size = cleanSize(r.size), slides = (Array.isArray(r.slides) ? r.slides : []).slice(0, MAX_SLIDES).map(cleanSlide);
-  for (const s of slides) if (/^master-/.test(s.id)) s.id = newId();
-  const masters = cleanMasters(r.masters); return { meta: { title: str(obj(r.meta).title, 200).trim() || 'Untitled presentation', ...(obj(r.meta).loop ? { loop: 1 as const } : {}) }, size, theme, slides, ...(masters.length ? { masters } : {}) };
+  for (const s of slides) if (partsOfPage(s.id)) s.id = newId();
+  const masters = cleanMasters(r.masters), designs = cleanDesigns(r.designs); for (const s of slides) if (s.design && !designs.some((d) => d.id === s.design)) delete s.design;
+  return { meta: { title: str(obj(r.meta).title, 200).trim() || 'Untitled presentation', ...(obj(r.meta).loop ? { loop: 1 as const } : {}) }, size, theme, slides, ...(masters.length ? { masters } : {}), ...(designs.length ? { designs } : {}) };
 }

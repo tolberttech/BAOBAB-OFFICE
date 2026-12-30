@@ -7,9 +7,9 @@ import { bendOf, imageType, mediaType, NEAR_SHAPES as CLOSE, PRESET_SHAPES as NA
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
 import { readCharts } from '@baobab/sheets/xlsx';
 import { runsFrom, type PartLook } from '@baobab/sheets/runs';
-import { cellLook, letterLook, type CellStyle, joinAt, type Join, cleanItem, cleanPresentation, hexOf, isOwn, LAYOUTS, LINE, MAX_OWN, newId, plain, SLOTS, THEMES, TRANSITIONS, usual, type Align, type Color, type DiagramItem, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type Slide, type Slot, type Theme } from '../model.ts';
+import { cellLook, letterLook, type CellStyle, joinAt, type Join, cleanItem, cleanPresentation, hexOf, isOwn, LAYOUT_NAMES, LAYOUTS, LINE, MAX_DESIGNS, MAX_OWN, newId, plain, SLOTS, THEMES, TRANSITIONS, usual, type Align, type Color, type DiagramItem, type Item, type Layout, type Media, type Para, type Presentation, type Role, type Run, type Said, type Shadow, type ShapeItem, type Slide, type Slot, type Theme } from '../model.ts';
 import { partsOf } from '../diagram.ts';
-import { changedMasters, masterId, type MasterPage } from '../masters.ts';
+import { designOf, changedMasters, masterId, pageOf, type MasterPage } from '../masters.ts';
 import { readTiming } from './timing.ts';
 
 export class PptxError extends Error {}
@@ -87,10 +87,10 @@ class Reader {
     // Both the number and the link of a slide are called "id", so the links are read from the text itself.
     const ids = [...(/<(?:\w+:)?sldIdLst\b[\s\S]*?<\/(?:\w+:)?sldIdLst>/.exec(source)?.[0] ?? '').matchAll(/<(?:\w+:)?sldId\b[^>]*?\s\w+:id="([^"]+)"/g)].map((m) => m[1]);
     const paths = ids.map((id) => links.find((l) => l.id === id)).filter((l): l is Link => l?.type === 'slide' && !!this.files[l.target]).map((l) => l.target);
-    const master = links.find((l) => l.type === 'slideMaster')?.target; if (master) this.setTheme(master);
-    await this.readMasters(paths); const slides: Slide[] = [];
+    await this.readDesigns(paths, links.filter((l) => l.type === 'slideMaster' && this.files[l.target]).map((l) => l.target)); const slides: Slide[] = [];
     for (const path of paths.slice(0, 1000)) slides.push(await this.slide(path));
-    const presentation = cleanPresentation({ meta: { title, ...(find(this.part(this.links(main).find((l) => l.type === 'presProps')?.target ?? ''), 'showPr')?.attrs.loop === '1' ? { loop: 1 } : {}) }, size: this.size, theme: this.theme, slides, masters: this.masters }), masters = changedMasters(presentation); if (masters.length) presentation.masters = masters; else delete presentation.masters;
+    const presentation = cleanPresentation({ meta: { title, ...(find(this.part(this.links(main).find((l) => l.type === 'presProps')?.target ?? ''), 'showPr')?.attrs.loop === '1' ? { loop: 1 } : {}) }, size: this.size, theme: this.designs[0]?.theme ?? this.theme, slides, masters: this.designs[0]?.masters, designs: this.designs.slice(1) });
+    const slim = (p: Presentation, on: { masters?: Slide[] }) => { const l = changedMasters(p); if (l.length) on.masters = l; else delete on.masters; }; for (const d of presentation.designs ?? []) slim(designOf(presentation, d.id), d); slim({ ...presentation }, presentation);
     return { presentation, assets: this.assets, warnings: [...this.warnings].map((code) => ({ code, message: WARNINGS[code] })) };
   }
 
@@ -152,15 +152,38 @@ class Reader {
   // ---- Slides ----------------------------------------------------------------------------------------------------------------
 
   /** The layouts whose places and background parts are kept in a master page. Other slides carry copies of theirs. */
-  private masters: Slide[] = []; private kept = new Set<string>(); private layoutIds = new Map<string, string>(); private photoBelow = false;
+  private masters: Slide[] = []; private designs: { id: string; name: string; master: string; theme: Theme; mainTheme: string; masters: Slide[]; photoBelow: boolean }[] = []; private kept = new Set<string>(); private layoutIds = new Map<string, string>(); private photoBelow = false;
   private under(path: string, type: string) { const l = this.links(path).find((x) => x.type === type)?.target; return l && this.files[l] ? l : undefined; }
   private layoutOf(layout: Page | undefined, taken: Set<Role>): Layout {
     const name = child(layout?.root, 'cSld')?.attrs.name; return ({ title: 'title', obj: 'content', twoObj: 'two', twoTxTwoObj: 'two', secHead: 'section', picTx: 'picture', titleOnly: 'titleOnly', blank: 'blank' } as Record<string, Layout>)[layout?.root.attrs.type ?? ''] ?? (name === 'Big words' ? 'quote' : taken.has('body2') ? 'two' : taken.has('body') ? 'content' : taken.has('title') ? 'titleOnly' : 'blank');
   }
   private async photoOf(x: Page | undefined): Promise<Item[]> { const pr = child(child(child(x?.root, 'cSld'), 'bg'), 'bgPr'), photo = child(pr, 'blipFill') && await this.picture(pr!, x!); return photo ? [{ id: newId(), kind: 'picture', x: 0, y: 0, w: this.size.w, h: this.size.h, asset: photo.asset, ...(photo.crop ? { crop: photo.crop } : {}), fixed: 1 }] : []; }
-  private async readMasters(paths: string[]) {
+  /** Which design another master is part of, and the layouts that slides have. */
+  private joined = new Map<string, Reader['designs'][number]>(); private busy = new Set<string>();
+  private bare(m: Slide | undefined) { return JSON.stringify(m, (k, v) => (k === 'id' || k === 'name' ? undefined : v)); }
+  /** Every master with slides is a design of its own. The first is the main one. */
+  private async readDesigns(paths: string[], tops: string[]) {
+    this.busy = new Set(paths.flatMap((p) => this.under(p, 'slideLayout') ?? [])); const used = new Set([...this.busy].map((l) => this.under(l, 'slideMaster'))), list = tops.filter((x) => this.ours || used.has(x)).slice(0, MAX_DESIGNS + 1);
+    if (!list.length) { if (tops[0]) this.setTheme(tops[0]); return; }
+    for (const [n, master] of list.entries()) {
+      this.setTheme(master); this.masters = []; this.photoBelow = false; const name = child(this.part(master), 'cSld')?.attrs.name?.trim() || this.part(this.mainTheme)?.attrs.name?.replace(/^Baobab (?=.)/, '').trim() || `Design ${n + 1}`, d = { id: n ? newId() : '', name: name.slice(0, 80), master, theme: this.theme, mainTheme: this.mainTheme, masters: this.masters, photoBelow: false };
+      await this.readMasters(paths, master, d.id); d.photoBelow = this.photoBelow;
+      // LibreOffice writes a master for every layout. Those that look the same are one design, and so is one with the same colours and fonts for a single layout, which then keeps its own background parts.
+      const colours = (x: typeof d) => JSON.stringify({ ...x.theme, name: '', bg: '' }), ground = (x: typeof d) => `${x.theme.bg} ${this.bare(x.masters[0])}`, single = [...this.busy].filter((l) => this.under(l, 'slideMaster') === master).length === 1, near = this.ours ? [] : this.designs.filter((x) => colours(x) === colours(d)), alike = near.find((x) => ground(x) === ground(d)), like = alike ?? (single ? near[0] : undefined); if (!like) { this.designs.push(d); continue; }
+      for (const own of d.masters.slice(1)) {
+        const m: Slide = alike ? own : { ...own, bg: own.bg ?? (d.theme.bg === like.theme.bg && !like.masters[0]?.bg ? undefined : d.theme.bg), plain: 1, items: [...(own.plain ? [] : d.masters[0]!.items.map((i) => ({ ...i, id: newId() }))), ...own.items] };
+        const k = pageOf(m.id)!, there = like.masters.find((x) => pageOf(x.id) === k), one = isOwn(k) ? like.masters.find((x) => isOwn(pageOf(x.id)) && x.name === m.name && this.bare(x) === this.bare(m)) : there && this.bare(there) === this.bare(m) ? there : undefined, paths = [...this.layoutIds].filter(([, id]) => id === m.id).map(([p]) => p);
+        const used = paths.some((p) => this.busy.has(p)); let id = one?.id;
+        if (!one && !used && (there || !alike)) continue; if (!one) { const l: Layout = isOwn(k) || there ? `own-${newId()}` : k as Layout; id = masterId(l, like.id); like.masters.push({ ...m, id, layout: l, ...(isOwn(l) ? { name: m.name ?? LAYOUT_NAMES[k as keyof typeof LAYOUT_NAMES] } : {}) }); }
+        for (const p of paths) this.layoutIds.set(p, id!);
+      }
+      this.joined.set(master, like);
+    }
+  }
+  /** From here on, colours and places are those of this master. One that is not known counts as a stranger to the main design. */
+  private enter(master: string | undefined) { const known = this.designs.find((x) => x.master === master) ?? this.joined.get(master ?? ''), d = known ?? this.designs[0]; if (d) { this.theme = d.theme; this.mainTheme = d.mainTheme; this.masters = d.masters; this.photoBelow = d.photoBelow; } if (known && master !== known.master) this.mainTheme = this.links(master!).find((l) => l.type === 'theme')?.target ?? this.mainTheme; return known?.id ?? ''; }
+  private async readMasters(paths: string[], top: string, design: string) {
     const used = new Map<string, number>(); for (const p of paths) { const l = this.under(p, 'slideLayout'); if (l) used.set(l, (used.get(l) ?? 0) + 1); }
-    const over = new Set([...used.keys()].map((l) => this.under(l, 'slideMaster'))), top = [...over][0]; if (over.size !== 1 || !top) return;
     const master = this.page(top), builtIn = this.theme.id !== 'own', tree = (x: Page) => child(child(x.root, 'cSld'), 'spTree'), best = new Map<Layout, { path: string; places: Item[]; page: Page }>(), own: { path: string; places: Item[]; page: Page }[] = [];
     for (const { type, target } of this.links(top)) if (type === 'slideLayout' && this.files[target]) {
       // Nobody needs to hear about a layout that no slide has.
@@ -171,19 +194,19 @@ class Reader {
       if (!was || (used.get(target) ?? 0) > (used.get(was.path) ?? 0)) best.set(k, { path: target, places, page });
     }
     this.quiet = false; const ground = (x: Page) => { const b = child(child(x.root, 'cSld'), 'bg') && this.back(x); return b ? (({ color, blend }) => (blend || hexOf(color, this.theme) !== hexOf(this.theme.bg, this.theme) ? { bg: color, ...(blend ? { blend } : {}) } : {}))(this.both(b)) : null; };
-    const photo = await this.photoOf(master), things = () => this.tree(tree(master), master, { behind: true, builtIn: builtIn && master.own }), add = (k: MasterPage, s: Partial<Slide>) => this.masters.push({ id: masterId(k), layout: k === 'all' ? 'blank' : k, notes: '', items: [], ...s }); this.photoBelow = photo.length > 0;
+    const photo = await this.photoOf(master), things = () => this.tree(tree(master), master, { behind: true, builtIn: builtIn && master.own }), add = (k: MasterPage, s: Partial<Slide>) => this.masters.push({ id: masterId(k, design), layout: k === 'all' ? 'blank' : k, notes: '', items: [], ...s }); this.photoBelow = photo.length > 0;
     add('all', { ...ground(master), items: [...photo, ...await things()] });
     const made = own.sort((a, b) => Number(used.has(b.path)) - Number(used.has(a.path))).slice(0, MAX_OWN), order = [...this.links(top)].map((l) => l.target); made.sort((a, b) => order.indexOf(a.path) - order.indexOf(b.path));
     for (const [k, { path, places, page }] of [...best, ...made.map((x) => [`own-${newId()}`, x] as [Layout, typeof x])]) {
       this.quiet = !used.has(path); const own = await this.photoOf(page), back = ground(page), copied = findAll(page.root, 'cNvPr').some((x) => /^Every slide: /.test(x.attrs.name ?? '')), joins = copied || on(page.root.attrs.showMasterSp, true), covers = photo.length > 0 && !!back;
       // A layout with a background of its own hides a picture in that of the master, but not the rest.
-      add(k, { ...(isOwn(k) ? { name: (child(page.root, 'cSld')?.attrs.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Layout' } : {}), ...(back ?? ground(master)), ...(!joins || covers ? { plain: 1 } : {}), items: [...own, ...places.map((i) => { const { alt: _, ...x } = i; return x.kind === 'shape' ? { ...x, text: [{ ...x.text[0], runs: [] }] } : x; }), ...(joins && covers ? await things() : []), ...await this.tree(tree(page), page, { behind: true, builtIn: builtIn && page.own })] }); this.kept.add(path); this.layoutIds.set(path, masterId(k));
+      add(k, { ...(isOwn(k) ? { name: (child(page.root, 'cSld')?.attrs.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Layout' } : {}), ...(back ?? ground(master)), ...(!joins || covers ? { plain: 1 } : {}), items: [...own, ...places.map((i) => { const { alt: _, ...x } = i; return x.kind === 'shape' ? { ...x, text: [{ ...x.text[0], runs: [] }] } : x; }), ...(joins && covers ? await things() : []), ...await this.tree(tree(page), page, { behind: true, builtIn: builtIn && page.own })] }); this.kept.add(path); this.layoutIds.set(path, masterId(k, design));
     }
     this.quiet = false;
   }
   private async slide(path: string): Promise<Slide> {
     const links = this.links(path), to = (l: Link[], type: string) => l.find((x) => x.type === type)?.target, layoutPath = to(links, 'slideLayout'), masterPath = layoutPath && to(this.links(layoutPath), 'slideMaster');
-    const master = masterPath && this.files[masterPath] ? this.page(masterPath) : undefined, layout = layoutPath && this.files[layoutPath] ? this.page(layoutPath, master) : undefined, p = this.page(path, layout ?? master), root = p.root;
+    const design = this.enter(masterPath), master = masterPath && this.files[masterPath] ? this.page(masterPath) : undefined, layout = layoutPath && this.files[layoutPath] ? this.page(layoutPath, master) : undefined, p = this.page(path, layout ?? master), root = p.root;
     const roles = { taken: new Set<Role>() }, numbers = new Map<string, string[]>(), items: Item[] = [], hides = !on(root.attrs.showMasterSp, true), builtIn = this.theme.id !== 'own' && p.own;
     const from = [p, layout, master].find((x) => child(child(x?.root, 'cSld'), 'bg')), back = from && this.back(from), lifted = !!layoutPath && this.kept.has(layoutPath) && !hides && !(from === p && (this.photoBelow || (await this.photoOf(layout)).length > 0)), plain = hides || (this.kept.size > 0 && !lifted);
     if (from === p || !lifted) items.push(...await this.photoOf(from));
@@ -198,7 +221,7 @@ class Reader {
     // Lines hang on a thing again when they end at the middle of one of its sides.
     for (const i of done) { const h = i.kind === 'line' && this.held.get(i.id); if (i.kind === 'line' && h) h.forEach((n, k) => { const at = ends(i)[k]!, on = done.find((x) => holds(x) && x.id === numbers.get(n ?? '')?.[0]), side = on && SIDES.find((s) => Math.hypot(sidePoint(on, s)[0] - at[0], sidePoint(on, s)[1] - at[1]) < 3); if (on && side !== undefined) i[k ? 'to' : 'from'] = { id: on.id, side }; }); }
     const talk = links.filter((l) => l.type === 'comments').flatMap((l) => this.talk(l.target, done, numbers));
-    const wait = Number(change?.attrs.advTm) / 1000; return { ...(talk.length ? { talk } : {}), ...(wait > 0 ? { wait: Math.min(3600, Math.max(0.5, Math.round(wait * 10) / 10)) } : {}), id: newId(), layout: isOwn(type) || LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && (back.blend || hex !== hexOf(this.theme.bg, this.theme)) ? (({ color, blend }) => ({ bg: color, ...(blend ? { blend } : {}) }))(this.both(back)) : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
+    const wait = Number(change?.attrs.advTm) / 1000; return { ...(talk.length ? { talk } : {}), ...(wait > 0 ? { wait: Math.min(3600, Math.max(0.5, Math.round(wait * 10) / 10)) } : {}), id: newId(), ...(design ? { design } : {}), layout: isOwn(type) || LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && (back.blend || hex !== hexOf(this.theme.bg, this.theme)) ? (({ color, blend }) => ({ bg: color, ...(blend ? { blend } : {}) }))(this.both(back)) : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
   }
 
   private async tree(e: El | undefined, p: Page, o: { /** The places of a layout, not what is in them. */ places?: boolean; behind?: boolean; builtIn?: boolean; layout?: Page; master?: Page; roles?: { taken: Set<Role> }; /** Which things came from which numbered shape. */ numbers?: Map<string, string[]>; move?: Move; group?: Paint | null }): Promise<Item[]> {
