@@ -1,5 +1,6 @@
 import { Building2, CalendarDays, FilePlus2, FileSpreadsheet, House, Keyboard, ListChecks, ListTodo, NotebookText, SquareKanban, LogOut, MessagesSquare, Moon, Presentation, Settings, Upload } from 'lucide-react';
 
+import { flushSync } from 'react-dom';
 import { createElement, useEffect, useRef, useState, type ReactNode } from 'react';
 import { TEMPLATES } from '@baobab/docs/templates';
 import { SHEET_TEMPLATES } from '@baobab/sheets/templates';
@@ -14,19 +15,28 @@ import { t } from './i18n.ts';
 import { local } from './local.ts';
 import { go } from './router.ts';
 import { teamStore } from './teams/store.ts';
+import { listPanels } from './ui/kit.tsx';
 import { applyTheme } from './theme.ts';
 
 interface Item { id: string; icon: ReactNode; label: string; note?: string | undefined; /** The words around what was found in a file. */ hit?: ReactNode; run: () => void }
 
 /** The tools of the app that is open: what stands in its top bar, its toolbar and beside its panels, with the same names and pictures. */
 function toolsHere(): Item[] {
-  const seen = new Set<string>(), out: Item[] = []; if (!/^\/[dspfqnt]\//.test(location.pathname)) return out;
+  const seen = new Set<string>(), out: Item[] = [], nameOf = (b: HTMLElement) => (b.getAttribute('aria-label') ?? b.querySelector('span:not(.no-icon)')?.textContent ?? b.textContent ?? '').trim(), art = (b: HTMLElement) => { const svg = b.querySelector('svg')?.cloneNode(true); return createElement('i', { className: 'tool-art', ref: (el: HTMLElement | null) => { if (el && svg) el.replaceChildren(svg); } }); };
   for (const b of document.querySelectorAll<HTMLButtonElement>('.under .toolbar button, .under .rail button, .under .bar button, .under .pdf-tools button')) {
-    const label = (b.getAttribute('aria-label') ?? b.innerText).trim(); if (!label || b.disabled || seen.has(label) || !b.getClientRects().length) continue; seen.add(label);
-    const keys = b.getAttribute('title')?.match(/\(([^()]*(?:Ctrl|Alt|Shift|F\d)[^()]*)\)$/)?.[1], art = b.querySelector('svg')?.cloneNode(true);
-    out.push({ id: `tool-${out.length}`, icon: createElement('i', { className: 'tool-art', ref: (el: HTMLElement | null) => { if (el && art) el.replaceChildren(art); } }), label, note: keys ?? t('Tool'),
+    const label = nameOf(b); if (!label || b.disabled || seen.has(label) || !b.getClientRects().length) continue; seen.add(label);
+    const keys = b.getAttribute('title')?.match(/\(([^()]*(?:Ctrl|Alt|Shift|F\d)[^()]*)\)$/)?.[1];
+    out.push({ id: `tool-${out.length}`, icon: art(b), label, note: keys ?? t('Tool'),
       // After this window has gone and the place in the file has the keys again, as if the person had pressed the button.
       run: () => { setTimeout(() => b.click(), 30); } });
+  }
+  // And what stands in the menus: chosen here, the menu opens and it is pressed there.
+  for (const panel of document.querySelectorAll<HTMLElement>('.under .toolbar [data-listed], .under .bar [data-listed]')) {
+    const opener = panel.previousElementSibling as HTMLButtonElement, menu = nameOf(opener);
+    for (const b of panel.querySelectorAll<HTMLButtonElement>('button')) {
+      const label = nameOf(b); if (b.disabled || seen.has(label) || !/\p{L}{3}/u.test(label) || /^[#\d]/.test(label)) continue; seen.add(label);
+      out.push({ id: `tool-${out.length}`, icon: art(b), label, note: menu, run: () => { setTimeout(() => { opener.click(); let tries = 0; const press = () => { const there = opener.nextElementSibling, hit = there && !there.hasAttribute('data-listed') ? [...there.querySelectorAll<HTMLButtonElement>('button')].find((x) => nameOf(x) === label) : null; if (hit) hit.click(); else if (tries++ < 40) setTimeout(press, 25); }; press(); }, 30); } });
+    }
   }
   return out;
 }
@@ -41,8 +51,12 @@ function place(hit: string | undefined, title: string, query: string): ReactNode
 
 /** Ctrl+K from anywhere: find a file by any word in it, or start something. */
 export function CommandPalette({ user, onClose, onSignOut, onKeys }: { onKeys: () => void; user: User; onClose: () => void; onSignOut: () => void }) {
-  const [query, setQuery] = useState(''), [found, setFound] = useState<{ q: string; files: FileInfo[] }>({ q: '', files: [] }), [at, setAt] = useState(0), dialog = useRef<HTMLDialogElement>(null), [tools] = useState(toolsHere);
+  const [query, setQuery] = useState(''), [found, setFound] = useState<{ q: string; files: FileInfo[] }>({ q: '', files: [] }), [at, setAt] = useState(0), dialog = useRef<HTMLDialogElement>(null), [tools, setTools] = useState<Item[]>([]);
   useEffect(() => { if (!dialog.current!.open) dialog.current!.showModal(); }, []);
+  useEffect(() => {
+    if (!/^\/[dspfqnt]\//.test(location.pathname)) return;
+    const timer = setTimeout(() => { try { flushSync(() => listPanels(true)); setTools(toolsHere()); } finally { listPanels(false); } }); return () => clearTimeout(timer);
+  }, []);
   useEffect(() => {
     let current = true;
     const run = async () => {

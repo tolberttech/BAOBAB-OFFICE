@@ -26,9 +26,13 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
   );
 }
 
+// The command window asks for what stands in closed panels: for a moment they are all there, but not to be seen.
+let listing = false; const listers = new Set<() => void>(), listen = (f: () => void) => { listers.add(f); return () => { listers.delete(f); }; };
+export function listPanels(on: boolean) { listing = on; for (const f of listers) f(); }
+
 /** A button that opens a panel under itself. `menu` panels hold a list of actions and close after one is chosen. */
 export function Popover({ button, label, children, menu, className = '', align = 'left', disabled }: { button: ReactNode; label: string; children: (close: () => void) => ReactNode; menu?: boolean; className?: string; align?: 'left' | 'right'; disabled?: boolean }) {
-  const [open, setOpen] = useState(false), [place, setPlace] = useState({ left: 0, top: 0, maxHeight: 0 } as { left: number; top?: number; bottom?: number; maxHeight: number }), trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false), [place, setPlace] = useState({ left: 0, top: 0, maxHeight: 0 } as { left: number; top?: number; bottom?: number; maxHeight: number }), trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null), listed = useSyncExternalStore(listen, () => listing);
   const close = useCallback(() => setOpen(false), []);
   useEffect(() => {
     if (!open) return;
@@ -53,6 +57,7 @@ export function Popover({ button, label, children, menu, className = '', align =
   return (
     <>
       <button ref={trigger} type="button" disabled={disabled} title={label} aria-label={label} aria-expanded={open} aria-haspopup={menu ? 'menu' : 'dialog'} className={`popover-button ${className}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(!open)}>{button}</button>
+      {listed && !open && !disabled && <div hidden inert data-listed>{children(close)}</div>}
       {open && <div ref={panel} className={menu ? 'panel menu' : 'panel'} role={menu ? 'menu' : 'dialog'} aria-label={label} style={{ ...place, visibility: place.maxHeight ? 'visible' : 'hidden' }} onClick={menu ? close : undefined}>{children(close)}</div>}
     </>
   );

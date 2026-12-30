@@ -241,7 +241,8 @@ test('the command window finds the tools of the open app and uses them where the
   await register(page); await blank(page); await page.keyboard.type('Kente'); await page.keyboard.press('Shift+Home'); await expect.poll(() => page.evaluate(() => String(getSelection()))).toBe('Kente');
   const use = async (q: string, name: RegExp) => { await page.keyboard.press('Control+k'); await page.locator('.palette input').fill(q); await expect(page.locator('.palette [aria-selected=true]')).toHaveText(name); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/tool-${q}.png` }); await page.keyboard.press('Enter'); await expect(page.locator('.palette')).toHaveCount(0); };
   await use('bold', /^Bold/); await expect(text(page).locator('strong')).toHaveText('Kente'); await page.keyboard.type('Cloth'); await expect(text(page).locator('strong')).toHaveText('Cloth');
-  // One that opens something, and one beside the page.
+  // One inside a menu, and one beside the page.
+  await use('page break', /^Page break/); await expect(text(page).locator('.page-break, [data-type=page-break], hr')).not.toHaveCount(0);
   await use('comments', /^Comments/); await expect(page.getByRole('complementary')).toBeVisible();
   // On the Home page there is no such tool.
   await page.getByRole('button', { name: 'Home' }).click(); await page.keyboard.press('Control+k'); await page.locator('.palette input').fill('bold'); await expect(page.getByRole('option', { name: /^Bold/ })).toHaveCount(0);
