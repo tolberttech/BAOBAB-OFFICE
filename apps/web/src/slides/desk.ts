@@ -58,6 +58,7 @@ export class SlideDesk {
 
   private clean() { this.sel = []; this.editing = null; this.cell = null; this.cellTo = null; this.cropping = null; this.drawing = null; this.point = null; }
   go(id: string, how: 'only' | 'add' | 'until' = 'only') {
+    this.choosing = false;
     const all = this.slides.map((s) => s.id);
     if (how === 'add') { const has = this.picked.includes(id); this.picked = has && this.picked.length > 1 ? this.picked.filter((x) => x !== id) : [...this.picked.filter((x) => x !== id), id]; } else if (how === 'until') { const a = all.indexOf(this.s?.id ?? id), b = all.indexOf(id), r = all.slice(Math.min(a, b), Math.max(a, b) + 1); this.picked = a <= b ? r : r.reverse(); } else this.picked = [id];
     // A master page can be changed as soon as it is on the stage.
@@ -65,6 +66,9 @@ export class SlideDesk {
     this.clean(); this.tell();
   }
   step(by: number) { const s = this.slides[Math.min(this.slides.length - 1, Math.max(0, this.index + by))]; if (s) this.go(s.id); }
+  /** Every click chooses one more, as with Shift. */
+  choosing = false;
+  choose(on: boolean) { this.choosing = on; this.tell(); }
   /** All that belong together with these. */
   private whole(ids: string[]): string[] { const all = this.s?.items ?? [], of = (id: string) => all.find((i) => i.id === id)?.group; return [...new Set(ids.flatMap((id) => { const g = of(id); return g ? all.filter((i) => i.group === g && !i.fixed).map((i) => i.id) : [id]; }))]; }
   /** What is chosen, one part for each group and each single thing. */
@@ -173,7 +177,7 @@ export class SlideDesk {
   connect(more: Partial<LineItem> = {}) { const p = this.sel.map((id) => this.items.find((i) => i.id === id)!); if (!this.pair) return; const [a, b] = facing(p[0]!, p[1]!); this.add([{ kind: 'line', x: 0, y: 0, w: 1, h: 1, line: this.ink, lineW: 3, end: 1, ...more, from: { id: p[0]!.id, side: a }, to: { id: p[1]!.id, side: b } } as Omit<LineItem, 'id'>]); }
   align(how: Line) { this.set(alignUnits(this.units, how, this.show.size)); }
   /** Makes one of what is chosen: from now on a click chooses all of it. */
-  group() { if (this.s && this.units.length > 1 && this.deck.group(this.s.id, this.sel)) this.select(this.sel); }
+  group() { this.choosing = false; if (this.s && this.units.length > 1 && this.deck.group(this.s.id, this.sel)) this.select(this.sel); }
   ungroup() { const l = this.items.filter((i) => i.group); if (l.length) this.set(Object.fromEntries(l.map((i) => [i.id, { group: undefined }]))); }
   flip(k: 'flipH' | 'flipV') { if (this.isGroup) this.set(mirrorAll(this.items, k)); else this.set(Object.fromEntries(this.items.map((i) => [i.id, { [k]: i[k] ? undefined : 1 }]))); }
 

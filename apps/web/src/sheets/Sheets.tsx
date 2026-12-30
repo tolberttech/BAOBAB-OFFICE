@@ -24,6 +24,7 @@ import { Toolbar } from './Toolbar.tsx';
 import { SlicerView } from './Slicers.tsx';
 import { TimelineView } from './Timeline.tsx';
 import { fetchWords, isRod, putShape, ShapePanel } from './Shapes.tsx';
+import { Choosing } from '../ui/Choosing.tsx';
 import { OnSheet, pull, overlaps, scaled, ShapeLayer } from './OnSheet.tsx';
 import { choosePicture, pictureBytes, PicturePanel, PictureView, putPicture } from './Pictures.tsx';
 import { TableDialog, TablePanel } from './Tables.tsx';
@@ -217,7 +218,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       <div className="formula-bar"><NameBox desk={desk} onDone={back} /><SquareFunction aria-hidden="true" /><TextBox desk={desk} where="bar" shown={book.inputSaid(s, sel.r, sel.c)} /></div>
       <div className="desk">
         <div className="sheet-area" onDragOver={(e) => { if (editable && e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/')); if (!f || !editable) return; e.preventDefault(); e.stopPropagation(); void picture(f); }}>
-          {find && <FindBar desk={desk} onClose={() => { setFind(false); back(); }} />}
+          {find && <FindBar desk={desk} onClose={() => { setFind(false); back(); }} />}{desk.choosing && <Choosing n={desk.things.length} onDone={() => { desk.choose(false); back(); }} />}
           <Grid desk={desk} book={book} s={s} zoom={zoom} marks={marks} focus={focus} over={over} label={t('{name}, cells. Press Escape and then Tab to leave.', { name: s.name })} onKey={key} onMenu={(mx, my) => setMenu({ x: mx, y: my })} onFilter={(c, b) => setFilter({ c, at: { x: b.left, y: b.bottom } })} onList={(b) => setList({ x: b.left - 100, y: b.bottom })}
             onCopy={(e, c) => { const o = desk.copy(c); if (!o) return; e.preventDefault(); e.clipboardData.setData('text/plain', o.text); e.clipboardData.setData('text/html', o.html); }} onPaste={(e) => { e.preventDefault(); const seen = [...e.clipboardData.files].find((f) => f.type.startsWith('image/')); if (seen && editable && !e.clipboardData.getData('text/plain')) { void picture(seen); return; } desk.paste(e.clipboardData.getData('text/plain'), e.clipboardData.getData('text/html'), asValues.current ? 'values' : 'all'); asValues.current = false; }} />
           <Tabs desk={desk} s={s} onLock={() => setDialog('lock')} />

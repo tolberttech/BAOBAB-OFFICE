@@ -113,11 +113,11 @@ export class Desk {
   // ---- Choosing cells ---------------------------------------------------------------------------------------------------------
 
   private at(r: number, c: number): Sel { return { r, c, a: { r, c }, e: { r, c } }; }
-  private put(sel: Sel, reveal = true, keep = false) { if (!keep) { this.more = []; this.adding = false; } this.sel = sel; this.chart = null; if (reveal) this.reveal++; this.tell(); }
+  private put(sel: Sel, reveal = true, keep = false) { if (!keep) { this.more = []; this.adding = false; } this.sel = sel; this.chart = null; this.more1 = false; if (reveal) this.reveal++; this.tell(); }
   show(id: string) {
     if (id === this.sheetId || !this.book.sheet(id)) return;
     if (this.typing && !this.canPoint) { if (!this.finish()) return; }
-    this.spots.set(this.sheetId, this.sel); this.sheetId = id; this.chart = null; this.tabFrom = null; this.more = []; this.adding = false; this.keepIds();
+    this.spots.set(this.sheetId, this.sel); this.sheetId = id; this.chart = null; this.more1 = false; this.tabFrom = null; this.more = []; this.adding = false; this.keepIds();
     const kept = this.spots.get(id), s = this.s!;
     this.sel = kept && Math.max(kept.r, kept.a.r, kept.e.r) < s.rows.length && Math.max(kept.c, kept.a.c, kept.e.c) < s.cols.length ? kept : this.at(0, 0);
     this.reveal++; this.tell();
@@ -218,7 +218,11 @@ export class Desk {
 
   /** Shapes, lines and pictures that are chosen together with `chart`. */
   private also: string[] = [];
-  pickChart(id: string | null) { this.chart = id; this.also = []; this.tell(); }
+  /** Every click chooses one more, as with Shift. */
+  private more1 = false;
+  get choosing() { return this.more1 && this.chart !== null; }
+  choose(on: boolean) { this.more1 = on; this.tell(); }
+  pickChart(id: string | null) { this.chart = id; this.also = []; this.more1 = false; this.tell(); }
   /** The shapes, lines and pictures that are chosen. */
   get things(): Thing[] { const s = this.s; if (!this.chart || !s) return []; const ids = [this.chart, ...this.also]; return this.book.thingsOf(s).filter((x) => ids.includes(x.id)); }
   holds(id: string) { return this.chart !== null && (this.chart === id || this.also.includes(id)); }
@@ -226,14 +230,14 @@ export class Desk {
   /** One part for each group and each single thing that is chosen. */
   get units(): Thing[][] { const out = new Map<string, Thing[]>(); for (const x of this.things) { const k = x.group && this.mates(x).every((y) => this.holds(y.id)) ? x.group : x.id; out.set(k, [...(out.get(k) ?? []), x]); } return [...out.values()]; }
   get isGroup() { const u = this.units; return u.length === 1 && u[0]!.length > 1; }
-  pickThings(ids: string[]) { this.chart = ids.at(-1) ?? null; this.also = ids.slice(0, -1); this.tell(); }
+  pickThings(ids: string[]) { this.chart = ids.at(-1) ?? null; this.also = ids.slice(0, -1); if (!ids.length) this.more1 = false; this.tell(); }
   /** A click chooses the whole group, and another one the thing in it. With Shift or Ctrl it comes along or goes. */
   pressThing(id: string, add = false) {
     const all = this.s ? this.book.thingsOf(this.s) : [], x = all.find((y) => y.id === id), now = this.things; if (!x) { this.pickChart(id); return; } const mates = this.mates(x).map((y) => y.id), ids = now.map((y) => y.id);
     if (add) this.pickThings(ids.includes(id) ? ids.filter((y) => !mates.includes(y)) : [...ids, ...mates.filter((y) => !ids.includes(y))]);
     else if (x.group && now.some((y) => y.group === x.group) && (this.isGroup || now.length === 1)) this.pickChart(id); else this.pickThings(mates);
   }
-  join() { const s = this.s; if (s && this.units.length > 1) this.run(() => this.book.joinThings(s, this.things.map((x) => x.id))); this.tell(); }
+  join() { const s = this.s; if (s && this.units.length > 1) this.run(() => this.book.joinThings(s, this.things.map((x) => x.id))); this.more1 = false; this.tell(); }
   free() { const s = this.s; if (s && this.things.some((x) => x.group)) this.run(() => this.book.freeThings(s, this.things.map((x) => x.id))); this.tell(); }
 
   // ---- Typing -------------------------------------------------------------------------------------------------------------------

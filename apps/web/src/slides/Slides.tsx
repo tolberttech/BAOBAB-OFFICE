@@ -24,6 +24,7 @@ import { filmed, type Film as Reeling, type Reel } from './film.ts';
 import { FilmDone, FilmStart } from './Filming.tsx';
 import { AnimationPanel, DesignPanel, FormatPanel } from './Panels.tsx';
 import { openSpeaker, Show } from './Show.tsx';
+import { Choosing } from '../ui/Choosing.tsx';
 import { ArrangeMenu, goodLink, Layouts, Toolbar } from './Toolbar.tsx';
 import { fits, SlideView, Thumb } from './View.tsx';
 
@@ -133,7 +134,7 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
     if (letter && editable && desk.one?.kind === 'shape') { e.preventDefault(); const { id } = desk.one; desk.edit(id); if (desk.editing) desk.early = e.key; return; }
     if (common(e)) return; const k = e.key, ctrl = e.ctrlKey || e.metaKey, take = (f: () => void) => { e.preventDefault(); f(); }, arrow = ({ ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] } as Record<string, [number, number]>)[k];
     if (k === 'Tab') { if (leaving.current) return; if (desk.cycle(e.shiftKey ? -1 : 1)) e.preventDefault(); return; }
-    if (k === 'Escape') { if (desk.cropping || desk.drawing) desk.done(); else { if (!desk.sel.length && desk.master) return desk.leaveMasters(); if (!desk.sel.length) leaving.current = true; desk.select([]); } return; } leaving.current = false;
+    if (k === 'Escape') { if (desk.choosing) { desk.choose(false); return; } if (desk.cropping || desk.drawing) desk.done(); else { if (!desk.sel.length && desk.master) return desk.leaveMasters(); if (!desk.sel.length) leaving.current = true; desk.select([]); } return; } leaving.current = false;
     if (k === 'PageDown') return take(() => desk.step(1)); if (k === 'PageUp') return take(() => desk.step(-1)); if (ctrl && k.toLowerCase() === 'a') return take(() => desk.selectAll());
     if (!desk.sel.length) { if (arrow && !ctrl) take(() => desk.step(arrow[0] + arrow[1])); return; } if (!editable) return;
     if (arrow) return take(() => { const d = ctrl ? 1 : 8; desk.set(Object.fromEntries(desk.items.map((i) => [i.id, e.shiftKey && i.kind !== 'table' ? { w: Math.max(4, i.w + arrow[0] * d), h: Math.max(i.kind === 'line' ? 0 : 4, i.h + arrow[1] * d) } : { x: i.x + arrow[0] * d, y: i.y + arrow[1] * d }]))); });
@@ -154,7 +155,8 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
       <div className="desk">
         {desk.master ? <MasterThumbs desk={desk} show={desk.show} /> : <Thumbs desk={desk} show={show} others={others} onKey={common} />}
         <div className="stage">
-          <div ref={area} className="stage-area" onPointerDown={(e) => { if (e.target === e.currentTarget) desk.select([]); }}>{s ? <Canvas key={s.id} desk={desk} show={desk.show} slide={s} scale={scale} others={theirs} focus={focus} onKey={key} onPicture={(id) => void pickPicture(id)} onDiagram={diagram} onMenu={(x, y) => setMenu({ x, y })} onTalk={() => setPanel('comments')} ways={panel === 'animation'} />
+          {desk.choosing && <Choosing n={desk.sel.length} onDone={() => { desk.choose(false); back(); }} />}
+          <div ref={area} className="stage-area" onPointerDown={(e) => { if (e.target === e.currentTarget && !desk.choosing) desk.select([]); }}>{s ? <Canvas key={s.id} desk={desk} show={desk.show} slide={s} scale={scale} others={theirs} focus={focus} onKey={key} onPicture={(id) => void pickPicture(id)} onDiagram={diagram} onMenu={(x, y) => setMenu({ x, y })} onTalk={() => setPanel('comments')} ways={panel === 'animation'} />
             : <div className="empty"><Icon /><p>{t('There are no slides yet.')}</p>{editable && <Button look="primary" icon={<Plus />} onClick={() => desk.addSlide('title')}>{t('Add a slide')}</Button>}</div>}</div>
           {s && !desk.master && <Notes key={s.id} value={s.notes} editable={editable} onChange={(n) => desk.deck.setNotes(s.id, n)} />}
         </div>

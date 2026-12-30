@@ -70,3 +70,6 @@ dialog:has(.paper-look) { width: min(1160px, calc(100vw - 24px)); } .paper-look 
 .rod-dock { position: absolute; z-index: 4; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: #fff; border: 2px solid #1b63d1; pointer-events: none; } .rod-dock[data-on=true] { background: #1e7a46; border-color: #fff; box-shadow: 0 0 0 2px #1e7a46; transform: scale(1.4); }
 .paints .spots li { display: flex; align-items: center; justify-content: space-between; gap: 6px; } .paints .spots li label { min-width: 0; flex: 1; }
 .on-sheet-all { position: absolute; z-index: 4; pointer-events: none; border: 1px dashed #1d7a46; } .on-sheet-all[data-group] { border-style: solid; } .on-sheet-all .grip { left: 100%; top: 100%; pointer-events: auto; } .on-sheet.many .chart-open { display: none; } .on-sheet.many.on { outline-width: 1px; }
+/* Once it is chosen, a finger moves it instead of the sheet. */
+.on-sheet.on { touch-action: none; }
+.sheet-area > .choosing { top: auto; bottom: 56px; }

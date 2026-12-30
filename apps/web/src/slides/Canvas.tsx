@@ -35,7 +35,7 @@ export function Canvas({ desk, show, slide, scale, others, focus, onKey, onPictu
   const press = (e: ReactPointerEvent) => {
     if (e.button === 2) { const id = (e.target as Element).closest<HTMLElement>('[data-item]:not([data-fixed])')?.dataset.item; if (id && !desk.sel.includes(id)) desk.press(id); return; }
     if (e.button !== 0) return;
-    const el = (e.target as Element).closest<HTMLElement>('[data-item]:not([data-fixed])'), id = el?.dataset.item, item = slide.items.find((i) => i.id === id), more = e.shiftKey || e.ctrlKey || e.metaKey, box = frame.current!.getBoundingClientRect();
+    const el = (e.target as Element).closest<HTMLElement>('[data-item]:not([data-fixed])'), id = el?.dataset.item, item = slide.items.find((i) => i.id === id), more = e.shiftKey || e.ctrlKey || e.metaKey || desk.choosing, box = frame.current!.getBoundingClientRect();
     e.preventDefault(); focus.current?.focus({ preventScroll: true });
     if (!item) {
       const x = (e.clientX - box.left) / scale, y = (e.clientY - box.top) / scale; if (!more) desk.select([]); const was = more ? desk.sel : []; let area: Rect | null = null;
