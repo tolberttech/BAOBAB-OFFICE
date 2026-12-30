@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanItem, knownWay, stepsOf, wayOf, type Spot, lengthOf, momentsAt, playOf, type Item } from '../src/index.ts';
+import { cleanItem, knownWay, stepsOf, wayOf, type Spot, lengthOf, momentsAt, playOf, staysOf, type Item } from '../src/index.ts';
 
 const shape = (id: string, more: object): Item => cleanItem({ id, kind: 'shape', shape: 'rect', x: 0, y: 0, w: 100, h: 50, text: [{ runs: [{ text: id }] }], ...more })!;
 
@@ -28,4 +28,7 @@ test('things go to another place, after a wait, straight, in a bow, round, or as
   for (const w of [{ go: 'line', goTo: [300, 20] }, { go: 'bow', goTo: [-200, 100] }, { go: 'circle', goTo: [150, 150] }] as const) assert.deepEqual(knownWay(stepsOf(wayOf({ go: w.go, goTo: [...w.goTo] }), 60)), w); assert.equal(knownWay([[0, 0], [100, 0], [100, 100], [0, 300]]).go, 'free');
   const soft = stepsOf([[0, 0], [100, 0]] as Spot[], 10, true); assert.deepEqual([soft[0], soft[5], soft[10]], [[0, 0], [50, 0], [100, 0]]); assert.ok(soft[1]![0] < 5);
   const i = shape('x', { go: 'free', goWay: [1, 2, 3], goTurn: 1 }), j = shape('y', { go: 'line', goTo: ['x', 1e9], goWait: -4 }); assert.equal(i.go, undefined); assert.deepEqual([j.goTo, j.goWait], [[0, 5000], undefined]);
+});
+test('a slide that goes on by itself: recorded clicks, or even ones that wait for what moves', () => {
+  const s = { items: [shape('a', { enter: 'fade', turn: 1, enterPace: 3 }), shape('b', {})] } as never; assert.equal(playOf(s).clicks.length, 1); assert.deepEqual(staysOf(s, 4), [2, 3.2]); assert.deepEqual(staysOf({ ...(s as object), beats: [1.5] } as never, 4), [1.5, 2.5]); assert.deepEqual(staysOf({ ...(s as object), beats: [1, 2] } as never, 10), [5, 5]); assert.deepEqual(staysOf({ items: [] }, 7), [7]);
 });

@@ -84,6 +84,12 @@ export function playOf(s: Pick<Slide, 'items'>): Play {
 }
 export const lengthOf = (stages: Act[][]) => stages.reduce((n, l) => n + Math.max(0, ...l.map((a) => (a.wait ?? 0) + (a.how === 'appear' ? 0 : a.pace))), 0);
 
+/** Seconds between the clicks of a slide that goes on by itself after `own` seconds: as they were recorded, or evenly, but what moves comes to its end first. */
+export function staysOf(s: Pick<Slide, 'items' | 'beats'>, own: number): number[] {
+  const { opening, clicks } = playOf(s), beats = clicks.length && s.beats?.length === clicks.length ? s.beats : null;
+  return Array.from({ length: clicks.length + 1 }, (_, n) => (beats ? Math.max(0.05, (beats[n] ?? own) - (beats[n - 1] ?? 0)) : Math.max(own / (clicks.length + 1), lengthOf(n ? clicks[n - 1]! : opening) + 0.2)));
+}
+
 /** How a thing, or one of its paragraphs, is after so many clicks, and what moves right now. */
 export interface Moment { hidden: boolean; grown: boolean; dimmed: boolean; /** How far it has gone from its place. */ at?: Spot; moves: { does: Does; how: Enter | Stress | Way; pace: number; wait: number; way?: Spot[] }[] }
 export function momentsAt(s: Pick<Slide, 'items'>, step: number): Map<string, Moment> {

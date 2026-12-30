@@ -48,7 +48,7 @@ const RunView = ({ r, live }: { r: Run; live?: boolean }) => {
 };
 export function Words({ i, slide, theme, live, state }: { i: ShapeItem; slide: Slide; theme: Theme; live?: boolean; state?: (n: number) => Moment | undefined }) {
   const ref = useRef<HTMLDivElement>(null); useFit(ref, i, slide, theme);
-  return <div ref={ref} className="deck-words" style={wordsStyle(i, slide, theme)}>{i.text.map((p, n) => <p key={n} data-list={p.list} data-level={p.level ?? 0} {...shown(state?.(n), paraStyle(p))}>{p.runs.length ? p.runs.map((r, k) => <RunView key={k} r={r} live={live} />) : <br />}</p>)}</div>;
+  return <div ref={ref} className="deck-words" style={wordsStyle(i, slide, theme)}>{i.text.map((p, n) => <p key={n} data-empty={!p.runs.length || undefined} data-list={p.list} data-level={p.level ?? 0} {...shown(state?.(n), paraStyle(p))}>{p.runs.length ? p.runs.map((r, k) => <RunView key={k} r={r} live={live} />) : <br />}</p>)}</div>;
 }
 /** Makes the words of a place smaller when there are too many of them, as PowerPoint does. */
 export function useFit(ref: React.RefObject<HTMLElement | null>, i: ShapeItem, slide: Pick<Slide, 'id' | 'bg' | 'blend'>, theme: Theme) {
