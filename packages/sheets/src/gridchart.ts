@@ -1,6 +1,6 @@
 /** A chart that brings its own small table of numbers. Slides and Writer use these; the charts of a spreadsheet read its cells instead. */
 import type { ChartData } from './chart.ts';
-import { CHART_KINDS, cleanLook, type ChartKind, type ChartLook } from './look.ts';
+import { chartCan, CHART_KINDS, cleanLook, filled, worded, type ChartKind, type ChartLook } from './look.ts';
 
 /** The first row names the series, the first column the points. */
 export type ChartGrid = (string | number | null)[][];
@@ -20,8 +20,9 @@ export function cleanGridChart(v: unknown): GridChart {
 /** The numbers in the form charts are drawn from. */
 export function chartOf({ grid, chart }: Pick<GridChart, 'grid' | 'chart'>): ChartData {
   const [head = [], ...rows] = grid, used = rows.filter((r) => r.some((v) => v !== null)), n = (v: unknown) => (typeof v === 'number' ? v : null), nowhere = { r: 0, c: 0 };
+  let deep = 1; if (chartCan(chart).tree) while (deep < Math.min(6, head.length - 1) && worded(used.map((r) => r[deep]))) deep++;
   return {
-    labels: used.map((r, i) => (r[0] === null || r[0] === undefined ? String(i + 1) : String(r[0]))), labelCells: null, xs: chart === 'scatter' ? used.map((r) => n(r[0])) : null,
-    series: head.slice(1).map((name, k) => ({ name: name === null || name === undefined ? `Series ${k + 1}` : String(name), values: used.map((r) => n(r[k + 1])), cells: { from: nowhere, to: nowhere, name: null } })).filter((s) => s.values.some((v) => v !== null)),
+    labels: used.map((r, i) => (deep > 1 ? String(r[deep - 1] ?? '') : r[0] === null || r[0] === undefined ? String(i + 1) : String(r[0]))), ...(deep > 1 ? { outer: filled(Array.from({ length: deep - 1 }, (_, j) => used.map((r) => String(r[j] ?? '')))) } : {}), labelCells: null, xs: chart === 'scatter' ? used.map((r) => n(r[0])) : null,
+    series: head.slice(1).map((name, k) => ({ name: name === null || name === undefined ? `Series ${k + 1}` : String(name), values: used.map((r) => (k + 1 < deep ? null : n(r[k + 1]))), cells: { from: nowhere, to: nowhere, name: null } })).filter((s) => s.values.some((v) => v !== null)),
   };
 }

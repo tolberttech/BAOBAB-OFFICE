@@ -1,7 +1,7 @@
 /** How a chart looks beyond its kind: the same choices for sheets and slides. */
 import './look.css';
 import { useEffect, useState, type ReactNode } from 'react';
-import { chartCan, fitOf, CHART_COLORS, QUIET, type ChartData, type ChartKind, type ChartLook } from '@baobab/sheets';
+import { chartCan, colouredTops, fitOf, treeOf, CHART_COLORS, QUIET, type ChartData, type ChartKind, type ChartLook } from '@baobab/sheets';
 import { X } from 'lucide-react';
 import { Button, IconButton } from '../ui/kit.tsx';
 import { pieces, WAYS } from './Chart.tsx';
@@ -16,8 +16,9 @@ export function ChartOptions({ kind, look, data, onChange }: { kind: ChartKind; 
       {can.lines && names.length > 1 && !(stacked && look.full) && <fieldset className="as-lines"><legend>{t('Draw as a line')}</legend>{names.slice(0, 8).map((name, i) => <label key={i} className="check"><input type="checkbox" checked={lines.includes(i)} onChange={(e) => { const next = e.target.checked ? [...lines, i].sort((a, b) => a - b) : lines.filter((x) => x !== i); onChange({ lines: next.length ? next : undefined }); }} /><span>{name}</span></label>)}</fieldset>}
       {kind === 'waterfall' && data && data.labels.length > 0 && <fieldset className="as-lines totals"><legend>{t('These are totals')}</legend>{data.labels.slice(0, 60).map((name, i) => <label key={i} className="check"><input type="checkbox" checked={!!look.totals?.includes(i)} onChange={(e) => { const next = e.target.checked ? [...(look.totals ?? []), i].sort((a, b) => a - b) : look.totals!.filter((x) => x !== i); onChange({ totals: next.length ? next : undefined }); }} /><span>{name}</span></label>)}</fieldset>}
       {kind === 'histogram' && <Line number label={t('How many columns')} value={look.bins === undefined ? '' : String(look.bins)} onChange={(v) => { const n = Math.round(Number(v)); onChange({ bins: n > 0 ? Math.min(100, n) : undefined }); }} />}
+      {kind === 'box' && <p className="hint">{t('Each column of numbers becomes a box. Rows with the same name go together.')}</p>}{can.tree && <p className="hint">{t('Names in several columns are groups in groups: the largest group first, the numbers last.')}{kind === 'treemap' && ` ${t('Other programs and PDF files show a treemap as bars.')}`}</p>}
       {can.single && names.length > 1 && <p className="hint">{t('This kind of chart shows the first series only.')}</p>}
-      <Paints kind={kind} look={look} data={data && can.single ? { ...data, series: kind === 'waterfall' ? WAYS.map((n) => ({ ...data.series[0]!, name: t(n) })) : data.series.slice(0, 1) } : data} onChange={onChange} />
+      <Paints kind={kind} look={look} data={data && can.single && !can.tree ? { ...data, series: kind === 'waterfall' ? WAYS.map((n) => ({ ...data.series[0]!, name: t(n) })) : data.series.slice(0, 1) } : data} onChange={onChange} />
       {can.axes && <details open={!!(look.xTitle || look.yTitle || look.min !== undefined || look.max !== undefined) || undefined}><summary>{t('Axes')}</summary><div className="four">
         <Line label={kind === 'scatter' ? t('Name of the axis across') : t('Name of the labels')} value={look.xTitle ?? ''} onChange={(v) => onChange({ xTitle: v.trim() || undefined })} /><Line label={t('Name of the numbers')} value={look.yTitle ?? ''} onChange={(v) => onChange({ yTitle: v.trim() || undefined })} />
         <Line number label={t('Begins at')} value={look.min === undefined ? '' : String(look.min)} onChange={(v) => onChange({ min: v ? Number(v) : undefined })} /><Line number label={t('Ends at')} value={look.max === undefined ? '' : String(look.max)} onChange={(v) => onChange({ max: v ? Number(v) : undefined })} />
@@ -42,7 +43,7 @@ const light = (c: string) => [0.2126, 0.7152, 0.0722].reduce((a, k, i) => { cons
 /** The colours of the series, or of the slices of a pie, and one of them that stands out while the others are grey. */
 function Paints({ kind, look, data, onChange }: { kind: ChartKind; look: ChartLook; data: ChartData | null; onChange: (part: ChartLook) => void }) {
   const [open, setOpen] = useState(!!(look.colors || look.spots)); if (!data?.series.length) return null;
-  const own = new Map(look.colors), all = (chartCan(kind).round ? pieces(data).map((s, i) => ({ name: s.name, at: s.at, usual: CHART_COLORS.light[i]! })) : data.series.slice(0, CHART_COLORS.light.length).map((s, i) => ({ name: s.name, at: i, usual: CHART_COLORS.light[i]! }))).filter((x) => x.at >= 0);
+  const own = new Map(look.colors), tree = chartCan(kind).tree ? treeOf(data) : null, all = (tree ? colouredTops(tree).map((at, i) => ({ name: tree.tops[at]!, at, usual: CHART_COLORS.light[i]! })) : chartCan(kind).round ? pieces(data).map((s, i) => ({ name: s.name, at: s.at, usual: CHART_COLORS.light[i]! })) : data.series.slice(0, CHART_COLORS.light.length).map((s, i) => ({ name: s.name, at: i, usual: CHART_COLORS.light[i]! }))).filter((x) => x.at >= 0);
   const put = (next: Map<number, string>) => onChange({ colors: next.size ? [...next].sort((a, b) => a[0] - b[0]) : undefined }), loud = all.filter((x) => own.get(x.at) !== QUIET), out = all.length > 1 && loud.length === 1 ? String(loud[0]!.at) : '';
   // Single columns and points. With one series, the one that stands out is one of them.
   const can = chartCan(kind), spots = can.spots ? (look.spots ?? []).filter(([k, i]) => all[k] && i < data.labels.length) : [], alone = can.spots && all.length === 1, called = (k: number, i: number) => (all.length > 1 ? `${all[k]!.name} – ${data.labels[i]}` : data.labels[i]!), places = can.spots ? all.flatMap((x) => data.labels.slice(0, 300).flatMap((_, i) => (data.series[x.at]!.values[i] == null ? [] : [[x.at, i] as const]))).slice(0, 600) : [];

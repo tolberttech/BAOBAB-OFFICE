@@ -5,9 +5,10 @@ import { useId, useState, type ReactNode } from 'react';
 import { chartCan, chartData, turned, type Step, fitOf, fitText, CHART_COLORS, cleanLook, said, show as plainShow, numberSigns, type Book, type Chart as Saved, type ChartLook, type ChartData, type Rect, type SheetView } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { widthOf } from './measure.ts';
+import { BoxChart, TreeChart } from './MoreCharts.tsx';
 
-const FONT = '12px system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif', COLORS = CHART_COLORS.light, MOST = COLORS.length;
-const cut = (s: string, w: number) => { if (widthOf(s, FONT) <= w) return s; let n = s.length; while (n > 1 && widthOf(`${s.slice(0, n)}…`, FONT) > w) n--; return `${s.slice(0, n)}…`; };
+export const FONT = '12px system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif', COLORS = CHART_COLORS.light, MOST = COLORS.length;
+export const cut = (s: string, w: number) => { if (widthOf(s, FONT) <= w) return s; let n = s.length; while (n > 1 && widthOf(`${s.slice(0, n)}…`, FONT) > w) n--; return `${s.slice(0, n)}…`; };
 
 /** Round steps for an axis. */
 export function ticks(lo: number, hi: number, about: number): number[] {
@@ -15,15 +16,15 @@ export function ticks(lo: number, hi: number, about: number): number[] {
   const raw = (hi - lo) / Math.max(1, about), p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map((x) => x * p).find((x) => x >= raw - p * 1e-9)!, from = Math.floor(lo / step + 1e-9), to = Math.ceil(hi / step - 1e-9);
   return Array.from({ length: to - from + 1 }, (_, i) => Number(((from + i) * step).toPrecision(12)));
 }
-const compact = (n: number, big: boolean) => (big ? numberSigns(new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n)) : numberSigns(new Intl.NumberFormat('en', { maximumFractionDigits: 6 }).format(n)));
-const show = (v: number, nf?: string) => said(plainShow(v, nf), v, nf);
+export const compact = (n: number, big: boolean) => (big ? numberSigns(new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n)) : numberSigns(new Intl.NumberFormat('en', { maximumFractionDigits: 6 }).format(n)));
+export const show = (v: number, nf?: string) => said(plainShow(v, nf), v, nf);
 
 /** Dark or white words, whichever can be read on the colour. */
-const inkOn = (c: string) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }), l = 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; return 1.05 / (l + 0.05) > (l + 0.05) / 0.058 ? '#fff' : '#0b1a33'; };
+export const inkOn = (c: string) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }), l = 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; return 1.05 / (l + 0.05) > (l + 0.05) / 0.058 ? '#fff' : '#0b1a33'; };
 /** A number in the formula of a trend. */
 const part = (n: number) => numberSigns(Math.abs(n) >= 1e9 || (n && Math.abs(n) < 1e-5) ? n.toExponential(3) : new Intl.NumberFormat('en', { maximumSignificantDigits: 5 }).format(n));
 /** Round steps between an end the person chose and one that follows the numbers. */
-function between(vt: number[], min: number | undefined, max: number | undefined, about: number): number[] { const a = min ?? vt[0]!, b = max ?? vt.at(-1)!; if ((min === undefined && max === undefined) || !(a < b)) return vt; const all = ticks(a, b, about), step = all[1]! - all[0]!; return [a, ...all.filter((v) => v > a + step * 0.4 && v < b - step * 0.4), b]; }
+export function between(vt: number[], min: number | undefined, max: number | undefined, about: number): number[] { const a = min ?? vt[0]!, b = max ?? vt.at(-1)!; if ((min === undefined && max === undefined) || !(a < b)) return vt; const all = ticks(a, b, about), step = all[1]! - all[0]!; return [a, ...all.filter((v) => v > a + step * 0.4 && v < b - step * 0.4), b]; }
 
 /** More series than there are colours that can be told apart are added up when that makes sense, and left out by name when it does not. */
 function fold(d: ChartData, sum: boolean): { series: ChartData['series']; left: number } {
@@ -38,6 +39,7 @@ export function ChartView({ book, on, q, chart, w, h }: { book: Book; on: SheetV
 }
 /** Draws a chart from its numbers, wherever they come from. */
 export function DataChart({ data: given, chart, w, h, none }: { data: ChartData | null; chart: Pick<Saved, 'kind' | 'title'> & ChartLook; w: number; h: number; none: string }) {
+  if (chart.kind === 'box' && given) return <BoxChart data={given} chart={chart} w={w} h={h} none={none} />; if (chartCan(chart.kind).tree && given) return <TreeChart data={given} chart={chart} w={w} h={h} none={none} />;
   if (chartCan(chart.kind).single && given) return <Special data={given} chart={chart} w={w} h={h} none={none} />;
   return <Plain data={given} chart={chart} w={w} h={h} none={none} />;
 }
@@ -150,7 +152,7 @@ function Plain({ data: given, chart, w, h, none, steps, form = chart.kind, more:
     </figure>
   );
 }
-export const KIND_NAMES: Record<Saved['kind'], string> = { column: 'Column', bar: 'Bar', line: 'Line', area: 'Area', pie: 'Pie', doughnut: 'Doughnut', scatter: 'Scatter', radar: 'Radar', waterfall: 'Waterfall', funnel: 'Funnel', histogram: 'Histogram' };
+export const KIND_NAMES: Record<Saved['kind'], string> = { column: 'Column', bar: 'Bar', line: 'Line', area: 'Area', pie: 'Pie', doughnut: 'Doughnut', scatter: 'Scatter', radar: 'Radar', waterfall: 'Waterfall', funnel: 'Funnel', histogram: 'Histogram', box: 'Box plot', treemap: 'Treemap', sunburst: 'Sunburst' };
 
 /** Slices from large to small in the order of the sheet; the smallest go together when there are too many. */
 export function pieces(d: ChartData): { name: string; value: number; /** Its place among all the names, or -1 for the rest together. */ at: number }[] {

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { bookOf, chartData, cleanLook, emptySheet, type Chart, type ChartLook, binName, binsOf, stepsOf, fitOf, fitText, type Trend, type Workbook } from '../src/index.ts';
+import { bookOf, chartData, cleanLook, emptySheet, type Chart, type ChartLook, binName, binsOf, boxesOf, boxPlot, packed, treeOf, colouredTops, stepsOf, fitOf, fitText, type Trend, type Workbook } from '../src/index.ts';
 import { exportXlsx, importXlsx } from '../src/xlsx/index.ts';
 
 const binName2 = (b: Parameters<typeof binName>[0]) => binName(b);
@@ -17,7 +17,7 @@ const charts = [
   chart(1, 'column', { labels: 1, lines: [1], xTitle: 'Month', yTitle: 'Naira <1000>', min: 0, max: 50 }), chart(2, 'bar', { stacked: 1, full: 1, labels: 1, xTitle: 'Month' }), chart(3, 'line', { trend: 1, min: -5 }), chart(4, 'area', { stacked: 1 }),
   chart(5, 'doughnut', { labels: 1 }, 'A1:B5'), chart(6, 'radar', {}), chart(7, 'scatter', { trend: 1, xTitle: 'Rain', yTitle: 'Harvest', max: 90 }, 'B1:C5'), chart(8, 'column', { stacked: 1, lines: [0, 2] }), chart(9, 'pie', { labels: 1 }, 'A1:B5'), chart(10, 'column', { trend: 1 }),
   chart(11, 'line', { trend: 'poly3', trendText: 1, ahead: 2 }), chart(12, 'column', { trend: 'avg2' }), chart(13, 'scatter', { trend: 'power', ahead: 5 }, 'B1:C5'), chart(14, 'bar', { trend: 'exp', trendText: 1 }), chart(15, 'line', { trend: 'log' }),
-  chart(16, 'waterfall', { totals: [0, 3], labels: 1, colors: [[1, '#aa2200']], yTitle: 'Naira', max: 90 }, 'A1:B5'), chart(17, 'funnel', {}, 'A1:B5'), chart(18, 'histogram', { bins: 4, xTitle: 'Bags' }, 'A1:B5'),
+  chart(16, 'waterfall', { totals: [0, 3], labels: 1, colors: [[1, '#aa2200']], yTitle: 'Naira', max: 90 }, 'A1:B5'), chart(19, 'box', { labels: 1, yTitle: 'Bags', min: 0, colors: [[0, '#112233'], [2, '#aa2200']] }), chart(17, 'funnel', {}, 'A1:B5'), chart(18, 'histogram', { bins: 4, xTitle: 'Bags' }, 'A1:B5'),
 ];
 const cells = Object.fromEntries([['Month', 'Rice', 'Maize', 'Beans'], ['Jan', 10, 14, 9], ['Feb', 20, 18, 12], ['Mar', 15, 30, 14], ['Apr', 32, 28, 20]].flatMap((r, i) => r.map((v, c) => [`${'ABCD'[c]}${i + 1}`, { v }])));
 const farm: Workbook = { meta: { title: 'Farm' }, names: {}, sheets: [{ ...emptySheet('Farm', 's1'), cells, charts }] }, bare = (c: Chart[]) => c.map((x) => ({ ...x, id: '' }));
@@ -33,6 +33,23 @@ test('histogram: every number is counted once, in round steps or in as many as w
   const v = [42, 48, 50, 55, 57, 58, 60, 62, 64, 66, 67, 71, 73, 78, 86, null], own = binsOf(v); assert.equal(own.reduce((a, b) => a + b.n, 0), 15); assert.deepEqual(own.map(binName2), ['40 – 50', '50 – 60', '60 – 70', '70 – 80', '80 – 90']); assert.deepEqual(own.map((b) => b.n), [3, 4, 4, 3, 1]);
   const four = binsOf(v, 4); assert.equal(four.length, 4); assert.equal(four[0]!.from, 42); assert.equal(four[3]!.to, 86); assert.equal(four.reduce((a, b) => a + b.n, 0), 15); assert.deepEqual(binsOf([5, 5, 5]), [{ from: 5, to: 5, n: 3 }]); assert.deepEqual(binsOf([null]), []);
   assert.deepEqual(binsOf([0.1, 0.2, 0.3, 0.4], 3).map((b) => b.n), [2, 1, 1]); const wide = binsOf([0, ...Array.from({ length: 500 }, () => 1), 1e6]); assert.ok(wide.length <= 101); assert.equal(wide.reduce((a, b) => a + b.n, 0), 502);
+});
+test('box plot: quarters as Excel counts them, lines to the last near number, and rows of one name together', () => {
+  assert.deepEqual(boxPlot([1, 2, 3, 4, 5, 6, 7, null]), { n: 7, min: 1, q1: 2, median: 4, q3: 6, max: 7, mean: 4, alone: [] }); const far = boxPlot([10, 11, 12, 13, 14, 15, 16, 40, -30])!; assert.deepEqual([far.min, far.max, far.alone], [10, 16, [-30, 40]]); assert.deepEqual(boxPlot([5]), { n: 1, min: 5, q1: 5, median: 5, q3: 5, max: 5, mean: 5, alone: [] }); assert.equal(boxPlot([null]), null);
+  const data = (labels: string[]) => ({ labels, labelCells: null, xs: null, series: [{ name: 'A', values: [1, 3, 10, 30], cells: { from: { r: 0, c: 0 }, to: { r: 0, c: 0 }, name: null } }] }); assert.deepEqual(boxesOf(data(['x', 'x', 'y', 'y'])).series[0]!.boxes.map((b) => b!.median), [2, 20]); assert.deepEqual(boxesOf(data(['x', '', 'y', ''])).series[0]!.boxes.map((b) => b!.median), [2, 20]); assert.deepEqual(boxesOf(data(['a', 'b', 'c', 'd'])).groups, ['']);
+});
+const market = [['Kind', 'What', 'Sales'], ['Food', 'Rice', 40], ['', 'Maize', 25], ['', '', 5], ['Drinks', 'Water', 30], ['Drinks', 'Juice', 20], ['Soap', '', 18], ['Lost', 'Salt', -4]];
+test('groups in groups: names in several columns, also those written once, become a tree that Excel, Word and PowerPoint files keep', async () => {
+  const cells = Object.fromEntries(market.flatMap((r, i) => r.flatMap((v, c) => (v === '' ? [] : [[`${'ABC'[c]}${i + 1}`, { v }]])))), charts = [chart(1, 'treemap', { labels: 1 }, 'A1:C8'), chart(2, 'sunburst', { colors: [[1, '#aa2200']] }, 'A1:C8')], b = bookOf({ meta: { title: 'x' }, names: {}, sheets: [{ ...emptySheet('S', 's1'), cells, charts }] }), s = b.order[0]!, c = b.charts(s)[0]!, d = chartData(b, s, c.q!, c), tree = treeOf(d), brief = (n: (typeof tree.parts)[number]): unknown => (n.parts.length ? [n.name, n.value, ...n.parts.map(brief)] : [n.name, n.value]);
+  const parts = [['Food', 70, ['Rice', 40], ['Maize', 25], ['Food', 5]], ['Drinks', 50, ['Water', 30], ['Juice', 20]], ['Soap', 18]]; assert.deepEqual([tree.parts.map(brief), tree.tops, tree.depth, tree.total], [parts, ['Food', 'Drinks', 'Soap'], 2, 138]);
+  const back = await importXlsx(exportXlsx(b)); assert.deepEqual(back.warnings, []); assert.deepEqual(bare(back.workbook.sheets[0]!.charts), bare(charts)); assert.equal(chartData(b, s, c.q!, { ...c, kind: 'column' }).outer, undefined);
+  const { chartPart, readCharts } = await import('../src/xlsx/index.ts'), { chartOf, cleanGridChart } = await import('../src/gridchart.ts'), { parseXml } = await import('@baobab/docs/xml');
+  for (const kind of ['treemap', 'sunburst']) { const { made, lost, plain } = readCharts(parseXml(chartPart(cleanGridChart({ chart: kind, title: 'T', grid: market })).xml)); assert.deepEqual([lost, plain, made[0]!.chart], [false, false, kind]); assert.deepEqual(treeOf(chartOf(cleanGridChart(made[0]))).parts.map(brief), parts); }
+});
+test('a treemap fills its room without gaps, each box as large as its value, and only the largest of many groups have a colour', () => {
+  const v = [6, 6, 4, 3, 2, 2, 1], boxes = packed(v, { x: 10, y: 20, w: 600, h: 400 }); assert.equal(boxes.length, 7); boxes.forEach((b, i) => { assert.ok(Math.abs(b.w * b.h - (v[i]! / 24) * 240_000) < 1e-6); assert.ok(b.x >= 10 - 1e-9 && b.y >= 20 - 1e-9 && b.x + b.w <= 610 + 1e-6 && b.y + b.h <= 420 + 1e-6); assert.ok(Math.max(b.w / b.h, b.h / b.w) < 3); });
+  boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => assert.ok(Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) < 1e-6 || Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) < 1e-6))); assert.deepEqual(packed([1, 0, 0], { x: 0, y: 0, w: 0, h: 5 }).length, 3);
+  const tops = Array.from({ length: 10 }, (_, i) => String(i)), parts = tops.map((name, i) => ({ name, value: 10 - (i === 9 ? -5 : i), at: i, top: i, parts: [] })).sort((a, b) => b.value - a.value); assert.deepEqual(colouredTops({ parts, tops }), [0, 1, 2, 3, 4, 5, 9]);
 });
 test('trends: only real ones are kept, each finds the curve its points were made of, and none is invented', () => {
   assert.deepEqual([1, 'exp', 'poly2', 'avg50', 'poly7', 'poly1', 'avg1', 'avg51', 'line', 2, null].map((trend) => cleanLook({ trend }).trend), [1, 'exp', 'poly2', 'avg50', undefined, undefined, undefined, undefined, undefined, undefined, undefined]); assert.deepEqual(cleanLook({ ahead: -2, trendText: true }), {}); assert.equal(cleanLook({ ahead: 3 }).ahead, 3);
@@ -53,7 +70,7 @@ test('through LibreOffice: looks of charts survive another program', { skip: !so
   const dir = mkdtempSync(join(tmpdir(), 'baobab-charts-'));
   try {
     writeFileSync(join(dir, 'in.xlsx'), exportXlsx(bookOf(farm))); execFileSync(soffice!, [`-env:UserInstallation=${pathToFileURL(join(dir, 'profile'))}`, '--headless', '--convert-to', 'xlsx:Calc MS Excel 2007 XML', '--outdir', join(dir, 'out'), join(dir, 'in.xlsx')], { stdio: 'pipe', timeout: 120_000 });
-    const { workbook } = await importXlsx(new Uint8Array(readFileSync(join(dir, 'out/in.xlsx')))), ours = (c: Chart) => !['waterfall', 'funnel', 'histogram'].includes(c.kind), look = (c: Chart) => ({ kind: c.kind, title: c.title, range: c.range, ...cleanLook(c) }); assert.deepEqual(workbook.sheets[0]!.charts.filter(ours).map(look), charts.filter(ours).map(look));
+    const { workbook } = await importXlsx(new Uint8Array(readFileSync(join(dir, 'out/in.xlsx')))), ours = (c: Chart) => !['waterfall', 'funnel', 'histogram', 'box'].includes(c.kind), look = (c: Chart) => ({ kind: c.kind, title: c.title, range: c.range, ...cleanLook(c) }); assert.deepEqual(workbook.sheets[0]!.charts.filter(ours).map(look), charts.filter(ours).map(look));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test('a chart leaves columns out, keeps doing so when others come before them, and goes to Excel and back', async () => {
@@ -106,5 +123,6 @@ test('charts of the newer kinds of Excel are read, also through the names Excel 
   files['xl/workbook.xml'] = strToU8(strFromU8(files['xl/workbook.xml']!).replace(/<\/sheets>/, '</sheets><definedNames><definedName name="_xlchart.v1.0" hidden="1">Plan!$A$2:$A$5</definedName><definedName name="_xlchart.v1.1" hidden="1">Plan!$B$1</definedName><definedName name="_xlchart.v1.2" hidden="1">Plan!$B$2:$B$5</definedName></definedNames>'));
   const read = async (xml: string) => { files['xl/charts/chart1.xml'] = strToU8(xml); const { workbook, warnings } = await importXlsx(zipSync(files)), c = workbook.sheets[0]!.charts[0]; return [c && { kind: c.kind, title: c.title, range: c.range, ...cleanLook(c) }, warnings.map((w) => w.code)]; }, all = { title: 'Our year', range: 'A1:B5' };
   assert.deepEqual(await read(cx('waterfall', '<cx:layoutPr><cx:subtotals><cx:idx val="0"/><cx:idx val="3"/></cx:subtotals></cx:layoutPr>')), [{ kind: 'waterfall', ...all, labels: 1, totals: [0, 3] }, []]); assert.deepEqual(await read(cx('funnel')), [{ kind: 'funnel', ...all, labels: 1 }, []]);
-  assert.deepEqual(await read(cx('clusteredColumn', '<cx:layoutPr><cx:binning intervalClosed="r"><cx:binCount val="3"/></cx:binning></cx:layoutPr>')), [{ kind: 'histogram', ...all, labels: 1, bins: 3 }, []]); assert.deepEqual(await read(cx('sunburst')), [undefined, ['charts']]);
+  assert.deepEqual(await read(cx('clusteredColumn', '<cx:layoutPr><cx:binning intervalClosed="r"><cx:binCount val="3"/></cx:binning></cx:layoutPr>')), [{ kind: 'histogram', ...all, labels: 1, bins: 3 }, []]); assert.deepEqual(await read(cx('sunburst')), [{ kind: 'sunburst', ...all, labels: 1 }, []]); assert.deepEqual(await read(cx('regionMap')), [undefined, ['charts']]);
+  assert.deepEqual(await read(cx('treemap').replace('type="val"', 'type="size"')), [{ kind: 'treemap', ...all, labels: 1 }, []]); assert.deepEqual(await read(cx('boxWhisker')), [{ kind: 'box', ...all, labels: 1 }, []]);
 });

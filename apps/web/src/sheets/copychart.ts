@@ -5,7 +5,7 @@ import { cleanGridChart, type ChartGrid, type GridChart } from '@baobab/sheets/g
 
 const safe = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 /** The numbers a chart was drawn from, as a table of its own. */
-export const gridOf = (d: ChartData): ChartGrid => [[null, ...d.series.map((s) => s.name)], ...d.labels.map((l, i) => [d.xs ? d.xs[i] ?? null : l, ...d.series.map((s) => s.values[i] ?? null)])];
+export const gridOf = (d: ChartData): ChartGrid => [[null, ...(d.outer ?? []).map(() => null), ...d.series.map((s) => s.name)], ...d.labels.map((l, i) => [...(d.outer ?? []).map((o) => o[i] ?? null), d.xs ? d.xs[i] ?? null : l, ...d.series.map((s) => s.values[i] ?? null)])];
 export function chartHtml(c: GridChart, w: number, h: number, alt = ''): string { return drawnHtml(JSON.stringify(cleanGridChart(c)), w, h, alt); }
 /** A chart or a diagram, as Writer keeps it. */
 export function drawnHtml(data: string, w: number, h: number, alt = ''): string { return `<span data-chart="${safe(data)}" data-width="${Math.round(w)}" data-height="${Math.round(h)}"${alt ? ` aria-label="${safe(alt)}"` : ''}>${safe(chartWords(data))}</span>`; }
