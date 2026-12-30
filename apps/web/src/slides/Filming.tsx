@@ -4,12 +4,13 @@ import { Clapperboard, Download } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Slide } from '@baobab/slides';
 import { messageOf } from '../api.ts';
-import { locale, t } from '../i18n.ts';
+import { t } from '../i18n.ts';
 import { go } from '../router.ts';
+import { sizeText } from '../ui/format.ts';
 import { Button, Dialog, download, toast } from '../ui/kit.tsx';
 import { canFilm, Film, filmed, lengthOfFilm, type Reel } from './film.ts';
 
-const megabytes = (n: number) => new Intl.NumberFormat(locale, { style: 'unit', unit: 'megabyte', maximumFractionDigits: n < 1e7 ? 1 : 0 }).format(n / 1e6), clock = (n: number) => `${Math.floor(n / 60)}:${String(Math.round(n) % 60).padStart(2, '0')}`;
+const clock = (n: number) => `${Math.floor(n / 60)}:${String(Math.round(n) % 60).padStart(2, '0')}`;
 
 export function FilmStart({ slides, onStart, onClose }: { slides: readonly Slide[]; onStart: (film: Film) => void; onClose: () => void }) {
   const [each, setEach] = useState('5'), [busy, setBusy] = useState(false), [problem, setProblem] = useState(''), gone = useRef(false), can = canFilm(), list = useMemo(() => filmed(slides), [slides]), free = list.filter((s) => !s.wait).length, n = Math.min(300, Math.max(1, Number(each) || 5)), still = list.some((s) => s.items.some((i) => i.kind === 'picture' && i.media && !i.media.auto)); useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
@@ -30,6 +31,6 @@ export function FilmDone({ reel, name, owner, onClose }: { reel: Reel; name: str
   const save = async () => { setBusy(true); try { const { upload } = await import('../drive.ts'), [made] = await upload(owner, [{ file: new File([reel.blob], file, { type: reel.blob.type }), path: [] }], null); kept.current = true; toast(t('The film is in your files. Only you can see it until you share it.'), { action: { label: t('Open'), run: () => go(`/f/${made!.id}`) } }); onClose(); } catch (e) { toast(messageOf(e), { error: true }); setBusy(false); } };
   const away = () => { if (!busy && (kept.current || confirm(t('Throw this film away?')))) onClose(); };
   return <Dialog title={t('Your film')} onClose={away} wide>{!reel.whole && <p className="notice">{t('It was stopped before the end of the show.')}</p>}
-    {url && <video className="film-done" src={url} controls playsInline aria-label={t('Your film')} />}<p><small>{clock(reel.seconds)} · {megabytes(reel.blob.size)}{reel.ending === 'webm' && ` · ${t('A WebM film plays in browsers and in most players, but not in older PowerPoint versions.')}`}</small></p>
+    {url && <video className="film-done" src={url} controls playsInline aria-label={t('Your film')} />}<p><small>{clock(reel.seconds)} · {sizeText(reel.blob.size)}{reel.ending === 'webm' && ` · ${t('A WebM film plays in browsers and in most players, but not in older PowerPoint versions.')}`}</small></p>
     <footer className="actions"><Button disabled={busy} onClick={away}>{t('Throw away')}</Button><Button icon={<Download />} disabled={busy} onClick={() => { download(reel.blob, file); kept.current = true; }}>{t('Download')}</Button><Button look="primary" disabled={busy} onClick={() => void save()}>{busy ? t('Saving…') : t('Save to my files')}</Button></footer></Dialog>;
 }

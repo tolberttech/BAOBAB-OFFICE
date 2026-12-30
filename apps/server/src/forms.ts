@@ -1,6 +1,6 @@
 /** The address where a form is answered, who may answer and when, and the answers. The questions themselves are the file. */
 import { createHmac, randomBytes } from 'node:crypto';
-import { check, marks, openForm, readForm, remember, rightOf, type Data, type FormContent, type Marks, type Question } from '@baobab/forms';
+import { asFile, check, filesIn, fitsKind, marks, wantsFiles, openForm, readForm, remember, rightOf, type Data, type FormContent, type Marks, type Question, type SentFile } from '@baobab/forms';
 import { record, type User } from './accounts.ts';
 import { type Db, type Queryable, type Row } from './db.ts';
 import { forbidden, notFound, UserError } from './errors.ts';
@@ -12,6 +12,8 @@ export interface FormSettings { open: boolean; signed: boolean; once: boolean; n
 export interface Answer { id: string; n: number; at: string; name: string | null; email: string | null; seconds: number | null; data: Data; given: Record<string, number> }
 /** What somebody finds at the address: the form, or why it cannot be answered. */
 export type Door = { state: 'open'; id: string; form: FormContent; signed: boolean; named: boolean; once: boolean; name: string | null } | { state: 'closed' | 'early' | 'full' | 'account' | 'members' | 'done'; title: string; color: string; opens?: string };
+/** Files that were chosen but never sent with an answer are thrown away after a week. */
+const MOST_WAITING = 40, WAITING = "interval '7 days'";
 const MAX_ANSWERS = 50_000, MAX_BYTES = 100 * 1024 * 1024, PAGE = 1000, gone = () => notFound('This form does not exist any more, or its address was changed. Ask the person who sent it.');
 const settings = (r: Row): FormSettings => ({ open: r.open, signed: r.signed, once: r.once, named: r.named, opens: r.opens_at && new Date(r.opens_at).toISOString(), closes: r.closes_at && new Date(r.closes_at).toISOString(), most: r.most, notify: r.notify });
 const answer = (r: Row): Answer => ({ id: r.id, n: Number(r.n), at: new Date(r.at).toISOString(), name: r.name, email: r.email, seconds: r.seconds, data: r.data, given: r.given });
@@ -38,25 +40,44 @@ export class Forms {
 
   // ---- Answering ---------------------------------------------------------------------------------------------------
   private async at(q: Queryable, token: string, lock = false): Promise<Row> { const [r] = await q.query(`SELECT o.*, f.title, f.owner_id, outside_rule(f.owner_id) AS outside FROM forms o JOIN files f ON f.id = o.file_id WHERE o.token_hash = $1 AND f.trashed_at IS NULL${lock ? ' FOR UPDATE OF o' : ''}`, [hashToken(token)]); if (!r) throw gone(); return r; }
-  private async shut(q: Queryable, r: Row, user: User | null): Promise<'closed' | 'early' | 'full' | 'account' | 'members' | 'done' | null> {
-    const now = Date.now(); if (!r.open || (r.closes_at && +new Date(r.closes_at) <= now)) return 'closed'; if (r.opens_at && +new Date(r.opens_at) > now) return 'early'; if ((r.signed || r.outside !== 'all') && !user) return 'account'; if (r.outside === 'none' && !(await q.query('SELECT may_meet($1, $2) AS ok', [r.owner_id, user!.id]))[0]!.ok) return 'members';
+  private async shut(q: Queryable, r: Row, user: User | null, files = false): Promise<'closed' | 'early' | 'full' | 'account' | 'members' | 'done' | null> {
+    const now = Date.now(); if (!r.open || (r.closes_at && +new Date(r.closes_at) <= now)) return 'closed'; if (r.opens_at && +new Date(r.opens_at) > now) return 'early'; if ((r.signed || files || r.outside !== 'all') && !user) return 'account'; if (r.outside === 'none' && !(await q.query('SELECT may_meet($1, $2) AS ok', [r.owner_id, user!.id]))[0]!.ok) return 'members';
     if (r.once) { const [had] = await q.query('SELECT 1 FROM form_answers WHERE file_id = $1 AND who = $2', [r.file_id, this.who(r.file_id, user!.id)]); if (had) return 'done'; }
     const [{ n } = { n: 0 }] = await q.query('SELECT count(*)::int AS n FROM form_answers WHERE file_id = $1', [r.file_id]); return n >= Math.min(r.most ?? MAX_ANSWERS, MAX_ANSWERS) || Number(r.bytes) > MAX_BYTES ? 'full' : null;
   }
   async door(token: string, user: User | null): Promise<Door> {
-    const r = await this.at(this.db, token), state = await this.shut(this.db, r, user), form = readForm(await this.live.current(r.file_id)); if (state) return { state, title: form.meta.title, color: form.color, ...(state === 'early' ? { opens: new Date(r.opens_at).toISOString() } : {}) };
-    return { state: 'open', id: r.file_id, form: openForm(form), signed: r.signed, named: r.signed && r.named, once: r.once, name: r.signed ? user!.name : null };
+    const r = await this.at(this.db, token), form = readForm(await this.live.current(r.file_id)), signed = r.signed || wantsFiles(form), state = await this.shut(this.db, r, user, signed); if (state) return { state, title: form.meta.title, color: form.color, ...(state === 'early' ? { opens: new Date(r.opens_at).toISOString() } : {}) };
+    return { state: 'open', id: r.file_id, form: openForm(form), signed, named: signed && r.named, once: r.once, name: signed ? user!.name : null };
   }
   async picture(token: string, hash: string) { const r = await this.at(this.db, token), f = readForm(await this.live.current(r.file_id)); if (!r.open || ![f, ...f.questions].some((x) => x.picture?.hash === hash)) throw gone(); const a = await this.files.asset(r.file_id, hash); if (!a) throw gone(); return a; }
+  /** Takes a file while the form is still being filled in. It counts against the storage of the owner. */
+  async take(token: string, user: User, f: { id: string; question: string; name: string; data: Buffer }): Promise<SentFile> {
+    const at = await this.at(this.db, token), form = readForm(await this.live.current(at.file_id)), state = await this.shut(this.db, at, user, true), q0 = form.questions.find((q) => q.id === f.question && q.type === 'file'), name = f.name.replace(/[\0-\x1f/\\]/g, ' ').trim().slice(-200) || 'file';
+    if (state) throw new UserError(409, `form_${state}`, 'This form takes no more answers.'); if (!q0) throw new UserError(409, 'form_wrong', 'The form has changed. Load it again.'); if (!fitsKind(q0, name)) throw new UserError(422, 'wrong_kind', 'This kind of file is not asked for here.'); if (!f.data.length) throw new UserError(422, 'empty', 'This file is empty.');
+    await this.db.tx(async (q) => {
+      await q.query('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [user.id]); const [{ n } = { n: 0 }] = await q.query('SELECT count(*)::int AS n FROM answer_files WHERE user_id = $1', [user.id]); if (n >= MOST_WAITING) throw new UserError(429, 'too_many', 'You have chosen many files without sending them. Send your answers first.');
+      await this.files.room(q, at.owner_id, f.data.length); await q.query('INSERT INTO answer_files (id, file_id, question, user_id, name, data) VALUES ($1, $2, $3, $4, $5, $6)', [f.id, at.file_id, f.question, user.id, name, f.data]);
+    }); return { id: f.id, size: f.data.length, name };
+  }
+  async untake(user: string, id: string) { await this.db.query('DELETE FROM answer_files WHERE id = $1 AND user_id = $2', [id, user]); }
+  async sweep() { await this.db.query(`DELETE FROM answer_files WHERE answer_id IS NULL AND made_at < now() - ${WAITING}`); }
+  /** The files of an answer that is being sent, by the names and sizes the server knows. */
+  private async chosen(q: Queryable, file: string, user: User | null, form: FormContent, data: Data): Promise<string[]> {
+    const all: string[] = []; for (const x of form.questions) if (x.type === 'file' && data[x.id]) {
+      const ids = filesIn(data[x.id]).map((f) => f.id), rows = user ? await q.query('SELECT id, name, length(data) AS size FROM answer_files WHERE id = ANY($1::uuid[]) AND file_id = $2 AND question = $3 AND user_id = $4 FOR UPDATE', [ids, file, x.id, user.id]) : [], by = new Map(rows.map((r) => [r.id as string, r]));
+      if (by.size !== ids.length) throw new UserError(422, 'file_missing', 'A file you chose is not there any more. Take it away and choose it again.'); data[x.id] = ids.map((id) => asFile(by.get(id) as SentFile & Row)); all.push(...ids);
+    } return all;
+  }
   /** Keeps one answer. Sending it again, as a device does that did not hear back, keeps one and says the same. */
   async send(token: string, user: User | null, b: { id: string; seconds: number | null; data: unknown }): Promise<{ file: string; title: string; owner: string; notify: boolean; fresh: boolean; thanks: string; marks: Marks | null; right: Question[] | null; again: boolean }> {
     const form = readForm(await this.live.current((await this.at(this.db, token)).file_id)); return this.db.tx(async (q) => {
       const r = await this.at(q, token, true), after = (data: Data, fresh: boolean) => { const show = form.quiz && form.reveal; return { file: r.file_id, title: form.meta.title, owner: r.owner_id, notify: r.notify, fresh, thanks: form.thanks, marks: show ? marks(form, data) : null, right: show ? form.questions.filter(rightOf) : null, again: !r.once }; };
       const [had] = await q.query('SELECT data, file_id FROM form_answers WHERE id = $1', [b.id]); if (had) { if (had.file_id !== r.file_id) throw new UserError(409, 'id_taken', 'These answers could not be sent. Load the form again.'); return after(had.data, false); }
-      const state = await this.shut(q, r, user); if (state) throw new UserError(state === 'account' ? 401 : 409, `form_${state}`, { closed: 'This form takes no more answers.', early: 'This form is not open yet.', full: 'This form has all the answers it can take.', account: 'Sign in to answer this form.', members: 'Only people of the organisation can answer this form.', done: 'You have answered this form already.' }[state]);
+      const signed = r.signed || wantsFiles(form), state = await this.shut(q, r, user, signed); if (state) throw new UserError(state === 'account' ? 401 : 409, `form_${state}`, { closed: 'This form takes no more answers.', early: 'This form is not open yet.', full: 'This form has all the answers it can take.', account: 'Sign in to answer this form.', members: 'Only people of the organisation can answer this form.', done: 'You have answered this form already.' }[state]);
       const { data, problems } = check(form, b.data), wrong = Object.keys(problems).length; if (wrong) throw new UserError(422, 'form_wrong', wrong === 1 ? 'One answer needs another look. The form may have changed since you opened it.' : `${wrong} answers need another look. The form may have changed since you opened it.`); if (!Object.keys(data).length) throw new UserError(422, 'form_empty', 'Answer at least one question.');
-      const text = JSON.stringify(data).replaceAll('\\u0000', ''); if (text.length > 100_000) throw new UserError(413, 'too_large', 'These answers are too long.');
-      await q.query('WITH f AS (UPDATE forms SET numbered = numbered + 1 WHERE file_id = $2 RETURNING numbered) INSERT INTO form_answers (id, file_id, user_id, who, seconds, data, no) SELECT $1::uuid, $2::uuid, $3::uuid, $4::bytea, $5::int, $6::jsonb, numbered FROM f', [b.id, r.file_id, r.signed && r.named ? user!.id : null, r.once ? this.who(r.file_id, user!.id) : null, b.seconds, text]);
+      const sent = await this.chosen(q, r.file_id, user, form, data), text = JSON.stringify(data).replaceAll('\\u0000', ''); if (text.length > 100_000) throw new UserError(413, 'too_large', 'These answers are too long.');
+      await q.query('WITH f AS (UPDATE forms SET numbered = numbered + 1 WHERE file_id = $2 RETURNING numbered) INSERT INTO form_answers (id, file_id, user_id, who, seconds, data, no) SELECT $1::uuid, $2::uuid, $3::uuid, $4::bytea, $5::int, $6::jsonb, numbered FROM f', [b.id, r.file_id, signed && r.named ? user!.id : null, r.once ? this.who(r.file_id, user!.id) : null, b.seconds, text]);
+      if (sent.length) await q.query('UPDATE answer_files SET answer_id = $2, user_id = NULL WHERE id = ANY($1::uuid[])', [sent, b.id]);
       const asked = JSON.stringify(remember(r.asked, form, data)); await q.query('UPDATE forms SET bytes = bytes + $2, asked = $3 WHERE file_id = $1', [r.file_id, text.length, asked.replaceAll('\\u0000', '')]); return after(data, true);
     });
   }
@@ -67,6 +88,12 @@ export class Forms {
     const rows = await this.db.query(`${ANSWER} AND a.n > $2 ORDER BY a.n LIMIT ${PAGE + 1}`, [file, since]); return { asked: f.asked, answers: rows.slice(0, PAGE).map(answer), more: rows.length > PAGE, count: f.n };
   }
   async all(file: string): Promise<{ asked: Question[]; answers: Answer[] }> { const [f] = await this.db.query('SELECT asked FROM forms WHERE file_id = $1', [file]); return { asked: f?.asked ?? [], answers: f ? (await this.db.query(`${ANSWER} ORDER BY a.n`, [file])).map(answer) : [] }; }
+  /** A file that came with an answer. */
+  async file(user: string, file: string, id: string): Promise<{ name: string; data: Buffer }> { await this.own(user, file); const [f] = await this.db.query('SELECT name, data FROM answer_files WHERE id = $1 AND file_id = $2 AND answer_id IS NOT NULL', [id, file]); if (!f) throw notFound('This file is not there any more.'); return { name: f.name, data: f.data }; }
+  /** All of them, one after the other, named so that everyone's lie together. */
+  async *sentFiles(file: string): AsyncGenerator<{ name: string; data: Buffer }> {
+    for (const r of await this.db.query('SELECT x.id, x.name, a.no, u.name AS who FROM answer_files x JOIN form_answers a ON a.id = x.answer_id LEFT JOIN users u ON u.id = a.user_id WHERE x.file_id = $1 ORDER BY a.n, x.made_at', [file])) { const [f] = await this.db.query('SELECT data FROM answer_files WHERE id = $1', [r.id]); if (f) yield { name: `${String(r.no).padStart(3, '0')}${r.who ? ` ${r.who}` : ''} - ${r.name}`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' '), data: f.data }; }
+  }
   async grade(user: string, file: string, id: string, given: Record<string, number | null>) {
     await this.own(user, file); await this.db.tx(async (q) => { const [r] = await q.query('SELECT given FROM form_answers WHERE id = $1 AND file_id = $2 FOR UPDATE', [id, file]); if (!r) throw notFound('This answer was deleted.'); const next = { ...r.given }; for (const [k, v] of Object.entries(given)) if (v === null) delete next[k]; else next[k] = v; await q.query('UPDATE form_answers SET given = $2 WHERE id = $1', [id, JSON.stringify(next)]); });
   }

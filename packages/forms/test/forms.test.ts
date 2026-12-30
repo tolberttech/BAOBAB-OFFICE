@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as Y from 'yjs';
-import { check, cleanForm, emptyForm, fillForm, fromText, LiveForm, marks, newQuestion, number, openForm, pages, problem, readForm, summary, withOld, words, type Data, type FormContent, type Question } from '../src/index.ts';
+import { asFile, fileIn, wantsFiles, check, cleanForm, emptyForm, fillForm, fromText, LiveForm, marks, newQuestion, number, openForm, pages, problem, readForm, summary, withOld, words, type Data, type FormContent, type Question } from '../src/index.ts';
 import { answerBook, answerCsv, answerTable } from '../src/table.ts';
 import { FORM_TEMPLATES } from '../src/templates.ts';
 
@@ -48,4 +48,10 @@ test('the table of answers has real numbers and days, and no formulas from stran
 test('anything can come from another device', () => { for (const v of [null, 5, 'x', {}, { questions: {} }, { questions: [null, { id: 'a', type: 'evil' }, { id: '../x', type: 'text' }, { id: 'a', type: 'choice', choices: 'no', picture: { hash: 'x' }, points: NaN }, { id: 'a', type: 'text' }] }]) { const f = cleanForm(v); assert.ok(f.questions.length < 2); assert.doesNotThrow(() => { pages(f, {}); check(f, v); marks(f, {}); }); } });
 test('questions from pasted text', () => {
   const q = fromText('# Part one\n\n1. Longest river? *\na) Congo\nb) Nile *\n\n2) Prime numbers\n[x] 2\n[ ] 9\n[x] 11\n\nWhy do plants need light?\nThink of leaves.\n\nYour name'); assert.deepEqual(q.map((x) => [x.type, x.title, x.required ?? false, x.many ?? false, x.choices?.map((c) => `${c.text}${c.right ? '!' : ''}`)]), [['section', 'Part one', false, false, undefined], ['choice', 'Longest river?', true, false, ['Congo', 'Nile!']], ['choice', 'Prime numbers', false, true, ['2!', '9', '11!']], ['text', 'Why do plants need light?', false, false, undefined], ['text', 'Your name', false, false, undefined]]); assert.equal(q[3]!.about, 'Think of leaves.'); assert.deepEqual(fromText(' \n\n'), []);
+});
+test('files as answers: how many, which kinds, and their names in tables', () => {
+  const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`, f = cleanForm({ ...emptyForm('Homework'), questions: [{ id: 'w', type: 'file', title: 'Your work', required: true, many: true, most: 99, takes: 'picture' }, { id: 'c', type: 'file', title: 'CV', takes: 'evil' }] }), [w, c] = f.questions; assert.equal(w!.most, 10); assert.equal(c!.takes, undefined); assert.ok(wantsFiles(f));
+  const pic = asFile({ id: id(1), size: 2048, name: 'page: 1.JPG' }); assert.deepEqual(fileIn(pic), { id: id(1), size: 2048, name: 'page: 1.JPG' }); for (const bad of ['x', `${id(1)}:1:a/b`, `${id(1)}:x:a`, 7]) assert.equal(fileIn(bad), null);
+  assert.equal(problem(w!, undefined), 'This question needs an answer.'); assert.equal(problem(w!, [pic]), null); assert.match(problem(w!, [asFile({ id: id(2), size: 1, name: 'a.pdf' })])!, /kind of file/); assert.match(problem(w!, [pic, pic])!, /does not fit/); assert.match(problem(c!, [pic, asFile({ id: id(2), size: 1, name: 'b' })])!, /Only one file/); assert.match(problem(w!, 'x')!, /does not fit/);
+  assert.equal(words(w!, [pic, asFile({ id: id(2), size: 1, name: 'two.png' })]), 'page: 1.JPG; two.png'); assert.equal(answerTable(f, withOld(f, []), [{ id: 'a', at: '2027-01-05T09:00:00Z', name: 'Kofi', email: null, seconds: 1, data: { w: [pic] } }])[1]![5], 'page: 1.JPG');
 });

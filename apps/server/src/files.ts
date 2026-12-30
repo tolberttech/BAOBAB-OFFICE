@@ -231,6 +231,7 @@ export class Files {
       + coalesce((SELECT sum(length(a.data)) FROM assets a JOIN files f ON f.id = a.file_id WHERE f.owner_id = $1), 0)
       + coalesce((SELECT sum(length(g.data)) FROM originals g JOIN files f ON f.id = g.file_id WHERE f.owner_id = $1), 0)
       + coalesce((SELECT sum(c.size) FROM contents c JOIN files f ON f.id = c.file_id WHERE f.owner_id = $1), 0)
+      + coalesce((SELECT sum(length(x.data)) FROM answer_files x JOIN files f ON f.id = x.file_id WHERE f.owner_id = $1), 0)
       + coalesce((SELECT sum(v.size) FROM versions v JOIN files f ON f.id = v.file_id WHERE f.owner_id = $1), 0))::float8 AS n`, [user]);
     return r!.n;
   }

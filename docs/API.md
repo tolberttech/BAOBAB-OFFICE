@@ -173,6 +173,8 @@ A form is a file of the kind `form`, edited live like the others. What it holds 
 | `GET`, `PUT /files/:id/form` | `{ open, signed, once, named, opens, closes, most, notify, fresh }`, any of them → `{ form: { settings, token, answers } }`. `fresh` makes a new address and ends the old one. |
 | `GET /files/:id/answers?since=` | → `{ asked, answers, more, count }`, 1000 at a time after the number `since`. `asked` are the questions as they were when answered. |
 | `GET /files/:id/answers/export?format=xlsx or csv&zone=` | `zone` in minutes from world time |
+| `GET /files/:id/answers/files`, `/files/:id/answers/files/:file` | All files that came with answers as a zip, or one of them; `?show` lets the browser show a picture. In an answer a file is `id:bytes:name`. |
+| `PUT`, `DELETE /answer/:token/files/:file?question=&name=` | A file for an answer that is still being written, up to 10 MB, only signed in. Sending the answer keeps it; what is never sent goes after a week. |
 | `PATCH /files/:id/answers/:answer` | `{ given: { question: marks or null } }` |
 | `POST /files/:id/answers/delete` | `{ ids }`, or `null` for all → owner |
 | `GET /answer/:token` | No account. → `{ state: "open", form, … }` or `closed`, `early`, `full`, `account`, `done`. Right answers are not in it. |

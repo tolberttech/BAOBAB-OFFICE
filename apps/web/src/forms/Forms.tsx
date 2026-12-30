@@ -2,7 +2,7 @@
 import './look.css';
 import { Eye, FileText, History, Download, Paintbrush, Redo2, Send, Undo2, X, ImagePlus, FileSpreadsheet } from 'lucide-react';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { cleanForm, COLORS, marks, openForm, rightOf, fillForm, fromText, HERE, LiveForm, readForm, type Data, type FormContent } from '@baobab/forms';
+import { cleanForm, COLORS, marks, openForm, rightOf, wantsFiles, fillForm, fromText, HERE, LiveForm, readForm, type Data, type FormContent } from '@baobab/forms';
 import { pickFile } from '../actions.ts';
 import { api, ApiError, messageOf, request, type User } from '../api.ts';
 import { assetBytes, assetUrl, keepAsset, preparePicture } from '../assets.ts';
@@ -62,7 +62,7 @@ function Workspace({ live, session, state, user }: { live: LiveForm; session: Do
         {form.quiz && <label className="forms-switch"><input type="checkbox" checked={form.reveal} onChange={(e) => live.set({ reveal: e.target.checked })} /><span>{t('Show marks and right answers after sending')}<small>{t('Turn it off if others answer later: they could be told.')}</small></span></label>}
         {form.quiz && <p className="hint">{t('Send people the address, not the file: whoever can open the file sees the right answers.')}</p>}</fieldset>}</aside>}
       <nav className="rail" aria-label={t('Panels')}><IconButton label={t('Look and settings')} active={panel === 'look'} onClick={() => setPanel(panel === 'look' ? null : 'look')}><Paintbrush /></IconButton><IconButton label={t('Versions')} active={panel === 'versions'} onClick={() => setPanel(panel === 'versions' ? null : 'versions')}><History /></IconButton></nav></div>
-    {preview && <Preview form={form} picture={picture} onClose={() => setPreview(false)} />}{collect && <Collect file={file} title={meta.title} info={known} empty={!askable(form)} onInfo={setKnown} onClose={() => setCollect(false)} />}
+    {preview && <Preview form={form} picture={picture} onClose={() => setPreview(false)} />}{collect && <Collect file={file} title={meta.title} info={known} empty={!askable(form)} files={wantsFiles(form)} onInfo={setKnown} onClose={() => setCollect(false)} />}
     {text && <FromText onClose={() => setText(false)} onAdd={(list) => { setText(false); let first: string | null = null; if (list.some(rightOf) && !form.quiz) live.set({ quiz: true }); for (const q of list) { try { const id = live.add(rightOf(q) ? { ...q, points: 1 } : q); first ??= id; } catch (e) { toast(messageOf(e), { error: true }); break; } } setChosen(first); }} />}
   </div>;
 }

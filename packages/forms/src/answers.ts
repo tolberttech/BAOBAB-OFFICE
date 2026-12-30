@@ -1,10 +1,17 @@
 /** Answers: which questions somebody passes, what is wrong, how many marks, and what all of them say together. The browser and the server use the same rules. */
-import { asks, END, OTHER, type FormContent, type Question } from './model.ts';
+import { asks, END, ENDINGS, OTHER, SOME_FILES, type FormContent, type Question } from './model.ts';
 
-/** choice: ids of the choices, and one's own words as "other:…". rank: ids in order. grid: ids of the columns by line. rating and nps: a number. text and date: as written. */
+/** choice: ids of the choices, and one's own words as "other:…". rank: ids in order. grid: ids of the columns by line. file: one "id:bytes:name" for each. rating and nps: a number. text and date: as written. */
 export type Value = string | number | string[] | Record<string, string[]>;
 export type Data = Record<string, Value>;
 export const own = (v: unknown) => (typeof v === 'string' && v.startsWith(`${OTHER}:`) ? v.slice(OTHER.length + 1) : null);
+/** A file that was sent with an answer. */
+export interface SentFile { id: string; size: number; name: string }
+export const fileIn = (s: unknown): SentFile | null => { const m = typeof s === 'string' ? /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}):(\d{1,9}):([^\0/\\]{1,200})$/.exec(s) : null; return m && { id: m[1]!, size: Number(m[2]), name: m[3]! }; };
+export const asFile = (f: SentFile) => `${f.id}:${f.size}:${f.name}`;
+export const filesIn = (v: Value | undefined): SentFile[] => (Array.isArray(v) ? v.flatMap((x) => fileIn(x) ?? []) : []);
+export const mostFiles = (q: Question) => (q.many ? q.most ?? SOME_FILES : 1);
+export const fitsKind = (q: Question, name: string) => !q.takes || ENDINGS[q.takes].includes(/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? '');
 export const empty = (v: Value | undefined): boolean => v === undefined || v === null || v === '' || (Array.isArray(v) ? !v.length || v.every((x) => own(x) === '') : typeof v === 'object' && !Object.values(v).some((x) => x?.length));
 
 /** The questions on the way through the form with these answers, in pages. One can only be sent forwards, so there is always an end. */
@@ -24,6 +31,7 @@ export function problem(q: Question, v: Value | undefined): string | null {
   if (empty(v)) return q.required ? 'This question needs an answer.' : null; const ids = new Set((q.choices ?? []).map((c) => c.id)), bad = 'This answer does not fit the question.';
   if (q.type === 'text') { if (typeof v !== 'string') return bad; if (v.length > 10_000) return 'This answer is too long.'; if (q.check === 'number') { const n = number(v); if (n === null) return 'Write a number.'; if (q.min !== undefined && n < q.min) return `The smallest number is ${q.min}.`; if (q.max !== undefined && n > q.max) return `The largest number is ${q.max}.`; return null; } if (q.check === 'email' && !MAIL.test(v.trim())) return 'Write a complete email address.'; if (q.check === 'phone' && !(/^[+()\d\s./-]+$/.test(v) && v.replace(/\D/g, '').length >= 6)) return 'Write a telephone number.'; if (q.check === 'link' && !/^https?:\/\/\S+\.\S+$/i.test(v.trim())) return 'Write an address that begins with https://.'; if (q.min !== undefined && v.trim().length < q.min) return `Write at least ${q.min} letters.`; if (q.max !== undefined && v.trim().length > q.max) return `Write at most ${q.max} letters.`; return null; }
   if (q.type === 'choice') { if (!Array.isArray(v) || new Set(v).size !== v.length || !v.every((x) => typeof x === 'string' && (ids.has(x) || (q.other && !!own(x) && x.length < 1010))) || (!q.many && v.length > 1) || v.filter((x) => own(x) !== null).length > 1) return bad; if (q.many && q.least && v.length < q.least) return `Choose at least ${q.least}.`; if (q.many && q.most && v.length > q.most) return `Choose at most ${q.most}.`; return null; }
+  if (q.type === 'file') { const l = filesIn(v); if (!Array.isArray(v) || l.length !== v.length || new Set(l.map((x) => x.id)).size !== l.length) return bad; const most = mostFiles(q); return l.length > most ? (most === 1 ? 'Only one file can be sent here.' : `Choose at most ${most}.`) : l.every((x) => fitsKind(q, x.name)) ? null : 'This kind of file is not asked for here.'; }
   if (q.type === 'rank') return Array.isArray(v) && v.length === ids.size && new Set(v).size === v.length && v.every((x) => ids.has(x)) ? null : bad;
   if (q.type === 'grid') { const cols = new Set(q.cols!.map((c) => c.id)); if (typeof v !== 'object' || Array.isArray(v) || !Object.entries(v).every(([l, a]) => ids.has(l) && Array.isArray(a) && new Set(a).size === a.length && (q.many || a.length < 2) && a.every((x) => cols.has(x)))) return bad; return q.required && [...ids].some((l) => !v[l]?.length) ? 'Answer every line.' : null; }
   if (q.type === 'rating' || q.type === 'nps') return typeof v === 'number' && Number.isInteger(v) && v >= (q.type === 'nps' ? 0 : 1) && v <= (q.type === 'nps' ? 10 : q.steps!) ? null : bad;
@@ -49,7 +57,7 @@ export function marks(f: FormContent, data: Data, given: Record<string, number> 
 
 /** One answer in words, for lists and tables. */
 export function words(q: Question, v: Value | undefined): string {
-  if (empty(v)) return ''; const name = (id: string, list = q.choices) => own(id) ?? list?.find((c) => c.id === id)?.text ?? '?';
+  if (empty(v)) return ''; if (q.type === 'file') return filesIn(v).map((f) => f.name).join('; '); const name = (id: string, list = q.choices) => own(id) ?? list?.find((c) => c.id === id)?.text ?? '?';
   if (Array.isArray(v)) return q.type === 'rank' ? v.map((x, i) => `${i + 1}. ${name(x)}`).join('; ') : v.map((x) => name(x)).join('; '); if (typeof v === 'object') return (q.choices ?? []).filter((c) => v[c.id]?.length).map((c) => `${c.text}: ${v[c.id]!.map((x) => name(x, q.cols)).join(', ')}`).join('; '); return typeof v === 'string' && q.what === 'both' ? v.replace('T', ' ') : String(v);
 }
 export interface Bar { id: string; text: string; n: number; right?: boolean }

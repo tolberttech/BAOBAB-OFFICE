@@ -1,6 +1,11 @@
 /** What a form is: its questions in order, and how it looks and ends. */
-export type QuestionType = 'choice' | 'text' | 'rating' | 'date' | 'grid' | 'rank' | 'nps' | 'section';
-export const TYPES: QuestionType[] = ['choice', 'text', 'rating', 'date', 'grid', 'rank', 'nps', 'section'];
+export type QuestionType = 'choice' | 'text' | 'rating' | 'date' | 'grid' | 'rank' | 'nps' | 'file' | 'section';
+export const TYPES: QuestionType[] = ['choice', 'text', 'rating', 'date', 'grid', 'rank', 'nps', 'file', 'section'];
+/** What may be sent as a file. Without it: any. */
+export type Takes = 'picture' | 'document' | 'media';
+export const ENDINGS: Record<Takes, string[]> = { picture: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif'], document: ['pdf', 'docx', 'doc', 'odt', 'rtf', 'txt', 'md', 'xlsx', 'xls', 'ods', 'csv', 'pptx', 'ppt', 'odp'], media: ['mp3', 'm4a', 'wav', 'ogg', 'aac', 'amr', 'mp4', 'm4v', 'mov', 'webm', '3gp'] };
+/** The largest file, and how many go with one question. */
+export const MAX_FILE = 10 * 1024 * 1024, MAX_FILES = 10, SOME_FILES = 5;
 export type Check = 'number' | 'email' | 'phone' | 'link';
 /** `next` sends people on to a question further down, or to the end. */
 export interface Choice { id: string; text: string; /** In a quiz: this one is right. */ right?: boolean; next?: string }
@@ -9,7 +14,7 @@ export interface Question {
   /** choice and rank; for grid the lines. */ choices?: Choice[]; /** grid: what is chosen on each line. */ cols?: Choice[];
   many?: boolean; /** Room for an answer of one's own. */ other?: boolean; /** A list that opens, for many choices. */ list?: boolean; shuffle?: boolean; /** With many: how many at least and at most. */ least?: number; most?: number;
   long?: boolean; check?: Check; /** The number, or the length of the text. */ min?: number; max?: number; /** In a quiz: what counts as right, whatever its capitals. */ accept?: string[];
-  steps?: number; look?: 'star' | 'heart' | 'number'; low?: string; high?: string; what?: 'date' | 'time' | 'both';
+  steps?: number; look?: 'star' | 'heart' | 'number'; low?: string; high?: string; what?: 'date' | 'time' | 'both'; takes?: Takes;
   points?: number; /** Where everyone goes after this question or part. */ next?: string;
 }
 export interface FormContent { meta: { title: string }; about: string; color: string; picture?: { hash: string; alt: string }; quiz: boolean; /** What people see after sending. */ thanks: string; /** After a quiz: show the marks and the right answers. */ reveal: boolean; progress: boolean; questions: Question[] }
@@ -25,6 +30,8 @@ export function newQuestion(type: QuestionType, title = ''): Question {
 }
 export const emptyForm = (title = 'Untitled form'): FormContent => ({ meta: { title }, about: '', color: 'green', quiz: false, thanks: '', reveal: true, progress: true, questions: [] });
 /** Whether it asks something, and is not a heading of a new part. */
+/** Files are only taken from people with an account, so that nobody unknown fills the storage of the owner. */
+export const wantsFiles = (f: Pick<FormContent, 'questions'>) => f.questions.some((q) => q.type === 'file');
 export const asks = (q: Question) => q.type !== 'section';
 
 const str = (v: unknown, most: number) => (typeof v === 'string' ? v.replaceAll('\0', '').slice(0, most) : ''), num = (v: unknown, a: number, b: number): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : undefined), ID = /^[a-z0-9]{1,16}$/;
@@ -35,6 +42,7 @@ export function cleanQuestion(v: any): Question | null {
   if (!v || typeof v !== 'object' || !ID.test(v.id) || !TYPES.includes(v.type)) return null; const type = v.type as QuestionType, q: Question = { id: v.id, type, title: str(v.title, 2000), about: str(v.about, 5000), ...picture(v.picture) }, flag = (...ks: ('required' | 'many' | 'other' | 'list' | 'shuffle' | 'long')[]) => { for (const k of ks) if (v[k] === true) q[k] = true; }, set = <K extends 'least' | 'most' | 'min' | 'max' | 'points' | 'steps'>(k: K, a: number, b: number) => { const n = num(v[k], a, b); if (n !== undefined) q[k] = n; };
   if (typeof v.next === 'string' && ID.test(v.next)) q.next = v.next; if (type === 'section') return q; flag('required'); set('points', 0, 1000);
   if (type === 'choice' || type === 'rank' || type === 'grid') { q.choices = choices(v.choices); flag('shuffle'); } if (type === 'choice') { flag('many', 'other', 'list'); if (q.many) { delete q.list; set('least', 0, MAX_CHOICES); set('most', 1, MAX_CHOICES); } } if (type === 'grid') { q.cols = choices(v.cols); flag('many'); }
+  if (type === 'file') { flag('many'); if (q.many) set('most', 1, MAX_FILES); if (['picture', 'document', 'media'].includes(v.takes)) q.takes = v.takes; }
   if (type === 'text') { flag('long'); if (['number', 'email', 'phone', 'link'].includes(v.check)) { q.check = v.check; delete q.long; } set('min', -1e12, 1e12); set('max', -1e12, 1e12); if (Array.isArray(v.accept)) { const a = v.accept.map((x: unknown) => str(x, 500).trim()).filter(Boolean).slice(0, 50); if (a.length) q.accept = a; } }
   if (type === 'rating') { q.steps = Math.round(num(v.steps, 2, 10) ?? 5); q.look = ['star', 'heart', 'number'].includes(v.look) ? v.look : 'star'; } if (type === 'rating' || type === 'nps') for (const k of ['low', 'high'] as const) if (str(v[k], 100)) q[k] = str(v[k], 100); if (type === 'date') q.what = ['time', 'both'].includes(v.what) ? v.what : 'date'; return q;
 }
