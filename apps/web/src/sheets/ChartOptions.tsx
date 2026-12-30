@@ -1,17 +1,18 @@
 /** How a chart looks beyond its kind: the same choices for sheets and slides. */
 import './look.css';
-import { useEffect, useState } from 'react';
-import { chartCan, CHART_COLORS, QUIET, type ChartData, type ChartKind, type ChartLook } from '@baobab/sheets';
+import { useEffect, useState, type ReactNode } from 'react';
+import { chartCan, fitOf, CHART_COLORS, QUIET, type ChartData, type ChartKind, type ChartLook } from '@baobab/sheets';
 import { X } from 'lucide-react';
 import { Button, IconButton } from '../ui/kit.tsx';
 import { pieces } from './Chart.tsx';
 import { t } from '../i18n.ts';
 
 export function ChartOptions({ kind, look, data, onChange }: { kind: ChartKind; look: ChartLook; /** What it draws, for the names. */ data: ChartData | null; onChange: (part: ChartLook) => void }) {
-  const names = (data?.series ?? []).map((x) => x.name), can = chartCan(kind), stacked = can.stack && !!look.stacked, tick = (key: 'stacked' | 'full' | 'labels' | 'trend', name: string) => <label className="check"><input type="checkbox" checked={!!look[key]} onChange={(e) => onChange({ [key]: e.target.checked ? 1 : undefined })} />{name}</label>, lines = look.lines ?? [];
+  const names = (data?.series ?? []).map((x) => x.name), can = chartCan(kind), stacked = can.stack && !!look.stacked, tick = (key: 'stacked' | 'full' | 'labels' | 'trendText', name: string) => <label className="check"><input type="checkbox" checked={!!look[key]} onChange={(e) => onChange({ [key]: e.target.checked ? 1 : undefined })} />{name}</label>, lines = look.lines ?? [];
   return (
     <div className="chart-options">
-      {can.stack && names.length > 1 && tick('stacked', t('Stack the series'))}{stacked && names.length > 1 && tick('full', t('As parts of 100%'))}{tick('labels', t('Write the values'))}{can.trend && !stacked && tick('trend', t('Trend line'))}
+      {can.stack && names.length > 1 && tick('stacked', t('Stack the series'))}{stacked && names.length > 1 && tick('full', t('As parts of 100%'))}{tick('labels', t('Write the values'))}
+      {can.trend && !stacked && <Trends kind={kind} look={look} data={data} onChange={onChange}>{tick('trendText', t('Write its formula'))}</Trends>}
       {can.lines && names.length > 1 && !(stacked && look.full) && <fieldset className="as-lines"><legend>{t('Draw as a line')}</legend>{names.slice(0, 8).map((name, i) => <label key={i} className="check"><input type="checkbox" checked={lines.includes(i)} onChange={(e) => { const next = e.target.checked ? [...lines, i].sort((a, b) => a - b) : lines.filter((x) => x !== i); onChange({ lines: next.length ? next : undefined }); }} /><span>{name}</span></label>)}</fieldset>}
       <Paints kind={kind} look={look} data={data} onChange={onChange} />
       {can.axes && <details open={!!(look.xTitle || look.yTitle || look.min !== undefined || look.max !== undefined) || undefined}><summary>{t('Axes')}</summary><div className="four">
@@ -20,6 +21,16 @@ export function ChartOptions({ kind, look, data, onChange }: { kind: ChartKind; 
       </div>{look.min !== undefined && look.min > 0 && kind !== 'line' && kind !== 'scatter' && <p className="hint">{t('When the numbers do not begin at 0, small differences look large.')}</p>}</details>}
     </div>
   );
+}
+/** Where the numbers are going: the form of the line, how far it goes on, and its formula. */
+function Trends({ kind, look, data, onChange, children }: { kind: ChartKind; look: ChartLook; data: ChartData | null; onChange: (part: ChartLook) => void; children: ReactNode }) {
+  const now = look.trend, form = typeof now === 'string' ? now.replace(/\d+$/, '') : now ? 'straight' : '', n = typeof now === 'string' ? Number(/\d+$/.exec(now)?.[0] ?? 0) : 0, average = form === 'avg';
+  const fits = !now || !data || data.series.some((s) => fitOf(now, s.values.flatMap((v, i): [number, number][] => { const x = kind === 'scatter' ? data.xs?.[i] : i + 1; return v === null || x == null ? [] : [[x, v]]; })));
+  return <div className="trends"><label className="field">{t('Trend line')}<select value={form} onChange={(e) => { const v = e.target.value; onChange({ trend: v === '' ? undefined : v === 'straight' ? 1 : v === 'poly' ? 'poly2' : v === 'avg' ? 'avg3' : (v as 'exp') }); }}><option value="">{t('None')}</option><option value="straight">{t('Straight')}</option><option value="poly">{t('Curve with bends')}</option><option value="exp">{t('Exponential (faster and faster)')}</option><option value="log">{t('Logarithmic (slower and slower)')}</option><option value="power">{t('Power of x')}</option><option value="avg">{t('Moving average')}</option></select></label>
+    {form === 'poly' && <label className="field">{t('Bends')}<select value={n} onChange={(e) => onChange({ trend: `poly${Number(e.target.value)}` })}>{[2, 3, 4, 5, 6].map((x) => <option key={x} value={x}>{x - 1}</option>)}</select></label>}
+    {average && <label className="field">{t('Average of')}<select value={n} onChange={(e) => onChange({ trend: `avg${Number(e.target.value)}` })}>{[...new Set([2, 3, 4, 5, 6, 7, 10, 12, 14, 20, 30, n])].sort((a, b) => a - b).map((x) => <option key={x} value={x}>{x}</option>)}</select></label>}
+    {now && !average && <><Line number empty="0" label={kind === 'scatter' ? t('Goes on for (units)') : t('Goes on for (names)')} value={look.ahead === undefined ? '' : String(look.ahead)} onChange={(v) => onChange({ ahead: Number(v) > 0 ? Number(v) : undefined })} />{children}</>}
+    {!fits && <p className="hint">{form === 'exp' || form === 'power' ? t('This line needs numbers above 0.') : t('There are too few numbers for this line.')}</p>}{fits && now && look.ahead ? <p className="hint">{t('It shows how things go if nothing changes. That is a guess, not knowledge.')}</p> : null}</div>;
 }
 /** What a single column gets first: the gold of the usual colours, which stands out from the others. */
 const SPOT = CHART_COLORS.light[3]!;
@@ -46,7 +57,7 @@ function Paints({ kind, look, data, onChange }: { kind: ChartKind; look: ChartLo
     </details>
   );
 }
-function Line({ label, value, onChange, number }: { label: string; value: string; onChange: (v: string) => void; number?: boolean }) {
+function Line({ empty, label, value, onChange, number }: { empty?: string; label: string; value: string; onChange: (v: string) => void; number?: boolean }) {
   const [text, setText] = useState(value); useEffect(() => setText(value), [value]);
-  return <label className="field">{label}<input type={number ? 'number' : 'text'} step={number ? 'any' : undefined} maxLength={100} value={text} placeholder={number ? t('Automatic') : undefined} onChange={(e) => setText(e.target.value)} onBlur={() => { if (text !== value) onChange(text); }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>;
+  return <label className="field">{label}<input type={number ? 'number' : 'text'} step={number ? 'any' : undefined} maxLength={100} value={text} placeholder={number ? empty ?? t('Automatic') : undefined} onChange={(e) => setText(e.target.value)} onBlur={() => { if (text !== value) onChange(text); }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} /></label>;
 }

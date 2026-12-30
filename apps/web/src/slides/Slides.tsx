@@ -1,6 +1,6 @@
 import './look.css';
-import { Clapperboard, ClipboardPaste, Copy, Download, EyeOff, FileImage, FileText, Film, History, Mic, MicOff, MonitorUp, Paintbrush, PanelsTopLeft, Play, Plus, Presentation as Icon, Printer, Scissors, SlidersHorizontal, SquarePlus, Trash2, Eye, ArrowUp, ArrowDown, X, MessageSquare, MessageSquarePlus, Workflow } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
+import { Clapperboard, ClipboardPaste, Copy, Download, EyeOff, FileImage, FileText, Film, History, Mic, MicOff, MonitorUp, Paintbrush, PanelsTopLeft, Play, Plus, Presentation as Icon, Printer, Scissors, Speech, SlidersHorizontal, SquarePlus, Trash2, Eye, ArrowUp, ArrowDown, X, MessageSquare, MessageSquarePlus, Workflow } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { cleanDiagram, wordDiagramOf, assetsOf, allMasters, cleanPresentation, masterOf, pageOf, readDeck, slideName, type Presentation, type Slide } from '@baobab/slides';
 import { pickFile } from '../actions.ts';
@@ -56,7 +56,7 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
   useSyncExternalStore(desk.subscribe, desk.snapshot);
   const { file } = session, { meta, role, info } = state, editable = role !== 'viewer', show = desk.deck.read(), s = desk.s; desk.editable = editable;
   const [panel, setPanel] = useState<Panel>(null), [making, setMaking] = useState(false), [zoom, setZoom] = useState<number | null>(null), [menu, setMenu] = useState<Spot | null>(null), [link, setLink] = useState(false), [voice, setVoice] = useState(false), [showing, setShowing] = useState<{ from: string | null; take?: Take; film?: Reeling } | null>(null), [filming, setFilming] = useState(false), [reel, setReel] = useState<Reel | null>(null), [asking, setAsking] = useState(false), [taken, setTaken] = useState<Part[] | null>(null), [paper, setPaper] = useState<Paper | null>(null), want = useRef<Paper>('slides'), focus = useRef<HTMLDivElement>(null), leaving = useRef(false), area = useRef<HTMLDivElement>(null), [room, setRoom] = useState({ w: 800, h: 450 }), others = useOthers(session);
-  const [writing, setWriting] = useState(false);
+  const [writing, setWriting] = useState(false), [hears, setHears] = useState(false);
   const back = useCallback(() => focus.current?.focus({ preventScroll: true }), []);
   useEffect(() => { document.title = `${meta.title} · Baobab Slides`; }, [meta.title]);
   useEffect(() => { const el = area.current; if (!el) return; const o = new ResizeObserver(() => setRoom({ w: el.clientWidth, h: el.clientHeight })); o.observe(el); return () => o.disconnect(); }, [!!s]);
@@ -158,7 +158,7 @@ function Workspace({ desk, session, state, user }: { desk: SlideDesk; session: D
           {desk.choosing && <Choosing n={desk.sel.length} onDone={() => { desk.choose(false); back(); }} />}
           <div ref={area} className="stage-area" onPointerDown={(e) => { if (e.target === e.currentTarget && !desk.choosing) desk.select([]); }}>{s ? <Canvas key={s.id} desk={desk} show={desk.show} slide={s} scale={scale} others={theirs} focus={focus} onKey={key} onPicture={(id) => void pickPicture(id)} onDiagram={diagram} onMenu={(x, y) => setMenu({ x, y })} onTalk={() => setPanel('comments')} ways={panel === 'animation'} />
             : <div className="empty"><Icon /><p>{t('There are no slides yet.')}</p>{editable && <Button look="primary" icon={<Plus />} onClick={() => desk.addSlide('title')}>{t('Add a slide')}</Button>}</div>}</div>
-          {s && !desk.master && <Notes key={s.id} value={s.notes} editable={editable} onChange={(n) => desk.deck.setNotes(s.id, n)} />}
+          {s && !desk.master && <Notes key={s.id} value={s.notes} editable={editable} hears={hears} onHears={setHears} onChange={(n) => desk.deck.setNotes(s.id, n)} />}
         </div>
         {panel && !(desk.master && !SHARED.has(panel)) && <aside className="panel-side"><header><h2>{{ comments: t('Comments'), design: t('Design'), format: t('Format'), animation: t('Animation'), versions: t('Versions') }[panel]}</h2><IconButton label={t('Close')} onClick={() => setPanel(null)}><X /></IconButton></header>
           {panel === 'versions' ? <Versions<Presentation> session={session} editable={editable} connected={state.connected} preview={(c) => <VersionView content={c} file={file} />} restore={(c) => desk.deck.replace(cleanPresentation(c))} /> : panel === 'comments' ? <CommentsPanel desk={desk} user={user} owner={role === 'owner'} writing={writing} onWriting={setWriting} /> : <fieldset disabled={!editable}>{panel === 'design' ? <DesignPanel desk={desk} onLogo={() => void pickLogo()} /> : panel === 'format' ? <FormatPanel desk={desk} onReplace={(id) => void pickPicture(id)} onPoster={(id, b) => void putPoster(id, b)} /> : <AnimationPanel desk={desk} onPlay={() => present(s?.id ?? null)} />}</fieldset>}
@@ -222,7 +222,12 @@ function Thumbs({ desk, show, others, onKey }: { desk: SlideDesk; show: Presenta
   );
 }
 
-function Notes({ value, editable, onChange }: { value: string; editable: boolean; onChange: (s: string) => void }) { return <textarea className="notes-box" aria-label={t('Notes for the speaker')} placeholder={editable ? t('Notes for the speaker. Only you see them while presenting.') : t('No notes on this slide.')} readOnly={!editable} value={value} maxLength={50_000} onChange={(e) => onChange(e.target.value)} />; }
+const DictateField = lazy(() => import('../aloud/Field.tsx'));
+/** What the speaker sees while presenting. Dictation stays open from slide to slide. */
+function Notes({ value, editable, hears, onHears, onChange }: { value: string; editable: boolean; hears: boolean; onHears: (on: boolean) => void; onChange: (s: string) => void }) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  return <div className="notes-side">{hears && editable && <Suspense fallback={null}><DictateField of={box} onClose={() => { onHears(false); box.current?.focus(); }} /></Suspense>}<textarea ref={box} className="notes-box" aria-label={t('Notes for the speaker')} placeholder={editable ? t('Notes for the speaker. Only you see them while presenting.') : t('No notes on this slide.')} readOnly={!editable} value={value} maxLength={50_000} onChange={(e) => onChange(e.target.value)} />{editable && <IconButton label={t('Dictate the notes')} active={hears} onClick={() => onHears(!hears)}><Speech /></IconButton>}</div>;
+}
 
 function LinkDialog({ desk, onClose }: { desk: SlideDesk; onClose: () => void }) {
   const e = desk.editor ?? desk.cellWords, [url, setUrl] = useState(() => (e?.getAttributes('link').href as string | undefined) ?? ''), [wrong, setWrong] = useState(''), had = useMemo(() => !!e?.isActive('link'), [e]);

@@ -2,7 +2,7 @@ import './look.css';
 import './signs.ts';
 /** Draws a chart from cells. The sheet it reads from is its table of values, so every number shown on hover can also be read there. */
 import { useId, useState, type ReactNode } from 'react';
-import { chartCan, chartData, CHART_COLORS, cleanLook, said, show as plainShow, numberSigns, type Book, type Chart as Saved, type ChartLook, type ChartData, type Rect, type SheetView } from '@baobab/sheets';
+import { chartCan, chartData, fitOf, fitText, CHART_COLORS, cleanLook, said, show as plainShow, numberSigns, type Book, type Chart as Saved, type ChartLook, type ChartData, type Rect, type SheetView } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { widthOf } from './measure.ts';
 
@@ -20,8 +20,8 @@ const show = (v: number, nf?: string) => said(plainShow(v, nf), v, nf);
 
 /** Dark or white words, whichever can be read on the colour. */
 const inkOn = (c: string) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }), l = 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; return 1.05 / (l + 0.05) > (l + 0.05) / 0.058 ? '#fff' : '#0b1a33'; };
-/** The straight line that lies closest to the points: its height at x. */
-function straight(p: [number, number][]): ((x: number) => number) | null { const n = p.length, mx = p.reduce((a, q) => a + q[0], 0) / n, my = p.reduce((a, q) => a + q[1], 0) / n, d = p.reduce((a, q) => a + (q[0] - mx) ** 2, 0); if (n < 2 || !d) return null; const s = p.reduce((a, q) => a + (q[0] - mx) * (q[1] - my), 0) / d; return (x) => my + s * (x - mx); }
+/** A number in the formula of a trend. */
+const part = (n: number) => numberSigns(Math.abs(n) >= 1e9 || (n && Math.abs(n) < 1e-5) ? n.toExponential(3) : new Intl.NumberFormat('en', { maximumSignificantDigits: 5 }).format(n));
 /** Round steps between an end the person chose and one that follows the numbers. */
 function between(vt: number[], min: number | undefined, max: number | undefined, about: number): number[] { const a = min ?? vt[0]!, b = max ?? vt.at(-1)!; if ((min === undefined && max === undefined) || !(a < b)) return vt; const all = ticks(a, b, about), step = all[1]! - all[0]!; return [a, ...all.filter((v) => v > a + step * 0.4 && v < b - step * 0.4), b]; }
 
@@ -37,17 +37,21 @@ export function ChartView({ book, on, q, chart, w, h }: { book: Book; on: SheetV
   return <DataChart data={q ? chartData(book, on, q, chart) : null} chart={chart} w={w} h={h} none={t('There are no numbers in the cells of this chart yet.')} />;
 }
 /** Draws a chart from its numbers, wherever they come from. */
-export function DataChart({ data, chart, w, h, none }: { data: ChartData | null; chart: Pick<Saved, 'kind' | 'title'> & ChartLook; w: number; h: number; none: string }) {
+export function DataChart({ data: given, chart, w, h, none }: { data: ChartData | null; chart: Pick<Saved, 'kind' | 'title'> & ChartLook; w: number; h: number; none: string }) {
   const [at, setAt] = useState<{ i: number; k?: number } | null>(null), id = useId();
+  // A trend that goes on needs places behind the last name.
+  const goes = given && chart.trend && !String(chart.trend).startsWith('avg') && chart.ahead && chartCan(chart.kind).trend && !(chartCan(chart.kind).stack && chart.stacked) ? chart.ahead : 0, more = chart.kind === 'scatter' ? 0 : Math.min(60, Math.ceil(goes)), blank = new Array<null>(more).fill(null), data = given && more ? { ...given, labels: [...given.labels, ...blank.map(() => '')], series: given.series.map((s) => ({ ...s, values: [...s.values, ...blank] })) } : given;
   if (!data || !data.series.length || !data.labels.length) return <figure className="chart-view"><figcaption>{chart.title}</figcaption><p className="chart-none">{none}</p></figure>;
   const { kind } = chart, can = chartCan(kind), look = cleanLook(chart), stacked = can.stack && !!look.stacked, full = stacked && !!look.full, money = (v: number | null | undefined) => (v == null ? '–' : show(v, data.nf).text);
   const n = data.labels.length, { series, left } = can.round ? { series: data.series.slice(0, 1), left: data.series.length - 1 } : fold(data, stacked), one = series.length === 1, title = chart.title || (one ? series[0]!.name : '');
   const slices = can.round ? pieces(data) : [], key = can.round ? slices.map((s) => s.name) : one ? [] : series.map((s) => s.name), own = new Map(look.colors), gathered = !can.round && series.length < data.series.length && stacked ? series.length - 1 : -1;
   const paint = can.round ? slices.map((s, i) => own.get(s.at) ?? COLORS[i]!) : series.map((_, i) => (i === gathered ? undefined : own.get(i)) ?? COLORS[i]!);
   const spots = new Map(can.spots ? look.spots?.map(([k, i, c]) => [`${k} ${i}`, c]) : []), dye = (k: number, i: number) => (k === gathered ? undefined : spots.get(`${k} ${i}`)) ?? paint[k]!;
+  const trends = look.trend && can.trend && !stacked ? series.flatMap((s, k) => { const pts = s.values.flatMap((v, i): [number, number][] => (v === null || (kind === 'scatter' && data.xs![i] == null) ? [] : [[kind === 'scatter' ? data.xs![i]! : i + 1, v]])), f = fitOf(look.trend!, pts); if (!f) return []; const from = Math.min(...pts.map((q) => q[0])), to = Math.max(...pts.map((q) => q[0])) + (goes && (kind === 'scatter' ? goes : more)), average = String(look.trend).startsWith('avg'), xs = average ? pts.map((q) => q[0]).sort((a, b) => a - b) : look.trend === 1 ? [from, to] : Array.from({ length: 81 }, (_, i) => from + ((to - from) * i) / 80);
+    return [{ k, line: xs.flatMap((x): [number, number][] => { const y = f.at(x); return y === null || !Number.isFinite(y) ? [] : [[x, y]]; }), text: look.trendText && !average ? `${one ? '' : `${cut(s.name, 90)}: `}${fitText(look.trend!, f, part)},  R² = ${part(Math.round(f.r2 * 1e4) / 1e4)}` : '' }]; }) : [], formulas = trends.filter((x) => x.text).slice(0, 4);
   const top = title ? 30 : 10, legend: { x: number; y: number; name: string; i: number }[] = []; let lx = 12, ly = top + 8;
   key.forEach((name, i) => { const text = cut(name, 160), len = widthOf(text, FONT) + 30; if (lx + len > w - 8 && lx > 12) { lx = 12; ly += 18; } legend.push({ x: lx, y: ly, name: text, i }); lx += len; });
-  const y0 = (key.length ? ly + 16 : top + 6) + (look.labels && !can.round ? 12 : 0), note = left ? t('{n} more series are not drawn.', { n: left }) : '';
+  const fy = key.length ? ly + 22 : top + 10, y0 = (key.length ? ly + 16 : top + 6) + (formulas.length && formulas.length * 17 + 5) + (look.labels && !can.round ? 12 : 0), note = left ? t('{n} more series are not drawn.', { n: left }) : '';
   let body: ReactNode = null, hit: ((x: number, y: number) => { i: number; k?: number } | null) = () => null, tip: { x: number; y: number } | null = null, cut0: { x: number; y: number; w: number; h: number } | null = null;
   // Values beside the marks. One that would lie over another is left out; hovering still shows it.
   const tags: ReactNode[] = [], held: { x: number; y: number; w: number }[] = [], said = (v: number) => (data.nf ? money(v) : compact(v, Math.abs(v) >= 100_000));
@@ -70,12 +74,14 @@ export function DataChart({ data, chart, w, h, none }: { data: ChartData | null;
     if (at && at.i < n) { const [x, y] = p(at.i, R * 0.8); tip = { x, y }; }
   } else {
     const lined = new Set(can.lines && !full ? look.lines?.filter((k) => k < series.length) : []), whole = data.labels.map((_, i) => series.reduce((a, s) => a + Math.abs(s.values[i] ?? 0), 0)), valueOf = (k: number, i: number) => { const v = series[k]!.values[i] ?? null; return v === null || !full ? v : whole[i] ? v / whole[i]! : 0; };
-    const sums = (sign: 1 | -1) => data.labels.map((_, i) => series.reduce((a, _s, k) => (lined.has(k) ? a : a + Math.max(0, sign * (valueOf(k, i) ?? 0)) * sign), 0)), all = stacked ? [...sums(1), ...sums(-1), ...series.flatMap((s, k) => (lined.has(k) ? s.values.filter((v): v is number => v !== null) : []))] : series.flatMap((s) => s.values.filter((v): v is number => v !== null)), flat = kind === 'bar', zero = kind !== 'line' && kind !== 'scatter';
+    const sums = (sign: 1 | -1) => data.labels.map((_, i) => series.reduce((a, _s, k) => (lined.has(k) ? a : a + Math.max(0, sign * (valueOf(k, i) ?? 0)) * sign), 0)), all = stacked ? [...sums(1), ...sums(-1), ...series.flatMap((s, k) => (lined.has(k) ? s.values.filter((v): v is number => v !== null) : []))] : series.flatMap((s) => s.values.filter((v): v is number => v !== null)), flat = kind === 'bar', least = Math.min(...all), most = Math.max(...all), zero = kind !== 'line' && kind !== 'scatter';
+    // A curve that runs far away does not make the numbers themselves small.
+    for (const x of trends) for (const [, y] of x.line) all.push(Math.max(least - (most - least), Math.min(most + 2 * (most - least), y)));
     let lo = all.reduce((a, b) => Math.min(a, b), Infinity), hi = all.reduce((a, b) => Math.max(a, b), -Infinity); if (zero || lo > 0 && lo < hi * 0.5) lo = Math.min(0, lo); if (zero || hi < 0) hi = Math.max(0, hi); if (lo === hi) { lo = Math.min(0, lo); hi = Math.max(lo + 1, hi); }
     const across = kind === 'scatter' ? data.xs!.filter((v): v is number => v !== null) : [], room = Math.max(40, (flat ? w - 140 : h - y0 - 40)), about = room / (flat ? 90 : 45), vt = between(ticks(lo, full ? Math.min(1, hi) : hi, about), look.min, look.max, about), big = Math.max(Math.abs(vt[0]!), Math.abs(vt.at(-1)!)) >= 10_000, vText = vt.map((v) => (full || data.nf?.includes('%') ? show(v, '0%').text : compact(v, big))), lw = flat ? Math.min(w * 0.35, Math.max(...data.labels.map((l) => widthOf(l, FONT)), 10)) : Math.max(...vText.map((x) => widthOf(x, FONT)));
     const beside = flat ? look.xTitle : look.yTitle, below = flat ? look.yTitle : look.xTitle, tagW = look.labels && flat && !stacked ? Math.min(w * 0.2, Math.max(0, ...series.flatMap((s) => s.values.map((v) => (v === null ? 0 : widthOf(said(v), FONT)))))) : 0;
     const x0 = 14 + lw + (beside ? 20 : 0), x1 = w - 24 - tagW, y1 = h - 26 - (below ? 18 : 0), lowV = vt[0]!, highV = vt.at(-1)!, V = (v: number) => (flat ? x0 + ((v - lowV) / (highV - lowV)) * (x1 - x0) : y1 - ((v - lowV) / (highV - lowV)) * (y1 - y0));
-    const xt = kind === 'scatter' ? ticks(Math.min(...across), Math.max(...across), (x1 - x0) / 90) : [], X = (v: number) => x0 + ((v - xt[0]!) / (xt.at(-1)! - xt[0]!)) * (x1 - x0), slot = (flat ? y1 - y0 : x1 - x0) / n, mid = (i: number) => (flat ? y0 : x0) + slot * (i + 0.5);
+    const xt = kind === 'scatter' ? ticks(Math.min(...across), Math.max(...across) + goes, (x1 - x0) / 90) : [], X = (v: number) => x0 + ((v - xt[0]!) / (xt.at(-1)! - xt[0]!)) * (x1 - x0), slot = (flat ? y1 - y0 : x1 - x0) / n, mid = (i: number) => (flat ? y0 : x0) + slot * (i + 0.5);
     const lines = vt.map((v, i) => (flat ? <g key={i}><line x1={V(v)} x2={V(v)} y1={y0} y2={y1} className={v === 0 ? 'base' : ''} /><text x={V(v)} y={y1 + 17} textAnchor="middle">{vText[i]}</text></g> : <g key={i}><line x1={x0} x2={x1} y1={V(v)} y2={V(v)} className={v === 0 ? 'base' : ''} /><text x={x0 - 7} y={V(v) + 4} textAnchor="end">{vText[i]}</text></g>));
     let names: ReactNode;
     if (kind === 'scatter') names = xt.map((v, i) => <text key={i} x={X(v)} y={y1 + 17} textAnchor="middle">{compact(v, Math.abs(xt.at(-1)!) >= 1e6)}</text>);
@@ -107,21 +113,20 @@ export function DataChart({ data, chart, w, h, none }: { data: ChartData | null;
           {runs.filter((r) => r.length === 1).map((r, i) => <circle key={`d${i}`} cx={r[0]![0]} cy={r[0]![1]} r="4" fill={paint[k]} />)}{end && <circle cx={end[0]} cy={end[1]} r="4" fill={paint[k]} stroke="#fff" strokeWidth="2" />}{pts.map((p, i) => p && spots.has(`${k} ${i}`) && <circle key={`s${i}`} cx={p[0]} cy={p[1]} r="5" fill={dye(k, i)} stroke="#fff" strokeWidth="2" />)}{at && pts[at.i] && <circle cx={pts[at.i]![0]} cy={pts[at.i]![1]} r="5" fill={dye(k, at.i)} stroke="#fff" strokeWidth="2" />}</g>;
       });
     }
-    if (look.trend && !stacked) body = <>{body}{series.map((s, k) => {
-      const points = s.values.flatMap((v, i): [number, number][] => (v === null || (kind === 'scatter' && data.xs![i] == null) ? [] : [[kind === 'scatter' ? data.xs![i]! : i, v]])), f = straight(points); if (!f) return null; const from = Math.min(...points.map((q) => q[0])), to = Math.max(...points.map((q) => q[0])), along = (x: number) => (kind === 'scatter' ? X(x) : mid(x));
-      return <line key={`f${k}`} className="trend" stroke={paint[k]} {...(flat ? { x1: V(f(from)), y1: along(from), x2: V(f(to)), y2: along(to) } : { x1: along(from), y1: V(f(from)), x2: along(to), y2: V(f(to)) })} />; })}</>;
+    if (trends.length) body = <>{body}{trends.map(({ k, line }) => { const along = (x: number) => (kind === 'scatter' ? X(x) : mid(x - 1)), bent = look.trend !== 1; let pen = 'M'; return <path key={`f${k}`} className="trend" stroke={paint[k]} d={line.map(([x, y]) => { if (bent && (y < lowV || y > highV)) { pen = 'M'; return ''; } const s = `${pen}${flat ? `${V(y)} ${along(x)}` : `${along(x)} ${V(y)}`}`; pen = 'L'; return s; }).join('')} />; })}</>;
     if (look.min !== undefined || look.max !== undefined) { cut0 = { x: x0 - (flat ? 0 : 6), y: y0 - (flat ? 0 : 1), w: x1 - x0 + 12, h: y1 - y0 + 2 }; body = <g clipPath={`url(#${id}c)`}>{body}</g>; }
-    if (kind !== 'scatter') hit = (x, y) => { const p = flat ? y : x, i = Math.floor((p - (flat ? y0 : x0)) / slot); return i < 0 || i >= n || (flat ? x < 4 : y < y0 - 6) || y > y1 + 6 ? null : { i }; };
+    if (kind !== 'scatter') hit = (x, y) => { const p = flat ? y : x, i = Math.floor((p - (flat ? y0 : x0)) / slot); return i < 0 || i >= n - more || (flat ? x < 4 : y < y0 - 6) || y > y1 + 6 ? null : { i }; };
     if (at && at.i < n) tip = kind === 'scatter' ? { x: X(data.xs![at.i]!), y: V(series[at.k ?? 0]!.values[at.i]!) } : flat ? { x: Math.min(x1, V(Math.max(0, ...series.map((s) => s.values[at.i] ?? 0)))), y: mid(at.i) } : { x: mid(at.i), y: y0 + 8 };
     body = <><g className="lines">{lines}{names}</g>{at && (kind === 'line' || kind === 'area') && <line className="cross" x1={mid(at.i)} x2={mid(at.i)} y1={y0} y2={y1} />}{body}{beside && <text className="axis" textAnchor="middle" transform={`translate(14 ${(y0 + y1) / 2}) rotate(-90)`}>{cut(beside, y1 - y0)}</text>}{below && <text className="axis" textAnchor="middle" x={(x0 + x1) / 2} y={h - 8}>{cut(below, x1 - x0)}</text>}</>;
   }
   const total = slices.reduce((a, s) => a + s.value, 0), rows = !at ? [] : can.round ? (slices[at.i] ? [{ name: slices[at.i]!.name, value: `${money(slices[at.i]!.value)} (${show(slices[at.i]!.value / total, '0.0%').text})`, i: at.i }] : []) : series.map((s, i) => ({ name: s.name, value: full && s.values[at.i] != null ? `${money(s.values[at.i])} (${((Math.abs(s.values[at.i]!) / (series.reduce((a, x) => a + Math.abs(x.values[at.i] ?? 0), 0) || 1)) * 100).toFixed(1)}%)` : money(s.values[at.i]), i })).filter((r) => at.k === undefined || r.i === at.k);
-  const sum = t('{kind} chart, {n} series, {m} points', { kind: KIND_NAMES[kind], n: series.length, m: n });
+  const sum = t('{kind} chart, {n} series, {m} points', { kind: KIND_NAMES[kind], n: series.length, m: n - more });
   return (
     <figure className="chart-view" aria-labelledby={id} onPointerMove={(e) => { const b = e.currentTarget.getBoundingClientRect(), z = b.width / w, next = hit((e.clientX - b.left) / z, (e.clientY - b.top) / z); if (next?.i !== at?.i || next?.k !== at?.k) setAt(next); }} onPointerLeave={() => setAt(null)}>
-      <figcaption id={id}><span className="sr">{sum}. </span>{title}</figcaption>
+      <figcaption id={id}><span className="sr">{sum}. {formulas.map((x) => `${x.text}. `)}</span>{title}</figcaption>
       <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
         {legend.map((l) => <g key={l.i}>{kind === 'line' || kind === 'radar' || (can.lines && !full && look.lines?.includes(l.i)) ? <line x1={l.x} x2={l.x + 14} y1={l.y} y2={l.y} stroke={paint[l.i]} strokeWidth="2.5" /> : <rect x={l.x + 1} y={l.y - 5} width="10" height="10" rx="2" fill={paint[l.i]} />}<text x={l.x + 18} y={l.y + 4}>{l.name}</text></g>)}
+        {formulas.map((x, i) => <text key={`y${x.k}`} x={12} y={fy + i * 17 + 4} className="note">{cut(x.text, w - 20)}</text>)}
         {cut0 && <clipPath id={`${id}c`}><rect x={cut0.x} y={cut0.y} width={cut0.w} height={cut0.h} /></clipPath>}{body}{tags}{note && <text x={w - 10} y={h - 4} textAnchor="end" className="note">{note}</text>}
       </svg>
       {tip && rows.length > 0 && <div className="chart-tip" style={{ top: Math.max(4, Math.min(tip.y - 10, h - 30 - rows.length * 20)), ...(tip.x > w / 2 ? { right: w - tip.x + 14 } : { left: tip.x + 14 }) }}>{!can.round && <small>{data.labels[at!.i]}</small>}{rows.map((r) => <div key={r.i}><i style={{ background: can.round ? paint[r.i] : dye(r.i, at!.i) }} /><b>{r.value}</b><span>{r.name}</span></div>)}</div>}

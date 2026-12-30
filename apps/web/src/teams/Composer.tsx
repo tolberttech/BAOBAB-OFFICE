@@ -1,7 +1,7 @@
 /** Where a message is written. Enter sends it, Shift and Enter start a new line. */
 import './look.css';
-import { BarChart3, Bold, Code, HardDrive, Italic, List, Paperclip, SendHorizontal, Smile, Strikethrough, Upload, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { BarChart3, Bold, Code, HardDrive, Italic, List, Paperclip, SendHorizontal, Smile, Speech, Strikethrough, Upload, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { messageOf, type Kind } from '../api.ts';
 import { pickFiles, upload } from '../drive.ts';
@@ -14,10 +14,11 @@ import { sayTime, SendLater, Waiting } from './Later.tsx';
 import type { Message, Someone, TeamStore } from './store.ts';
 import { flat, meant } from './words.ts';
 
+const DictateField = lazy(() => import('../aloud/Field.tsx'));
 interface Added { id: string; name: string; kind: Kind; /** Only its owner can open a file to others. */ mine: boolean }
 const drafts = new Map<string, string>();
 export function Composer({ store, chat, answer, edit, label, onDone, focus }: { store: TeamStore; chat: string; answer?: Message | null; edit?: Message | null; label: string; /** After sending, and when giving up an answer or a change. */ onDone?: () => void; focus?: boolean }) {
-  const key = `${chat} ${edit?.id ?? answer?.id ?? ''}`, [text, setText] = useState(() => edit?.body ?? drafts.get(key) ?? ''), [files, setFiles] = useState<Added[]>([]), [role, setRole] = useState<'viewer' | 'editor'>('viewer'), [picking, setPicking] = useState(false), [asking, setAsking] = useState(false), [at, setAt] = useState(0), [ask, setAsk] = useState<{ from: number; q: string } | null>(null), box = useRef<HTMLTextAreaElement>(null), wish = useRef<number | null>(null);
+  const key = `${chat} ${edit?.id ?? answer?.id ?? ''}`, [text, setText] = useState(() => edit?.body ?? drafts.get(key) ?? ''), [files, setFiles] = useState<Added[]>([]), [role, setRole] = useState<'viewer' | 'editor'>('viewer'), [picking, setPicking] = useState(false), [asking, setAsking] = useState(false), [at, setAt] = useState(0), [hears, setHears] = useState(false), [ask, setAsk] = useState<{ from: number; q: string } | null>(null), box = useRef<HTMLTextAreaElement>(null), wish = useRef<number | null>(null);
   const c = store.chat(chat), people = store.peopleOf(chat), touch = matchMedia('(pointer: coarse)').matches;
   useEffect(() => { if (!edit) { if (text) drafts.set(key, text); else drafts.delete(key); } }, [text, key, edit]);
   useEffect(() => { if (focus || edit || answer) box.current?.focus(); }, [focus, edit, answer]);
@@ -45,6 +46,7 @@ export function Composer({ store, chat, answer, edit, label, onDone, focus }: { 
       {!answer && !edit && <Waiting store={store} chat={chat} />}
       {(answer || edit) && <div className="about"><span>{edit ? <b>{t('Change your message')}</b> : <><b>{t('Answer to {name}', { name: answer!.by === store.me.id ? t('yourself') : answer!.name ?? t('Deleted account') })}</b> {flat(answer!.body).slice(0, 120) || answer!.files.map((f) => f.name).join(', ')}</>}</span><IconButton label={t('Cancel')} onClick={onDone}><X /></IconButton></div>}
       {ask && names.length > 0 && <ul className="names" role="listbox" id="names" aria-label={t('People')}>{names.map((p, i) => <li key={p.id} id={`name-${i}`} role="option" aria-selected={i === pointed} onMouseDown={(e) => { e.preventDefault(); name(p); }}>{p.all ? <><span className="avatar all" aria-hidden="true">@</span><span><b>{p.name}</b> <small>{t('Tells all {n} people here', { n: people.length })}</small></span></> : <><Face p={p} here={store.seen(p.id)} /><b>{p.name}</b></>}</li>)}</ul>}
+      {hears && <Suspense fallback={null}><DictateField of={box} onClose={() => { setHears(false); box.current?.focus(); }} /></Suspense>}
       <textarea ref={box} rows={1} value={text} aria-label={label} placeholder={label} aria-autocomplete="list" aria-controls={ask && names.length ? 'names' : undefined} aria-activedescendant={ask && names.length ? `name-${pointed}` : undefined} onChange={(e) => type(e.target.value, e.target.selectionStart)} onBlur={() => setAsk(null)}
         onPaste={(e) => { const list = [...e.clipboardData.files]; if (list.length && !e.clipboardData.types.includes('text/plain')) { e.preventDefault(); void take(list.map((f) => (f.name === 'image.png' ? new File([f], `${t('Picture')} ${new Date().toLocaleString('sv').replaceAll(':', '.')}.png`, { type: f.type }) : f))); } }}
         onKeyDown={(e) => {
@@ -57,6 +59,7 @@ export function Composer({ store, chat, answer, edit, label, onDone, focus }: { 
       <div className="composer-tools">
         {!edit && <Popover menu label={t('Send a file or a poll')} button={<Paperclip />}>{() => <><MenuItem icon={<Upload />} onClick={() => void pickFiles().then((l) => take(l.map((x) => x.file)))}>{t('From this device')}</MenuItem><MenuItem icon={<HardDrive />} onClick={() => setPicking(true)}>{t('From Baobab')}</MenuItem><MenuItem icon={<BarChart3 />} onClick={() => setAsking(true)}>{t('Poll')}</MenuItem></>}</Popover>}
         <Popover label={t('Picture signs')} button={<Smile />}>{(close) => <Signs onPick={(s) => { close(); put(s); }} />}</Popover>
+        <IconButton label={t('Dictate')} active={hears} onClick={() => setHears(!hears)}><Speech /></IconButton>
         <span className="looks"><IconButton label={t('Bold')} onClick={() => wrap('*')}><Bold /></IconButton><IconButton label={t('Italic')} onClick={() => wrap('_')}><Italic /></IconButton><IconButton label={t('Strikethrough')} onClick={() => wrap('~')}><Strikethrough /></IconButton><IconButton label={t('Code')} onClick={() => wrap('`')}><Code /></IconButton><IconButton label={t('List')} onClick={lines}><List /></IconButton></span>
         <span className="space" />{!edit && <SendLater disabled={(!text.trim() && !files.length) || !store.online} onPlan={(d) => void later(d)} />}<Button type="submit" look="primary" icon={<SendHorizontal />} disabled={!text.trim() && !files.length}>{edit ? t('Save') : t('Send')}</Button>
       </div>

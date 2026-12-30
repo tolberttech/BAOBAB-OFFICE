@@ -204,7 +204,7 @@ span.change { text-decoration: none; box-shadow: inset 0 -2px 0 color-mix(in srg
   .toolbar { flex-wrap: nowrap; overflow-x: auto; } .toolbar .group { flex: none; } .saved > span, .bar .star { display: none; } .bar .title { flex: 1 1 60px; } .bar .button { padding: 6px 10px; } .space { flex: 0; } .status { gap: 10px; white-space: nowrap; overflow: hidden; } .tabs button { padding: 10px 14px; }
   /* On a phone the letter tools come before the lists of fonts, and what goes on to the side fades away. */
   .toolbar .group:has(> .font) { order: 1; border: 0; } .toolbar::after { content: ""; order: 2; position: sticky; right: -8px; flex: 0 0 26px; height: 36px; background: linear-gradient(to right, transparent, var(--surface)); pointer-events: none; }
-  [data-keys] .writer :is(.rail, .status), [data-keys] .slides:has(.canvas :focus) :is(.thumbs, .notes-box) { display: none; }
+  [data-keys] .writer :is(.rail, .status), [data-keys] .slides:has(.canvas :focus) :is(.thumbs, .notes-side) { display: none; }
   .scroll { padding: 8px 8px 70px; } .writer .paper { width: 100%; --ml: 16px; --mr: 16px; --mt: 24px; --mb: 24px; } .desk { flex-direction: column; } .rail { order: 2; flex-direction: row; justify-content: space-around; border: 0; border-top: 1px solid var(--line); padding: 3px; } .panel-side { width: 100%; max-height: 50%; border: 0; border-top: 1px solid var(--line); } .canvas { padding: 6px; } .slides .panel-side { order: 3; } .slides .rail { order: 4; } .present .button { font-size: 0; gap: 0; } .slides .bar { gap: 2px; } .slides .bar .button.primary { font-size: 0; gap: 0; } .speaker { grid-template-columns: minmax(0, 1fr); }
 }
 @media print {
