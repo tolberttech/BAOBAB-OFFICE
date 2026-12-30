@@ -1,7 +1,7 @@
 /** Reads PowerPoint files. What Baobab cannot keep is left out and named, never dropped in silence. */
 import { leftLine, lineAbove, lineBefore, skinOf } from '../skins.ts';
 import { bendFrom, type Art } from '../art.ts';
-import { ends, holds, lineOf, sidePoint, SIDES } from '../lines.ts';
+import { dockOn, ends, holds, lineOf, sidePoint, SIDES } from '../lines.ts';
 import { strFromU8, unzipSync } from 'fflate';
 import { bendOf, imageType, mediaType, NEAR_SHAPES as CLOSE, PRESET_SHAPES as NAMES, safeLink, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
@@ -218,8 +218,8 @@ class Reader {
     const change = child(root, 'transition') ?? find(all(root, 'AlternateContent').find((x) => find(x, 'transition')), 'transition'), how = change?.children.find((c) => !['#text', 'sndAc', 'extLst'].includes(c.name))?.name; const known = TRANSITIONS.find((x) => x === how && x !== 'none'); if (how && !known) this.warn('transitions');
     const notesPath = to(links, 'notesSlide'), notes = notesPath && this.part(notesPath), noted = notes ? findAll(notes, 'sp').find((s) => find(s, 'ph')?.attrs.type === 'body') : undefined, hex = back?.hex;
     const done = items.map((i) => cleanItem(i)).filter((i): i is Item => i !== null); if (timing && readTiming(timing, (n) => { const ids = numbers.get(n) ?? []; return done.filter((i) => ids.includes(i.id)); }, this.size)) this.warn('animations');
-    // Lines hang on a thing again when they end at the middle of one of its sides.
-    for (const i of done) { const h = i.kind === 'line' && this.held.get(i.id); if (i.kind === 'line' && h) h.forEach((n, k) => { const at = ends(i)[k]!, on = done.find((x) => holds(x) && x.id === numbers.get(n ?? '')?.[0]), side = on && SIDES.find((s) => Math.hypot(sidePoint(on, s)[0] - at[0], sidePoint(on, s)[1] - at[1]) < 3); if (on && side !== undefined) i[k ? 'to' : 'from'] = { id: on.id, side }; }); }
+    // Lines hang on a thing again when they end at its edge.
+    for (const i of done) { const h = i.kind === 'line' && this.held.get(i.id); if (i.kind === 'line' && h) h.forEach((n, k) => { const at = ends(i)[k]!, on = done.find((x) => holds(x) && x.id === numbers.get(n ?? '')?.[0]), side = on && SIDES.find((s) => Math.hypot(sidePoint(on, s)[0] - at[0], sidePoint(on, s)[1] - at[1]) < 3), dock = on && side === undefined ? dockOn(on, at, 3) : null; if (on && side !== undefined) i[k ? 'to' : 'from'] = { id: on.id, side }; else if (on && dock) i[k ? 'to' : 'from'] = { id: on.id, side: dock.side, at: dock.at }; }); }
     const talk = links.filter((l) => l.type === 'comments').flatMap((l) => this.talk(l.target, done, numbers));
     const wait = Number(change?.attrs.advTm) / 1000; return { ...(talk.length ? { talk } : {}), ...(wait > 0 ? { wait: Math.min(3600, Math.max(0.5, Math.round(wait * 10) / 10)) } : {}), id: newId(), ...(design ? { design } : {}), layout: isOwn(type) || LAYOUTS.includes(type) ? type : 'blank', notes: noted ? all(child(noted, 'txBody'), 'p').map((x) => findAll(x, 't').map(textOf).join('')).join('\n').trim() : '', items: done.map((i) => cleanItem(i)!), ...(back && (back.blend || hex !== hexOf(this.theme.bg, this.theme)) ? (({ color, blend }) => ({ bg: color, ...(blend ? { blend } : {}) }))(this.both(back)) : {}), ...(plain ? { plain: 1 as const } : {}), ...(on(root.attrs.show, true) ? {} : { hidden: 1 as const }), ...(how ? { transition: known ?? 'fade' as const } : {}) };
   }

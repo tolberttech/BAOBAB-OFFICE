@@ -1,5 +1,5 @@
 /** Lines between things: where they start and end, which way they go, and how they are drawn. Used by slides and sheets. No drawing and no state. */
-import type { ShapeName } from './shapes.ts';
+import { shapeOutline, type ShapeName } from './shapes.ts';
 
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Placed extends Rect { rot?: number; flipH?: 1; flipV?: 1 }
@@ -37,8 +37,36 @@ function middles(i: Rect, s: ShapeName): [Point, Point, Point, Point] {
     default: return usual;
   }
 }
-export function spotOf(i: Placed, shape: ShapeName, side: Side): Point {
-  const [fx, fy] = middles(i, shape)[side], [x, y] = turned((fx - 0.5) * i.w * (i.flipH ? -1 : 1), (fy - 0.5) * i.h * (i.flipV ? -1 : 1), i.rot ?? 0);
+/** The outline as corners, in parts of the width and height, so that a place on it stays the same when the thing gets another size. */
+function outlineOf(i: Rect, shape: ShapeName): Point[] {
+  const w = i.w || 1, h = i.h || 1, round = (cx: number, cy: number, rx: number, ry: number, from: number, to: number, n: number): Point[] => Array.from({ length: n + 1 }, (_, k) => { const a = rad(from + ((to - from) * k) / n); return [(cx + rx * Math.cos(a)) / w, (cy + ry * Math.sin(a)) / h]; });
+  if (shape === 'ellipse') return round(w / 2, h / 2, w / 2, h / 2, -180, 180, 180).slice(0, -1);
+  if (shape === 'round') { const r = Math.min(w, h) * 0.16667; return [...round(r, r, r, r, 180, 270, 12), ...round(w - r, r, r, r, 270, 360, 12), ...round(w - r, h - r, r, r, 0, 90, 12), ...round(r, h - r, r, r, 90, 180, 12)]; }
+  return [...shapeOutline(shape, w, h).matchAll(/([\d.-]+) ([\d.-]+)/g)].map((m) => [Number(m[1]) / w, Number(m[2]) / h]);
+}
+const steps = (p: Point[]) => p.map((a, n) => { const b = p[(n + 1) % p.length]!; return { a, b, long: Math.hypot(b[0] - a[0], b[1] - a[1]) }; });
+function along(p: Point[], at: number): Point {
+  const l = steps(p); let left = at * l.reduce((n, s) => n + s.long, 0);
+  for (const { a, b, long } of l) { if (left <= long && long) return [a[0] + ((b[0] - a[0]) * left) / long, a[1] + ((b[1] - a[1]) * left) / long]; left -= long; } return p[0]!;
+}
+/** Where a line takes hold of a thing: `at` is missing in the middle of a side. */
+export interface Dock { side: Side; at?: number; point: Point; far: number }
+/** The place on the outline that is nearest to a point. The middles of the sides and the corners pull a little. */
+export function dockAt(i: Placed, shape: ShapeName, [px, py]: Point, pull: number): Dock | null {
+  const far = (q: Point) => Math.hypot(q[0] - px, q[1] - py), mid = SIDES.map((side) => { const point = spotOf(i, shape, side); return { side, point, far: far(point) }; }).sort((a, b) => a.far - b.far)[0]!; if (mid.far <= pull * 0.7) return mid;
+  const [lx, ly] = turned(px - i.x - i.w / 2, py - i.y - i.h / 2, -(i.rot ?? 0)), x = lx * (i.flipH ? -1 : 1) + i.w / 2, y = ly * (i.flipV ? -1 : 1) + i.h / 2, l = steps(outlineOf(i, shape)), all = l.reduce((n, s) => n + s.long, 0), area = l.reduce((n, { a, b }) => n + a[0] * b[1] - b[0] * a[1], 0), few = l.length < 40;
+  let best: { d: number; at: number; side: Side } | null = null, gone = 0;
+  for (const { a, b, long } of l) {
+    const ax = a[0] * i.w, ay = a[1] * i.h, bx = b[0] * i.w - ax, by = b[1] * i.h - ay, L = Math.hypot(bx, by); if (!L) { gone += long; continue; } let t = Math.min(1, Math.max(0, ((x - ax) * bx + (y - ay) * by) / (L * L)));
+    if (few) for (const c of [0, 1]) if (Math.hypot(ax + c * bx - x, ay + c * by - y) <= pull * 0.5) t = c;
+    // Which way is out: a line with corners leaves that way.
+    const d = Math.hypot(ax + t * bx - x, ay + t * by - y), nx = area > 0 ? by : -by, ny = area > 0 ? -bx : bx; if (!best || d < best.d - 0.001) best = { d, at: (gone + t * long) / all, side: Math.abs(nx) > Math.abs(ny) ? (nx > 0 ? 3 : 1) : ny > 0 ? 2 : 0 }; gone += long;
+  }
+  if (!best || best.d > pull) return null; const at = Math.round((best.at % 1) * 100_000) / 100_000, point = spotOf(i, shape, best.side, at); return { side: best.side, at, point, far: far(point) };
+}
+export const cleanAt = (v: unknown): number | undefined => (typeof v === 'number' && v >= 0 && v <= 1 ? Math.round(v * 100_000) / 100_000 : undefined);
+export function spotOf(i: Placed, shape: ShapeName, side: Side, /** A place of its own instead of the middle of the side: how far around the outline, from 0 to 1. */ at?: number): Point {
+  const [fx, fy] = at === undefined ? middles(i, shape)[side] : along(outlineOf(i, shape), at), [x, y] = turned((fx - 0.5) * i.w * (i.flipH ? -1 : 1), (fy - 0.5) * i.h * (i.flipV ? -1 : 1), i.rot ?? 0);
   return [near(i.x + i.w / 2 + x), near(i.y + i.h / 2 + y)];
 }
 /** The sides of two things that look at each other. */
@@ -78,4 +106,10 @@ export function connectorOf(i: Wire, [ax, ay]: Point, [bx, by]: Point, held: boo
 export function bendOf(preset: string, turn: number): { bend: 'elbow' | 'curve'; axes: Axes; simpler: boolean } | null {
   const m = /^(bent|curved)Connector(\d)/.exec(preset), up = Math.round(turn / 90) % 2 !== 0, n = Number(m?.[2]);
   return m && { bend: m[1] === 'bent' ? 'elbow' : 'curve', axes: n % 2 ? (up ? 'vv' : 'hh') : up ? 'vh' : 'hv', simpler: n > 3 };
+}
+/** For paper: a line with corners as a drawn path in its own box. LibreOffice loses the way of one that hangs on nothing. `null` for a straight one. */
+export function drawnLine(i: Wire): string | null {
+  if (!i.bend || i.w <= 0.5 || i.h <= 0.5) return null; const e = (v: string) => Math.round(Number(v) * 9525);
+  const parts = [...lineShape(i, 0).reach.matchAll(/([MLC])([^MLC]+)/g)].map(([, c, v]) => { const n = v!.trim().split(/\s+/), pts = n.flatMap((x, k) => (k % 2 ? [] : [`<a:pt x="${e(x)}" y="${e(n[k + 1]!)}"/>`])).join(''), tag = { M: 'moveTo', L: 'lnTo', C: 'cubicBezTo' }[c as 'M']; return `<a:${tag}>${pts}</a:${tag}>`; });
+  return `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="${e(String(i.w))}" h="${e(String(i.h))}" fill="none">${parts.join('')}</a:path></a:pathLst></a:custGeom>`;
 }

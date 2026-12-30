@@ -1,6 +1,6 @@
 /** Writes a presentation as a PowerPoint file. Everything a slide shows is written on the slide itself, so it looks the same whatever the program does with layouts. */
 import { strToU8, zipSync } from 'fflate';
-import { connectorOf, imageType, MEDIA_TYPES, mediaType, SHAPE_PRESETS, spotNumber } from '@baobab/docs';
+import { connectorOf, drawnLine, lineOf, imageType, MEDIA_TYPES, mediaType, SHAPE_PRESETS, spotNumber } from '@baobab/docs';
 import { chartPart } from '@baobab/sheets/xlsx';
 import { leftLine, topLine, skinId, type Line } from '../skins.ts';
 import { backOf, cellLook, cellParas, decoration, HANG, INDENT, isOwn, joinAt, layoutItems, SLOTS, slideName, usual, type Blend, type Color, type DiagramItem, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
@@ -70,7 +70,7 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
         zip[`ppt/charts/_rels/chart${charts}.xml.rels`] = strToU8(`${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/package" Target="../embeddings/chart${charts}.xlsx"/></Relationships>`);
         parts.push(frame(i, id, `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${link('chart', `../charts/chart${charts}.xml`)}"/></a:graphicData>`));
       } else if (i.kind === 'table') parts.push(frame(i, id, tableXml(i, s, theme, (href) => link('hyperlink', href, true))));
-      else if (i.kind === 'line') parts.push(lineXml(i, id, theme, s));
+      else if (i.kind === 'line') parts.push(lineXml(i, id, theme, s, o.still));
       else if (i.kind === 'diagram') parts.push(diagramXml(i, id, theme, s));
       else parts.push(shapeXml(i, id, s, theme, (href) => link('hyperlink', href, true), o.fit?.(s.id, i.id)));
     }
@@ -158,10 +158,14 @@ function diagramXml(i: DiagramItem, id: number, t: Theme, s: Slide): string {
 }
 const empty = (i: Item, id: number) => `<p:sp><p:nvSpPr>${named(i, id, 'Picture')}<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${HOLDERS.picture}/></p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}</p:spPr></p:sp>`;
 const pictureXml = (i: Extract<Item, { kind: 'picture' }>, id: number, rel: string, t: Theme, play?: { link: string; embed: string }) => { const m = i.media, trim = m && (m.from || m.cut) ? `<p14:trim${m.from ? ` st="${Math.round(m.from * 1000)}"` : ''}${m.cut ? ` end="${Math.round(m.cut * 1000)}"` : ''}/>` : '', c = i.crop?.map((v) => Math.round(v * 100_000)); return `<p:pic><p:nvPicPr>${play ? named(i, id, m!.sound ? 'Sound' : 'Video').replace(/\/>$/, '><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr>') : named(i, id, 'Picture')}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>${play ? `<p:nvPr><a:${m!.sound ? 'audio' : 'video'}File r:link="${play.link}"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="${play.embed}">${trim}</p14:media></p:ext></p:extLst></p:nvPr>` : '<p:nvPr/>'}</p:nvPicPr><p:blipFill><a:blip r:embed="${rel}"/>${c ? `<a:srcRect l="${c[0]}" t="${c[1]}" r="${c[2]}" b="${c[3]}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(i)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${shade(i.shadow, t)}</p:spPr></p:pic>`; };
-function lineXml(i: LineItem, id: number, t: Theme, s: Slide): string {
-  const hold = (tag: string, h: LineItem['from']) => { const k = h ? s.items.findIndex((x) => x.id === h.id) : -1, on = s.items[k]; return !h || !on ? '' : `<a:${tag} id="${k + 2}" idx="${on.kind === 'shape' && !on.path ? spotNumber(on.shape, h.side) : h.side}"/>`; }, held = `${hold('stCxn', i.from)}${hold('endCxn', i.to)}`;
+/** Office only knows the middles of the sides (and a few more). A line at another place stands right, and goes to the middle when its shape is moved there. */
+function lineXml(i: LineItem, id: number, t: Theme, s: Slide, still = false): string {
+  // LibreOffice would draw a line at a place of its own to the middle of the side. On paper nothing has to follow, so the line is only drawn.
+  const hold = (tag: string, h: LineItem['from']) => { const k = h ? s.items.findIndex((x) => x.id === h.id) : -1, on = s.items[k]; return !h || !on ? '' : `<a:${tag} id="${k + 2}" idx="${on.kind === 'shape' && !on.path ? spotNumber(on.shape, h.side) : h.side}"/>`; }, held = still ? '' : `${hold('stCxn', i.from)}${hold('endCxn', i.to)}`;
+  const pen = stroke(i.line, i.lineW, t, i.dash, `${i.start ? '<a:headEnd type="triangle"/>' : ''}${i.end ? '<a:tailEnd type="triangle"/>' : ''}`), flat = lineOf(...ends(i)), path = still && drawnLine({ ...i, ...flat });
+  if (path) return `<p:sp><p:nvSpPr>${named(i, id, 'Line')}<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(flat)}${path}<a:noFill/>${pen}</p:spPr></p:sp>`;
   const { box, preset } = connectorOf(i, ...ends(i), !!held);
-  return `<p:cxnSp><p:nvCxnSpPr>${named(i, id, 'Line')}${held ? `<p:cNvCxnSpPr>${held}</p:cNvCxnSpPr>` : '<p:cNvCxnSpPr/>'}<p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrm(box)}<a:prstGeom prst="${preset}"><a:avLst/></a:prstGeom>${stroke(i.line, i.lineW, t, i.dash, `${i.start ? '<a:headEnd type="triangle"/>' : ''}${i.end ? '<a:tailEnd type="triangle"/>' : ''}`)}</p:spPr></p:cxnSp>`;
+  return `<p:cxnSp><p:nvCxnSpPr>${named(i, id, 'Line')}${held ? `<p:cNvCxnSpPr>${held}</p:cNvCxnSpPr>` : '<p:cNvCxnSpPr/>'}<p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrm(box)}<a:prstGeom prst="${preset}"><a:avLst/></a:prstGeom>${pen}</p:spPr></p:cxnSp>`;
 }
 
 // ---- Tables and charts -------------------------------------------------------------------------------------------------

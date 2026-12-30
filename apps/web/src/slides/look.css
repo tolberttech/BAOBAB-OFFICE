@@ -40,7 +40,7 @@
 @media print { .print-area:not(.print-slides) .slide-frame { border: 1px solid #a0aec0; }
 }
 .blending { display: grid; gap: 8px; } .slides .panel-side .blending .buttons { flex-wrap: nowrap; gap: 3px; } .blending .icon-button { min-width: 31px; padding: 0; font-size: 17px; }
-.dock { width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: #fff; border: 2px solid #1b63d1; } .dock[data-on=true] { background: #1e7a46; border-color: #1e7a46; transform: scale(1.4); }
+.dock { width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: #fff; border: 2px solid #1b63d1; } .dock[data-on=true] { background: #1e7a46; border-color: #fff; box-shadow: 0 0 0 2px #1e7a46; transform: scale(1.4); }
 .talk-mark { pointer-events: auto; display: inline-flex; align-items: center; gap: 3px; min-width: 26px; height: 24px; margin: -14px 0 0 -10px; padding: 0 5px; border: 1px solid #a57a10; border-radius: 12px 12px 12px 3px; background: #f0b429; color: #1b1b1b; font: 600 12px/1 var(--font, inherit); cursor: pointer; } .talk-mark svg { width: 14px; height: 14px; }
 .thumbs .talks { position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border-radius: 9px; background: #f0b429; color: #1b1b1b; font-size: 11px; font-weight: 600; } .thumbs .talks svg { width: 11px; height: 11px; }
 .menu-hint { margin: 0; padding: 4px 12px 8px; max-width: 260px; }

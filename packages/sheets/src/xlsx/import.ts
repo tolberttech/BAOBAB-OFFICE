@@ -9,7 +9,7 @@ import { ownColors } from '../chart.ts';
 import '../arrays.ts';
 import { FUNCTIONS } from '../functions.ts';
 import { encode, parse, plainPlaces, shift, tokens, visit } from '../formula.ts';
-import { address, columnNames, TABLE_LOOKS, chartCan, cleanLook, type ChartLook, type Table, type TableLook, cleanStyle, COL_WIDTH, colName, quoteSheet, type EntryKind, type EntryTest, type ListRule, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, rodEnds, sideOf, type BorderKind, type Cell, type Chart, type ChartKind, type IconSet, type Line, type Rect, type Rule, type RuleKind, type Scalar, type Shape, type Sheet, type Style, type Workbook } from '../model.ts';
+import { address, columnNames, TABLE_LOOKS, chartCan, cleanLook, type ChartLook, type Table, type TableLook, cleanStyle, COL_WIDTH, colName, quoteSheet, type EntryKind, type EntryTest, type ListRule, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, rodEnds, dockOn, sideOf, type BorderKind, type Cell, type Chart, type ChartKind, type IconSet, type Line, type Rect, type Rule, type RuleKind, type Scalar, type Shape, type Sheet, type Style, type Workbook } from '../model.ts';
 import { ERROR_CODES, isDateFormat, show } from '../values.ts';
 import { validName } from '../names.ts';
 import { safeLink } from '../tools.ts';
@@ -409,8 +409,8 @@ class Reader {
       // Several share the place of the one.
       const high = Math.max(140, Math.round((h || 280) / made.length)); made.forEach((c, i) => sheet.charts.push({ ...c, id: `c${sheet.charts.length + 1}`, x: Math.max(0, x), y: Math.max(0, y) + i * high, w: Math.max(200, w || 460), h: high }));
     }
-    // Lines hang on their shapes again: on the side Excel names, or else on the nearest one.
-    for (const [x, from, to] of rods) { const ends = rodEnds(x); [from, to].forEach((h, k) => { const on = h && numbered.get(h.id ?? ''); if (!on) return; const [px, py] = ends[k]!, far = (s: (typeof SIDES)[number]) => { const p = sideOf(on, s); return Math.hypot(p[0] - px, p[1] - py); }; x[k ? 'to' : 'from'] = { id: on.id, side: spotSide(on.shape, Number(h.idx)) ?? [...SIDES].sort((a, b) => far(a) - far(b))[0]! }; }); }
+    // Lines hang on their shapes again: where they touch its edge, or else on the side Excel names.
+    for (const [x, from, to] of rods) { const ends = rodEnds(x); [from, to].forEach((h, k) => { const on = h && numbered.get(h.id ?? ''); if (!on) return; const [px, py] = ends[k]!, far = (s: (typeof SIDES)[number]) => { const p = sideOf(on, s); return Math.hypot(p[0] - px, p[1] - py); }; const side = spotSide(on.shape, Number(h.idx)) ?? [...SIDES].sort((a, b) => far(a) - far(b))[0]!, own = far(side) > 3 ? dockOn(on, [px, py], 3) : null; x[k ? 'to' : 'from'] = own ? { id: on.id, side: own.side, ...(own.at === undefined ? {} : { at: own.at }) } : { id: on.id, side }; }); }
   }
   private charts(path: string, home: string) { const root = this.part(path), { looks, lost } = readLooks(root, this.theme), made = looks.flatMap((x) => this.chart(root, x, home, looks.length > 1) ?? []); return { made, plain: dressed(root), lost: lost || made.length < looks.length }; }
   private chart(root: El | undefined, { kind, series, look, paint }: Read, home: string, one: boolean): Pick<Chart, 'kind' | 'title' | 'range' | 'sheet' | 'byRow' | 'skip' | 'first' | keyof ChartLook> | null {

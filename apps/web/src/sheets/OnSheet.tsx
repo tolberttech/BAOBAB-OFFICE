@@ -1,8 +1,8 @@
 /** What lies over the cells and can be moved: charts, pictures, shapes, and the lines between shapes. */
 import { useState, type ReactNode } from 'react';
 import { Pencil } from 'lucide-react';
-import { rodAt, rodEnds, settleShapes, sideOf, type Shape, type SheetView } from '@baobab/sheets';
-import { SIDES, type Side } from '@baobab/docs';
+import { dockOn, rodAt, rodEnds, settleShapes, sideOf, type Shape, type SheetView } from '@baobab/sheets';
+import { SIDES, type Dock } from '@baobab/docs';
 import { t } from '../i18n.ts';
 import type { Desk } from './desk.ts';
 import type { Pane } from './Grid.tsx';
@@ -41,20 +41,20 @@ export function OnSheet({ desk, rod, onLive, turn = 0, item: c, name, ratio, bar
 type Live = { id: string; part: Partial<Shape> } | null;
 /** The shapes of a sheet. While one is pulled, the lines that hang on it follow. */
 export function ShapeLayer({ desk, s, p, zoom, writing, onWrite, onPanel, onFocusBack }: { desk: Desk; s: SheetView; p: Pane; zoom: number; writing: string | null; onWrite: (id: string | null) => void; onPanel: () => void; onFocusBack: () => void }) {
-  const { book } = desk, [live, setLive] = useState<Live>(null), [dock, setDock] = useState<{ on: Shape; side: Side | null } | null>(null), saved = book.shapesOf(s);
+  const { book } = desk, [live, setLive] = useState<Live>(null), [dock, setDock] = useState<{ on: Shape; at: Dock | null } | null>(null), saved = book.shapesOf(s);
   const now = live ? settleShapes(saved.map((x) => (x.id === live.id ? { ...x, ...(x.way ? { from: undefined, to: undefined } : {}), ...live.part } : x))) : saved, one = now.find((x) => x.id === desk.chart && x.way);
   const end = (e: React.PointerEvent, line: Shape, which: 0 | 1) => {
     if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); if (desk.typing && !desk.finish()) return;
     const at = rodEnds(line), fix = at[1 - which]!, key = which ? 'to' : 'from', pull = Math.max(8, 14 / zoom), from = { x: e.clientX, y: e.clientY }; let next: Partial<Shape> | null = null;
     const go = (m: globalThis.PointerEvent) => {
       if (m.pointerId !== e.pointerId) return; const dx = (m.clientX - from.x) / zoom, dy = (m.clientY - from.y) / zoom; if (!next && Math.abs(dx) + Math.abs(dy) < 4) return;
-      let to: [number, number] = [Math.max(0, Math.round(at[which][0] + dx)), Math.max(0, Math.round(at[which][1] + dy))], side: Side | null = null;
-      // Near the middle of a side the line takes hold of the shape. The one in front shows its places.
+      let to: [number, number] = [Math.max(0, Math.round(at[which][0] + dx)), Math.max(0, Math.round(at[which][1] + dy))];
+      // Near the edge the line takes hold of the shape. The one in front shows its places.
       const on = m.altKey ? undefined : saved.findLast((x) => !x.way && to[0] > x.x - pull && to[0] < x.x + x.w + pull && to[1] > x.y - pull && to[1] < x.y + x.h + pull);
-      if (on) { const [d, q, k] = SIDES.map((k): [number, [number, number], Side] => { const q = sideOf(on, k); return [Math.hypot(q[0] - to[0], q[1] - to[1]), q, k]; }).sort((a, b) => a[0] - b[0])[0]!; if (d <= pull) { to = q; side = k; } }
+      const place = on ? dockOn(on, to, pull) : null; if (place) to = place.point;
       // A line that is nearly straight becomes straight.
-      if (side === null && !m.altKey) to = [Math.abs(to[0] - fix[0]) < 7 ? fix[0] : to[0], Math.abs(to[1] - fix[1]) < 7 ? fix[1] : to[1]];
-      setDock(on ? { on, side } : null); next = { ...(which ? rodAt(fix, to) : rodAt(to, fix)), from: line.from, to: line.to, [key]: on && side !== null ? { id: on.id, side } : undefined }; setLive({ id: line.id, part: next });
+      if (!place && !m.altKey) to = [Math.abs(to[0] - fix[0]) < 7 ? fix[0] : to[0], Math.abs(to[1] - fix[1]) < 7 ? fix[1] : to[1]];
+      setDock(on ? { on, at: place } : null); next = { ...(which ? rodAt(fix, to) : rodAt(to, fix)), from: line.from, to: line.to, [key]: on && place ? { id: on.id, side: place.side, ...(place.at === undefined ? {} : { at: place.at }) } : undefined }; setLive({ id: line.id, part: next });
     };
     const done = (m: globalThis.PointerEvent) => { if (m.pointerId !== e.pointerId) return; removeEventListener('pointermove', go); removeEventListener('pointerup', done); removeEventListener('pointercancel', done); setLive(null); setDock(null); if (next && m.type === 'pointerup') desk.run(() => book.updateShape(line.id, next!)); onFocusBack(); };
     addEventListener('pointermove', go); addEventListener('pointerup', done); addEventListener('pointercancel', done);
@@ -62,6 +62,6 @@ export function ShapeLayer({ desk, s, p, zoom, writing, onWrite, onPanel, onFocu
   return <>
     {now.filter((c) => c.id === live?.id || overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={t('Change the shape {name}', { name: wordsOf(desk, s, c).slice(0, 60) || shapeName(c) })} bare rod={!!c.way} zoom={zoom} onOpen={onPanel} turn={c.turn} onTwice={() => { if (c.way) onPanel(); else if (desk.editable && desk.run(() => book.allow(s))) onWrite(c.id); }} onLive={(part) => setLive(part && { id: c.id, part })} onChange={(x) => book.updateShape(c.id, x)} onFocusBack={() => { if (writing !== c.id) onFocusBack(); }}>{(w, h) => <ShapeView desk={desk} s={s} x={c} flat w={w} h={h} writing={writing === c.id} onDone={() => { onWrite(null); onFocusBack(); }} />}</OnSheet>)}
     {one && desk.editable && rodEnds(one).map(([x, y], n) => <span key={n} className="rod-end" data-own data-held={!!one[n ? 'to' : 'from']} style={{ left: x, top: y }} onPointerDown={(e) => end(e, one, n as 0 | 1)} />)}
-    {dock && SIDES.map((k) => { const [x, y] = sideOf(dock.on, k); return <i key={k} className="rod-dock" data-on={dock.side === k} style={{ left: x, top: y }} />; })}
+    {dock && SIDES.map((k) => { const [x, y] = sideOf(dock.on, k); return <i key={k} className="rod-dock" data-on={dock.at?.side === k && dock.at.at === undefined} style={{ left: x, top: y }} />; })}{dock?.at?.at !== undefined && <i className="rod-dock" data-on="true" style={{ left: dock.at.point[0], top: dock.at.point[1] }} />}
   </>;
 }

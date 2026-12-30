@@ -26,7 +26,7 @@ export interface Cell { v?: Scalar; f?: string; c?: Scalar; s?: Style }
 export interface Line { size?: number; hidden?: 1; level?: number; s?: Style }
 
 import type { SheetPaper } from './paper.ts';
-import { cleanFont, facing, SHAPES, SIDES, spotOf, type Axes, type PictureLook, type Point, type ShapeName, type Side } from '@baobab/docs';
+import { cleanAt, cleanFont, dockAt, type Dock, facing, SHAPES, SIDES, spotOf, type Axes, type PictureLook, type Point, type ShapeName, type Side } from '@baobab/docs';
 import type { ChartKind, ChartLook } from './look.ts';
 export * from './look.ts';
 /** `range` is a place such as `A1:C9` on `sheet`. Position and size are in pixels on the sheet at 100%. */
@@ -61,7 +61,7 @@ export interface Shape {
   /** It is a line: across, straight down, or slanting down or up from the left. */ way?: Way; /** Arrow heads at its beginning and its end. */ start?: 1; end?: 1;
   /** It is drawn from its other end: from the right, or from below. */ back?: 1; bend?: 'elbow' | 'curve'; /** Which way a free end with corners goes. */ axes?: Axes; /** The shapes its beginning and its end hang on. */ from?: Hold; to?: Hold;
 }
-export interface Hold { id: string; /** 0 top, 1 left, 2 bottom, 3 right. */ side: Side }
+export interface Hold { id: string; /** 0 top, 1 left, 2 bottom, 3 right. */ side: Side; /** A place of its own on the outline, from 0 to 1 around it, instead of the middle of that side. */ at?: number }
 export const WAYS = ['flat', 'tall', 'down', 'up'] as const;
 export type Way = (typeof WAYS)[number];
 /** From where to where a line goes in its box. */
@@ -76,13 +76,15 @@ export function rodAt([ax, ay]: Point, [bx, by]: Point): Required<Omit<Rod, 'bac
   const w = Math.abs(bx - ax), h = Math.abs(by - ay), way: Way = h < 0.5 ? 'flat' : w < 0.5 ? 'tall' : (bx > ax) === (by > ay) ? 'down' : 'up', back = way === 'tall' ? by < ay : bx < ax;
   return { x: Math.min(ax, bx) - (way === 'tall' ? 8 : 0), y: Math.min(ay, by) - (way === 'flat' ? 8 : 0), w: way === 'tall' ? 16 : w, h: way === 'flat' ? 16 : h, way, back: back ? 1 : undefined };
 }
-export const sideOf = (x: Omit<Shape, 'id'>, side: Side): Point => spotOf({ x: x.x, y: x.y, w: x.w, h: x.h, rot: x.turn }, x.shape, side);
+export const sideOf = (x: Omit<Shape, 'id'>, side: Side, at?: number): Point => spotOf({ x: x.x, y: x.y, w: x.w, h: x.h, rot: x.turn }, x.shape, side, at);
+/** Where a line that is dropped near the edge of a shape takes hold of it. */
+export const dockOn = (x: Omit<Shape, 'id'>, p: Point, pull: number): Dock | null => dockAt({ x: x.x, y: x.y, w: x.w, h: x.h, rot: x.turn }, x.shape, p, pull);
 /** Lines take their place from the shapes they hang on, so that they can never come loose. One whose shape is gone stays where it was. */
 export function settleShapes(list: Shape[]): Shape[] {
   if (!list.some((x) => x.from || x.to)) return list; const by = new Map(list.map((x) => [x.id, x]));
   return list.map((x) => {
     if (!x.way || !(x.from || x.to)) return x; const at = rodEnds(x), out = { ...x }; let held = false;
-    (['from', 'to'] as const).forEach((k, n) => { const on = x[k] && by.get(x[k].id); if (!on || on.way) delete out[k]; else { at[n] = sideOf(on, x[k]!.side); held = true; } });
+    (['from', 'to'] as const).forEach((k, n) => { const on = x[k] && by.get(x[k].id); if (!on || on.way) delete out[k]; else { at[n] = sideOf(on, x[k]!.side, x[k]!.at); held = true; } });
     if (!held) return out; const { back, ...place } = rodAt(...at); delete out.back; return { ...out, ...place, ...(back ? { back } : {}) };
   });
 }
@@ -94,11 +96,11 @@ export function hang(list: Shape[], line: Shape, key: 'from' | 'to', id: string 
   return { [other]: line[other], [key]: { id: on.id, side: SIDES.filter((s) => s !== taken).sort((a, b) => near(a) - near(b))[0]! } };
 }
 /** Lines keep what they hang on when their shapes get other ids. */
-export const rehung = (x: Pick<Shape, 'from' | 'to'>, ids: Map<string, string>): Pick<Shape, 'from' | 'to'> => { const at = (h?: Hold) => { const id = h && ids.get(h.id); return id ? { id, side: h.side } : undefined; }; return { from: at(x.from), to: at(x.to) }; };
+export const rehung = (x: Pick<Shape, 'from' | 'to'>, ids: Map<string, string>): Pick<Shape, 'from' | 'to'> => { const at = (h?: Hold) => { const id = h && ids.get(h.id); return id ? { ...h, id } : undefined; }; return { from: at(x.from), to: at(x.to) }; };
 /** Shapes come from other people's browsers and from files, so every part is checked. */
 export function cleanShape(raw: object): Omit<Shape, 'id'> {
   const r = raw as Record<string, unknown>, n = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d), color = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : undefined);
-  const least = r.way ? 1 : 8, hold = (v: unknown): Hold | undefined => { const h = v as Partial<Hold> | null | undefined; return h && typeof h === 'object' && typeof h.id === 'string' && h.id.length <= 60 && SIDES.includes(h.side!) ? { id: h.id, side: h.side! } : undefined; };
+  const least = r.way ? 1 : 8, hold = (v: unknown): Hold | undefined => { const h = v as Partial<Hold> | null | undefined; return h && typeof h === 'object' && typeof h.id === 'string' && h.id.length <= 60 && SIDES.includes(h.side!) ? { id: h.id, side: h.side!, ...(cleanAt(h.at) === undefined ? {} : { at: cleanAt(h.at)! }) } : undefined; };
   const out: Omit<Shape, 'id'> = {
     x: n(r.x, 0, 0, 1e6), y: n(r.y, 0, 0, 1e7), w: n(r.w, 200, least, r.way ? 20_000 : 4000), h: n(r.h, 100, least, r.way ? 20_000 : 4000), shape: SHAPES.find((s) => s === r.shape) ?? 'rect', text: typeof r.text === 'string' ? r.text.slice(0, 5000) : '', cell: typeof r.cell === 'string' ? r.cell.slice(0, 300) : undefined, box: r.box === 1 ? 1 : undefined,
     fill: color(r.fill), line: color(r.line), lineW: typeof r.lineW === 'number' ? n(r.lineW, 1, 0.25, 20) : undefined, color: color(r.color), size: typeof r.size === 'number' ? n(r.size, 11, 4, 200) : undefined, font: cleanFont(r.font) ?? undefined, b: r.b === 1 ? 1 : undefined, i: r.i === 1 ? 1 : undefined, align: r.align === 'center' || r.align === 'right' ? r.align : undefined, v: r.v === 'middle' || r.v === 'bottom' ? r.v : undefined,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import * as Y from 'yjs';
-import { Deck, ends, facing, fillDeck, lineShape, SHAPES, sidePoint, SIDES, THEMES, threadsOf, words, type Item, type LineItem, type Presentation, type Said } from '../src/index.ts';
+import { cleanSlide, Deck, dockOn, ends, facing, fillDeck, lineShape, SHAPES, sidePoint, SIDES, THEMES, threadsOf, words, type Item, type LineItem, type Presentation, type Said } from '../src/index.ts';
 import { exportPptx, importPptx } from '../src/pptx/index.ts';
 
 const box = (id: string, x: number, y: number, more: object = {}) => ({ kind: 'shape', shape: 'rect', id, x, y, w: 200, h: 100, fill: 'a1', text: words(id), v: 'middle', ...more }) as Item, line = (id: string, more: object = {}) => ({ kind: 'line', id, x: 0, y: 0, w: 10, h: 10, line: 'dk2', lineW: 3, end: 1, ...more }) as LineItem;
@@ -20,6 +20,18 @@ test('a connected line follows what it hangs on, and lets go when it is dragged 
   d.removeItems('s1', ['b']); assert.deepEqual(at(d, 'l'), [350, 150, 700, 400]); assert.equal((get(d, 'l') as LineItem).to, undefined); assert.ok((get(d, 'l') as LineItem).from);
   d.setItems('s1', { l: { x: 10, y: 10 } }); assert.equal((get(d, 'l') as LineItem).from, undefined); assert.equal(get(d, 'l').x, 10);
   assert.deepEqual(facing(box('p', 0, 0), box('q', 500, 50)), [3, 1]); assert.deepEqual(facing(box('p', 0, 300), box('q', 50, 0)), [0, 2]);
+});
+test('a line hangs on any place of the edge, on every shape, stays there when the shape changes, and goes to PowerPoint and back', async () => {
+  // Every shape, turned and mirrored: a place near the edge is found, lies on the edge, and is the same when it is looked up again.
+  for (const shape of SHAPES) for (const more of [{}, { rot: 30 }, { flipH: 1, rot: 200 }]) { const b = box('a', 100, 100, { shape, h: 140, ...more }); for (const f of [0, 0.03, 0.18, 0.31, 0.44, 0.62, 0.77, 0.9]) { const p = sidePoint(b, 0, f), d = dockOn(b, p, 5)!; assert.ok(d, `${shape} ${f}`); assert.ok(Math.hypot(d.point[0] - p[0], d.point[1] - p[1]) <= 3.6, `${shape} ${f} ${d.far}`); } }
+  const r = box('a', 100, 100), near = (x: number, y: number) => { const d = dockOn(r, [x, y], 10); return d && [d.side, d.at === undefined, ...d.point.map(Math.round)]; };
+  assert.deepEqual([near(240, 96), near(203, 104), near(299, 98), near(306, 180), near(150, 203), near(95, 170), near(200, 150), near(400, 100)], [[0, false, 240, 100], [0, true, 200, 100], [0, false, 300, 100], [3, false, 300, 180], [2, false, 150, 200], [1, false, 100, 170], null, null]);
+  const at1 = dockOn(r, [250, 100], 10)!.at!, at2 = dockOn(box('b', 600, 400), [800, 480], 10)!.at!, d = live(show([r, box('b', 600, 400), line('l', { bend: 'elbow', from: { id: 'a', side: 0, at: at1 }, to: { id: 'b', side: 3, at: at2 } })])); assert.deepEqual(at(d, 'l').map(Math.round), [250, 100, 800, 480]);
+  d.setItems('s1', { a: { w: 400 } }); assert.deepEqual(at(d, 'l').slice(0, 2).map(Math.round), [400, 100]); const copy = d.duplicateSlides(['s1'])[0]!; assert.equal((d.slide(copy)!.items[2] as LineItem).from!.at, at1);
+  const { presentation, warnings } = await trip(d.read()), l = presentation.slides[0]!.items[2] as LineItem; assert.deepEqual(warnings, []); assert.deepEqual(ends(l).flat().map(Math.round), [400, 100, 800, 480]); assert.deepEqual([l.from!.side, l.to!.side, l.from!.at!.toFixed(3), l.to!.at!.toFixed(3)], [0, 3, at1.toFixed(3), at2.toFixed(3)]);
+  // For paper it stands free, so that LibreOffice leaves it where it is; one in the middle of a side stays held.
+  const xml = strFromU8(unzipSync(await exportPptx(d.read(), { asset: async () => null, still: true }))['ppt/slides/slide1.xml']!); assert.doesNotMatch(xml, /stCxn|endCxn/); assert.match(xml, /<p:sp><p:nvSpPr>.*?<a:custGeom>.*?<a:lnTo>/s);
+  assert.deepEqual((cleanSlide({ items: [r, line('l', { from: { id: 'a', side: 0, at: 7 }, to: { id: 'a', side: 1, at: 'x' } })] }).items[1] as LineItem).from, { id: 'a', side: 0 });
 });
 test('two people move the two ends at the same time, and the line fits both', () => {
   const a = live(show([box('a', 100, 100), box('b', 600, 400), line('l', { from: { id: 'a', side: 3 }, to: { id: 'b', side: 1 } })])), other = new Y.Doc(); Y.applyUpdate(other, Y.encodeStateAsUpdate(a.doc)); const b = new Deck(other);

@@ -11,7 +11,7 @@ export { cleanGrid, type ChartGrid };
 import { cleanActing, STILL, type Acting } from './acts.ts';
 import { settle, SIDES, type Axes, type Side } from './lines.ts';
 import { BENDS, type Art } from './art.ts';
-import { SHAPES, type ShapeName, cleanFont, isAssetId, safeLink } from '@baobab/docs';
+import { cleanAt, SHAPES, type ShapeName, cleanFont, isAssetId, safeLink } from '@baobab/docs';
 
 export type Slot = 'dk1' | 'lt1' | 'dk2' | 'lt2' | 'a1' | 'a2' | 'a3' | 'a4' | 'a5' | 'a6';
 /** A colour is "#rrggbb", or the name of a colour of the theme, which then changes with the theme. */
@@ -39,7 +39,7 @@ export interface Shadow { blur: number; far: number; dir: number; color: Color; 
 export const SHADOWS = { soft: { blur: 14, far: 4, dir: 90, color: '#000000', clear: 65 }, far: { blur: 26, far: 14, dir: 90, color: '#000000', clear: 68 }, hard: { blur: 0, far: 8, dir: 45, color: '#000000', clear: 70 } } as const satisfies Record<string, Shadow>;
 export interface Words { text: Para[]; v?: 'top' | 'middle' | 'bottom'; /** The usual look of the words, where a run says nothing else. */ size?: number; color?: Color; font?: string; /** 0 takes away the boldness a theme gives. */ bold?: 0 | 1; /** Decorative lettering. */ art?: Art }
 export interface ShapeItem extends Box, Words { kind: 'shape'; shape: ShapeName; /** An outline drawn by hand, on a grid of 10000 by 10000. */ path?: string; fill?: Color; blend?: Blend; shadow?: Shadow; /** How much shows through, 0 to 100. */ clear?: number; line?: Color; lineW?: number; dash?: 1; /** The space inside the edges. */ pad?: [number, number]; /** Writes the number of the slide or the day by itself, or is the line of words at the bottom. */ auto?: 'number' | 'date' | 'footer' }
-export interface Hold { id: string; side: Side }
+export interface Hold { id: string; side: Side; /** A place of its own on the outline, from 0 to 1 around it, instead of the middle of that side. */ at?: number }
 export interface LineItem extends Box { kind: 'line'; line: Color; lineW: number; dash?: 1; start?: 1; end?: 1; /** Corners or a curve instead of a straight line. */ bend?: 'elbow' | 'curve'; axes?: Axes; /** The things it hangs on. */ from?: Hold; to?: Hold }
 /** `crop` is the part cut off at the left, top, right and bottom, from 0 to 1. Without an asset it is a place that waits for a picture. */
 export interface PictureItem extends Box { kind: 'picture'; asset: string; crop?: [number, number, number, number]; shadow?: Shadow; media?: Media; /** What is said in a video, as WebVTT. */ captions?: string }
@@ -232,7 +232,7 @@ const cleanJoins = (v: unknown, rows: number, cols: number): Join[] | undefined 
 /** The joined cell a cell is part of. */
 export const joinAt = (i: Pick<TableItem, 'joins'>, r: number, c: number): Join | undefined => i.joins?.find((j) => r >= j[0] && r <= j[2] && c >= j[1] && c <= j[3]);
 const ID = /^[\w-]{1,64}$/;
-const cleanHold = (v: unknown): Hold | undefined => { const o = obj(v), side = SIDES.find((s) => s === o.side); return typeof o.id === 'string' && ID.test(o.id) && side !== undefined ? { id: o.id, side } : undefined; };
+const cleanHold = (v: unknown): Hold | undefined => { const o = obj(v), side = SIDES.find((s) => s === o.side); return typeof o.id === 'string' && ID.test(o.id) && side !== undefined ? { id: o.id, side, ...(cleanAt(o.at) === undefined ? {} : { at: cleanAt(o.at)! }) } : undefined; };
 export function cleanRun(raw: unknown): Run {
   const r = obj(raw);
   return tidy({ text: str(r.text, 100_000), b: flag(r.b), i: flag(r.i), u: flag(r.u), s: flag(r.s), color: cleanColor(r.color), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, font: cleanFont(r.font) ?? undefined, link: safeLink(r.link) ?? undefined }) as Run;

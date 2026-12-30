@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { bookOf, cleanShape, csvWorkbook, hang, rodAt, rodEnds, partsOfText, partsOfWords, SheetError, wayAt, type Shape } from '../src/index.ts';
+import { bookOf, cleanShape, csvWorkbook, dockOn, hang, rodAt, rodEnds, partsOfText, partsOfWords, SheetError, wayAt, type Shape } from '../src/index.ts';
 import { exportXlsx, importXlsx } from '../src/xlsx/index.ts';
 
 const bare = ({ id: _i, ...x }: Shape) => x, start = () => { const b = bookOf(csvWorkbook('Maize,12\nBeans,30\n', 'x')); return { b, s: b.order[0]! }; };
@@ -105,6 +105,12 @@ test('the sides that look at each other are chosen when a line is hung on a shap
 test('a copy of the sheet and a saved workbook hang their lines on their own shapes', () => {
   const { b, s } = flow({ bend: 'elbow' }), check = (list: Shape[]) => { const l = list.find((x) => x.way)!; assert.deepEqual([l.from, l.to, l.bend], [{ id: list.find((x) => x.text === 'one')!.id, side: 3 }, { id: list.find((x) => x.text === 'two')!.id, side: 1 }, 'elbow']); return l.from!.id; };
   const t = b.sheet(b.copySheet(s))!; assert.notEqual(check(b.shapesOf(t)), check(b.shapesOf(s))); const n = bookOf(b.toWorkbook()); check(n.shapesOf(n.order[0]!)); check(n.shapesOf(n.order[1]!));
+});
+test('a line hangs on any place of the edge of a shape, also after Excel', async () => {
+  const { b, s, one, two, line, at, now } = flow(), dock = dockOn(b.shapesOf(s)[0]!, [175, 158], 8)!, up = dockOn(b.shapesOf(s)[1]!, [402, 302], 8)!; assert.deepEqual([dock.side, dock.point.map(Math.round), up.point.map(Math.round)], [2, [175, 160], [400, 300]]);
+  b.updateShape(line, { bend: 'elbow', from: { id: one, side: 2, at: dock.at }, to: { id: two, side: up.side, at: up.at } }); assert.deepEqual(at().map((p) => p.map(Math.round)), [[175, 160], [400, 300]]); b.updateShape(one, { w: 200 }); assert.deepEqual(at()[0]!.map(Math.round), [250, 160]); assert.equal(now().from!.at, dock.at);
+  const list = (await importXlsx(exportXlsx(b))).workbook.sheets[0]!.shapes!, l = list.find((x) => x.way)!; assert.deepEqual(rodEnds(l).map((p) => p.map(Math.round)), [[250, 160], [400, 300]]); assert.deepEqual([l.from!.side, l.from!.at!.toFixed(2)], [2, dock.at!.toFixed(2)]);
+  assert.doesNotMatch(strFromU8(unzipSync(exportXlsx(b, { values: true }))['xl/drawings/drawing1.xml']!), /stCxn|endCxn/); assert.equal(cleanShape({ way: 'flat', from: { id: 'a', side: 1, at: -1 } }).from!.at, undefined);
 });
 test('lines with corners and what they hang on go to Excel and back', async () => {
   const { b, s, one, two } = flow({ bend: 'elbow' }), more: [Partial<Shape>, string][] = [[{ from: { id: one, side: 2 }, to: { id: two, side: 1 }, bend: 'elbow' }, 'bentConnector2'], [{ from: { id: one, side: 2 }, to: { id: two, side: 0 }, bend: 'curve' }, 'curvedConnector3'], [{ from: { id: two, side: 0 }, to: { id: one, side: 3 }, bend: 'curve', start: 1 }, 'curvedConnector2'], [{ from: { id: two, side: 1 }, to: { id: one, side: 3 } }, 'straightConnector1'], [{ ...rodAt([300, 90], [250, 20]), bend: 'elbow', axes: 'vh' }, 'bentConnector2']];
