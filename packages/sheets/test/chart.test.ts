@@ -46,6 +46,15 @@ test('years in the first column can be names', async () => {
   const cells = Object.fromEntries([['Year', 'Rice'], [2021, 10], [2022, 20], [2023, 15]].flatMap((r, i) => r.map((v, c) => [`${'AB'[c]}${i + 1}`, { v }]))), b = bookOf({ meta: { title: 'x' }, names: {}, sheets: [{ ...emptySheet('S', 's1'), cells, charts: [chart(1, 'column', {}, 'A1:B4'), { ...chart(2, 'column', {}, 'A1:B4'), first: 'names' }] }] }), s = b.order[0]!, [one, two] = b.charts(s).map((c) => chartData(b, s, c.q!, c));
   assert.deepEqual([one!.series.map((x) => x.name), two!.series.map((x) => x.name), two!.labels], [['Year', 'Rice'], ['Rice'], ['2021', '2022', '2023']]); const back = (await importXlsx(exportXlsx(b))).workbook.sheets[0]!.charts; assert.deepEqual(back.map((c) => c.first), [undefined, 'names']);
 });
+test('single columns and points of their own colour: Excel gets them, and those of other programs come along', async () => {
+  assert.deepEqual(cleanLook({ spots: [[1, 2, '#ABCDEF'], [0, 3, '#112233'], [0, 3, '#445566'], [-1, 0, '#112233'], [0, 2000, '#112233'], [0, 1.5, '#112233'], [0, 1, 'red'], 'x'] }), { spots: [[0, 3, '#445566'], [1, 2, '#abcdef']] });
+  const all = [...(['column', 'bar', 'line', 'scatter'] as const).map((k, i) => chart(i + 1, k, { spots: [[0, 1, '#123456'], [1, 0, '#654321']] }, k === 'scatter' ? 'B1:D5' : 'A1:D5')), chart(5, 'column', { lines: [1], spots: [[1, 2, '#fedcba']], colors: [[0, '#b9c0cc']] })], file = exportXlsx(bookOf({ ...farm, sheets: [{ ...farm.sheets[0]!, charts: all }] })), back = await importXlsx(file);
+  assert.deepEqual(bare(back.workbook.sheets[0]!.charts), bare(all)); assert.deepEqual(back.warnings, []);
+  // What a kind cannot draw is not written, and one series whose columns Excel colours by itself keeps those colours.
+  const pie = strFromU8(unzipSync(exportXlsx(bookOf({ ...farm, sheets: [{ ...farm.sheets[0]!, charts: [chart(1, 'area', { spots: [[0, 1, '#123456']] })] }] })))['xl/charts/chart1.xml']!); assert.ok(!pie.includes('dPt'));
+  const { readCharts } = await import('../src/xlsx/index.ts'), { parseXml } = await import('@baobab/docs/xml'), theme = ['ffffff', '000000', 'eeeeee', '333333', '4472c4', 'ed7d31', 'a5a5a5', 'ffc000', '5b9bd5', '70ad47'], one = strFromU8(unzipSync(exportXlsx(bookOf({ ...farm, sheets: [{ ...farm.sheets[0]!, charts: [chart(1, 'column', {}, 'A1:B5')] }] })))['xl/charts/chart1.xml']!).replace('varyColors val="0"', 'varyColors val="1"');
+  assert.deepEqual(readCharts(parseXml(one.replace(/<c:ser>(.*?)<c:spPr>.*?<\/c:spPr>/s, '<c:ser>$1')), theme).made[0]!.spots, [[0, 1, '#ed7d31'], [0, 2, '#a5a5a5'], [0, 3, '#ffc000']]); assert.equal(readCharts(parseXml(one), theme).made[0]!.spots, undefined);
+});
 test('a chart with two scales becomes two charts in its place', async () => {
   const one = { ...farm, sheets: [{ ...farm.sheets[0]!, charts: [chart(1, 'column', { lines: [1], yTitle: 'Bags' })] }] }, zip = unzipSync(exportXlsx(bookOf(one))), at = 'xl/charts/chart1.xml';
   // As Excel writes it: the line has two axes of its own.
@@ -64,6 +73,6 @@ test('colours of a chart: only real ones are kept, Excel gets them, and those of
   const { readCharts } = await import('../src/xlsx/index.ts'), { parseXml } = await import('@baobab/docs/xml'), xml = strFromU8(unzipSync(file)['xl/charts/chart1.xml']!), theme = ['ffffff', '000000', 'eeeeee', '333333', '4472c4', 'ed7d31', 'a5a5a5', 'ffc000', '5b9bd5', '70ad47'];
   const parts = xml.split('<c:ser>'), dress = (n: number, how: string) => { parts[n] = parts[n]!.replace(/<c:spPr>.*?<\/c:spPr>/, how); }; dress(1, '<c:spPr><a:solidFill><a:schemeClr val="accent2"/></a:solidFill></c:spPr>'); dress(2, '<c:spPr><a:solidFill><a:schemeClr val="accent1"><a:lumMod val="50000"/></a:schemeClr></a:solidFill></c:spPr>'); dress(3, '');
   const got = readCharts(parseXml(parts.join('<c:ser>')), theme), colors = got.made[0]!.colors!; assert.equal(got.plain, false); assert.deepEqual([colors[0], colors[2]], [[0, '#ed7d31'], [2, '#a5a5a5']]); assert.match(colors[1]![1], /^#2[0-9a-f]3[0-9a-f]6[0-9a-f]$/);
-  // One column in a colour of its own, and fonts, are left out, and that is said.
-  for (const more of ['<c:dPt><c:idx val="1"/><c:spPr/></c:dPt>', '<c:txPr/>']) assert.equal(readCharts(parseXml(xml.replace('<c:invertIfNegative val="0"/>', more))).plain, true);
+  // Fonts, and columns that cannot be seen, are left out, and that is said.
+  for (const more of ['<c:dPt><c:idx val="1"/><c:spPr><a:noFill/></c:spPr></c:dPt>', '<c:txPr/>']) assert.equal(readCharts(parseXml(xml.replace('<c:invertIfNegative val="0"/>', more))).plain, true);
 });

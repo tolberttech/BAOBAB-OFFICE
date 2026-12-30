@@ -2,7 +2,8 @@
 import './look.css';
 import { useEffect, useState } from 'react';
 import { chartCan, CHART_COLORS, QUIET, type ChartData, type ChartKind, type ChartLook } from '@baobab/sheets';
-import { Button } from '../ui/kit.tsx';
+import { X } from 'lucide-react';
+import { Button, IconButton } from '../ui/kit.tsx';
 import { pieces } from './Chart.tsx';
 import { t } from '../i18n.ts';
 
@@ -20,19 +21,28 @@ export function ChartOptions({ kind, look, data, onChange }: { kind: ChartKind; 
     </div>
   );
 }
+/** What a single column gets first: the gold of the usual colours, which stands out from the others. */
+const SPOT = CHART_COLORS.light[3]!;
 /** How light a colour is, from 0 to 1. */
 const light = (c: string) => [0.2126, 0.7152, 0.0722].reduce((a, k, i) => { const v = parseInt(c.slice(1 + i * 2, 3 + i * 2), 16) / 255; return a + k * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); }, 0);
 /** The colours of the series, or of the slices of a pie, and one of them that stands out while the others are grey. */
 function Paints({ kind, look, data, onChange }: { kind: ChartKind; look: ChartLook; data: ChartData | null; onChange: (part: ChartLook) => void }) {
-  if (!data?.series.length) return null;
+  const [open, setOpen] = useState(!!(look.colors || look.spots)); if (!data?.series.length) return null;
   const own = new Map(look.colors), all = (chartCan(kind).round ? pieces(data).map((s, i) => ({ name: s.name, at: s.at, usual: CHART_COLORS.light[i]! })) : data.series.slice(0, CHART_COLORS.light.length).map((s, i) => ({ name: s.name, at: i, usual: CHART_COLORS.light[i]! }))).filter((x) => x.at >= 0);
   const put = (next: Map<number, string>) => onChange({ colors: next.size ? [...next].sort((a, b) => a[0] - b[0]) : undefined }), loud = all.filter((x) => own.get(x.at) !== QUIET), out = all.length > 1 && loud.length === 1 ? String(loud[0]!.at) : '';
+  // Single columns and points. With one series, the one that stands out is one of them.
+  const can = chartCan(kind), spots = can.spots ? (look.spots ?? []).filter(([k, i]) => all[k] && i < data.labels.length) : [], alone = can.spots && all.length === 1, called = (k: number, i: number) => (all.length > 1 ? `${all[k]!.name} – ${data.labels[i]}` : data.labels[i]!), places = can.spots ? all.flatMap((x) => data.labels.slice(0, 300).flatMap((_, i) => (data.series[x.at]!.values[i] == null ? [] : [[x.at, i] as const]))).slice(0, 600) : [];
+  const spot = (next: [number, number, string][]) => onChange({ spots: next.length ? next : undefined }), sole = alone && own.get(0) === QUIET && spots.length === 1 ? String(spots[0]![1]) : '';
+  const single = (at: string) => { const next = new Map(own), was = own.get(0), color = was && was !== QUIET ? was : sole ? spots[0]![2] : all[0]!.usual; if (at) next.set(0, QUIET); else { next.delete(0); if (color !== all[0]!.usual) next.set(0, color); } onChange({ colors: next.size ? [...next] : undefined, spots: at ? [[0, Number(at), color]] : undefined }); };
   return (
-    <details className="paints" open={own.size > 0 || undefined}><summary>{t('Colours')}</summary>
+    <details className="paints" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}><summary>{t('Colours')}</summary>
       <ul>{all.map((x) => <li key={x.at}><label><input type="color" value={own.get(x.at) ?? x.usual} onChange={(e) => put(new Map(own).set(x.at, e.target.value))} /><span>{x.name}</span></label></li>)}</ul>
       {all.length > 1 && <label className="field">{t('Let one stand out')}<select value={out} onChange={(e) => { const at = e.target.value, next = new Map([...own].filter(([, c]) => c !== QUIET)); if (at) for (const x of all) if (String(x.at) !== at) next.set(x.at, QUIET); put(next); }}><option value="">{t('None')}</option>{all.map((x) => <option key={x.at} value={x.at}>{x.name}</option>)}</select></label>}
+      {alone && places.length > 1 && <label className="field">{t('Let one stand out')}<select value={sole} onChange={(e) => single(e.target.value)}><option value="">{t('None')}</option>{places.map(([, i]) => <option key={i} value={i}>{data.labels[i]}</option>)}</select></label>}
+      {places.length > 1 && <><label className="field">{t('Give one a colour of its own')}<select value="" onChange={(e) => { const [k, i] = e.target.value.split(' ').map(Number) as [number, number]; spot([...spots, [k, i, SPOT]]); }}><option value="">{t('Choose one')}</option>{places.filter(([k, i]) => !spots.some((x) => x[0] === k && x[1] === i)).map(([k, i]) => <option key={`${k} ${i}`} value={`${k} ${i}`}>{called(k, i)}</option>)}</select></label>
+        {spots.length > 0 && <ul className="spots" aria-label={t('With a colour of their own')}>{spots.map(([k, i, c]) => <li key={`${k} ${i}`}><label><input type="color" value={c} onChange={(e) => spot(spots.map((x) => (x[0] === k && x[1] === i ? [k, i, e.target.value] : x)))} /><span>{called(k, i)}</span></label><IconButton label={t('Usual colour for {name}', { name: called(k, i) })} onClick={() => spot(spots.filter((x) => x[0] !== k || x[1] !== i))}><X /></IconButton></li>)}</ul>}</>}
       {all.some((x) => light(own.get(x.at) ?? x.usual) > 0.6) && <p className="hint">{t('A colour this light is hard to see on white.')}</p>}
-      {own.size > 0 && <Button onClick={() => onChange({ colors: undefined })}>{t('Usual colours')}</Button>}
+      {own.size + spots.length > 0 && <Button onClick={() => onChange({ colors: undefined, spots: undefined })}>{t('Usual colours')}</Button>}
     </details>
   );
 }
