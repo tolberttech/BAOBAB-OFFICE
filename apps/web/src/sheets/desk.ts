@@ -5,9 +5,10 @@
 import './signs.ts';
 import {
   lookAt, lookRuns, movedRuns, PART_KEYS, partsOfText, type Runs, tidyText, validName, type Tidy,  address, cleanScalar, cleanStyle, colName, FormulaSyntax, inside, parseRange, placesIn, quoteSheet, rangeName, readCsv, rect, SheetError, writeTsv,
-  type Book, type Edit, type Rect, type Scalar, type SheetView, type Style,
+  type Book, type Edit, type Rect, type Scalar, type Shape, type SheetView, type Style, WORDS,
   addRow, dataOf, inputOut, valueText, type Group,
 } from '@baobab/sheets';
+import type { Editor } from '@tiptap/core';
 import { t } from '../i18n.ts';
 
 export interface Spot { r: number; c: number }
@@ -42,7 +43,7 @@ export class Desk {
   readonly book: Book; sheetId: string; sel: Sel = { r: 0, c: 0, a: { r: 0, c: 0 }, e: { r: 0, c: 0 } };
   /** Areas chosen before `sel` and still chosen, with Ctrl or Shift+F8. */
   more: Sel[] = []; /** The arrow keys look for the next area. */ adding = false;
-  typing: Typing | null = null; clip: Clip | null = null; chart: string | null = null; editable: boolean;
+  /** The words of a shape while somebody writes them. */ shapeWords: Editor | null = null; typing: Typing | null = null; clip: Clip | null = null; chart: string | null = null; editable: boolean;
   /** Counts up when the screen should scroll to the end of the selection, and when a text box should put its caret right. */
   reveal = 0; caret = 0; version = 0; /** Cells show their formulas instead of the results, only on this screen. */ formulas = false;
   private listeners = new Set<() => void>(); private spots = new Map<string, Sel>(); private rows: string[] = []; private cols: string[] = []; private tabFrom: number | null = null; private stop: () => void; private say: (text: string) => void;
@@ -55,7 +56,7 @@ export class Desk {
   destroy() { this.stop(); }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   snapshot = () => this.version;
-  private tell() { this.version++; for (const f of this.listeners) f(); }
+  tell() { this.version++; for (const f of this.listeners) f(); }
 
   get s(): SheetView | undefined { return this.book.sheet(this.sheetId); }
   /** The chosen cells, grown so that no merged cell is cut. */
@@ -230,10 +231,26 @@ export class Desk {
   private get under(): Style { const y = this.typing, s = y && this.book.sheet(y.sheet); if (!y || !s) return {}; const { runs: _r, ...st } = this.book.style(s, y.r, y.c); return st; }
   private runsOf(s: SheetView, r: number, c: number, text: string): Runs | undefined { const st = this.book.style(s, r, c); return st.runs && this.book.typed(s, r, c) === text ? movedRuns(st, text, text) : undefined; }
   /** The letters chosen while typing words, whose look can be changed by itself. */
-  get letters(): { from: number; to: number; look: Style & { up?: 1 | -1 } } | null { const y = this.typing; return y && y.end !== undefined && y.end > y.caret && !y.text.startsWith('=') && y.end - y.caret <= y.text.length ? { from: y.caret, to: y.end, look: lookAt({ ...this.under, runs: y.runs }, y.text, y.caret, y.end) } : null; }
+  get letters(): { from: number; to: number; look: Style & { up?: 1 | -1 } } | null { const x = this.form; if (x) return { from: 0, to: 0, look: this.formLook(x) }; const y = this.typing; return y && y.end !== undefined && y.end > y.caret && !y.text.startsWith('=') && y.end - y.caret <= y.text.length ? { from: y.caret, to: y.end, look: lookAt({ ...this.under, runs: y.runs }, y.text, y.caret, y.end) } : null; }
   /** What is being typed, cut into the parts that look different. */
   get typedParts() { const y = this.typing; return y?.runs ? partsOfText({ runs: y.runs }, y.text) : null; }
+  /** The chosen shape, unless it is a line. What the toolbar does is for its words then. */
+  get form(): Shape | null { const x = this.chart && this.s ? this.book.shapesOf(this.s).find((y) => y.id === this.chart) : null; return x && !x.way ? x : null; }
+  private ownLook(x: Shape): Style { return { b: x.b, i: x.i, color: x.color ?? WORDS.color, size: x.size ?? WORDS.size, font: x.font ?? WORDS.font }; }
+  private formLook(x: Shape): Style {
+    const own = this.ownLook(x), rest: Style = { h: x.align ?? 'left', v: x.v === 'middle' ? 'middle' : x.v === 'bottom' ? 'bottom' : 'top', fill: x.fill }, e = this.shapeWords;
+    if (e && !e.isDestroyed) { const a = e.getAttributes('look'), has = (k: string) => (e.isActive(k) ? 1 : undefined); return { ...rest, b: has('bold'), i: has('italic'), u: has('underline'), s: has('strike'), color: a.color ?? own.color, size: a.size ?? own.size, font: a.font ?? own.font }; }
+    const { up: _u, runs: _r, ...look } = lookAt({ ...own, runs: x.runs }, x.text, 0, x.text.length); return { ...look, ...rest };
+  }
+  /** What the toolbar says for a cell, said to a shape. While its words are written, looks are for the chosen ones, or for what comes next. */
+  private formatForm(x: Shape, part: Record<string, unknown>) {
+    const e = this.shapeWords, { b, i, u, s, color, size, font, h, v, fill, ...other } = part as Style & Record<string, unknown>, set: Partial<Omit<Shape, 'id'>> = {}; if (Object.keys(other).length) this.say(t('This is for cells. Click a cell first.'));
+    if (e && !e.isDestroyed) { const c = e.chain().focus(); for (const [k, name] of [['b', 'bold'], ['i', 'italic'], ['u', 'underline'], ['s', 'strike']] as const) if (k in part) { if (part[k]) c.setMark(name); else c.unsetMark(name); } if ('color' in part || 'size' in part || 'font' in part) c.setMark('look', Object.fromEntries(['color', 'size', 'font'].filter((k) => k in part).map((k) => [k, part[k] ?? null]))); c.run(); }
+    else { if ('b' in part) set.b = b ? 1 : undefined; if ('i' in part) set.i = i ? 1 : undefined; if ('color' in part) set.color = color; if ('size' in part) set.size = size; if ('font' in part) set.font = font; if ('u' in part || 's' in part) set.runs = x.cell ? undefined : lookRuns({ ...this.ownLook(x), runs: x.runs }, x.text, 0, x.text.length, { ...('u' in part ? { u: u ? 1 : 0 } : {}), ...('s' in part ? { s: s ? 1 : 0 } : {}) }); }
+    if ('h' in part) set.align = h === 'center' || h === 'right' ? h : undefined; if ('v' in part) set.v = v === 'middle' || v === 'bottom' ? v : undefined; if ('fill' in part) set.fill = fill; if (Object.keys(set).length) this.run(() => this.book.updateShape(x.id, set)); this.tell();
+  }
   private formatLetters(part: Record<string, unknown>): boolean {
+    const x = this.form; if (x) { this.formatForm(x, part); return true; }
     const l = this.letters, y = this.typing; if (!l || !y || !Object.keys(part).every((k) => (PART_KEYS as readonly string[]).includes(k))) return false;
     this.typing = { ...y, quick: false, runs: lookRuns({ ...this.under, runs: y.runs }, y.text, l.from, l.to, part) }; this.caret++; this.tell(); return true;
   }

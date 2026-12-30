@@ -22,7 +22,7 @@ import { makePivot, pivotHere, PivotPanel, showBehind } from './Pivot.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { SlicerView } from './Slicers.tsx';
 import { TimelineView } from './Timeline.tsx';
-import { putShape, shapeName, ShapePanel, ShapeView, wordsOf } from './Shapes.tsx';
+import { fetchWords, putShape, shapeName, ShapePanel, ShapeView, wordsOf } from './Shapes.tsx';
 import { choosePicture, pictureBytes, PicturePanel, PictureView, putPicture } from './Pictures.tsx';
 import { TableDialog, TablePanel } from './Tables.tsx';
 import { AheadDialog, DuplicatesDialog, EntryDialog, LinkDialog, LockDialog, SeekDialog, SparkDialog, SplitDialog, TextsDialog, type Tool } from './Tools.tsx';
@@ -113,7 +113,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       setTimeout(() => { if (near()) return; const id = desk.chart, on = desk.s, x = on && [...book.charts(on), ...book.picturesOf(on), ...book.shapesOf(on), ...book.slicersOf(on)].find((o) => o.id === id); if (!x) return; document.querySelector('.sheet-area .grid')?.scrollTo(Math.max(0, x.x - 20) * zoom, Math.max(0, x.y - 20) * zoom); setTimeout(near, 80); }, 60);
   };
   const picture = async (blob?: Blob) => { const id = blob ? await putPicture(desk, file, blob) : await choosePicture(desk, file); if (id) { setPanel('picture'); reveal(); } };
-  const [wordsIn, setWordsOf] = useState<string | null>(null);
+  const [wordsIn, setWordsOf] = useState<string | null>(null); useEffect(() => { const timer = setTimeout(() => void fetchWords().catch(() => {}), 1500); return () => clearTimeout(timer); }, []);
   const comment = () => { setWriting(true); setPanel('notes'); };
   const pivot = () => { if (!pivotHere(desk) && !desk.alone()) return; if (pivotHere(desk) || makePivot(desk)) setPanel('pivot'); };
   const key = (e: KeyboardEvent) => {

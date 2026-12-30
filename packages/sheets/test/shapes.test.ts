@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { bookOf, cleanShape, csvWorkbook, SheetError, wayAt, type Shape } from '../src/index.ts';
+import { bookOf, cleanShape, csvWorkbook, partsOfText, partsOfWords, SheetError, wayAt, type Shape } from '../src/index.ts';
 import { exportXlsx, importXlsx } from '../src/xlsx/index.ts';
 
 const bare = ({ id: _i, ...x }: Shape) => x, start = () => { const b = bookOf(csvWorkbook('Maize,12\nBeans,30\n', 'x')); return { b, s: b.order[0]! }; };
@@ -65,4 +65,17 @@ test('a group from Excel comes apart, and every part stands where it was: moved,
   const back = (await open(' flipH="1"', rod(box(1000, 1050, 200, 0)))).shapes[0]!; assert.deepEqual([back.way, back.start, back.end], ['flat', 1, undefined]);
   // A group inside of the group, which fills its right half.
   const inner = `<xdr:grpSp><xdr:grpSpPr><a:xfrm><a:off x="${1100 * E}" y="${1000 * E}"/><a:ext cx="${100 * E}" cy="${100 * E}"/><a:chOff x="0" y="0"/><a:chExt cx="${10 * E}" cy="${10 * E}"/></a:xfrm></xdr:grpSpPr>${sp(box(5, 5, 5, 5), 'deep')}</xdr:grpSp>`; assert.deepEqual((await open('', left + inner)).shapes.map(place), [[100, 100, 100, 200, 0], [400, 200, 100, 100, 0]]);
+});
+test('single words in a shape look different, stay so when the text changes, and go to Excel and back', async () => {
+  const { b, s } = start(), w = (text: string, look: object = {}) => ({ text, look: { b: 0, i: 0, u: 0, s: 0, ...look } as never }), nl = { text: '\n', look: null };
+  // What all letters have is the look of the shape.
+  const all = partsOfWords([w('Best '), w('month', { b: 1, color: '#cc0000', size: 20 }), nl, w('so far', { u: 1 })], {}), id = b.addShape(s, { ...BOX, size: undefined, b: undefined, color: undefined, text: 'Best month\nso far', ...all } as never), now = () => b.shapesOf(s).find((x) => x.id === id)!, parts = () => partsOfText(now(), now().text)?.map((p) => [p.text, p.look]);
+  assert.deepEqual(parts(), [['Best ', {}], ['month', { b: 1, color: '#cc0000', size: 20 }], ['\n', {}], ['so far', { u: 1 }]]); assert.deepEqual([now().b, now().size], [undefined, undefined]);
+  assert.deepEqual(partsOfWords([w('a', { b: 1, size: 20 }), nl, w('b', { b: 1, size: 20, i: 1 })], { size: 14 }), { b: 1, i: undefined, color: undefined, size: 20, font: undefined, runs: partsOfWords([w('a'), nl, w('b', { i: 1 })], {}).runs });
+  const back = async () => { const r = await importXlsx(exportXlsx(b)); assert.deepEqual(r.warnings, []); const x = r.workbook.sheets[0]!.shapes![0]!; return [x.text, partsOfText(x, x.text)?.map((p) => [p.text, p.look])]; };
+  assert.deepEqual(await back(), ['Best month\nso far', parts()]);
+  // Another text around them, then a colour for all.
+  b.updateShape(id, { text: 'The best month\nso far' }); assert.ok(parts()!.some(([text, look]) => text === 'month' && (look as { b?: 1 }).b)); b.updateShape(id, { color: '#1d7a46' }); assert.deepEqual(parts()!.find(([text]) => text === 'month'), ['month', { b: 1, size: 20 }]); assert.deepEqual((await back())[1], parts());
+  b.updateShape(id, b.sayingIn(s, '=B2')); assert.equal(now().runs, undefined);
+  assert.equal(cleanShape({ ...BOX, runs: { of: 'x', at: 'evil' } }).runs, undefined);
 });

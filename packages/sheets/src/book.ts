@@ -5,7 +5,7 @@
  * columns as lists of permanent ids, and its cells under "row:column" ids, so that people who changed the same sheet without a
  * connection do not push each other's work into the wrong cells.
  */
-import { movedRuns, without, type Runs } from './runs.ts';
+import { movedRuns, without, WORDS, type Runs } from './runs.ts';
 import { isAssetId, pictureAttrs, type PictureLook } from '@baobab/docs';
 import * as Y from 'yjs';
 import { Calculator, isFormula, SheetData, type Raw, type StoredFormula } from './calc.ts';
@@ -735,7 +735,10 @@ export class Book {
   sayingIn(s: SheetView, typed: string): Pick<Shape, 'text' | 'cell'> { const at = typed.trim().startsWith('=') ? this.cellOf(s, typed.trim().slice(1)) : null; return at && at.r < at.sheet.rows.length && at.c < at.sheet.cols.length ? { text: '', cell: `${at.sheet === s ? '' : `${quoteSheet(at.sheet.name)}!`}${address(at.r, at.c)}` } : { text: typed, cell: undefined }; }
   private kept(s: SheetView, x: object) { const { cell, ...rest } = cleanShape(x); return { ...rest, ...(cell ? { cell: this.formula(s, cell).f } : {}) }; }
   addShape(s: SheetView, x: Omit<Shape, 'id'>): string { this.allow(s); const id = newId(), z = Math.max(0, ...[...this.shapes.values()].map((o) => Number(o?.z) || 0)) + 1, made = this.kept(s, x); this.change(() => this.shapes.set(id, { ...made, sheet: s.id, z })); return id; }
-  updateShape(id: string, part: Partial<Omit<Shape, 'id'>>) { const old = this.shapes.get(id), s = old && this.sheet(old.sheet); if (!old || !s) return; this.allow(s); const now = this.shapesOf(s).find((x) => x.id === id)!, made = this.kept(s, { ...now, ...part }); this.change(() => this.shapes.set(id, { ...made, sheet: old.sheet, z: old.z })); }
+  updateShape(id: string, part: Partial<Omit<Shape, 'id'>>) { const old = this.shapes.get(id), s = old && this.sheet(old.sheet); if (!old || !s) return; this.allow(s); const now = this.shapesOf(s).find((x) => x.id === id)!;
+    // Single words keep their look when the text changes around them, and give way when the whole shape gets one.
+    if (now.runs && !('runs' in part)) { const { color, size, font, b, i } = { ...WORDS, ...now }; part = { ...part, runs: without(part.text === undefined ? now.runs : movedRuns({ color, size, font, b, i, runs: now.runs }, now.text, part.text), Object.keys(part)) }; }
+    const made = this.kept(s, { ...now, ...part }); this.change(() => this.shapes.set(id, { ...made, sheet: old.sheet, z: old.z })); }
   removeShape(id: string) { const s = this.sheet(this.shapes.get(id)?.sheet); if (s) this.allow(s); this.change(() => this.shapes.delete(id)); }
   // Filter buttons
   slicersOf(s: SheetView): Slicer[] {

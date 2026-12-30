@@ -15,4 +15,4 @@ export { inputIn, inputOut, limitOut, numberSigns, said, setWriting, writing, ty
 export { csvWorkbook, readCsv, writeCsv, writeTsv } from './csv.ts';
 export { cleanTexts, formatted, TEXTS, writingAs, type Texts } from './texts.ts';
 export { typedText } from './text.ts';
-export { lookAt, lookRuns, movedRuns, PART_KEYS, partsOfText, type PartLook, type Runs } from './runs.ts';
+export { lookAt, lookRuns, movedRuns, PART_KEYS, partsOfText, partsOfWords, WORDS, type PartLook, type Runs } from './runs.ts';

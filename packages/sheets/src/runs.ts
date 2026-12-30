@@ -66,6 +66,15 @@ export function without(runs: Runs | undefined, keys: string[]): Runs | undefine
 export function runsFrom(parts: { text: string; look: PartLook | null }[], own: Style): Runs | undefined {
   const text = parts.map((p) => p.text).join(''); return gather(text, parts.flatMap(({ text: x, look }) => { const l = look && { b: 0, i: 0, u: 0, s: 0, ...(own.color ? { color: '#000000' } : {}), ...look } as PartLook; return Array<PartLook>(x.length).fill(l ?? {}); }), own);
 }
+/** The words of a shape: what all letters have is the look of the shape, the rest belongs to single parts. */
+export function partsOfWords(parts: { text: string; look: PartLook | null }[], was: { b?: 1; i?: 1; color?: string; size?: number; font?: string }): { b?: 1 | undefined; i?: 1 | undefined; color?: string | undefined; size?: number | undefined; font?: string | undefined; runs: Runs | undefined } {
+  const own = { b: was.b, i: was.i, color: was.color ?? WORDS.color, size: was.size ?? WORDS.size, font: was.font ?? WORDS.font }, full = parts.map(({ text, look }) => ({ text, look: look && { ...look, b: look.b ?? 0, i: look.i ?? 0, color: look.color ?? own.color, size: look.size ?? own.size, font: look.font ?? own.font } as PartLook })), said = full.filter((p) => p.look && p.text);
+  if (said.length) for (const k of ['b', 'i', 'color', 'size', 'font'] as const) { const v = said[0]!.look![k]; if (said.every((p) => p.look![k] === v)) Object.assign(own, { [k]: v || undefined }); }
+  const plain = <K extends 'color' | 'size' | 'font'>(k: K) => (own[k] === WORDS[k] ? undefined : own[k]);
+  return { b: own.b, i: own.i, color: was.color === own.color ? was.color : plain('color'), size: plain('size'), font: plain('font'), runs: runsFrom(full, own) };
+}
+/** How words in a shape look when nobody said otherwise. */
+export const WORDS = { color: '#1a202c', size: 11, font: 'Calibri' };
 /** Texts put one after the other, with a sign between them. */
 export function chained(list: { text: string; runs: Runs | undefined }[], between: string): Runs | undefined {
   let from = 0; const at: Runs['at'] = [], text = list.map((x) => x.text).join(between);
