@@ -22,7 +22,8 @@ import { makePivot, pivotHere, PivotPanel, showBehind } from './Pivot.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { SlicerView } from './Slicers.tsx';
 import { TimelineView } from './Timeline.tsx';
-import { fetchWords, putShape, shapeName, ShapePanel, ShapeView, wordsOf } from './Shapes.tsx';
+import { fetchWords, isRod, putShape, ShapePanel, ShapeView } from './Shapes.tsx';
+import { OnSheet, overlaps, scaled, ShapeLayer } from './OnSheet.tsx';
 import { choosePicture, pictureBytes, PicturePanel, PictureView, putPicture } from './Pictures.tsx';
 import { TableDialog, TablePanel } from './Tables.tsx';
 import { AheadDialog, DuplicatesDialog, EntryDialog, LinkDialog, LockDialog, SeekDialog, SparkDialog, SplitDialog, TextsDialog, type Tool } from './Tools.tsx';
@@ -195,7 +196,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   const over = (p: Pane) => <>
     {book.charts(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={t('Change the chart {name}', { name: c.title || t(KIND_NAMES[c.kind]) })} least={[160, 120]} zoom={zoom} onOpen={() => setPanel('chart')} onChange={(x) => book.updateChart(s, c.id, x)} onFocusBack={back}>{(w, h) => <ChartView book={book} on={c.on} q={c.q} chart={c} w={w} h={h} />}</OnSheet>)}
     {book.picturesOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={c.alt ? t('Change the picture {name}', { name: c.alt }) : t('Change the picture')} ratio zoom={zoom} onOpen={() => setPanel('picture')} onChange={(x) => book.updatePicture(c.id, x)} onFocusBack={back}>{() => <PictureView file={file} p={c} />}</OnSheet>)}
-    {book.shapesOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} name={t('Change the shape {name}', { name: wordsOf(desk, s, c).slice(0, 60) || shapeName(c) })} bare zoom={zoom} onOpen={() => { setPanel('shape'); }} turn={c.turn} least={c.way ? [8, 8] : undefined} onTwice={() => { if (c.way) setPanel('shape'); else if (editable && desk.run(() => book.allow(s))) setWordsOf(c.id); }} onChange={(x) => book.updateShape(c.id, c.way && (x.w || x.h) ? { ...x, way: wayAt(c.way, x.w ?? c.w, x.h ?? c.h) } : x)} onFocusBack={() => { if (wordsIn !== c.id) back(); }}>{(w, h) => <ShapeView desk={desk} s={s} x={c} flat w={w} h={h} writing={wordsIn === c.id} onDone={() => { setWordsOf(null); back(); }} />}</OnSheet>)}
+    <ShapeLayer desk={desk} s={s} p={p} zoom={zoom} writing={wordsIn} onWrite={setWordsOf} onPanel={() => setPanel('shape')} onFocusBack={back} />
     {book.slicersOf(s).filter((c) => overlaps(s, p, c)).map((c) => <OnSheet key={c.id} desk={desk} item={c} least={isTimeline(c) ? [220, 130] : [120, 80]} zoom={zoom} onChange={(x) => book.updateSlicer(c.id, x)} onFocusBack={back}>{() => (isTimeline(c) ? <TimelineView desk={desk} x={c} /> : <SlicerView desk={desk} s={s} x={c} />)}</OnSheet>)}
     {y && y.where === 'cell' && y.sheet === s.id && inside(p, y.r, y.c) && <TextBox desk={desk} where="cell" style={editorBox(desk, s, y.r, y.c, p)} />}
   </>;
@@ -204,7 +205,7 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
       <FileBar session={session} state={state} user={user} usual="Untitled spreadsheet" making={making} downloads={<>
         <MenuItem icon={<FileSpreadsheet />} onClick={makeXlsx}>{t('Excel spreadsheet (.xlsx)')}</MenuItem><MenuItem icon={<Download />} onClick={makePdf}>{t('PDF')}</MenuItem><MenuItem icon={<FileText />} onClick={makeCsv}>{t('This sheet as text (.csv)')}</MenuItem><MenuItem icon={<Printer />} onClick={() => print()} hint="Ctrl P">{t('Print this sheet')}</MenuItem>
         {info?.original && <MenuItem icon={<FileText />} onClick={() => saveOriginal(file, info)}>{t('The file it was imported from')}</MenuItem>}</>} />
-      {editable ? <Toolbar desk={desk} onShape={(n, box) => { const id = putShape(desk, n, box); if (id) { if (n === 'line' || n === 'arrow') { setPanel('shape'); back(); } else setTimeout(() => setWordsOf(id)); reveal(); } }} onPicture={() => void picture()} onChart={addChart} onTable={() => (book.tableAt(s, sel.r, sel.c) ? setPanel('table') : desk.alone() && setDialog('table'))} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={(x) => { if (['entry', 'link', 'lock'].includes(x) || desk.alone()) setDialog(x); }} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
+      {editable ? <Toolbar desk={desk} onShape={(n, box) => { const id = putShape(desk, n, box); if (id) { if (isRod(n)) { setPanel('shape'); back(); } else setTimeout(() => setWordsOf(id)); reveal(); } }} onPicture={() => void picture()} onChart={addChart} onTable={() => (book.tableAt(s, sel.r, sel.c) ? setPanel('table') : desk.alone() && setDialog('table'))} onPivot={pivot} onComment={comment} onNames={() => setPanel('names')} onRules={() => setPanel('rules')} onTool={(x) => { if (['entry', 'link', 'lock'].includes(x) || desk.alone()) setDialog(x); }} onFind={() => setFind(true)} cells={cells} /> : <ReadingNotice info={info} />}
       <ImportNotes file={file} /><Incoming file={file} book={book} s={s} editable={editable} connected={state.connected} />
       <div className="formula-bar"><NameBox desk={desk} onDone={back} /><SquareFunction aria-hidden="true" /><TextBox desk={desk} where="bar" shown={book.inputSaid(s, sel.r, sel.c)} /></div>
       <div className="desk">
@@ -234,44 +235,14 @@ function Workspace({ desk, session, state, user }: { desk: Desk; session: DocSes
   );
 }
 
-const overlaps = (s: SheetView, p: Pane, c: { x: number; y: number; w: number; h: number }) => { const x = p.dx + p.x, y = p.dy + p.y; return c.x < x + p.w && c.x + c.w > x && c.y < y + p.h && c.y + c.h > y && s.rows.length > 0; };
 /** The text box grows with its text, over the cells beside and below. */
 function editorBox(desk: Desk, s: SheetView, r: number, c: number, p: Pane): CSSProperties {
   const m = desk.book.mergeAt(s, r, c), b = box(s, m ?? { r1: r, r2: r, c1: c, c2: c }) as { left: number; top: number; width: number; height: number }, st = desk.book.style(s, r, c);
   return { left: b.left, top: b.top, minWidth: b.width + 1, minHeight: b.height + 1, maxWidth: Math.max(b.width + 1, Math.min(640, p.dx + p.x + p.w - b.left)), maxHeight: Math.max(b.height + 1, p.dy + p.y + p.h - b.top), fontSize: `${st.size ?? 11}pt`, fontWeight: st.b ? 700 : 400 };
 }
 
-interface Box { x: number; y: number; w: number; h: number }
 /** Another size for a shape or a line. */
 const resized = (x: Shape, w: number, h: number) => ({ w, h, ...(x.way ? { way: wayAt(x.way, w, h) } : {}) });
-/** Another size for a picture, which keeps its shape. */
-const scaled = (b: Box, w: number) => { const f = Math.max(16 / Math.min(b.w, b.h), Math.min(4000 / Math.max(b.w, b.h), w / b.w)); return { w: Math.round(b.w * f), h: Math.round(b.h * f) }; };
-/** A chart or a picture over the cells, which can be moved and made larger. */
-/** The box after the grip of a turned shape was pulled: the corner across from it stays where it is. */
-function pulled(c: Box, turn: number, dx: number, dy: number, least: [number, number]): Partial<Box> {
-  const a = (turn * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a), w = Math.max(least[0], Math.round(c.w + dx * cos + dy * sin)), h = Math.max(least[1], Math.round(c.h - dx * sin + dy * cos)); if (!turn) return { w, h };
-  const p = (w - c.w) / 2, q = (h - c.h) / 2; return { w, h, x: Math.max(0, Math.round(c.x + p * cos - q * sin - p)), y: Math.max(0, Math.round(c.y + p * sin + q * cos - q)) };
-}
-function OnSheet({ desk, turn = 0, item: c, name, ratio, bare, onTwice, least = [16, 16], zoom, onOpen, onChange, onFocusBack, children }: { desk: Desk; /** Degrees. */ turn?: number; item: Box & { id: string }; name?: string; ratio?: boolean; bare?: boolean; onTwice?: () => void; least?: [number, number]; zoom: number; onOpen?: () => void; onChange: (x: Partial<Box>) => void; onFocusBack: () => void; children: (w: number, h: number) => ReactNode }) {
-  const [live, setLive] = useState<Partial<Record<'x' | 'y' | 'w' | 'h', number>> | null>(null), on = desk.chart === c.id, at = { x: c.x, y: c.y, w: c.w, h: c.h, ...live };
-  const drag = (e: React.PointerEvent, size: boolean) => {
-    if (e.button !== 0) return;
-    e.stopPropagation(); if (desk.typing && !desk.finish()) return;
-    desk.pickChart(c.id); if (!desk.editable) return;
-    const from = { x: e.clientX, y: e.clientY }; let next: Partial<Record<'x' | 'y' | 'w' | 'h', number>> | null = null;
-    const go = (m: globalThis.PointerEvent) => { if (m.pointerId !== e.pointerId) return; const dx = (m.clientX - from.x) / zoom, dy = (m.clientY - from.y) / zoom; if (!next && Math.abs(dx) + Math.abs(dy) < 4) return; next = size ? (ratio ? scaled(c, Math.max(c.w + dx, ((c.h + dy) * c.w) / c.h)) : pulled(c, turn, dx, dy, least)) : { x: Math.max(0, Math.round(c.x + dx)), y: Math.max(0, Math.round(c.y + dy)) }; setLive(next); };
-    const end = (m: globalThis.PointerEvent) => { if (m.pointerId !== e.pointerId) return; removeEventListener('pointermove', go); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); setLive(null); if (next && m.type === 'pointerup') desk.run(() => onChange(next!)); onFocusBack(); };
-    addEventListener('pointermove', go); addEventListener('pointerup', end); addEventListener('pointercancel', end);
-  };
-  return (
-    <div data-own className={`on-sheet${on ? ' on' : ''}${ratio || bare ? ' bare' : ''}`} style={{ left: at.x, top: at.y, width: at.w, height: at.h, transform: turn ? `rotate(${turn}deg)` : undefined }} onPointerDown={(e) => drag(e, false)} onDoubleClick={onTwice ?? onOpen}>
-      {children(at.w, at.h)}
-      {onOpen && <button type="button" className="chart-open" onPointerDown={(e) => e.stopPropagation()} onClick={() => { desk.pickChart(c.id); onOpen(); }} aria-label={name}><Pencil /></button>}
-      {on && desk.editable && <span className="grip" style={{ left: at.w, top: at.h }} onPointerDown={(e) => drag(e, true)} />}
-    </div>
-  );
-}
-
 function useOthers(session: DocSession, desk: Desk, version: number): (Mark & { sheet: string })[] {
   const [, again] = useState(0);
   useEffect(() => { const f = () => again((n) => n + 1); session.awareness.on('change', f); return () => session.awareness.off('change', f); }, [session]);

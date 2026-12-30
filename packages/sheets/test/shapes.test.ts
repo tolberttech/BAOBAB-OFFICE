@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { bookOf, cleanShape, csvWorkbook, partsOfText, partsOfWords, SheetError, wayAt, type Shape } from '../src/index.ts';
+import { bookOf, cleanShape, csvWorkbook, hang, rodAt, rodEnds, partsOfText, partsOfWords, SheetError, wayAt, type Shape } from '../src/index.ts';
 import { exportXlsx, importXlsx } from '../src/xlsx/index.ts';
 
 const bare = ({ id: _i, ...x }: Shape) => x, start = () => { const b = bookOf(csvWorkbook('Maize,12\nBeans,30\n', 'x')); return { b, s: b.order[0]! }; };
@@ -78,4 +78,40 @@ test('single words in a shape look different, stay so when the text changes, and
   b.updateShape(id, { text: 'The best month\nso far' }); assert.ok(parts()!.some(([text, look]) => text === 'month' && (look as { b?: 1 }).b)); b.updateShape(id, { color: '#1d7a46' }); assert.deepEqual(parts()!.find(([text]) => text === 'month'), ['month', { b: 1, size: 20 }]); assert.deepEqual((await back())[1], parts());
   b.updateShape(id, b.sayingIn(s, '=B2')); assert.equal(now().runs, undefined);
   assert.equal(cleanShape({ ...BOX, runs: { of: 'x', at: 'evil' } }).runs, undefined);
+});
+const LINK = { shape: 'rect' as const, text: '', line: '#1b63d1', lineW: 2, end: 1 as const };
+/** Two boxes with a line from the right of the first to the left of the second. */
+const flow = (more: Partial<Shape> = {}) => { const { b, s } = start(), one = b.addShape(s, { ...BOX, x: 100, y: 100, w: 100, h: 60, text: 'one' }), two = b.addShape(s, { ...BOX, x: 400, y: 300, w: 100, h: 60, text: 'two' }), line = b.addShape(s, { ...LINK, ...rodAt([0, 0], [50, 50]), from: { id: one, side: 3 }, to: { id: two, side: 1 }, ...more }), at = () => rodEnds(b.shapesOf(s).find((x) => x.id === line)!); return { b, s, one, two, line, at, now: () => b.shapesOf(s).find((x) => x.id === line)! }; };
+test('a line hangs on shapes and follows them, whichever way it has to go', () => {
+  const { b, s, one, two, line, at, now } = flow(); assert.deepEqual(at(), [[200, 130], [400, 330]]);
+  b.updateShape(two, { x: 0, y: 0 }); assert.deepEqual(at(), [[200, 130], [0, 30]]); assert.deepEqual([now().way, now().back], ['down', 1]);
+  b.updateShape(two, { x: 400, y: 100 }); assert.deepEqual([at(), now().way, now().h, now().back], [[[200, 130], [400, 130]], 'flat', 16, undefined]);
+  // A turned shape takes its sides along.
+  b.updateShape(one, { turn: 90 }); assert.deepEqual(at()[0], [150, 180]); b.updateShape(one, { turn: undefined });
+  // Its look can change without letting go; moved by itself it lets go.
+  b.updateShape(line, { dash: 'dash' }); assert.equal(now().from?.id, one); const was = at(); b.updateShape(line, { x: now().x, y: now().y + 50 }); assert.deepEqual([now().from, now().to, at()], [undefined, undefined, was.map(([x, y]) => [x, y + 50])]); b.undo.undo(); assert.equal(now().from?.id, one);
+  // Without its shape the line stays, and only that end is free.
+  b.updateShape(one, { x: 120 }); b.removeShape(one); assert.deepEqual([now().from, now().to?.id, at()], [undefined, two, [[220, 130], [400, 130]]]);
+  b.updateShape(two, { y: 200 }); assert.deepEqual(at(), [[220, 130], [400, 230]]);
+  // New rows above move the shape and the free end; new rows between move only what is below.
+  const h = s.tops[1]!; b.insert(s, 'rows', 0, 1); assert.deepEqual(at(), [[220, 130 + h], [400, 230 + h]]); const row = s.tops.findIndex((y) => y > 130 + h); b.insert(s, 'rows', row, 1); assert.deepEqual(at(), [[220, 130 + h], [400, 230 + 2 * h]]);
+});
+test('the sides that look at each other are chosen when a line is hung on a shape', () => {
+  const { b, s, one, two, line, now } = flow({ from: undefined, to: undefined }), put = (key: 'from' | 'to', id: string | null) => b.updateShape(line, hang(b.shapesOf(s), now(), key, id));
+  put('from', one); assert.deepEqual(now().from, { id: one, side: 1 }); put('to', two); assert.deepEqual([now().from, now().to], [{ id: one, side: 3 }, { id: two, side: 1 }]);
+  b.updateShape(two, { x: 100, y: 500 }); put('to', two); assert.deepEqual([now().from!.side, now().to!.side], [2, 0]); put('from', null); assert.deepEqual([now().from, now().to?.id, rodEnds(now())[0]], [undefined, two, [150, 160]]);
+  assert.deepEqual([cleanShape({ way: 'flat', from: { id: 'a', side: 9 }, to: { id: 7, side: 1 }, bend: 'x', axes: 'hh' })].map((x) => [x.from, x.to, x.bend, x.axes])[0], [undefined, undefined, undefined, undefined]); assert.equal(cleanShape({ shape: 'star', from: { id: 'a', side: 1 }, bend: 'curve' }).from, undefined);
+});
+test('a copy of the sheet and a saved workbook hang their lines on their own shapes', () => {
+  const { b, s } = flow({ bend: 'elbow' }), check = (list: Shape[]) => { const l = list.find((x) => x.way)!; assert.deepEqual([l.from, l.to, l.bend], [{ id: list.find((x) => x.text === 'one')!.id, side: 3 }, { id: list.find((x) => x.text === 'two')!.id, side: 1 }, 'elbow']); return l.from!.id; };
+  const t = b.sheet(b.copySheet(s))!; assert.notEqual(check(b.shapesOf(t)), check(b.shapesOf(s))); const n = bookOf(b.toWorkbook()); check(n.shapesOf(n.order[0]!)); check(n.shapesOf(n.order[1]!));
+});
+test('lines with corners and what they hang on go to Excel and back', async () => {
+  const { b, s, one, two } = flow({ bend: 'elbow' }), more: [Partial<Shape>, string][] = [[{ from: { id: one, side: 2 }, to: { id: two, side: 1 }, bend: 'elbow' }, 'bentConnector2'], [{ from: { id: one, side: 2 }, to: { id: two, side: 0 }, bend: 'curve' }, 'curvedConnector3'], [{ from: { id: two, side: 0 }, to: { id: one, side: 3 }, bend: 'curve', start: 1 }, 'curvedConnector2'], [{ from: { id: two, side: 1 }, to: { id: one, side: 3 } }, 'straightConnector1'], [{ ...rodAt([300, 90], [250, 20]), bend: 'elbow', axes: 'vh' }, 'bentConnector2']];
+  b.updateShape(two, { shape: 'ellipse' }); for (const [x] of more) b.addShape(s, { ...LINK, ...rodAt([0, 0], [50, 50]), ...x });
+  const file = exportXlsx(b), xml = strFromU8(unzipSync(file)['xl/drawings/drawing1.xml']!); assert.deepEqual([...xml.matchAll(/<xdr:cxnSp.*?prst="(\w+)"/g)].map((m) => m[1]), ['bentConnector3', ...more.map((m) => m[1])]); assert.match(xml, /<a:stCxn id="2" idx="3"\/><a:endCxn id="3" idx="2"\/>/);
+  const back = await importXlsx(file); assert.deepEqual(back.warnings, []); const n = bookOf(back.workbook), was = b.shapesOf(s), got = n.shapesOf(n.order[0]!); assert.equal(got.length, was.length);
+  const say = (list: Shape[]) => list.filter((x) => x.way).map((x) => ({ from: x.from && [list.findIndex((y) => y.id === x.from!.id), x.from.side], to: x.to && [list.findIndex((y) => y.id === x.to!.id), x.to.side], bend: x.bend, tips: [x.start, x.end], ends: rodEnds(x).map((p) => p.map(Math.round)), axes: x.from ? '' : x.axes })); assert.deepEqual(say(got), say(was));
+  // One with more corners becomes simpler, and the person is told. A place on a shape that Baobab does not have becomes the nearest side.
+  const zip = unzipSync(file); zip['xl/drawings/drawing1.xml'] = strToU8(xml.replace('bentConnector3', 'bentConnector5').replace('<a:endCxn id="3" idx="2"/>', '<a:endCxn id="3" idx="3"/>')); const odd = await importXlsx(zipSync(zip)), list = odd.workbook.sheets[0]!.shapes!; assert.deepEqual(odd.warnings.map((w) => w.code), ['shapes']); assert.deepEqual([list[2]!.bend, list[2]!.to], ['elbow', { id: list[1]!.id, side: 1 }]);
 });

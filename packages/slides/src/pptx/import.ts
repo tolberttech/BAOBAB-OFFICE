@@ -3,7 +3,7 @@ import { leftLine, lineAbove, lineBefore, skinOf } from '../skins.ts';
 import { bendFrom, type Art } from '../art.ts';
 import { ends, holds, lineOf, sidePoint, SIDES } from '../lines.ts';
 import { strFromU8, unzipSync } from 'fflate';
-import { imageType, mediaType, NEAR_SHAPES as CLOSE, PRESET_SHAPES as NAMES, safeLink, sha256Hex } from '@baobab/docs';
+import { bendOf, imageType, mediaType, NEAR_SHAPES as CLOSE, PRESET_SHAPES as NAMES, safeLink, sha256Hex } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
 import { readChart } from '@baobab/sheets/xlsx';
 import { runsFrom, type PartLook } from '@baobab/sheets/runs';
@@ -240,9 +240,9 @@ class Reader {
       const ln = first((s) => child(child(s, 'spPr'), 'ln')), inkRef = ref('lnRef'), inked = this.fill(ln, p, undefined, inkRef), ink = inked === undefined ? (inkRef ?? null) : inked, lineW = near(ln?.attrs.w ? px(ln.attrs.w) : inkRef ? Number(child(style, 'lnRef')?.attrs.idx) * 0.67 : 1), dash = val(ln, 'prstDash') && val(ln, 'prstDash') !== 'solid' ? 1 as const : undefined;
       const preset = first((s) => child(child(s, 'spPr'), 'prstGeom'))?.attrs.prst ?? 'rect';
       if (c.name === 'cxnSp' || preset === 'line' || /^straightConnector/.test(preset)) {
-        if (!ink) continue; const bend = /^(bent|curved)Connector(\d)/.exec(preset), upright = Math.round(box.rot / 90) % 2 !== 0, gd = findAll(child(pr, 'prstGeom') ?? pr!, 'gd'), [a, b] = ends(at);
-        if (bend && (Number(bend[2]) > 3 || gd.some((g) => Math.abs(Number(g.attrs.fmla?.split(' ').pop()) - 50_000) > 4000))) this.warn('connectors');
-        const more2 = bend && { rot: undefined, flipH: undefined, flipV: undefined, ...lineOf(a, b), bend: bend[1] === 'bent' ? 'elbow' : 'curve', axes: Number(bend[2]) % 2 ? (upright ? 'vv' : 'hh') : upright ? 'vh' : 'hv' }, about2 = child(child(c, 'nvCxnSpPr'), 'cNvCxnSpPr'), held = (n: string) => child(about2, n)?.attrs.id;
+        if (!ink) continue; const bent = bendOf(preset, box.rot), gd = findAll(child(pr, 'prstGeom') ?? pr!, 'gd'), [a, b] = ends(at);
+        if (bent && (bent.simpler || gd.some((g) => Math.abs(Number(g.attrs.fmla?.split(' ').pop()) - 50_000) > 4000))) this.warn('connectors');
+        const more2 = bent && { rot: undefined, flipH: undefined, flipV: undefined, ...lineOf(a, b), bend: bent.bend, axes: bent.axes }, about2 = child(child(c, 'nvCxnSpPr'), 'cNvCxnSpPr'), held = (n: string) => child(about2, n)?.attrs.id;
         this.held.set(at.id, [held('stCxn'), held('endCxn')]);
         const tip = (n: string) => { const t = child(ln, n)?.attrs.type; return t && t !== 'none' ? 1 as const : undefined; };
         out.push(cleanItem({ kind: 'line', ...at, ...more2, line: this.use(ink), lineW: Math.max(0.5, lineW), dash, start: tip('headEnd'), end: tip('tailEnd') })!); continue;

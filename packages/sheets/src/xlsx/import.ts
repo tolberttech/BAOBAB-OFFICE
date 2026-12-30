@@ -1,6 +1,6 @@
 /** Opens Excel files. Everything that cannot be kept is reported, never dropped in silence. */
 import { strFromU8, unzipSync } from 'fflate';
-import { imageType, sha256Hex } from '@baobab/docs';
+import { imageType, sha256Hex, SIDES, spotSide } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
 import { runsFrom, type PartLook } from '../runs.ts';
 import { readShape, ungroup } from './shapes.ts';
@@ -8,7 +8,7 @@ import { lookIn } from '@baobab/docs/picturexml';
 import '../arrays.ts';
 import { FUNCTIONS } from '../functions.ts';
 import { encode, parse, plainPlaces, shift, tokens, visit } from '../formula.ts';
-import { address, columnNames, TABLE_LOOKS, chartCan, cleanLook, type ChartLook, type Table, type TableLook, cleanStyle, COL_WIDTH, colName, quoteSheet, type EntryKind, type EntryTest, type ListRule, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, type BorderKind, type Cell, type Chart, type ChartKind, type IconSet, type Line, type Rect, type Rule, type RuleKind, type Scalar, type Sheet, type Style, type Workbook } from '../model.ts';
+import { address, columnNames, TABLE_LOOKS, chartCan, cleanLook, type ChartLook, type Table, type TableLook, cleanStyle, COL_WIDTH, colName, quoteSheet, type EntryKind, type EntryTest, type ListRule, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, parseAddress, parseRange, rangeName, ROW_HEIGHT, rodEnds, sideOf, type BorderKind, type Cell, type Chart, type ChartKind, type IconSet, type Line, type Rect, type Rule, type RuleKind, type Scalar, type Shape, type Sheet, type Style, type Workbook } from '../model.ts';
 import { ERROR_CODES, isDateFormat, show } from '../values.ts';
 import { validName } from '../names.ts';
 import { safeLink } from '../tools.ts';
@@ -358,7 +358,8 @@ class Reader {
     const wide = own ? COL_WIDTH : 64, tall = own ? ROW_HEIGHT : 20;
     const num = (e: El | undefined, n: string) => { const x = child(e, n); return x ? Number(textOf(x)) || 0 : 0; }, px = (emu: number) => Math.round(emu / 9525);
     type Spot = { x: number; y: number; w: number; h: number };
-    const putShape = (sp: El, at: Spot, how?: Parameters<typeof readShape>[3]) => { const got = readShape(sp, at, this.theme, how); if (!got) this.warn('pictures'); else { if (got.lost) this.warn('shapes'); (sheet.shapes ??= []).push({ id: `s${sheet.shapes.length + 1}`, ...got.shape }); } };
+    const putShape = (sp: El, at: Spot, how?: Parameters<typeof readShape>[3]) => { const got = readShape(sp, at, this.theme, how); if (!got) this.warn('pictures'); else { if (got.lost) this.warn('shapes'); (sheet.shapes ??= []).push({ id: `s${sheet.shapes.length + 1}`, ...got.shape }); const x = sheet.shapes.at(-1)!, n = find(sp, 'cNvPr')?.attrs.id, about = find(sp, 'cNvCxnSpPr'), hold = (k: string) => child(about, k)?.attrs; if (!x.way) { if (n) numbered.set(n, x); } else if (about) rods.push([x, hold('stCxn'), hold('endCxn')]); } };
+    const numbered = new Map<string, Shape>(), rods: [Shape, Record<string, string> | undefined, Record<string, string> | undefined][] = [];
     const imageOf = (pic: El | undefined) => { const blip = find(pic, 'blip')?.attrs.embed, image = blip ? links.find((l) => l.id === blip)?.target : undefined, bytes = image ? this.files[image] : undefined; return image && bytes && imageType(bytes) && bytes.length <= 10 * 1024 * 1024 ? image : undefined; };
     const putPicture = (pic: El | undefined, asset: string, { x, y, w, h }: Spot) => (sheet.pictures ??= []).push({ id: `p${sheet.pictures.length + 1}`, asset, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(8, w), h: Math.max(8, h), alt: find(pic, 'cNvPr')?.attrs.descr ?? '', ...lookIn(pic, (f) => { const own = child(f, 'srgbClr')?.attrs.val, named = child(f, 'schemeClr')?.attrs.val, i = ['bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'].indexOf(named?.replace('lt', 'bg').replace('dk', 'tx') ?? ''); const hex = own ?? this.theme[i]; return hex && /^[0-9a-f]{6}$/i.test(hex) ? `#${hex.toLowerCase()}` : named ? '#000000' : null; }) });
     for (const a of root?.children ?? []) {
@@ -378,6 +379,8 @@ class Reader {
       this.warn('chartStyle');
       sheet.charts.push({ ...made, id: `c${sheet.charts.length + 1}`, x: Math.max(0, x), y: Math.max(0, y), w: Math.max(200, w || 460), h: Math.max(140, h || 280) });
     }
+    // Lines hang on their shapes again: on the side Excel names, or else on the nearest one.
+    for (const [x, from, to] of rods) { const ends = rodEnds(x); [from, to].forEach((h, k) => { const on = h && numbered.get(h.id ?? ''); if (!on) return; const [px, py] = ends[k]!, far = (s: (typeof SIDES)[number]) => { const p = sideOf(on, s); return Math.hypot(p[0] - px, p[1] - py); }; x[k ? 'to' : 'from'] = { id: on.id, side: spotSide(on.shape, Number(h.idx)) ?? [...SIDES].sort((a, b) => far(a) - far(b))[0]! }; }); }
   }
   private chart(path: string, home: string): Pick<Chart, 'kind' | 'title' | 'range' | 'sheet' | 'byRow' | keyof ChartLook> | null {
     const root = this.part(path), read = readLook(root); if (!read) return null; const { kind, series, look } = read;

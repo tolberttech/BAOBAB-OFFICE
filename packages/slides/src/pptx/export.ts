@@ -1,11 +1,11 @@
 /** Writes a presentation as a PowerPoint file. Everything a slide shows is written on the slide itself, so it looks the same whatever the program does with layouts. */
 import { strToU8, zipSync } from 'fflate';
-import { imageType, MEDIA_TYPES, mediaType, SHAPE_PRESETS } from '@baobab/docs';
+import { connectorOf, imageType, MEDIA_TYPES, mediaType, SHAPE_PRESETS, spotNumber } from '@baobab/docs';
 import { chartPart } from '@baobab/sheets/xlsx';
 import { leftLine, topLine, skinId, type Line } from '../skins.ts';
-import { backOf, cellLook, cellParas, decoration, HANG, INDENT, isOwn, joinAt, layoutItems, SLOTS, slideName, usual, type Blend, type Color, type DiagramItem, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type ShapeName, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
+import { backOf, cellLook, cellParas, decoration, HANG, INDENT, isOwn, joinAt, layoutItems, SLOTS, slideName, usual, type Blend, type Color, type DiagramItem, type Item, type LineItem, type Para, type Presentation, type Role, type Said, type Shadow, type ShapeItem, type Slide, type Slot, type TableItem, type Theme } from '../model.ts';
 import { changedMasters, layoutName, layoutsOf, masterOf, plainMaster } from '../masters.ts';
-import { axesOf, ends, lineOf } from '../lines.ts';
+import { ends } from '../lines.ts';
 import { placed } from '../diagram.ts';
 import { timingXml, transitionXml } from './timing.ts';
 import { CIRCLE_FROM, WARPS } from '../art.ts';
@@ -151,13 +151,9 @@ function diagramXml(i: DiagramItem, id: number, t: Theme, s: Slide): string {
 }
 const empty = (i: Item, id: number) => `<p:sp><p:nvSpPr>${named(i, id, 'Picture')}<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${HOLDERS.picture}/></p:nvPr></p:nvSpPr><p:spPr>${xfrm(i)}</p:spPr></p:sp>`;
 const pictureXml = (i: Extract<Item, { kind: 'picture' }>, id: number, rel: string, t: Theme, play?: { link: string; embed: string }) => { const m = i.media, trim = m && (m.from || m.cut) ? `<p14:trim${m.from ? ` st="${Math.round(m.from * 1000)}"` : ''}${m.cut ? ` end="${Math.round(m.cut * 1000)}"` : ''}/>` : '', c = i.crop?.map((v) => Math.round(v * 100_000)); return `<p:pic><p:nvPicPr>${play ? named(i, id, m!.sound ? 'Sound' : 'Video').replace(/\/>$/, '><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr>') : named(i, id, 'Picture')}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>${play ? `<p:nvPr><a:${m!.sound ? 'audio' : 'video'}File r:link="${play.link}"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="${play.embed}">${trim}</p14:media></p:ext></p:extLst></p:nvPr>` : '<p:nvPr/>'}</p:nvPicPr><p:blipFill><a:blip r:embed="${rel}"/>${c ? `<a:srcRect l="${c[0]}" t="${c[1]}" r="${c[2]}" b="${c[3]}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(i)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${shade(i.shadow, t)}</p:spPr></p:pic>`; };
-/** The numbers PowerPoint gives to the middles of the sides (top, left, bottom, right) of a shape. */
-const SPOTS: Partial<Record<ShapeName, number[]>> = { ellipse: [0, 2, 4, 6], triangle: [0, 1, 3, 5], rightTriangle: [0, 1, 3, 5], hexagon: [4, 3, 2, 0], star: [0, 1, 2, 4] };
 function lineXml(i: LineItem, id: number, t: Theme, s: Slide): string {
-  const hold = (tag: string, h: LineItem['from']) => { const k = h ? s.items.findIndex((x) => x.id === h.id) : -1, on = s.items[k]; return !h || !on ? '' : `<a:${tag} id="${k + 2}" idx="${(on.kind === 'shape' && !on.path ? SPOTS[on.shape]?.[h.side] : undefined) ?? h.side}"/>`; }, axes = i.bend && axesOf(i), held = `${hold('stCxn', i.from)}${hold('endCxn', i.to)}`;
-  // PowerPoint only knows lines that start sideways. One that starts upright is such a line turned by a quarter.
-  const [[ax, ay], [bx, by]] = ends(i), up = axes && axes[0] === 'v', box = up ? { x: (ax + bx) / 2 - Math.abs(by - ay) / 2, y: (ay + by) / 2 - Math.abs(bx - ax) / 2, w: Math.abs(by - ay), h: Math.abs(bx - ax), rot: 90, flipH: by < ay ? 1 as const : undefined, flipV: bx > ax ? 1 as const : undefined } : axes ? lineOf([ax, ay], [bx, by]) : i;
-  const preset = axes ? `${i.bend === 'curve' ? 'curved' : 'bent'}Connector${axes[0] === axes[1] ? 3 : 2}` : held ? 'straightConnector1' : 'line';
+  const hold = (tag: string, h: LineItem['from']) => { const k = h ? s.items.findIndex((x) => x.id === h.id) : -1, on = s.items[k]; return !h || !on ? '' : `<a:${tag} id="${k + 2}" idx="${on.kind === 'shape' && !on.path ? spotNumber(on.shape, h.side) : h.side}"/>`; }, held = `${hold('stCxn', i.from)}${hold('endCxn', i.to)}`;
+  const { box, preset } = connectorOf(i, ...ends(i), !!held);
   return `<p:cxnSp><p:nvCxnSpPr>${named(i, id, 'Line')}${held ? `<p:cNvCxnSpPr>${held}</p:cNvCxnSpPr>` : '<p:cNvCxnSpPr/>'}<p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrm(box)}<a:prstGeom prst="${preset}"><a:avLst/></a:prstGeom>${stroke(i.line, i.lineW, t, i.dash, `${i.start ? '<a:headEnd type="triangle"/>' : ''}${i.end ? '<a:tailEnd type="triangle"/>' : ''}`)}</p:spPr></p:cxnSp>`;
 }
 

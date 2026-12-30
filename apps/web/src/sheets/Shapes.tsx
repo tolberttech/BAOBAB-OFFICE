@@ -1,9 +1,9 @@
 /** Shapes and text boxes over the cells, and their panel. */
 import './look.css';
 import { lazy, Suspense, useEffect, useState, type CSSProperties } from 'react';
-import { ArrowRight, Minus, AlignCenter, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, Copy, FoldVertical, Italic, PaintBucket, PenLine, Strikethrough, Trash2, Type, Underline } from 'lucide-react';
-import { SHAPES, shapeOutline, type ShapeName } from '@baobab/docs';
-import { lineIn, partsOfText, WAYS, wayAt, type Shape, type SheetView, type Way } from '@baobab/sheets';
+import { ArrowRight, CornerDownRight, Minus, Spline, AlignCenter, AlignLeft, AlignRight, ArrowDownToLine, ArrowUpToLine, Baseline, Bold, Copy, FoldVertical, Italic, PaintBucket, PenLine, Strikethrough, Trash2, Type, Underline } from 'lucide-react';
+import { lineShape, SHAPES, shapeOutline, type ShapeName, type Side } from '@baobab/docs';
+import { hang, partsOfText, rodAt, rodEnds, sideOf, WAYS, type Shape, type SheetView, type Way } from '@baobab/sheets';
 import { COLORS, Swatches, TINTS } from '../editor/Toolbar.tsx';
 import { t } from '../i18n.ts';
 import { SHAPE_NAMES } from '../shapes.ts';
@@ -21,10 +21,10 @@ export const wordsOf = (desk: Pick<Desk, 'book'>, s: SheetView, x: Shape) => { i
 export const shapeName = (x: Pick<Shape, 'way' | 'shape' | 'start' | 'end'>) => (x.way ? t(x.start || x.end ? 'Arrow' : 'Line') : t(SHAPE_NAMES[x.shape]));
 const strokes = (x: Shape, thick: number) => (x.dash === 'dot' ? `${thick} ${thick}` : x.dash ? `${thick * 4} ${thick * 3}` : undefined), shade = (x: Shape): CSSProperties => (x.shadow ? { filter: 'drop-shadow(3px 3px 3px rgb(0 0 0 / .4))' } : {});
 function LineView({ x, w, h }: { x: Shape; w: number; h: number }) {
-  const [a, b, c, d] = lineIn(wayAt(x.way!, w, h), w, h), thick = (x.lineW ?? 1) * 1.33, long = Math.hypot(c - a, d - b) || 1, [ux, uy] = [(c - a) / long, (d - b) / long], tip = Math.min(long / 2, Math.max(9, thick * 3.5));
-  // The line ends inside of its arrow head, so that its blunt end does not stand out.
-  const head = (px: number, py: number, k: 1 | -1) => <path d={`M${px} ${py}L${px - k * ux * tip - uy * tip * 0.45} ${py - k * uy * tip + ux * tip * 0.45}L${px - k * ux * tip + uy * tip * 0.45} ${py - k * uy * tip - ux * tip * 0.45}Z`} fill={x.line} />, s = x.start ? tip * 0.7 : 0, e = x.end ? tip * 0.7 : 0;
-  return <span className="sheet-shape" role="img" aria-label={shapeName(x)}><svg width={w} height={h} aria-hidden="true" style={shade(x)}><path d={`M${a + ux * s} ${b + uy * s}L${c - ux * e} ${d - uy * e}`} fill="none" stroke={x.line} strokeWidth={thick} strokeDasharray={strokes(x, thick)} />{x.start && head(a, b, -1)}{x.end && head(c, d, 1)}</svg></span>;
+  // It is drawn from the top left to the bottom right, and mirrored when it goes another way.
+  const [p, q] = rodEnds({ ...x, x: 0, y: 0, w, h }), dx = q[0] - p[0], dy = q[1] - p[1], thick = (x.lineW ?? 1) * 1.33, tip = Math.min((Math.hypot(dx, dy) || 1) / 2, Math.max(9, thick * 3.5)), { d, reach, start, end } = lineShape({ ...x, w: Math.abs(dx), h: Math.abs(dy) }, tip);
+  const head = ([[a, b], [ux, uy]]: typeof end) => <path d={`M${a} ${b}L${a - ux * tip - uy * tip * 0.45} ${b - uy * tip + ux * tip * 0.45}L${a - ux * tip + uy * tip * 0.45} ${b - uy * tip - ux * tip * 0.45}Z`} fill={x.line} />;
+  return <span className="sheet-shape" role="img" aria-label={shapeName(x)}><svg width={w} height={h} aria-hidden="true" style={shade(x)}><g transform={`translate(${p[0]} ${p[1]}) scale(${dx < 0 ? -1 : 1} ${dy < 0 ? -1 : 1})`}><path d={d} fill="none" stroke={x.line} strokeWidth={thick} strokeDasharray={strokes(x, thick)} />{x.start && head(start)}{x.end && head(end)}<path className="reach" d={reach} fill="none" /></g></svg></span>;
 }
 /** Asked for early, so that nobody waits for it when they begin to write. */
 export const fetchWords = () => import('./ShapeWords.tsx'); const ShapeWords = lazy(fetchWords);
@@ -40,14 +40,26 @@ function FormView({ desk, s, x, w = x.w, h = x.h, writing = false, flat, onDone 
   </span>;
 }
 /** The forms to choose from. A text box comes first, as it is used most. */
-export type Wish = ShapeName | 'line' | 'arrow';
+export type Wish = ShapeName | 'line' | 'arrow' | 'elbow' | 'curve';
+export const isRod = (n: Wish): n is 'line' | 'arrow' | 'elbow' | 'curve' => n === 'line' || n === 'arrow' || n === 'elbow' || n === 'curve';
 export function ShapeMenu({ onPick }: { onPick: (shape: Wish, box: boolean) => void }) {
-  return <div className="sheet-shapes"><Button icon={<Type />} onClick={() => onPick('rect', true)}>{t('Text box')}</Button><Button className="half" icon={<Minus />} onClick={() => onPick('line', false)}>{t('Line')}</Button><Button className="half" icon={<ArrowRight />} onClick={() => onPick('arrow', false)}>{t('Arrow')}</Button>{SHAPES.map((n) => <button type="button" key={n} aria-label={t(SHAPE_NAMES[n])} title={t(SHAPE_NAMES[n])} onClick={() => onPick(n, false)}><svg viewBox="-3 -3 38 38" width="30" height="30" aria-hidden="true"><path d={shapeOutline(n, 32, n.startsWith('arrow') || n === 'pentagonArrow' ? 26 : 32)} /></svg></button>)}</div>;
+  return <div className="sheet-shapes"><Button icon={<Type />} onClick={() => onPick('rect', true)}>{t('Text box')}</Button><Button className="half" icon={<Minus />} onClick={() => onPick('line', false)}>{t('Line')}</Button><Button className="half" icon={<ArrowRight />} onClick={() => onPick('arrow', false)}>{t('Arrow')}</Button><Button className="half" icon={<CornerDownRight />} onClick={() => onPick('elbow', false)}>{t('Arrow with corners')}</Button><Button className="half" icon={<Spline />} onClick={() => onPick('curve', false)}>{t('Curved arrow')}</Button>{SHAPES.map((n) => <button type="button" key={n} aria-label={t(SHAPE_NAMES[n])} title={t(SHAPE_NAMES[n])} onClick={() => onPick(n, false)}><svg viewBox="-3 -3 38 38" width="30" height="30" aria-hidden="true"><path d={shapeOutline(n, 32, n.startsWith('arrow') || n === 'pentagonArrow' ? 26 : 32)} /></svg></button>)}</div>;
+}
+const ROD = { shape: 'rect' as const, text: '', line: '#1b63d1', lineW: 2 };
+/** Puts a line at the chosen cell. When a shape is chosen, it begins there; when there is one to its right or under it, it ends at that one. */
+function putRod(desk: Desk, wish: 'line' | 'arrow' | 'elbow' | 'curve'): string | null {
+  const s = desk.s!, all = desk.book.shapesOf(s), on = all.find((y) => y.id === desk.chart && !y.way), x = s.lefts[desk.sel.c]! + 6, y = s.tops[desk.sel.r]! + 6, look = { ...ROD, ...(wish === 'line' ? {} : { end: 1 as const }), ...(wish === 'elbow' || wish === 'curve' ? { bend: wish } : {}) }; let id = '';
+  const from = on && sideOf(on, 3), at = from ? rodAt(from, [from[0] + 160, from[1] + (look.bend ? 80 : 0)]) : rodAt([x, y + 8], [x + 200, y + 8 + (look.bend ? 100 : 0)]);
+  const beside = (z: Shape) => { const dx = z.x + z.w / 2 - on!.x - on!.w / 2, dy = z.y + z.h / 2 - on!.y - on!.h / 2, gx = Math.abs(dx) - (z.w + on!.w) / 2, gy = Math.abs(dy) - (z.h + on!.h) / 2; return (gx > 8 && dx > 0) || (gy > 8 && dy > 0) ? Math.max(gx, gy) : Infinity; };
+  const next = on && all.filter((z) => !z.way && z.id !== on.id && beside(z) < 600 && !all.some((l) => l.way && [l.from?.id, l.to?.id].includes(z.id) && [l.from?.id, l.to?.id].includes(on.id))).sort((a, b) => beside(a) - beside(b))[0];
+  const ok = desk.run(() => { id = desk.book.addShape(s, { ...look, ...at, ...(on ? { line: '#33415c', from: { id: on.id, side: 3 as Side } } : {}) }); if (next) { const l = desk.book.shapesOf(s), me = l.find((z) => z.id === id); if (me) desk.book.updateShape(id, hang(l, me, 'to', next.id)); } });
+  if (!ok || !id) return null; desk.pickChart(id); return id;
 }
 /** Puts a shape at the chosen cell. */
 export function putShape(desk: Desk, wish: Wish, box: boolean): string | null {
-  const s = desk.s!, rod = wish === 'line' || wish === 'arrow', shape = rod ? 'rect' : wish, tall = ['ellipse', 'star', 'plus', 'arrowUp', 'arrowDown'].includes(shape); let id = '';
-  const ok = desk.run(() => { id = desk.book.addShape(s, { x: s.lefts[desk.sel.c]! + (box ? 0 : 6), y: s.tops[desk.sel.r]! + (box ? 0 : 6), w: tall ? 140 : 200, h: rod ? 16 : tall ? 140 : box ? 80 : 100, shape, text: '', ...(rod ? { way: 'flat' as const, line: '#1b63d1', lineW: 2, ...(wish === 'arrow' ? { end: 1 as const } : {}) } : box ? { box: 1 as const, fill: '#ffffff', line: '#8b97aa', lineW: 0.75 } : { fill: '#1b63d1', color: '#ffffff', align: 'center' as const, v: 'middle' as const }) }); });
+  if (isRod(wish)) return putRod(desk, wish);
+  const s = desk.s!, shape = wish, tall = ['ellipse', 'star', 'plus', 'arrowUp', 'arrowDown'].includes(shape); let id = '';
+  const ok = desk.run(() => { id = desk.book.addShape(s, { x: s.lefts[desk.sel.c]! + (box ? 0 : 6), y: s.tops[desk.sel.r]! + (box ? 0 : 6), w: tall ? 140 : 200, h: tall ? 140 : box ? 80 : 100, shape, text: '', ...(box ? { box: 1 as const, fill: '#ffffff', line: '#8b97aa', lineW: 0.75 } : { fill: '#1b63d1', color: '#ffffff', align: 'center' as const, v: 'middle' as const }) }); });
   if (!ok || !id) return null; desk.pickChart(id); return id;
 }
 export function ShapePanel({ desk }: { desk: Desk }) {
@@ -58,10 +70,14 @@ export function ShapePanel({ desk }: { desk: Desk }) {
   const now = desk.letters?.look ?? {}, inkWell = (label: string) => <Popover label={label} button={<span className="color-icon" style={{ '--c': now.color ?? '#1a202c' } as CSSProperties}><Baseline /></span>}>{(close) => <Swatches colors={INKS} none={t('Automatic')} onPick={(c) => { desk.format({ color: c ?? undefined }); close(); }} />}</Popover>;
   const tick = (key: 'shadow' | 'start' | 'end', label: string) => <label className="check"><input type="checkbox" checked={!!x[key]} onChange={(e) => set({ [key]: e.target.checked ? 1 : undefined })} />{label}</label>, thick = <label className="field">{x.way ? t('Thickness: {n}', { n: x.lineW ?? 1 }) : t('Edge: {n}', { n: x.lineW ?? 1 })}<input type="range" min={0.25} max={8} step={0.25} value={x.lineW ?? 1} disabled={!x.line} onChange={(e) => set({ lineW: Number(e.target.value) })} /></label>;
   const kind = <label className="field">{x.way ? t('Kind of line') : t('Kind of edge')}<select value={x.dash ?? ''} disabled={!x.line} onChange={(e) => set({ dash: (e.target.value || undefined) as 'dash' | undefined })}><option value="">{t('Solid')}</option><option value="dash">{t('Dashed')}</option><option value="dot">{t('Dotted')}</option></select></label>;
-  const last = <><Button icon={<Copy />} onClick={() => { let id = ''; desk.run(() => { const { id: _i, ...rest } = x; id = desk.book.addShape(s, { ...rest, x: x.x + 20, y: x.y + 20 }); }); if (id) desk.pickChart(id); }}>{t('Make a copy')}</Button><Button icon={<Trash2 />} onClick={() => { desk.run(() => desk.book.removeShape(x.id)); desk.pickChart(null); }}>{x.way ? t('Delete the line') : t('Delete the shape')}</Button></>;
+  const last = <><Button icon={<Copy />} onClick={() => { let id = ''; desk.run(() => { const { id: _i, ...rest } = x; id = desk.book.addShape(s, { ...rest, from: undefined, to: undefined, x: x.x + 20, y: x.y + 20 }); }); if (id) desk.pickChart(id); }}>{t('Make a copy')}</Button><Button icon={<Trash2 />} onClick={() => { desk.run(() => desk.book.removeShape(x.id)); desk.pickChart(null); }}>{x.way ? t('Delete the line') : t('Delete the shape')}</Button></>;
   // The box of a line follows its new way, about the same middle.
   const go = (way: Way) => { const long = Math.max(40, x.w, x.h), was = x.way, w = way === 'tall' ? 16 : was === 'tall' || was === 'flat' ? long : x.w, h = way === 'flat' ? 16 : way === 'tall' ? long : was === 'flat' || was === 'tall' ? Math.max(40, Math.round(long * 0.6)) : x.h; set({ way, w, h, x: Math.max(0, x.x + (x.w - w) / 2), y: Math.max(0, x.y + (x.h - h) / 2) }); };
-  if (x.way) return <fieldset className="page-setup shape-panel" disabled={!desk.editable}><label className="field">{t('The way it goes')}<select value={x.way} onChange={(e) => go(e.target.value as Way)}>{WAYS.map((k) => <option key={k} value={k}>{t(WAY_NAMES[k])}</option>)}</select></label><div className="shape-tools">{color(t('Colour'), <PenLine />, x.line, 'line', INKS, false)}</div>{thick}{kind}{tick('start', t('Arrow at the beginning'))}{tick('end', t('Arrow at the end'))}{tick('shadow', t('Shadow'))}{last}</fieldset>;
+  const list = desk.book.shapesOf(s), things = list.filter((y) => !y.way), called = (y: Shape, n: number) => { const name = wordsOf(desk, s, y).replace(/\s+/g, ' ').trim().slice(0, 40) || shapeName(y), k = things.slice(0, n).filter((z) => (wordsOf(desk, s, z).replace(/\s+/g, ' ').trim().slice(0, 40) || shapeName(z)) === name).length; return k ? `${name} (${k + 1})` : name; };
+  const held = (key: 'from' | 'to', name: string) => <div className="pair"><label className="field">{name}<select value={x[key]?.id ?? ''} onChange={(e) => set(hang(list, x, key, e.target.value || null))}><option value="">{t('Nothing')}</option>{things.map((y, n) => <option key={y.id} value={y.id}>{called(y, n)}</option>)}</select></label>{x[key] && <label className="field">{t('Side')}<select value={x[key]!.side} onChange={(e) => set({ from: x.from, to: x.to, [key]: { ...x[key]!, side: Number(e.target.value) as Side } })}>{['Top', 'Left', 'Bottom', 'Right'].map((n, k) => <option key={n} value={k}>{t(n)}</option>)}</select></label>}</div>;
+  if (x.way) return <fieldset className="page-setup shape-panel" disabled={!desk.editable}><label className="field">{t('Form')}<select value={x.bend ?? ''} onChange={(e) => { const bend = (e.target.value || undefined) as Shape['bend'], flat = x.way === 'flat' || x.way === 'tall', [a, b] = rodEnds(x); set({ bend, axes: undefined, ...(bend && flat && !x.from && !x.to ? rodAt(a, x.way === 'flat' ? [b[0], b[1] + 80] : [b[0] + 80, b[1]]) : {}) }); }}><option value="">{t('Straight')}</option><option value="elbow">{t('With corners')}</option><option value="curve">{t('Curved')}</option></select></label>
+    {things.length > 0 && <>{held('from', t('Starts at'))}{held('to', t('Ends at'))}<p className="hint">{t('A line follows the things it hangs on. You can also drag its ends onto them.')}</p></>}
+    {!x.bend && !x.from && !x.to && <label className="field">{t('The way it goes')}<select value={x.way} onChange={(e) => go(e.target.value as Way)}>{WAYS.map((k) => <option key={k} value={k}>{t(WAY_NAMES[k])}</option>)}</select></label>}<div className="shape-tools">{color(t('Colour'), <PenLine />, x.line, 'line', INKS, false)}</div>{thick}{kind}{tick('start', t('Arrow at the beginning'))}{tick('end', t('Arrow at the end'))}{tick('shadow', t('Shadow'))}{last}</fieldset>;
   return (
     <fieldset className="page-setup shape-panel" disabled={!desk.editable}>
       <label className="field">{t('Words')}<textarea rows={4} maxLength={5000} value={text} onChange={(e) => setText(e.target.value)} onBlur={() => { if (text !== was) set(desk.book.sayingIn(s, text)); }} /></label>

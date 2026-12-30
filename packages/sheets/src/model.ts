@@ -25,7 +25,7 @@ export interface Cell { v?: Scalar; f?: string; c?: Scalar; s?: Style }
 /** `level` is how deep the row or column lies in groups that fold away, 1 to 7. */
 export interface Line { size?: number; hidden?: 1; level?: number; s?: Style }
 
-import { cleanFont, SHAPES, type PictureLook, type ShapeName } from '@baobab/docs';
+import { cleanFont, facing, SHAPES, SIDES, spotOf, type Axes, type PictureLook, type Point, type ShapeName, type Side } from '@baobab/docs';
 import type { ChartKind, ChartLook } from './look.ts';
 export * from './look.ts';
 /** `range` is a place such as `A1:C9` on `sheet`. Position and size are in pixels on the sheet at 100%. */
@@ -58,23 +58,53 @@ export interface Shape {
   fill?: string; line?: string; /** Points. */ lineW?: number; color?: string; size?: number; font?: string; b?: 1; i?: 1; align?: 'center' | 'right'; v?: 'middle' | 'bottom'; /** Single words that look different. */ runs?: Runs;
   /** Degrees to the right, about the middle. */ turn?: number; shadow?: 1; dash?: 'dash' | 'dot';
   /** It is a line: across, straight down, or slanting down or up from the left. */ way?: Way; /** Arrow heads at its beginning and its end. */ start?: 1; end?: 1;
+  /** It is drawn from its other end: from the right, or from below. */ back?: 1; bend?: 'elbow' | 'curve'; /** Which way a free end with corners goes. */ axes?: Axes; /** The shapes its beginning and its end hang on. */ from?: Hold; to?: Hold;
 }
+export interface Hold { id: string; /** 0 top, 1 left, 2 bottom, 3 right. */ side: Side }
 export const WAYS = ['flat', 'tall', 'down', 'up'] as const;
 export type Way = (typeof WAYS)[number];
 /** From where to where a line goes in its box. */
 export const lineIn = (way: Way, w: number, h: number): [number, number, number, number] => (way === 'flat' ? [0, h / 2, w, h / 2] : way === 'tall' ? [w / 2, 0, w / 2, h] : way === 'up' ? [0, h, w, 0] : [0, 0, w, h]);
 /** The way of a line whose box gets another size: a very low one lies flat, a very narrow one stands. */
 export const wayAt = (way: Way, w: number, h: number): Way => (h <= 16 && w > h ? 'flat' : w <= 16 ? 'tall' : way === 'up' ? 'up' : 'down');
+type Rod = Pick<Shape, 'x' | 'y' | 'w' | 'h' | 'way' | 'back'>;
+/** Where a line begins and where it ends on the sheet. */
+export function rodEnds(x: Rod): [Point, Point] { const [a, b, c, d] = lineIn(x.way ?? 'flat', x.w, x.h), p: Point = [x.x + a, x.y + b], q: Point = [x.x + c, x.y + d]; return x.back ? [q, p] : [p, q]; }
+/** The place of a line between two points. One that lies flat or stands gets room around it, so that it can be taken hold of. */
+export function rodAt([ax, ay]: Point, [bx, by]: Point): Required<Omit<Rod, 'back'>> & Pick<Shape, 'back'> {
+  const w = Math.abs(bx - ax), h = Math.abs(by - ay), way: Way = h < 0.5 ? 'flat' : w < 0.5 ? 'tall' : (bx > ax) === (by > ay) ? 'down' : 'up', back = way === 'tall' ? by < ay : bx < ax;
+  return { x: Math.min(ax, bx) - (way === 'tall' ? 8 : 0), y: Math.min(ay, by) - (way === 'flat' ? 8 : 0), w: way === 'tall' ? 16 : w, h: way === 'flat' ? 16 : h, way, back: back ? 1 : undefined };
+}
+export const sideOf = (x: Omit<Shape, 'id'>, side: Side): Point => spotOf({ x: x.x, y: x.y, w: x.w, h: x.h, rot: x.turn }, x.shape, side);
+/** Lines take their place from the shapes they hang on, so that they can never come loose. One whose shape is gone stays where it was. */
+export function settleShapes(list: Shape[]): Shape[] {
+  if (!list.some((x) => x.from || x.to)) return list; const by = new Map(list.map((x) => [x.id, x]));
+  return list.map((x) => {
+    if (!x.way || !(x.from || x.to)) return x; const at = rodEnds(x), out = { ...x }; let held = false;
+    (['from', 'to'] as const).forEach((k, n) => { const on = x[k] && by.get(x[k].id); if (!on || on.way) delete out[k]; else { at[n] = sideOf(on, x[k]!.side); held = true; } });
+    if (!held) return out; const { back, ...place } = rodAt(...at); delete out.back; return { ...out, ...place, ...(back ? { back } : {}) };
+  });
+}
+/** What changes when one end of a line is hung on a shape, or let go with null: the sides that look at each other are chosen. */
+export function hang(list: Shape[], line: Shape, key: 'from' | 'to', id: string | null): Pick<Shape, 'from' | 'to'> {
+  const other = key === 'from' ? 'to' : 'from', on = list.find((x) => x.id === id && !x.way), far = list.find((x) => x.id === line[other]?.id && x.id !== id); if (!on) return { from: line.from, to: line.to, [key]: undefined };
+  if (far) { const [a, b] = facing(on, far); return { [key]: { id: on.id, side: a }, [other]: { id: far.id, side: b } }; }
+  const [x, y] = rodEnds(line)[key === 'from' ? 1 : 0], near = (s: Side) => { const p = sideOf(on, s); return Math.hypot(p[0] - x, p[1] - y); }, taken = line[other]?.id === on.id ? line[other]!.side : undefined;
+  return { [other]: line[other], [key]: { id: on.id, side: SIDES.filter((s) => s !== taken).sort((a, b) => near(a) - near(b))[0]! } };
+}
+/** Lines keep what they hang on when their shapes get other ids. */
+export const rehung = (x: Pick<Shape, 'from' | 'to'>, ids: Map<string, string>): Pick<Shape, 'from' | 'to'> => { const at = (h?: Hold) => { const id = h && ids.get(h.id); return id ? { id, side: h.side } : undefined; }; return { from: at(x.from), to: at(x.to) }; };
 /** Shapes come from other people's browsers and from files, so every part is checked. */
 export function cleanShape(raw: object): Omit<Shape, 'id'> {
   const r = raw as Record<string, unknown>, n = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d), color = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : undefined);
+  const least = r.way ? 1 : 8, hold = (v: unknown): Hold | undefined => { const h = v as Partial<Hold> | null | undefined; return h && typeof h === 'object' && typeof h.id === 'string' && h.id.length <= 60 && SIDES.includes(h.side!) ? { id: h.id, side: h.side! } : undefined; };
   const out: Omit<Shape, 'id'> = {
-    x: n(r.x, 0, 0, 1e6), y: n(r.y, 0, 0, 1e7), w: n(r.w, 200, 8, 4000), h: n(r.h, 100, 8, 4000), shape: SHAPES.find((s) => s === r.shape) ?? 'rect', text: typeof r.text === 'string' ? r.text.slice(0, 5000) : '', cell: typeof r.cell === 'string' ? r.cell.slice(0, 300) : undefined, box: r.box === 1 ? 1 : undefined,
+    x: n(r.x, 0, 0, 1e6), y: n(r.y, 0, 0, 1e7), w: n(r.w, 200, least, r.way ? 20_000 : 4000), h: n(r.h, 100, least, r.way ? 20_000 : 4000), shape: SHAPES.find((s) => s === r.shape) ?? 'rect', text: typeof r.text === 'string' ? r.text.slice(0, 5000) : '', cell: typeof r.cell === 'string' ? r.cell.slice(0, 300) : undefined, box: r.box === 1 ? 1 : undefined,
     fill: color(r.fill), line: color(r.line), lineW: typeof r.lineW === 'number' ? n(r.lineW, 1, 0.25, 20) : undefined, color: color(r.color), size: typeof r.size === 'number' ? n(r.size, 11, 4, 200) : undefined, font: cleanFont(r.font) ?? undefined, b: r.b === 1 ? 1 : undefined, i: r.i === 1 ? 1 : undefined, align: r.align === 'center' || r.align === 'right' ? r.align : undefined, v: r.v === 'middle' || r.v === 'bottom' ? r.v : undefined,
     turn: ((Math.round(n(r.turn, 0, -3600, 3600)) % 360) + 360) % 360 || undefined, shadow: r.shadow === 1 ? 1 : undefined, dash: r.dash === 'dash' || r.dash === 'dot' ? r.dash : undefined, way: WAYS.find((k) => k === r.way), runs: r.cell ? undefined : cleanRuns(r.runs),
   };
   // A line has no filling and says nothing.
-  if (out.way) Object.assign(out, { shape: 'rect', text: '', runs: undefined, cell: undefined, box: undefined, fill: undefined, turn: undefined, line: out.line ?? '#1a202c', start: r.start === 1 ? 1 : undefined, end: r.end === 1 ? 1 : undefined });
+  if (out.way) Object.assign(out, { shape: 'rect', text: '', runs: undefined, cell: undefined, box: undefined, fill: undefined, turn: undefined, line: out.line ?? '#1a202c', start: r.start === 1 ? 1 : undefined, end: r.end === 1 ? 1 : undefined, back: r.back === 1 ? 1 : undefined, bend: r.bend === 'elbow' || r.bend === 'curve' ? r.bend : undefined, axes: (r.bend === 'elbow' || r.bend === 'curve') && ['hh', 'vv', 'hv', 'vh'].includes(r.axes as string) ? r.axes : undefined, from: hold(r.from), to: hold(r.to) });
   for (const k of Object.keys(out) as (keyof typeof out)[]) if (out[k] === undefined) delete out[k]; return out;
 }
 
