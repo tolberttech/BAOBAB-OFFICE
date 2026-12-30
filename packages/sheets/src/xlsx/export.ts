@@ -217,7 +217,7 @@ export function chartXml(book: Book, s: SheetView, q: Rect, c: Chart, more: { ba
   const tags = (line: boolean) => (c.labels ? `<c:dLbls>${pie || radar || c.kind === 'area' ? '' : `<c:dLblPos val="${line || scatter ? 't' : stacked ? 'ctr' : 'outEnd'}"/>`}<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="${pie ? 1 : 0}"/><c:showBubbleSize val="0"/></c:dLbls>` : '');
   const trend = (i: number) => (c.trend && can.trend && !stacked ? `<c:trendline><c:spPr><a:ln w="19050">${solid(i)}<a:prstDash val="dash"/></a:ln></c:spPr><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>` : '');
   const nums = (r: Rect, v: (number | null)[], nf = d.nf ?? 'General') => `<c:numRef><c:f>${ref(r)}</c:f><c:numCache><c:formatCode>${esc(nf)}</c:formatCode><c:ptCount val="${v.length}"/>${v.map((x, i) => (x === null ? '' : `<c:pt idx="${i}"><c:v>${x}</c:v></c:pt>`)).join('')}</c:numCache></c:numRef>`;
-  const solid = (i: number) => `<a:solidFill><a:srgbClr val="${CHART_COLORS.light[i % CHART_COLORS.light.length]!.slice(1).toUpperCase()}"/></a:solidFill>`, lined = new Set(can.lines && !(stacked && c.full) ? c.lines ?? [] : []);
+  const own = new Map(c.colors), solid = (i: number) => `<a:solidFill><a:srgbClr val="${(own.get(i) ?? CHART_COLORS.light[i % CHART_COLORS.light.length]!).slice(1).toUpperCase()}"/></a:solidFill>`, lined = new Set(can.lines && !(stacked && c.full) ? c.lines ?? [] : []);
   const sers = (pie ? d.series.slice(0, 1) : d.series).map((x, i) => {
     const line = c.kind === 'line' || lined.has(i);
     const box: Rect = { r1: x.cells.from.r, c1: x.cells.from.c, r2: x.cells.to.r, c2: x.cells.to.c }, name = x.cells.name;

@@ -22,7 +22,7 @@ const tidy = (w: Workbook) => w.sheets.map((s) => ({ ...s, id: '', rows: 0, cols
 test('to Excel and back: nothing changes', async () => {
   const book = bookOf(rich), { workbook, warnings } = await importXlsx(exportXlsx(book), 'Rich.xlsx');
   assert.deepEqual(tidy(workbook), tidy(book.toWorkbook())); assert.deepEqual(workbook.names, rich.names); assert.equal(workbook.meta.title, 'Rich');
-  assert.deepEqual(warnings.map((w) => w.code).sort(), ['chartStyle', 'functions']);
+  assert.deepEqual(warnings.map((w) => w.code).sort(), ['functions']);
 });
 
 test('through LibreOffice: values, looks and charts survive another program', { skip: !soffice && 'LibreOffice is not installed' }, async () => {

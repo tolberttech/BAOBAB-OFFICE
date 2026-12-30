@@ -11,7 +11,7 @@ export { aheadIn, lookAhead, type AheadList } from './ahead.ts';
 export { goalSeek, linkAt, linkFormula, partsOf, removeDuplicates, safeLink, SPARKS, splitText, tidyText, type Spark, type Tidy } from './tools.ts';
 export { FormulaSyntax, placesIn, shift, tokens } from './formula.ts';
 export { fromSerial, nowSerial, serial, CURRENCIES, currencyFormat, dayFirst, isDateFormat, isError, readInput, show, valueText, type Value } from './values.ts';
-export { CHART_COLORS, chartData, type ChartData } from './chart.ts';
+export { CHART_COLORS, chartData, ownColors, type ChartData } from './chart.ts';
 export { inputIn, inputOut, limitOut, numberSigns, said, setWriting, writing, type Writing } from './writing.ts';
 export { csvWorkbook, readCsv, writeCsv, writeTsv } from './csv.ts';
 export { cleanTexts, formatted, TEXTS, writingAs, type Texts } from './texts.ts';

@@ -32,7 +32,7 @@ const WARNINGS = {
   textbox: 'Text boxes stand at the side of the text or across it, not exactly where they were.',
   chart: 'Some charts and diagrams could not be brought in.',
   scales: 'Charts with two scales, or of several kinds at once, became one chart for each.',
-  chartStyle: 'Charts keep their numbers and kind, but not their colours and fonts.',
+  chartStyle: 'Charts keep their numbers, kind and colours, but not their fonts, effects and the colours of single columns.',
   picture: 'Some pictures use a format browsers cannot show (such as EMF or WMF) and were left out.',
   floating: 'Pictures that stood freely on the page now stand in the text or at its side.',
   equation: 'Some signs or frames in equations were left out.',
@@ -77,7 +77,7 @@ function resolvePath(base: string, target: string): string {
   return parts.join('/');
 }
 
-export interface ImportOptions { /** Turns the drawing of a chart into the text a document keeps it as: several when it has two scales. `lost` when something of it cannot be drawn. */ chart?: (root: El | undefined) => Promise<{ charts: string[]; lost: boolean }>; /** Gives what finds the diagrams that Baobab wrote. It is asked for only when there is one. */ diagram?: () => Promise<FindDiagram> }
+export interface ImportOptions { /** Turns the drawing of a chart into the text a document keeps it as: several when it has two scales. `lost` when something of it cannot be drawn, `plain` when some of its look is left out. The theme is the colours of the file, first the four of background and words, then the accents. */ chart?: (root: El | undefined, theme: string[]) => Promise<{ charts: string[]; lost: boolean; plain: boolean }>; /** Gives what finds the diagrams that Baobab wrote. It is asked for only when there is one. */ diagram?: () => Promise<FindDiagram> }
 type FindDiagram = (drawing: El) => { data: string; width: number; height: number } | null;
 export async function importDocx(bytes: Uint8Array, fileName = 'document.docx', options: ImportOptions = {}): Promise<ImportResult> {
   let files: Record<string, Uint8Array>;
@@ -95,7 +95,7 @@ export async function importDocx(bytes: Uint8Array, fileName = 'document.docx', 
     throw new DocxError('This is not a Word document, or it is damaged.');
   }
   try {
-    const charts = new Map<string, { charts: string[]; lost: boolean }>(); if (options.chart) for (const at of Object.keys(files).filter((f) => /(^|\/)charts\/chart[^/]*\.xml$/.test(f)).slice(0, 300)) { const made = await options.chart(parseXml(strFromU8(files[at]!).replace(/^\uFEFF/, ''))); charts.set(at, made); }
+    const charts = new Map<string, { charts: string[]; lost: boolean; plain: boolean }>(), scheme = files['word/theme/theme1.xml'] && find(parseXml(strFromU8(files['word/theme/theme1.xml']).replace(/^\uFEFF/, '')), 'clrScheme'), theme = !scheme ? [] : ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'].map((n) => { const c = child(scheme, n)?.children.find((x) => x.name !== '#text'); return c?.attrs.lastClr ?? c?.attrs.val ?? '000000'; }); if (options.chart) for (const at of Object.keys(files).filter((f) => /(^|\/)charts\/chart[^/]*\.xml$/.test(f)).slice(0, 300)) { const made = await options.chart(parseXml(strFromU8(files[at]!).replace(/^\uFEFF/, '')), theme); charts.set(at, made); }
     const mine = options.diagram && Object.entries(files).some(([n, f]) => /^word\/document/.test(n) && strFromU8(f).includes('urn:baobab-office:slides')) ? await options.diagram() : null;
     return await new Importer(files, charts, mine).run(fileName);
   } catch (error) {
@@ -139,9 +139,9 @@ class Importer {
   private meta: Meta = { ...DEFAULT_META };
   private relations = new Map<string, Map<string, { type: string; target: string; external: boolean }>>();
 
-  private charts: Map<string, { charts: string[]; lost: boolean }>;
+  private charts: Map<string, { charts: string[]; lost: boolean; plain: boolean }>;
   private mine: FindDiagram | null;
-  constructor(files: Record<string, Uint8Array>, charts: Map<string, { charts: string[]; lost: boolean }>, mine: FindDiagram | null) { this.files = files; this.charts = charts; this.mine = mine; }
+  constructor(files: Record<string, Uint8Array>, charts: Map<string, { charts: string[]; lost: boolean; plain: boolean }>, mine: FindDiagram | null) { this.files = files; this.charts = charts; this.mine = mine; }
 
   private names(instr: string) { for (const m of instr.matchAll(/\b(?:PAGE)?REF\s+"?([^\s"\\]+)/g)) this.pointed.add(m[1]!); }
   private warn(code: WarningCode) { this.counts.set(code, (this.counts.get(code) ?? 0) + 1); }
@@ -707,7 +707,7 @@ class Importer {
       }
     }
     const chart = find(d, 'chart'), link = chart && this.rels(ctx.part).get(chart.attrs.id ?? ''), made = link && !link.external ? this.charts.get(link.target) : undefined;
-    if (made?.charts.length) { if (made.lost) this.warn('chart'); const several = made.charts.length; if (several > 1) this.warn('scales'); const box = find(d, 'extent')?.attrs, px = (v: string | undefined, usual: number) => Math.round(Math.max(60, Math.min(2000, Number(v) / 9525 || usual))); const alt = find(d, 'docPr')?.attrs.descr ?? ''; /* Those Baobab wrote lose nothing. */ if (!/^rIdChart\d+$/.test(chart!.attrs.id!)) this.warn('chartStyle'); if (child(d, 'anchor')) this.warn('floating'); for (const one of made.charts) ctx.inline.push({ type: 'chart', attrs: { data: one, width: px(box?.cx, 560), height: several > 1 ? Math.max(160, Math.round(px(box?.cy, 320) / several)) : px(box?.cy, 320), alt: alt === chartWords(one) ? '' : alt.slice(0, 1000) } }); return; }
+    if (made?.charts.length) { if (made.lost) this.warn('chart'); const several = made.charts.length; if (several > 1) this.warn('scales'); const box = find(d, 'extent')?.attrs, px = (v: string | undefined, usual: number) => Math.round(Math.max(60, Math.min(2000, Number(v) / 9525 || usual))); const alt = find(d, 'docPr')?.attrs.descr ?? ''; if (made.plain) this.warn('chartStyle'); if (child(d, 'anchor')) this.warn('floating'); for (const one of made.charts) ctx.inline.push({ type: 'chart', attrs: { data: one, width: px(box?.cx, 560), height: several > 1 ? Math.max(160, Math.round(px(box?.cy, 320) / several)) : px(box?.cy, 320), alt: alt === chartWords(one) ? '' : alt.slice(0, 1000) } }); return; }
     if (chart || find(d, 'relIds')) this.warn('chart');
     if (find(d, 'OLEObject')) this.warn('embedded');
     const anchored = !!child(d, 'anchor'), extent = find(d, 'extent')?.attrs, alt = find(d, 'docPr')?.attrs.descr;

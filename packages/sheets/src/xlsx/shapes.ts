@@ -57,7 +57,7 @@ function shaded(hex: string, e: El): string {
 const said = (e: El | undefined) => (e ? textOf(e) : '');
 const THEME = ['bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'], NAMED: Record<string, string> = { black: '#000000', white: '#ffffff', red: '#ff0000', green: '#008000', blue: '#0000ff', yellow: '#ffff00' };
 /** The colour inside a filling, or nothing when it is of a kind that says none. */
-function colorIn(e: El | undefined, theme: string[]): string | undefined {
+export function colorIn(e: El | undefined, theme: string[]): string | undefined {
   for (const c of e?.children ?? []) {
     const v = c.attrs.val ?? '', i = THEME.indexOf(v.replace('lt', 'bg').replace('dk', 'tx')), hex = c.name === 'srgbClr' ? v : c.name === 'schemeClr' ? theme[i] : c.name === 'sysClr' ? c.attrs.lastClr : c.name === 'prstClr' ? NAMED[v]?.slice(1) ?? '000000' : undefined;
     if (hex && /^[0-9a-f]{6}$/i.test(hex)) return shaded(`#${hex.toLowerCase()}`, c);

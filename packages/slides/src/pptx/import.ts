@@ -26,7 +26,7 @@ const WARNINGS = {
   smartart: 'SmartArt became ordinary shapes and text.',
   charts: 'Some charts are of a kind Baobab Slides cannot draw. They were left out.',
   scales: 'Charts with two scales, or of several kinds at once, became one chart for each.',
-  chartStyle: 'Charts keep their numbers and kind, but not their colours and fonts.',
+  chartStyle: 'Charts keep their numbers, kind and colours, but not their fonts, effects and the colours of single columns.',
   tableLook: 'Tables keep their words with their looks, their lines and one alignment for each cell. A ready-made style that Baobab does not have becomes that of the theme.',
   objects: 'Embedded files and equations were left out, or became pictures.',
   background: 'Some backgrounds with a pattern became one colour.',
@@ -408,7 +408,7 @@ class Reader {
       const made = cleanItem({ ...plainTable, styles: this.cells(trs, { ...plainTable, size: size ? size / 100 : 18 }, size ? size / 100 : 18, !!skin, p, o) }); return made ? [made] : [];
     }
     const id = child(data, 'chart')?.attrs.id, link = id && p.links.find((l) => l.id === id);
-    if (link) { const { made, lost } = this.chart(link.target); if (lost) this.warn('charts'); if (made.length && !this.ours) this.warn('chartStyle'); if (made.length > 1) this.warn('scales'); const high = near(at.h / Math.max(1, made.length)); return made.map((c, i) => ({ kind: 'chart', ...at, ...c, ...(made.length > 1 ? { id: i ? newId() : at.id, y: near(at.y + i * high), h: high } : {}) })); }
+    if (link) { const { made, lost, plain } = this.chart(link.target, p); if (lost) this.warn('charts'); if (plain && made.length) this.warn('chartStyle'); if (made.length > 1) this.warn('scales'); const high = near(at.h / Math.max(1, made.length)); return made.map((c, i) => ({ kind: 'chart', ...at, ...c, ...(made.length > 1 ? { id: i ? newId() : at.id, y: near(at.y + i * high), h: high } : {}) })); }
     if (/diagram/.test(data?.attrs.uri ?? '')) {
       this.warn('smartart'); const drawing = p.links.find((l) => l.type === 'diagramDrawing' && (p.links.filter((x) => x.type === 'diagramDrawing').length === 1 || this.near(p, data!, l))), root = drawing && this.part(drawing.target); if (!root) return [];
       return this.tree(child(root, 'spTree'), { ...p, links: this.links(drawing.target) }, { ...o, roles: undefined, move: (q) => move({ ...q, x: q.x + (f ? this.box(f).x : 0), y: q.y + (f ? this.box(f).y : 0) }) });
@@ -417,7 +417,7 @@ class Reader {
   }
   /** The drawing of a SmartArt is numbered like its data. */
   private near(p: Page, data: El, l: Link): boolean { const dm = find(data, 'relIds')?.attrs.dm, d = p.links.find((x) => x.id === dm)?.target; return !!d && /(\d+)\.xml$/.exec(d)?.[1] === /(\d+)\.xml$/.exec(l.target)?.[1]; }
-  private chart(path: string) { return readCharts(this.part(path)); }
+  private chart(path: string, p: Page) { const c = (n: string) => p.scheme[p.map[n] ?? n] ?? '000000'; return readCharts(this.part(path), ['bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6'].map(c)); }
 }
 
 // ---- Changing colours the way the format describes -----------------------------------------------------------------------------------

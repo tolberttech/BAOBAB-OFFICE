@@ -1,5 +1,6 @@
 /** Turns the range of a chart into names and series. The first row and column are labels when they hold text. */
 import type { Book, SheetView } from './book.ts';
+import type { ChartLook } from './look.ts';
 import type { Chart, Rect } from './model.ts';
 import { isDateFormat } from './values.ts';
 
@@ -8,6 +9,8 @@ export const CHART_COLORS = {
   light: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'],
   dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'],
 };
+/** The colours a chart was given that differ from the usual ones in their places. */
+export const ownColors = (paint: (string | undefined)[]): Pick<ChartLook, 'colors'> => { const colors = paint.flatMap((c, i): [number, string][] => (c && c !== CHART_COLORS.light[i % CHART_COLORS.light.length] ? [[i, c]] : [])); return colors.length ? { colors } : {}; };
 export interface ChartData { labels: string[]; series: { name: string; values: (number | null)[]; cells: { from: { r: number; c: number }; to: { r: number; c: number }; name: { r: number; c: number } | null } }[]; labelCells: Rect | null; /** Numbers across, for scatter charts. */ xs: (number | null)[] | null; /** Labels that are dates, as numbers. */ dates?: { nf: string; values: (number | null)[] }; nf?: string }
 export function chartData(book: Book, s: SheetView, q: Rect, chart: Pick<Chart, 'kind' | 'byRow' | 'skip' | 'first'>): ChartData {
   const t = { ...q, r2: Math.max(q.r1, Math.min(q.r2, s.used.r)), c2: Math.max(q.c1, Math.min(q.c2, s.used.c)) }, flip = !!chart.byRow;

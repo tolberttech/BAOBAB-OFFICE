@@ -90,7 +90,7 @@ test('animations and changes between slides go to PowerPoint and come back', asy
 
 test('a file without the part that says which program wrote it', async () => {
   const { p } = await rich(), zip = unzipSync(await exportPptx(p, { asset: async () => PNG })); delete zip['docProps/app.xml']; delete zip['docProps/core.xml'];
-  const back = await importPptx(zipSync(zip)); assert.equal(back.presentation.slides.length, 4); assert.ok(back.warnings.some((w) => w.code === 'chartStyle'));
+  const back = await importPptx(zipSync(zip)); assert.equal(back.presentation.slides.length, 4); assert.ok(!back.warnings.some((w) => w.code === 'chartStyle'));
 });
 
 test('sounds and videos go to PowerPoint and back, with how they start and which part is played', async () => {

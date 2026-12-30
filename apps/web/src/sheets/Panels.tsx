@@ -1,7 +1,7 @@
 import './look.css';
 import { ChevronDown, ChevronUp, Copy, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { bookOf, chartData, CHART_KINDS, cleanLook, FormulaSyntax, FUNCTIONS, inputIn, limitOut, parseRange, rangeName, SheetError, type IconSet, type RuleKind, type Style, type Workbook } from '@baobab/sheets';
+import { bookOf, chartCan, chartData, CHART_KINDS, cleanLook, FormulaSyntax, FUNCTIONS, inputIn, limitOut, parseRange, rangeName, SheetError, type IconSet, type RuleKind, type Style, type Workbook } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { putSlicer } from './Slicers.tsx';
 import { Button, Dialog, Field, IconButton, toast } from '../ui/kit.tsx';
@@ -18,17 +18,17 @@ export function ChartPanel({ desk }: { desk: Desk }) {
   if (!c) return <p className="hint">{t('Click a chart to change it, or choose cells with names and numbers and press Chart.')}</p>;
   const set = (part: Parameters<Desk['book']['updateChart']>[2]) => desk.run(() => desk.book.updateChart(s, c.id, part));
   const every = c.q ? chartData(desk.book, c.on, c.q, { ...c, skip: undefined }) : null, all = (every?.series ?? []).map((x) => ({ name: x.name, at: c.byRow ? x.cells.from.r - c.q!.r1 : x.cells.from.c - c.q!.c1 })), named = !!every?.labelCells, out = new Set(c.skip), shown = all.filter((x) => !out.has(x.at));
-  // Which series are lines is counted among those shown, so it moves along.
-  const pick = (at: number) => { const lined = new Set((c.lines ?? []).map((i) => shown[i]?.at)), skip = out.has(at) ? [...out].filter((x) => x !== at) : [...out, at], next = all.filter((x) => !skip.includes(x.at)).flatMap((x, i) => (lined.has(x.at) ? [i] : [])); set({ skip: skip.sort((a, b) => a - b), lines: next.length ? next : undefined }); };
+  // Which series are lines, and their colours, are counted among those shown, so they move along.
+  const pick = (at: number) => { const lined = new Set((c.lines ?? []).map((i) => shown[i]?.at)), skip = out.has(at) ? [...out].filter((x) => x !== at) : [...out, at], next = all.filter((x) => !skip.includes(x.at)).flatMap((x, i) => (lined.has(x.at) ? [i] : [])); const paint = new Map((c.colors ?? []).map(([i, x]) => [shown[i]?.at, x])), colors = all.filter((x) => !skip.includes(x.at)).flatMap((x, i): [number, string][] => (paint.has(x.at) ? [[i, paint.get(x.at)!]] : [])); set({ skip: skip.sort((a, b) => a - b), lines: next.length ? next : undefined, ...(chartCan(c.kind).round ? {} : { colors: colors.length ? colors : undefined }) }); };
   return (
     <fieldset className="page-setup" disabled={!desk.editable}>
       <label className="field">{t('Kind of chart')}<select value={c.kind} onChange={(e) => set({ kind: e.target.value as typeof c.kind })}>{CHART_KINDS.map((k) => <option key={k} value={k}>{t(KIND_NAMES[k])}</option>)}</select></label>
       <ChartTitle key={c.id} value={c.title} onChange={(title) => set({ title })} />
       <Field label={t('Cells')} value={range} error={wrong ? t('Write a place such as A1:C9.') : undefined} hint={c.on !== s ? t('On the sheet {name}', { name: c.on.name }) : undefined} onChange={(e) => { setRange(e.target.value.toUpperCase()); const q = parseRange(e.target.value.replaceAll('$', '')); if (q && q.r2 < c.on.rows.length && q.c2 < c.on.cols.length) { setWrong(false); set({ q }); } else setWrong(true); }} />
-      <label className="check"><input type="checkbox" checked={!!c.byRow} onChange={(e) => set({ byRow: e.target.checked ? 1 : undefined, skip: undefined })} />{t('Each row is a series')}</label>
+      <label className="check"><input type="checkbox" checked={!!c.byRow} onChange={(e) => set({ byRow: e.target.checked ? 1 : undefined, skip: undefined, colors: undefined })} />{t('Each row is a series')}</label>
       {all.length > 0 && c.kind !== 'scatter' && <label className="check"><input type="checkbox" checked={named} onChange={(e) => set({ first: e.target.checked ? 'names' : 'series' })} />{c.byRow ? t('The first row holds names') : t('The first column holds names')}</label>}
       {all.length > 1 && <fieldset className="as-lines"><legend>{t('Series shown')}</legend>{all.slice(0, 30).map((x) => { const on = !out.has(x.at); return <label key={x.at} className="check"><input type="checkbox" checked={on} disabled={on && shown.length === 1} onChange={() => pick(x.at)} /><span>{x.name}</span></label>; })}</fieldset>}
-      <ChartOptions key={`${c.id}-options`} kind={c.kind} look={c} names={c.q ? chartData(desk.book, c.on, c.q, c).series.map((x) => x.name) : []} onChange={set} />
+      <ChartOptions key={`${c.id}-options`} kind={c.kind} look={c} data={c.q ? chartData(desk.book, c.on, c.q, c) : null} onChange={set} />
       <Button icon={<Copy />} disabled={!c.q || !chartData(desk.book, c.on, c.q, c).series.length} onClick={() => { const { kind, title, w, h, ...look } = c; copyChart({ chart: kind, title, ...cleanLook(look), grid: gridOf(chartData(desk.book, c.on, c.q!, c)) }, w, h).then(() => toast(t('The chart is copied with its numbers. Paste it into a document or a presentation.')), () => toast(t('The browser does not allow this button to copy.'), { error: true })); }}>{t('Copy the chart')}</Button>
       <Button icon={<Trash2 />} onClick={() => { desk.run(() => desk.book.removeChart(s, c.id)); desk.pickChart(null); }}>{t('Delete chart')}</Button>
     </fieldset>
