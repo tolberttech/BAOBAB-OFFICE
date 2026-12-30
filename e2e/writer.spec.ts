@@ -725,3 +725,12 @@ test('the text is checked for grammar and style, without a connection, and mende
   // French is known by itself; another language is left in peace.
   await body.press('Control+End'); await page.keyboard.press('Enter'); await page.keyboard.insertText('Les agriculteurs de la vallée ont vu que il pleut et ils sont contents.'); await expect(panel.getByRole('button', { name: 'Change to: qu’' })).toBeVisible(); await panel.getByLabel('Language of the text').selectOption('other'); await expect(panel.getByRole('status')).toHaveText('Nothing found'); await page.keyboard.press('F7'); await expect(panel).toHaveCount(0); await expect(body.locator('[class^=hint-]')).toHaveCount(0);
 });
+
+test('writing on a phone: the letter tools come first, and the keyboard on the screen leaves room for the words', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true }), page = await context.newPage(), shot = async (name: string) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); }; await register(page); await blank(page); const tools = page.getByRole('toolbar', { name: 'Formatting' }), rail = page.getByRole('navigation', { name: 'Panels' });
+  await text(page).tap(); for (let n = 1; n <= 14; n++) { await page.keyboard.type(`Line ${n}`); await page.keyboard.press('Enter'); } await page.keyboard.type('The last line'); await expect(tools.getByRole('button', { name: 'Bold', exact: true })).toBeInViewport({ ratio: 1 }); await expect(rail).toBeVisible(); await shot('phone1');
+  // The keyboard opens: the line being written stays in sight, and only the tools for writing stay.
+  await page.setViewportSize({ width: 390, height: 400 }); await expect(rail).toBeHidden(); await expect(text(page).getByText('The last line')).toBeInViewport({ ratio: 1 }); await expect(tools).toBeInViewport({ ratio: 1 }); await tools.getByRole('button', { name: 'Bold', exact: true }).tap(); await page.keyboard.type(' in bold'); await expect(text(page).locator('strong')).toHaveText(' in bold'); await shot('phone2');
+  // It closes again. A small window without writing is no keyboard.
+  await page.setViewportSize({ width: 390, height: 780 }); await expect(rail).toBeVisible(); await page.evaluate(() => (document.activeElement as HTMLElement).blur()); await page.setViewportSize({ width: 390, height: 400 }); await page.waitForTimeout(200); await expect(rail).toBeVisible(); await context.close();
+});

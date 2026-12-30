@@ -36,8 +36,10 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
   const side = gutter + Math.max(40, 14 + String(s.rows.length).length * 8), { q, sel, typing } = desk, qs = desk.qs, parts = { rows: desk.lines('rows'), cols: desk.lines('cols') }, within = (axis: 'rows' | 'cols', i: number) => parts[axis].some(([a, b]) => i >= a && i <= b), { rows: fr, cols: fc } = s.frozen, fy = s.tops[fr]!, fx = s.lefts[fc]!, total = { w: s.lefts[s.cols.length]!, h: s.tops[s.rows.length]! };
   const view = { w: Math.max(0, size.w / zoom - side), h: Math.max(0, size.h / zoom - high) };
 
+  // When the keyboard of a phone takes a part of the room, the chosen cell stays in sight. It moves in the same step, or the box one writes in would go for a moment, and the keyboard with it.
+  const stay = useRef((_h: number) => {});
   useLayoutEffect(() => {
-    const el = scroller.current!, look = () => setSize({ w: el.clientWidth, h: el.clientHeight }), o = new ResizeObserver(look);
+    const el = scroller.current!, look = () => { stay.current(el.clientHeight); setSize({ w: el.clientWidth, h: el.clientHeight }); }, o = new ResizeObserver(look);
     look(); o.observe(el);
     return () => o.disconnect();
   }, []);
@@ -45,6 +47,11 @@ export function Grid({ desk, book, s, zoom, marks, label, over, onMenu, onFilter
   const places = useRef(new Map<string, { x: number; y: number }>());
   useLayoutEffect(() => { const p = places.current.get(s.id) ?? { x: 0, y: 0 }, el = scroller.current!; el.scrollTo(p.x * zoom, p.y * zoom); setScroll({ x: el.scrollLeft / zoom, y: el.scrollTop / zoom }); }, [s.id]);
   const moved = () => { const el = scroller.current!, p = { x: el.scrollLeft / zoom, y: el.scrollTop / zoom }; places.current.set(s.id, p); setScroll(p); };
+
+  stay.current = (h) => {
+    const p = typing ?? sel, m = book.mergeAt(s, p.r, p.c) ?? { r1: p.r, r2: p.r }, el = scroller.current!, y = el.scrollTop / zoom, room = h / zoom - high, end = s.tops[m.r2 + 1]!; if (h >= size.h || p.r < fr || s.tops[m.r1]! - fy < y || end > y + view.h || end <= y + room) return;
+    el.scrollTo(el.scrollLeft, Math.min(s.tops[m.r1]! - fy, end - room + 2) * zoom); moved();
+  };
 
   // Bring the end of the selection into view, for the keyboard, the name box and Find.
   const seen = useRef(desk.reveal);

@@ -264,6 +264,8 @@ test('a phone: tap a cell, tap again to type, and no sideways scrolling of the p
   await register(page); await start(page, 'Shop stock');
   await cell(page, 'A5').tap(); await expect(page.locator('.cell-box.cell')).toHaveCount(0); await cell(page, 'A5').tap(); await page.keyboard.type('Rice'); await page.keyboard.press('Enter'); await expect(cell(page, 'A5')).toHaveText('Rice');
   await cell(page, 'B5').tap(); await bar(page).tap(); await page.keyboard.type('12'); await page.keyboard.press('Enter'); await expect(cell(page, 'B5')).toHaveText('12');
+  // The keyboard on the screen opens while a cell far down is written: it stays in sight, and the writing goes on.
+  await cell(page, 'A20').tap(); await cell(page, 'A20').tap(); await page.keyboard.type('Bea'); await page.setViewportSize({ width: 380, height: 390 }); await expect(page.getByRole('navigation', { name: 'Panels' })).toBeHidden(); await expect(page.locator('.cell-box.cell')).toBeInViewport({ ratio: 0.9 }); await page.keyboard.type('ns'); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/q2.png` }); await page.keyboard.press('Enter'); await expect(cell(page, 'A20')).toHaveText('Beans'); await page.setViewportSize({ width: 380, height: 740 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true); await context.close();
 });
 
