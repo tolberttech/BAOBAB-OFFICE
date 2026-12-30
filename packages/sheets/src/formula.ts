@@ -97,7 +97,7 @@ export interface Places {
   /** A table by its name, by its id, or by a cell in it. */
   table?(by: { name?: string; id?: string; at?: { sheet: string; r: number; c: number } }): TableNames | undefined;
 }
-const refText = (sheet: string | undefined, row: string, col: string, absRow: boolean, absCol: boolean) => `⟦${sheet !== undefined ? `${sheet}!` : ''}${row && absRow ? '$' : ''}${row}:${col && absCol ? '$' : ''}${col}⟧`;
+export const refText = (sheet: string | undefined, row: string, col: string, absRow: boolean, absCol: boolean) => `⟦${sheet !== undefined ? `${sheet}!` : ''}${row && absRow ? '$' : ''}${row}:${col && absCol ? '$' : ''}${col}⟧`;
 export function parseRef(s: string): Ref {
   const m = /^⟦(?:([^!⟧]*)!)?(\$?)([^:⟧$]*):(\$?)([^⟧$]*)⟧$/.exec(s);
   if (!m) throw new FormulaSyntax('Damaged address.');

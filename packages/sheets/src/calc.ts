@@ -138,6 +138,12 @@ export class Calculator {
       for (const g of ranges) { const b = this.box(sheet, g); if (b && p.r >= b.r1 && p.r <= b.r2 && p.c >= b.c1 && p.c <= b.c2) { ranges.delete(g); for (const f of g.used) reach(f); } }
     }
   }
+  /** The formulas that read something in these cells of a sheet. */
+  readers(s: SheetData, q: Rect): Formula[] {
+    const out = new Set<Formula>(); for (const [k, u] of s.users) if (u.size) { const p = s.place(k); if (p && inside(q, p.r, p.c)) for (const f of u) out.add(f); }
+    for (const g of s.ranges.values()) if (g.used.size) { const b = this.box(s, g); if (b && meets(b, q)) for (const f of g.used) out.add(f); }
+    return [...out];
+  }
   subtotalsChanged() { this.changed([...this.sheets.values()].flatMap((s) => [...s.formulas.values()].filter((f) => f.subtotal))); }
   get hasVolatile() { return this.volatiles.size > 0; }
 
