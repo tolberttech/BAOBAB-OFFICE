@@ -9,7 +9,7 @@ export interface Config {
   production: boolean; host: string; port: number; dataDir: string; databaseUrl: string | null;
   /** The address people type, when a proxy changes the Host header. */
   publicUrl: string | null;
-  secretKey: Buffer; allowRegistration: boolean; trustProxy: boolean; storageLimit: number; soffice: string | null; /** Where the program answers that opens files of older programs: see opener.ts. */ opener: string | null; /** Host and port of a ClamAV scanner for uploaded files. */ scanner: string | null; logLevel: string; /** Whether people may follow calendars at addresses of the network this server stands in. */ ownNetwork: boolean;
+  secretKey: Buffer; allowRegistration: boolean; /** New accounts from one internet address in an hour. */ signUps?: number; trustProxy: boolean; storageLimit: number; soffice: string | null; /** Where the program answers that opens files of older programs: see opener.ts. */ opener: string | null; /** Host and port of a ClamAV scanner for uploaded files. */ scanner: string | null; logLevel: string; /** Whether people may follow calendars at addresses of the network this server stands in. */ ownNetwork: boolean;
   /** Helpers for calls between people behind home routers: addresses that begin with stun: or turn:, the secret shared with the relay, and whether everything goes through it, so that people in a call do not see each other's internet address. */
   relay: { servers: string[]; secret: string | null; only: boolean; /** How long a place in a call is kept for someone whose connection broke, in milliseconds. */ grace?: number };
 }
@@ -23,7 +23,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     production, dataDir, host: env.HOST || (production ? '0.0.0.0' : '127.0.0.1'), port: Number(env.PORT) || 4100,
     databaseUrl: env.DATABASE_URL || null, publicUrl: env.PUBLIC_URL ? new URL(env.PUBLIC_URL).origin : null,
     secretKey: secretKey(env.SECRET_KEY, production, dataDir),
-    allowRegistration: flag(env.ALLOW_REGISTRATION, true), trustProxy: flag(env.TRUST_PROXY, false),
+    allowRegistration: flag(env.ALLOW_REGISTRATION, true), signUps: Number(env.SIGN_UPS_PER_HOUR) || 300, trustProxy: flag(env.TRUST_PROXY, false),
     storageLimit: (Number(env.STORAGE_LIMIT_MB) || 1024) * 1024 * 1024,
     soffice: env.SOFFICE_PATH || ['/usr/bin/soffice', '/Applications/LibreOffice.app/Contents/MacOS/soffice', 'C:\\Program Files\\LibreOffice\\program\\soffice.exe'].find((p) => existsSync(p)) || null,
     opener: env.OPENER ? new URL(env.OPENER).origin : null, scanner: env.CLAMAV || null, ownNetwork: flag(env.CALENDARS_FROM_OWN_NETWORK, false),

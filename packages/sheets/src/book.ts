@@ -5,6 +5,7 @@
  * columns as lists of permanent ids, and its cells under "row:column" ids, so that people who changed the same sheet without a
  * connection do not push each other's work into the wrong cells.
  */
+import { cleanScenario, MOST_CELLS, MOST_SCENARIOS, type SavedScenario, type Scenario } from './whatif.ts';
 import { isPicture, type Parts, type Thing } from './things.ts';
 import { alignedParas, movedParas } from './paras.ts';
 import { movedRuns, without, WORDS, type Runs } from './runs.ts';
@@ -115,6 +116,8 @@ export function fillDoc(doc: Y.Doc, w: Workbook) {
     const newly = new Map<string, Map<string, string>>(made.map(({ id }) => [id, new Map()])); for (const { s, id } of made) for (const { id: was, ...p } of s.pictures ?? []) { const now = newId(); newly.get(id)!.set(was, now); pictures.set(now, { ...p, sheet: id }); }
     const shapes = doc.getMap<SavedShape>('shapes'); for (const n of [...shapes.keys()]) shapes.delete(n);
     for (const { s, id } of made) { const own = new Map([...s.charts.map((c): [string, string] => [c.id, c.id]), ...newly.get(id)!, ...(s.shapes ?? []).map((x): [string, string] => [x.id, newId()])]); (s.shapes ?? []).forEach((x, z) => { const { cell, from, to, ...rest } = cleanShape(x), hung = Object.fromEntries(Object.entries(rehung({ from, to }, own)).filter(([, h]) => h)); let on: string | undefined; if (cell) try { on = encode(cell, places, id); } catch { /* Then it shows its own words. */ } shapes.set(own.get(x.id)!, { ...rest, ...hung, ...(on ? { cell: on } : {}), sheet: id, z }); }); }
+    const scenarios = doc.getMap<SavedScenario>('scenarios'); for (const n of [...scenarios.keys()]) scenarios.delete(n);
+    for (const { s, id, rows, cols } of made) (s.scenarios ?? []).slice(0, MOST_SCENARIOS).forEach((x, z) => { const y = cleanScenario({ ...x, cells: x.cells.flatMap(([a, v]) => { const p = parseAddress(a); return p && rows[p.r] && cols[p.c] ? [[`${rows[p.r]}:${cols[p.c]}`, v]] : []; }) }); if (y) scenarios.set(newId(), { ...y, sheet: id, z }); });
     const slicers = doc.getMap<SavedSlicer>('slicers'); for (const n of [...slicers.keys()]) slicers.delete(n);
     for (const { s, id, cols } of made) for (const { x, y, w, h, column, pivot, field } of s.slicers ?? []) {
       const cut = pivot?.lastIndexOf('!') ?? -1, t = cut > 0 ? made.find((m) => m.s.name === pivot!.slice(0, cut)) : undefined, p = t && parseAddress(pivot!.slice(cut + 1)), col = cols[column ?? -1];
@@ -154,18 +157,18 @@ export class Book {
   wideOf: ((text: string, st: Style) => number) | null = null;
   readonly doc: Y.Doc; readonly calc = new Calculator(); readonly undo: Y.UndoManager;
   order: SheetView[] = []; version = 0;
-  private sheets: Y.Map<YSheet>; private styles: Y.Map<Style>; private names: Y.Map<string>; private notes: Y.Map<SavedNote>; readonly tableMap: Y.Map<SavedTable>; private pictures: Y.Map<SavedPicture>; private slicers: Y.Map<SavedSlicer>; private shapes: Y.Map<SavedShape>; tables: LiveTable[] = []; private heads = new Map<string, TableNames>(); private listeners = new Set<() => void>(); private looks = new Map<string, Style>(); private rules = new Map<string, LiveRule[]>(); private entries = new Map<string, { rule: ListRule; q: Rect; list: string[] | null; set?: Set<string> }[]>(); 
+  private sheets: Y.Map<YSheet>; private styles: Y.Map<Style>; private names: Y.Map<string>; private notes: Y.Map<SavedNote>; readonly tableMap: Y.Map<SavedTable>; private pictures: Y.Map<SavedPicture>; private slicers: Y.Map<SavedSlicer>; private scenarios: Y.Map<SavedScenario>; private shapes: Y.Map<SavedShape>; tables: LiveTable[] = []; private heads = new Map<string, TableNames>(); private listeners = new Set<() => void>(); private looks = new Map<string, Style>(); private rules = new Map<string, LiveRule[]>(); private entries = new Map<string, { rule: ListRule; q: Rect; list: string[] | null; set?: Set<string> }[]>(); 
 
   /** `still` reads the content without preparing to calculate or follow changes, which is much quicker for keeping a version. */
   constructor(doc: Y.Doc, { still = false }: { still?: boolean } = {}) {
     this.calc.still = still; this.calc.texts = cleanTexts(doc.getMap('meta').get('texts'));
     this.calc.about = { formula: (id, r, c) => { const t = this.sheet(id); return t && this.isFormula(t, r, c) ? this.input(t, r, c) : null; }, order: () => this.order.map((t) => t.id) };
-    this.doc = doc; this.sheets = doc.getMap('sheets'); this.styles = doc.getMap('styles'); this.names = doc.getMap('names'); this.notes = doc.getMap('notes'); this.tableMap = doc.getMap('tables'); this.pictures = doc.getMap('pictures'); this.slicers = doc.getMap('slicers'); this.shapes = doc.getMap('shapes');
+    this.doc = doc; this.sheets = doc.getMap('sheets'); this.styles = doc.getMap('styles'); this.names = doc.getMap('names'); this.notes = doc.getMap('notes'); this.tableMap = doc.getMap('tables'); this.pictures = doc.getMap('pictures'); this.slicers = doc.getMap('slicers'); this.scenarios = doc.getMap('scenarios'); this.shapes = doc.getMap('shapes');
     this.rebuild();
-    if (!still) { doc.getMap('meta').observe(this.rewrite); this.sheets.observeDeep(this.follow); this.names.observe(this.follow); this.notes.observe(this.follow); this.tableMap.observe(this.follow); this.pictures.observe(this.follow); this.slicers.observe(this.follow); this.shapes.observe(this.follow); this.styles.observe(this.follow); }
-    this.undo = new Y.UndoManager([this.sheets, this.names, this.notes, this.tableMap, this.pictures, this.slicers, this.shapes, doc.getMap('meta')], { trackedOrigins: new Set([HERE]), captureTimeout: 0 });
+    if (!still) { doc.getMap('meta').observe(this.rewrite); this.sheets.observeDeep(this.follow); this.names.observe(this.follow); this.notes.observe(this.follow); this.tableMap.observe(this.follow); this.pictures.observe(this.follow); this.slicers.observe(this.follow); this.scenarios.observe(this.follow); this.shapes.observe(this.follow); this.styles.observe(this.follow); }
+    this.undo = new Y.UndoManager([this.sheets, this.names, this.notes, this.tableMap, this.pictures, this.slicers, this.scenarios, this.shapes, doc.getMap('meta')], { trackedOrigins: new Set([HERE]), captureTimeout: 0 });
   }
-  destroy() { this.doc.getMap('meta').unobserve(this.rewrite); this.sheets.unobserveDeep(this.follow); this.names.unobserve(this.follow); this.notes.unobserve(this.follow); this.tableMap.unobserve(this.follow); this.pictures.unobserve(this.follow); this.slicers.unobserve(this.follow); this.shapes.unobserve(this.follow); this.styles.unobserve(this.follow); this.undo.destroy(); }
+  destroy() { this.doc.getMap('meta').unobserve(this.rewrite); this.sheets.unobserveDeep(this.follow); this.names.unobserve(this.follow); this.notes.unobserve(this.follow); this.tableMap.unobserve(this.follow); this.pictures.unobserve(this.follow); this.slicers.unobserve(this.follow); this.scenarios.unobserve(this.follow); this.shapes.unobserve(this.follow); this.styles.unobserve(this.follow); this.undo.destroy(); }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   snapshot = () => this.version;
   private tell() { this.version++; for (const f of this.listeners) f(); }
@@ -177,7 +180,7 @@ export class Book {
     let everything = false, shape = false, subtotals = false, tables = false;
     this.rules.clear(); this.entries.clear(); this.noted = null; this.heads.clear();
     for (const e of list) {
-      if (e.target === this.notes || e.target === this.pictures || e.target === this.slicers || e.target === this.shapes) continue;
+      if (e.target === this.notes || e.target === this.pictures || e.target === this.slicers || e.target === this.scenarios || e.target === this.shapes) continue;
       if (e.target === this.tableMap) { tables = true; continue; }
       if (e.target === this.styles) { this.looks.clear(); continue; }
       if (e.target === this.names || e.target === this.sheets) { everything = true; break; }
@@ -811,6 +814,21 @@ export class Book {
   }
   /** The charts and pictures of a sheet as things that lines hang on and go around. */
   postsOf(s: SheetView): Post[] { return [...this.charts(s), ...this.picturesOf(s)].map(({ id, x, y, w, h }) => ({ id, x, y, w, h, shape: 'rect' as const, line: '#000000' })); }
+  // Scenarios
+  scenariosOf(s: SheetView): Scenario[] {
+    if (!this.scenarios.size) return [];
+    return [...this.scenarios].flatMap(([id, x]) => { const y = x && x.sheet === s.id ? cleanScenario(x) : null, cells = y?.cells.flatMap(([k, v]): [string, Scalar | null][] => { const p = s.place(k); return p ? [[address(p.r, p.c), v]] : []; }) ?? []; return y && cells.length ? [{ x: { ...y, id, cells }, z: Number(x.z) || 0 }] : []; }).sort((a, b) => a.z - b.z || (a.x.id < b.x.id ? -1 : 1)).map(({ x }) => x);
+  }
+  /** A new one, or with `id` another form of one that is there. */
+  saveScenario(s: SheetView, x: Omit<Scenario, 'id'>, id?: string): string {
+    this.allow(s); const all = this.scenariosOf(s); if (!x.name.trim()) throw new SheetError('Give the scenario a name.'); if (all.some((o) => o.id !== id && o.name.toLowerCase() === x.name.trim().toLowerCase())) throw new SheetError('Another scenario already has this name.'); if (!id && all.length >= MOST_SCENARIOS) throw new SheetError('A sheet can have 50 scenarios.');
+    if (!x.cells.length) throw new SheetError('Choose the cells that change.'); if (x.cells.length > MOST_CELLS) throw new SheetError('A scenario can change up to 32 cells.');
+    const cells = x.cells.map(([a, v]): [string, Scalar | null] => { const p = parseAddress(a); if (!p || p.r >= s.rows.length || p.c >= s.cols.length) throw new SheetError('One of these cells is outside the sheet.'); if (this.isFormula(s, p.r, p.c) || this.filledFrom(s, p.r, p.c)) throw new SheetError('The cells to change must hold values, not formulas.'); return [s.key(p.r, p.c), v]; });
+    const made = cleanScenario({ ...x, cells })!, to = id ?? newId(), z = (id && this.scenarios.get(id)?.z) || Math.max(0, ...[...this.scenarios.values()].map((o) => Number(o?.z) || 0)) + 1; this.change(() => this.scenarios.set(to, { ...made, sheet: s.id, z })); return to;
+  }
+  removeScenario(s: SheetView, id: string) { this.allow(s); this.change(() => this.scenarios.delete(id)); }
+  /** Puts the values of a scenario in their cells. Cells that hold a formula by now are left alone. */
+  showScenario(s: SheetView, x: Scenario) { this.edit(s, x.cells.flatMap(([a, raw]) => { const p = parseAddress(a)!; return this.isFormula(s, p.r, p.c) || this.value(s, p.r, p.c) === raw ? [] : [{ ...p, raw }]; })); }
   // Filter buttons
   slicersOf(s: SheetView): Slicer[] {
     const n = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
@@ -892,9 +910,9 @@ export class Book {
     put(raw ?? undefined); try { return work(); } finally { put(was); }
   }
   /** The same with several cells at once. */
-  trials<T>(s: SheetView, cells: { r: number; c: number; raw: Raw }[], work: () => T): T {
+  trials<T>(s: SheetView, cells: { r: number; c: number; raw: Raw | null }[], work: () => T): T {
     const list = cells.map((x) => ({ sheet: s, key: s.key(x.r, x.c) })), was = list.map((x) => s.raw.get(x.key)), put = (of: (Raw | undefined)[]) => { list.forEach((x, i) => this.calc.set(s, x.key, of[i])); this.calc.changed(list); };
-    put(cells.map((x) => x.raw)); try { return work(); } finally { put(was); }
+    put(cells.map((x) => x.raw ?? undefined)); try { return work(); } finally { put(was); }
   }
   /** What the rule for a cell says against an entry, or null when it is fine. Choices from a list are checked where they are typed. */
   refuses(s: SheetView, r: number, c: number, text: string): { message: string; soft: boolean } | null {
@@ -1000,6 +1018,7 @@ export class Book {
       for (const { id: _i, ...x } of from.slicers ?? []) { const cut = x.pivot?.lastIndexOf('!') ?? -1, on = cut > 0 ? (x.pivot!.slice(0, cut) === s.name ? t : this.order.find((o) => o.name === x.pivot!.slice(0, cut))) : undefined; if (on) this.addSlicer(t, { ...x, pivot: `${on.id}${x.pivot!.slice(cut)}` }); else if (x.pivot === undefined) this.addSlicer(t, x); }
       for (const r of from.rules) { const { range, id: _id, ...rest } = r, q = parseRange(range); if (q) this.addRule(t, q, rest); }
       for (const l of from.lists) { const q = parseRange(l.range); if (q) { const { range: _r, ...rest } = l; this.setEntry(t, q, rest); } }
+      for (const { id: _i, ...x } of from.scenarios ?? []) this.saveScenario(t, x);
       for (const n of from.notes ?? []) { const p = parseAddress(n.cell); if (p) this.addNote(t, p.r, p.c, n); }
     });
     return id;
@@ -1029,6 +1048,7 @@ export class Book {
         ...(f ? { filter: { range: rangeName(f.q), keep: Object.fromEntries([...f.keep].map(([c, v]) => [c - f.q.c1, [...v]])) } satisfies Filter } : {}), ...(s.color ? { color: s.color } : {}), ...(s.hiddenSheet ? { hidden: 1 as const } : {}), ...(Object.keys(s.paper).length ? { paper: s.paper } : {}), ...(this.notes.size ? { notes: this.notesOf(s).flatMap((x) => x.list) } : {}), ...(s.protect ? { protect: { open: s.protect.map(rangeName) } } : {}),
         ...(this.pictures.size && this.picturesOf(s).length ? { pictures: this.picturesOf(s) } : {}),
         ...(this.shapes.size && this.shapesOf(s).length ? { shapes: this.shapesOf(s) } : {}),
+        ...(this.scenarios.size && this.scenariosOf(s).length ? { scenarios: this.scenariosOf(s) } : {}),
         ...(this.slicers.size && this.slicersOf(s).length ? { slicers: this.slicersOf(s).flatMap((x) => { if (x.pivot === undefined) return x.column! >= 0 ? [x] : []; const cut = x.pivot.lastIndexOf('!'), t = this.sheet(x.pivot.slice(0, cut)); return t ? [{ ...x, pivot: `${t.name}${x.pivot.slice(cut)}` }] : []; }) } : {}),
         ...(this.tables.some((t) => t.sheet === s) ? { tables: this.tables.filter((t) => t.sheet === s).map(({ sheet: _s, q, ...t }) => ({ ...t, range: rangeName(q) })) } : {}),
       };

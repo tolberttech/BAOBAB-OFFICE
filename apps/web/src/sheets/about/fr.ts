@@ -377,6 +377,7 @@ SCAN|Parcourt une liste et garde chaque étape, comme un cumul.
 BYROW|Un résultat pour chaque ligne.
 BYCOL|Un résultat pour chaque colonne.
 MAKEARRAY|Remplit une plage avec une formule.
+WHATIF|Les résultats de formules pour beaucoup de nombres à la fois.
 SPARKLINE|Un petit graphique dans une cellule.
 DSUM|Additionne une colonne d’une liste, pour les lignes qui remplissent des conditions écrites en cellules.
 DAVERAGE|La moyenne d’une colonne, pour les lignes qui remplissent des conditions écrites en cellules.

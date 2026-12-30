@@ -71,7 +71,7 @@ export interface WorkStep { /** The part of the formula. */ text: string; /** Th
 /** Functions that need to know where something stands, not only what it says. */
 const PLACE = new Set(['ROW', 'COLUMN', 'ROWS', 'COLUMNS', 'OFFSET', 'INDEX', 'ISFORMULA', 'FORMULATEXT', 'CELL', 'SUBTOTAL', 'AGGREGATE', 'GETPIVOTDATA', 'SHEET', 'PIVOT']);
 /** Functions with names of their own inside, which mean nothing outside. */
-const WHOLE = new Set(['LET', 'LAMBDA', 'LAMBDA()', 'MAP', 'REDUCE', 'SCAN', 'BYROW', 'BYCOL', 'MAKEARRAY', 'GROUPBY', 'PIVOTBY']);
+const WHOLE = new Set(['LET', 'LAMBDA', 'LAMBDA()', 'MAP', 'REDUCE', 'SCAN', 'BYROW', 'BYCOL', 'MAKEARRAY', 'GROUPBY', 'PIVOTBY', 'WHATIF']);
 const MOST_STEPS = 80;
 /** How a formula is worked out, from the inside to the outside. Ways that IF and its like do not take are left out. */
 export function workedOut(book: Book, s: SheetView, r: number, c: number): WorkStep[] {

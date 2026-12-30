@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { loadConfig } from '../src/config.ts';
 import { checkTotp, currentStep, decrypt, encrypt, totp } from '../src/secrets.ts';
 import { PASSWORD, start } from './helpers.ts';
 
@@ -43,6 +44,11 @@ test('guessing passwords is stopped', async (t) => {
   const s = await start(t), ama = await s.person();
   const tries = await Promise.all(Array.from({ length: 12 }, () => ama.call('POST', '/api/login', { email: ama.email, password: 'guess' })));
   assert.deepEqual(tries.map((r) => r.status).sort(), [...Array(10).fill(401), 429, 429]);
+});
+
+test('new accounts from one address have a limit, which the server can be told', async (t) => {
+  const s = await start(t, { signUps: 2 }), ama = await s.person(); await s.person(); const third = await ama.call('POST', '/api/register', { email: 'third@example.org', name: 'Kofi', password: PASSWORD }); assert.equal(third.status, 429);
+  assert.deepEqual([loadConfig({ SECRET_KEY: 'a'.repeat(64) }).signUps, loadConfig({ SECRET_KEY: 'a'.repeat(64), SIGN_UPS_PER_HOUR: '900' }).signUps], [300, 900]);
 });
 
 test('two-step sign-in, recovery codes and turning it off', async (t) => {

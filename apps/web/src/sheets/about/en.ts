@@ -377,6 +377,7 @@ SCAN|Works through a list and keeps every step, such as a running total.
 BYROW|One result for each row.
 BYCOL|One result for each column.
 MAKEARRAY|Fills a range by a formula.
+WHATIF|The results of formulas for many numbers at once.
 SPARKLINE|A small chart inside a cell.
 DSUM|Adds a column of a list, for the rows that meet conditions in cells.
 DAVERAGE|The average of a column, for the rows that meet conditions in cells.

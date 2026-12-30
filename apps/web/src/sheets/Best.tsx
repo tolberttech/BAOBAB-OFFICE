@@ -2,25 +2,22 @@
 import './look.css';
 import { Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { findBest, headingOf, inputIn, inputOut, limitOut, parseRange, rangeName, said, SheetError, show, type Best, type Limit, type LimitKind, type Rect, type SheetView, type Wish } from '@baobab/sheets';
+import { findBest, headingOf, inputIn, inputOut, limitOut, rangeName, said, SheetError, show, type Best, type Limit, type LimitKind, type Rect, type SheetView, type Wish } from '@baobab/sheets';
 import { t } from '../i18n.ts';
 import { Button, Dialog, Field, IconButton, toast } from '../ui/kit.tsx';
 import type { Desk } from './desk.ts';
+import { cellName, numberIn, placeOn, split, Unclear } from './places.ts';
 
 interface Line { place: string; kind: LimitKind; to: string }
 interface Asked { target: string; aim: Wish['aim']; want: string; change: string; positive: boolean; limits: Line[] }
 const KINDS: [LimitKind, string][] = [['atMost', 'At most'], ['atLeast', 'At least'], ['equal', 'Exactly'], ['whole', 'Whole numbers'], ['yesno', 'Yes or no (1 or 0)']], alone = (k: LimitKind) => k === 'whole' || k === 'yesno';
-class Unclear extends Error {}
-const split = (x: string) => x.split(/[,;]/).map((y) => y.trim()).filter(Boolean);
 
 export default function BestDialog({ desk, onClose }: { desk: Desk; onClose: () => void }) {
-  const s = desk.s!, { book, sel } = desk, where = `baobab-best ${location.pathname} ${s.id}`, formula = book.isFormula(s, sel.r, sel.c), cell = (r: number, c: number) => rangeName({ r1: r, r2: r, c1: c, c2: c });
+  const s = desk.s!, { book, sel } = desk, where = `baobab-best ${location.pathname} ${s.id}`, formula = book.isFormula(s, sel.r, sel.c), cell = cellName;
   const [asked, setAsked] = useState<Asked>(() => before(desk, s, where) ?? { target: formula ? cell(sel.r, sel.c) : '', aim: 'most', want: '', change: formula ? '' : rangeName(desk.q), positive: true, limits: [] });
   const [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [found, setFound] = useState<Best & { state: 'ok' } | null>(null), stop = useRef(false), set = (x: Partial<Asked>) => { setAsked({ ...asked, ...x }); setWrong(''); }, line = (i: number, x: Partial<Line>) => set({ limits: asked.limits.map((l, k) => (k === i ? { ...l, ...x } : l)) });
   useEffect(() => () => { stop.current = true; }, []);
-  /** Cells of this sheet, by address or by name. */
-  const place = (x: string): Rect => { const n = book.namesOf().find((y) => y.name.toLowerCase() === x.toLowerCase())?.at, q = n?.sheet === s ? n.q : parseRange(x.replaceAll('$', '')); if (!q) throw new Unclear(t('“{place}” is not a place on this sheet. Write one such as B12 or B2:B9.', { place: x })); if (q.r2 >= s.rows.length || q.c2 >= s.cols.length) throw new Unclear(t('“{place}” is outside this sheet.', { place: x })); return q; };
-  const number = (x: string) => { const y = inputIn(x.trim()).replace(/[\s,]/g, ''); return y !== '' && Number.isFinite(Number(y)) ? Number(y) : null; };
+  const place = (x: string) => placeOn(desk, x), number = numberIn;
   const read = (): Wish => {
     const target = place(asked.target.trim()), want = number(asked.want); if (asked.aim === 'exact' && want === null) throw new Unclear(t('Write the result you want as a number.'));
     return { target: { r: target.r1, c: target.c1 }, aim: asked.aim, ...(want !== null ? { want } : {}), change: split(asked.change).map(place), positive: asked.positive, limits: asked.limits.filter((l) => l.place.trim()).map((l): Limit => { const q = place(l.place.trim()); if (alone(l.kind)) return { q, kind: l.kind }; if (!l.to.trim()) throw new Unclear(t('Write a number or a place as the limit of {place}.', { place: l.place.trim() })); return { q, kind: l.kind, to: number(l.to) ?? place(l.to.trim()) }; }) };

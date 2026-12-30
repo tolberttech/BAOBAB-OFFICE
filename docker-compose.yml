@@ -26,6 +26,7 @@ services:
       ICE_SERVERS: "${ICE_SERVERS:-}"
       TURN_SECRET: "${TURN_SECRET:-}"
       TURN_ONLY: "${TURN_ONLY:-false}"
+      SIGN_UPS_PER_HOUR: "${SIGN_UPS_PER_HOUR:-300}"
       STORAGE_LIMIT_MB: "${STORAGE_LIMIT_MB:-1024}"
       LOG_LEVEL: "${LOG_LEVEL:-info}"
   # Opens files of older programs (.doc, .xls, .ppt, .odt …). They come from strangers, so this has no internet, no database, no secrets, and nothing it writes stays.

@@ -147,6 +147,53 @@ export class Calculator {
   subtotalsChanged() { this.changed([...this.sheets.values()].flatMap((s) => [...s.formulas.values()].filter((f) => f.subtotal))); }
   get hasVolatile() { return this.volatiles.size > 0; }
 
+  // ---- What if ---------------------------------------------------------------------------------------------------------
+
+  /** Every formula that these cells lead to, near and far, and those that work out by themselves where they look. */
+  leadsTo(cells: { sheet: SheetData; key: string }[]): Set<Formula> {
+    const out = new Set<Formula>(), queue: { sheet: SheetData; key: string }[] = [...cells], left = new Map<SheetData, Set<Range>>(), reach = (f: Formula) => { if (!out.has(f)) { out.add(f); queue.push(f); } }; for (const f of this.volatiles) reach(f);
+    for (let i = 0; i < queue.length; i++) {
+      const { sheet, key } = queue[i]!, p = sheet.place(key), own = sheet.formulas.get(key); for (const f of sheet.users.get(key) ?? []) reach(f); if (!p) continue;
+      if (own?.many) for (const f of this.readers(sheet, { r1: p.r, c1: p.c, r2: Infinity, c2: Infinity })) reach(f);
+      let ranges = left.get(sheet); if (!ranges) left.set(sheet, ranges = new Set([...sheet.ranges.values()].filter((g) => g.used.size)));
+      for (const g of ranges) { const b = this.box(sheet, g); if (b && inside(b, p.r, p.c)) { ranges.delete(g); for (const f of g.used) reach(f); } }
+    }
+    return out;
+  }
+  /** Works something out while other formulas are being worked out, also when it leads through long chains. */
+  private amid<T>(work: () => T): T {
+    const active = this.active, frames = this.frames, first = Math.min(frames, DEEP / 2), again = () => { this.active = new Set(active); this.frames = first; };
+    try {
+      for (;;) {
+        try { again(); return work(); } catch (e) {
+          if (!(e instanceof Wait)) throw e; const stack = [e.of], waiting = new Set(stack);
+          while (stack.length) { const top = stack.at(-1)!; try { again(); if (top.dirty) this.run(top); stack.pop(); waiting.delete(top); } catch (x) { if (!(x instanceof Wait)) throw x; if (waiting.has(x.of)) { x.of.value = err('#CYCLE!'); x.of.dirty = false; } else { stack.push(x.of); waiting.add(x.of); } } }
+        }
+      }
+    } finally { this.active = active; this.frames = frames; }
+  }
+  /** What would follow if some cells held other values, once for each set of them. What is known of all formulas stays as it is. */
+  private suppose(cells: { sheet: SheetData; key: string }[], sets: Value[][], n: number, work: () => Value[]): Value[][] {
+    const led = [...this.leadsTo(cells)].filter((f) => !this.active.has(f)), was = led.map((f) => [f.value, f.dirty, f.cyclic, f.spill, f.looked] as const), raws = cells.map((x) => x.sheet.raw.get(x.key)), indexes = this.indexes, woken = new Set<Formula>(); if (sets.length * led.length > 3e7) throw err('#NUM!');
+    const put = (x: { sheet: SheetData; key: string }, raw: Raw | undefined) => { if (raw === undefined) x.sheet.raw.delete(x.key); else x.sheet.raw.set(x.key, raw); };
+    let out: Value[][]; try { out = sets.map((set) => { const bad = set.find(isError); cells.forEach((x, i) => put(x, (set[i] ?? undefined) as Raw | undefined)); this.indexes = new Map(); for (const f of led) f.dirty = true; const got = bad ? new Array<Value>(n).fill(bad) : this.amid(work); led.forEach((f, i) => { if (was[i]![1] && !f.dirty) woken.add(f); }); return got; }); }
+    finally { cells.forEach((x, i) => put(x, raws[i])); this.indexes = indexes; led.forEach((f, i) => { [f.value, f.dirty, f.cyclic, f.spill, f.looked] = was[i]!; }); }
+    // A formula that nobody had looked at yet would not tell when something it reads changes.
+    for (const f of woken) this.amid(() => this.result(f)); return out;
+  }
+  /** =WHATIF(results, cell, values, cell2, values2): the results for each of the values, as the data tables of Excel do. */
+  private whatIf(g: Grid[]): Grid {
+    if (g.length === 4 || g.some((x) => !isGrid(x) || !x.on)) throw err('#VALUE!'); const [results, by, first, by2, second] = g as [Grid, Grid, Grid, Grid?, Grid?];
+    if (this.supposing > 1) throw err('#NUM!'); if ([by, by2].some((x) => x && x.rows * x.cols !== 1) || (second && results.rows * results.cols !== 1)) throw err('#VALUE!');
+    const cell = (x: Grid) => { const s = this.sheets.get(x.on!.sheet)!; return { sheet: s, key: s.key(x.on!.q.r1, x.on!.q.c1) }; }, wide = !second && first.rows === 1 && (first.cols > 1 || results.cols < results.rows), a = [...each(first)], b = second ? [...each(second)] : null, n = results.rows * results.cols; if (a.length * (b?.length ?? n) > 10_000) throw err('#NUM!');
+    const home = this.sheets.get(results.on!.sheet)!, { q } = results.on!, work = () => Array.from({ length: n }, (_, i) => this.value(home, q.r1 + Math.floor(i / results.cols), q.c1 + (i % results.cols)));
+    this.supposing++; try {
+      const out = this.suppose(b ? [cell(by), cell(by2!)] : [cell(by)], b ? a.flatMap((x) => b.map((y) => [x, y])) : a.map((x) => [x]), n, work);
+      const at = b ? (r: number, c: number) => out[r * b.length + c]![0]! : wide ? (r: number, c: number) => out[c]![r]! : (r: number, c: number) => out[r]![c]!; return { rows: wide ? n : a.length, cols: b ? b.length : wide ? a.length : n, at };
+    } finally { this.supposing--; }
+  }
+  private supposing = 0;
+
   // ---- Working out ----------------------------------------------------------------------------------------------------
 
   value(s: SheetData, r: number, c: number): Value {
@@ -332,6 +379,7 @@ export class Calculator {
         const at = name === 'GROUPBY' ? 2 : 3, how = args[at], f = this.lambda(how, s, p); if (!f) throw err('#VALUE!'); const both = how!.t === 'name' ? how!.name === 'PERCENTOF' : how!.t === 'call' && how!.args.length === 3;
         return (name === 'GROUPBY' ? groupBy : pivotBy)(args.map((x, i) => (i === at ? undefined : value(x))), (part, all) => { try { return single(attempt(() => f(both ? [part, all] : [part]))); } catch (e) { if (isError(e)) return e; throw e; } });
       }
+      case 'WHATIF': return this.whatIf(args.map((x) => value(x) as Grid));
       case 'GETPIVOTDATA': {
         if (args.length % 2) return err('#VALUE!'); const at = value(args[1]!); if (!isGrid(at) || !at.on) return err('#REF!'); const t = this.sheets.get(at.on.sheet)!, { r1, c1 } = at.on.q; void at.at(0, 0);
         const f = t.formulas.get(t.key(r1, c1)) ?? this.filled(t, r1, c1)?.f, ast = f?.ast, there = f && t.place(f.key); if (!f || !there || ast?.t !== 'call' || ast.name !== 'PIVOT') return err('#REF!');

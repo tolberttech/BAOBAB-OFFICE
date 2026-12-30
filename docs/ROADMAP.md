@@ -40,7 +40,7 @@ Phase 5, Grandpa AI, needs a key with an allowance, so it waits. Until then the 
 | 3 | Reopen without losing formatting | **Met** | same test compares the page before and after |
 | 4 | Import and export DOCX | **Met, with listed losses** | `docx.test.ts`; `writer.spec.ts`: open a Word file. Not yet opened in Microsoft Word itself. |
 | 5 | Create a spreadsheet | **Met** | `sheets.spec.ts`: type, calculate, format and reopen |
-| 6 | Formulas | **Met** for 498 functions | `functions.test.ts` compares the results with LibreOffice; `book.test.ts` |
+| 6 | Formulas | **Met** for 499 functions | `functions.test.ts` compares the results with LibreOffice; `book.test.ts` |
 | 7 | Charts | **Met** for six kinds | `sheets.spec.ts`: charts |
 | 8 | XLSX | **Met, with listed losses** | `sheets.spec.ts`: a budget from Excel; `xlsx.test.ts`. Not yet opened in Microsoft Excel itself. |
 | 9 | Presentations | **Met** | `slides.spec.ts`: write, draw, change the theme and reopen; the speaker window |

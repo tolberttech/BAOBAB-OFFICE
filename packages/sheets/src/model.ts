@@ -29,6 +29,7 @@ export interface Line { size?: number; hidden?: 1; level?: number; s?: Style }
 import type { SheetPaper } from './paper.ts';
 import { axesOf, cleanAt, cleanFont, dockAt, type Dock, facing, roomAround, routeOf, wayOut, SHAPES, SIDES, spotOf, type Axes, type PictureLook, type Point, type ShapeName, type Side } from '@baobab/docs';
 import type { ChartKind, ChartLook } from './look.ts';
+import type { Scenario } from './whatif.ts';
 export * from './look.ts';
 /** `range` is a place such as `A1:C9` on `sheet`. Position and size are in pixels on the sheet at 100%. */
 export interface Chart extends ChartLook { id: string; kind: ChartKind; title: string; sheet?: string; range: string; /** Series run along rows instead of columns. */ byRow?: 1; /** Columns of the range (rows, when series run along them) that are left out, counted from 0. */ skip?: number[]; /** What the first column holds, when that cannot be seen from it, as with years. */ first?: 'names' | 'series'; x: number; y: number; w: number; h: number }
@@ -141,6 +142,7 @@ export interface Sheet {
   colInfo: Record<number, Line>; rowInfo: Record<number, Line>;
   merges: string[]; frozen: { rows: number; cols: number };
   charts: Chart[]; rules: Rule[]; lists: ListRule[]; filter?: Filter; color?: string; hidden?: 1; notes?: Note[]; tables?: Table[]; pictures?: Picture[]; slicers?: Slicer[]; /** Those further on stand in front. */ shapes?: Shape[];
+  /** Sets of values with a name. */ scenarios?: Scenario[];
   /** How it is printed. */ paper?: SheetPaper;
   /** Set when the sheet is locked. `open` are the cells that people may still fill in. */ protect?: { open: string[] };
 }

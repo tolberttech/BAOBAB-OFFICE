@@ -18,12 +18,12 @@ export async function record(q: Queryable, action: string, who: { user?: string 
 }
 
 export class Accounts {
-  private db: Db; private key: Buffer; private limiter: Limiter;
-  constructor(db: Db, key: Buffer, limiter: Limiter) { this.db = db; this.key = key; this.limiter = limiter; }
+  private db: Db; private key: Buffer; private limiter: Limiter; private signUps: number;
+  constructor(db: Db, key: Buffer, limiter: Limiter, signUps = 300) { this.signUps = signUps; this.db = db; this.key = key; this.limiter = limiter; }
 
   async register(input: { email: string; name: string; password: string }, client: Client, also?: (q: Queryable, user: string) => Promise<void>): Promise<{ token: string; user: User }> {
     // A whole school can share one address, and may join in one lesson.
-    this.limiter.hit(`register:${client.ip}`, 300, 3600);
+    this.limiter.hit(`register:${client.ip}`, this.signUps, 3600);
     const hash = await hashPassword(input.password), email = input.email.toLowerCase();
     return this.db.tx(async (q) => {
       const [row] = await q.query('INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, $3, $4) ON CONFLICT (email) DO NOTHING RETURNING *', [randomUUID(), email, input.name, hash]);

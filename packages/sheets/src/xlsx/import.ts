@@ -1,4 +1,5 @@
 /** Opens Excel files. Everything that cannot be kept is reported, never dropped in silence. */
+import { cleanScenario, fromDataTable, MOST_SCENARIOS } from '../whatif.ts';
 import { strFromU8, unzipSync } from 'fflate';
 import { imageType, sha256Hex, SIDES, spotSide } from '@baobab/docs';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from '@baobab/docs/xml';
@@ -238,6 +239,9 @@ class Reader {
     for (const m of all(child(root, 'mergeCells'), 'mergeCell')) { const q = parseRange(m.attrs.ref ?? ''); if (q && q.r2 < MAX_ROWS && q.c2 < MAX_COLS) { sheet.merges.push(rangeName(q)); rows = Math.max(rows, q.r2 + 1); cols = Math.max(cols, q.c2 + 1); } }
     const pane = find(child(root, 'sheetViews'), 'pane'); if (pane && /^frozen/.test(pane.attrs.state ?? '')) sheet.frozen = { rows: Math.min(50, Math.round(Number(pane.attrs.ySplit ?? 0))), cols: Math.min(20, Math.round(Number(pane.attrs.xSplit ?? 0))) };
     const tab = this.color(child(child(root, 'sheetPr'), 'tabColor')); if (tab) sheet.color = tab;
+    for (const x of all(child(root, 'scenarios'), 'scenario').slice(0, MOST_SCENARIOS)) {
+      const cells = all(x, 'inputCells').filter((c) => !on(c.attrs.deleted)).flatMap((c): [string, Scalar | null][] => { const v = c.attrs.val ?? '', a = (c.attrs.r ?? '').replaceAll('$', ''); return parseAddress(a) ? [[a, v === '' ? null : /^(TRUE|FALSE)$/i.test(v) ? /^t/i.test(v) : v.trim() && Number.isFinite(Number(v)) ? Number(v) : v]] : []; }), y = cleanScenario({ name: x.attrs.name, note: x.attrs.comment, cells }); if (y) (sheet.scenarios ??= []).push({ ...y, id: `c${sheet.scenarios?.length ?? 0}` });
+    }
     const lock = child(root, 'sheetProtection');
     if (lock && on(lock.attrs.sheet)) {
       if (lock.attrs.password || lock.attrs.hashValue) this.warn('protection');
@@ -290,6 +294,8 @@ class Reader {
       if (kind === 'shared') { if (source) shared.set(si, { f: source, ...p }); else { const from = shared.get(si); if (from) try { source = shift(from.f, p.r - from.r, p.c - from.c); } catch { source = ''; } } }
       const many = kind === 'array' && (f.attrs.ref ?? '').includes(':'), state = source && kind !== 'dataTable' ? this.readable(source) : 'no';
       if (state === 'yes' || (state === 'function' && !many)) { out.f = kind === 'array' ? plainer(source) : beside(plainer(source)); const q = many && parseRange(f.attrs.ref!); if (q) spread.push(q); if (state === 'function') this.warn('functions'); if ((state === 'function' || /\bGETPIVOTDATA\(/i.test(source)) && value !== undefined) out.c = value; return out; }
+      const table = kind === 'dataTable' ? parseRange(f.attrs.ref ?? '') : null, two = on(f.attrs.dt2D), one = (x?: string) => (x && parseAddress(x) ? x : null), made = table && fromDataTable(table, two ? { across: one(f.attrs.r1), down: one(f.attrs.r2) } : on(f.attrs.dtr) ? { across: one(f.attrs.r1), down: null } : { across: null, down: one(f.attrs.r1) });
+      if (made && (!two || (one(f.attrs.r1) && one(f.attrs.r2))) && table!.r1 === p.r && table!.c1 === p.c) { out.f = made; spread.push(table!); return out; }
       this.warn('formulas');
     }
     if (type === 'e' && typeof value === 'string') { const code = ERROR_CODES.find((e) => e === value); if (code) out.f = code; else out.v = value; } else if (value !== undefined) { out.v = value; const runs = said?.parts && runsFrom(said.parts, out.s ?? {}); if (runs) out.s = { ...out.s, runs }; }
