@@ -66,3 +66,13 @@ test('cells of a table have lines of their own: shared with the next cell, back 
   d.edgeCells('s1', 't', [0, 0, 3, 2], 'all', undefined); assert.equal(at().styles, undefined);
   assert.deepEqual((cleanItem({ ...table, styles: { '0:0': { et: { color: 'url(x)' }, eb: { color: 'a1', w: 999, dash: 'x' } } } } as never) as TableItem).styles, { '0:0': { eb: { color: 'a1', w: 20 } } });
 });
+
+test('a recorded show keeps when its clicks came, and PowerPoint gets the voice hidden behind the slide', async () => {
+  const p = live(show([])), wav = new Uint8Array(200); wav.set([...'RIFF\0\0\0\0WAVEfmt '].map((c) => c.charCodeAt(0))); const d = p; d.setSlide(['s1'], { wait: 9, beats: [1.24, 4, 3, 5000] }); assert.deepEqual(d.slide('s1')!.beats, [1.2, 4, 4, 3600]);
+  // Without a time there are no clicks at a time either, and a copy has both.
+  const [copy] = d.duplicateSlides(['s1']); assert.deepEqual([d.slide(copy!)!.wait, d.slide(copy!)!.beats?.length], [9, 4]); d.setSlide(['s1'], { wait: undefined }); assert.equal(d.slide('s1')!.beats, undefined); d.setSlide(['s1'], { wait: 6.5, beats: undefined }); assert.equal(d.slide('s1')!.beats, undefined);
+  const sound = 'a'.repeat(64), icon = 'b'.repeat(64), png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0)); d.addItems('s1', [{ kind: 'picture', asset: icon, x: 10, y: 10, w: 48, h: 48, media: { asset: sound, sound: 1, auto: 1, said: 1, len: 6 } } as never]);
+  const asset = async (h: string) => (h === sound ? wav : h === icon ? png : null), back = (await importPptx(await exportPptx(d.read(), { asset }), 'x.pptx')).presentation.slides[0]!; assert.equal(back.wait, 6.5); const item = back.items[0]!; assert.ok(item.kind === 'picture' && item.media?.said && item.media.auto && item.media.sound);
+  // On paper and in a PDF there is no sign of it.
+  assert.equal((await importPptx(await exportPptx(d.read(), { asset, still: true }), 'x.pptx')).presentation.slides[0]!.items.length, 0);
+});

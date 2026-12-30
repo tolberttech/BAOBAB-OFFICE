@@ -57,7 +57,7 @@ export async function exportPptx(p: Presentation, o: PptxOptions): Promise<Uint8
     for (const [k, i] of s.items.entries()) {
       const id = k + 2;
       if (i.kind === 'picture') {
-        const file = i.asset && await picture(i.asset), play = file && i.media && !o.still && await played(i.media.asset), at = play && `../${play}`; if (at) plays.add(i.id);
+        if (o.still && i.media?.said && i.media.sound) continue; const file = i.asset && await picture(i.asset), play = file && i.media && !o.still && await played(i.media.asset), at = play && `../${play}`; if (at) plays.add(i.id);
         if (file) parts.push(pictureXml(i, id, link('image', `../${file}`), theme, at ? { link: link(i.media!.sound ? 'audio' : 'video', at), embed: link(MEDIA_REL, at) } : undefined)); else if (!i.asset && i.role) parts.push(empty(i, id)); }
       else if (i.kind === 'chart') {
         charts++; const made = chartPart(i); zip[`ppt/embeddings/chart${charts}.xlsx`] = made.workbook; put(`ppt/charts/chart${charts}.xml`, made.xml, 'drawingml.chart');

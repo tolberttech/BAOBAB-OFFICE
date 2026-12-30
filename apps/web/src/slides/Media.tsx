@@ -88,7 +88,7 @@ export function MediaView({ i, file, name, mode, waiting, delay, style, children
   useEffect(() => { if (!el || first.current || (live && (!m.auto || waiting))) return; const go = () => { first.current = true; if (el.paused) void el.play().catch(() => { /* Browsers may want a click first. The button is there. */ }); }; if (!live || !delay) { go(); return; } const timer = setTimeout(go, delay * 1000); return () => clearTimeout(timer); }, [el, live, m.auto, waiting, delay]);
   if (!mode) return <>{children}{!m.sound && <span className="plays" aria-hidden="true"><Play /></span>}</>;
   const toggle = () => { if (el) startOrStop(el, m); else setWanted(true); }, from = m.from ?? 0, end = el ? endOf(el, m) : m.len ?? 0;
-  return <div className="film" data-run={run} data-begun={begun} data-sound={m.sound} onClick={live ? toggle : undefined}>
+  if (live && m.said && m.sound) return null; return <div className="film" data-run={run} data-begun={begun} data-sound={m.sound} onClick={live ? toggle : undefined}>
     {children}
     {url && !m.sound && <div className="cut moving"><video ref={setEl} src={url} style={style} playsInline preload="auto" aria-label={name}>{track && <track kind="captions" src={track} default label={t('Captions')} />}</video></div>}
     {live ? <button type="button" className="play" aria-label={`${run ? t('Pause') : t('Play')}: ${name}`} onClick={(e) => { e.stopPropagation(); toggle(); }}>{run ? <Pause /> : <Play />}</button>

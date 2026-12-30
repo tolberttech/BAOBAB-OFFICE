@@ -43,7 +43,7 @@ export interface LineItem extends Box { kind: 'line'; line: Color; lineW: number
 /** `crop` is the part cut off at the left, top, right and bottom, from 0 to 1. Without an asset it is a place that waits for a picture. */
 export interface PictureItem extends Box { kind: 'picture'; asset: string; crop?: [number, number, number, number]; shadow?: Shadow; media?: Media; /** What is said in a video, as WebVTT. */ captions?: string }
 /** A sound or a video behind a picture. The picture is what shows before it plays, on paper, and wherever nothing can play. */
-export interface Media { asset: string; sound?: 1; /** Starts by itself. */ auto?: 1; loop?: 1; mute?: 1; /** Goes on over the next slides. Only for sounds. */ on?: 1; /** Seconds left out at the beginning and at the end. */ from?: number; cut?: number; /** How long the whole of it is, in seconds. */ len?: number }
+export interface Media { asset: string; sound?: 1; /** Starts by itself. */ auto?: 1; loop?: 1; mute?: 1; /** Goes on over the next slides. Only for sounds. */ on?: 1; /** Seconds left out at the beginning and at the end. */ from?: number; cut?: number; /** How long the whole of it is, in seconds. */ len?: number; /** Belongs to a recording of the whole show. */ said?: 1 }
 /** `joins` are cells that became one: the first and last row and column of each. The words are in the first cell. */
 export type Join = [r1: number, c1: number, r2: number, c2: number];
 /** What one cell of a table has by itself. What is not said comes from the theme. `fill: 'none'` lets the slide show through. */
@@ -66,7 +66,7 @@ export type Transition = (typeof TRANSITIONS)[number];
 /** `plain` leaves out the decoration of the theme. */
 /** A comment on a slide, on a thing on it, or an answer `to` another comment. */
 export interface Said { id: string; by: string; name: string; at: number; text: string; item?: string; to?: string; done?: 1 }
-export interface Slide { talk?: Said[]; id: string; layout: Layout; /** Only on the master page of an own layout. */ name?: string; bg?: Color; blend?: Blend; plain?: 1; hidden?: 1; transition?: Transition; /** In a show that runs by itself: how many seconds it stays. */ wait?: number; notes: string; items: Item[] }
+export interface Slide { talk?: Said[]; id: string; layout: Layout; /** Only on the master page of an own layout. */ name?: string; bg?: Color; blend?: Blend; plain?: 1; hidden?: 1; transition?: Transition; /** In a show that runs by itself: how many seconds it stays. */ wait?: number; /** At which second each click comes, when the show was recorded. Without them the clicks share the time. */ beats?: number[]; notes: string; items: Item[] }
 export interface Presentation { meta: { title: string; /** After the last slide it begins again. */ loop?: 1 }; size: { w: number; h: number }; theme: Theme; slides: Slide[]; /** Pages with fixed ids that stand behind the slides: see masters.ts. */ masters?: Slide[] }
 
 export const WIDE = { w: 1280, h: 720 }, OLD = { w: 960, h: 720 };
@@ -228,7 +228,7 @@ export const cleanPath = (v: unknown) => (typeof v === 'string' && v.length < 20
 export function cleanMedia(v: unknown): Media | undefined {
   const m = obj(v); if (!isAssetId(m.asset)) return undefined; const time = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x > 0 && x < 360_000 ? Math.round(x * 1000) / 1000 : undefined);
   const sound = flag(m.sound), len = time(m.len), whole = (time(m.from) ?? 0) + (time(m.cut) ?? 0) >= (len ?? Infinity);
-  return tidy({ asset: m.asset, sound, auto: flag(m.auto), loop: flag(m.loop), mute: sound ? undefined : flag(m.mute), on: sound && flag(m.on), from: whole ? undefined : time(m.from), cut: whole ? undefined : time(m.cut), len }) as Media;
+  return tidy({ asset: m.asset, sound, auto: flag(m.auto), loop: flag(m.loop), mute: sound ? undefined : flag(m.mute), on: sound && flag(m.on), from: whole ? undefined : time(m.from), cut: whole ? undefined : time(m.cut), len, said: flag(m.said) }) as Media;
 }
 /** Captions as WebVTT, from a .vtt or an .srt file. Nothing when there is no time in it. */
 export function cleanCaptions(v: unknown): string | undefined {
@@ -273,9 +273,10 @@ export function cleanTalk(raw: unknown): Said[] | undefined {
 }
 /** Comments with the answers to them. */
 export const threadsOf = (s: Pick<Slide, 'talk'>): Said[][] => (s.talk ?? []).filter((x) => !x.to).map((x) => [x, ...s.talk!.filter((y) => y.to === x.id)]);
+const cleanBeats = (v: unknown): number[] | undefined => { let last = 0; return Array.isArray(v) && v.length ? v.slice(0, 1000).map((n) => (last = Math.max(last, Math.round(num(n, 0, 3600, last) * 10) / 10))) : undefined; };
 export function cleanSlide(raw: unknown): Slide {
   const r = obj(raw);
-  return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: isOwn(r.layout) ? r.layout : one(r.layout, LAYOUTS) ?? 'blank', name: typeof r.id === 'string' && isOwn(r.id.slice(7)) ? str(r.name, 80).trim() || undefined : undefined, bg: cleanColor(r.bg), blend: cleanBlend(r.blend), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), wait: typeof r.wait === 'number' && r.wait > 0 ? Math.round(num(r.wait, 0.5, 3600, 5) * 10) / 10 : undefined, notes: str(r.notes, 50_000), items: settle((Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null)), talk: cleanTalk(r.talk) }) as Slide;
+  return tidy({ id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : newId(), layout: isOwn(r.layout) ? r.layout : one(r.layout, LAYOUTS) ?? 'blank', name: typeof r.id === 'string' && isOwn(r.id.slice(7)) ? str(r.name, 80).trim() || undefined : undefined, bg: cleanColor(r.bg), blend: cleanBlend(r.blend), plain: flag(r.plain), hidden: flag(r.hidden), transition: one(r.transition, TRANSITIONS.slice(1)), wait: typeof r.wait === 'number' && r.wait > 0 ? Math.round(num(r.wait, 0.5, 3600, 5) * 10) / 10 : undefined, beats: r.wait ? cleanBeats(r.beats) : undefined, notes: str(r.notes, 50_000), items: settle((Array.isArray(r.items) ? r.items : []).slice(0, MAX_ITEMS).map(cleanItem).filter((i): i is Item => i !== null)), talk: cleanTalk(r.talk) }) as Slide;
 }
 export const cleanSize = (raw: unknown) => { const r = obj(raw); return { w: Math.round(num(r.w, 200, 6000, WIDE.w)), h: Math.round(num(r.h, 200, 6000, WIDE.h)) }; };
 /** A master page is a slide without notes, comments and movement. */

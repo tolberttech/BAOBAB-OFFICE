@@ -53,7 +53,7 @@ function renamed(list: (Omit<Item, 'id'> & { id?: string })[]): Item[] {
 function slideMap(s: Slide, k: string): Map {
   const m: Map = new Y.Map(), items: Map = new Y.Map(), ks = keys(s.items.length);
   m.set('k', k); m.set('layout', s.layout);
-  for (const p of ['name', 'bg', 'blend', 'plain', 'hidden', 'transition', 'wait'] as const) if (s[p]) m.set(p, s[p]);
+  for (const p of ['name', 'bg', 'blend', 'plain', 'hidden', 'transition', 'wait', 'beats'] as const) if (s[p]) m.set(p, s[p]);
   m.set('notes', new Y.Text(s.notes)); m.set('items', items);
   s.items.forEach((i, n) => items.set(i.id, itemMap(i, ks[n]!)));
   // Each comment stands by itself, so that two people can write one at the same moment.
@@ -137,7 +137,7 @@ export class Deck {
     const moving = this.read().slides.filter((s) => ids.includes(s.id)), gone = new Set(ids); if (after !== null && gone.has(after)) return;
     this.run(() => { const [a, b] = this.spot(this.slides, after, gone), ks = keys(moving.length, a, b); moving.forEach((s, n) => this.s(s.id)?.set('k', ks[n])); });
   }
-  setSlide(ids: string[], part: Partial<Pick<Slide, 'bg' | 'blend' | 'plain' | 'hidden' | 'transition' | 'wait'>>) {
+  setSlide(ids: string[], part: Partial<Pick<Slide, 'bg' | 'blend' | 'plain' | 'hidden' | 'transition' | 'wait' | 'beats'>>) {
     // Slides with the background of a master page take its new one.
     const page = ids.length === 1 && pageOf(ids[0]!), more = page && ('bg' in part || 'blend' in part) ? backed(this.read(), page) : [], ground = Object.fromEntries(Object.entries(part).filter(([k]) => k === 'bg' || k === 'blend'));
     this.run(() => { this.put(ids, part); if (more.length) this.put(more, ground); });
