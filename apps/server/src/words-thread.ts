@@ -2,7 +2,7 @@
 import { extname } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 
-const { name, data } = workerData as { name: string; data: Uint8Array }, MOST = 200_000;
+const { name, data, until } = workerData as { name: string; data: Uint8Array; /** Only the last pages of a PDF, back to the one that has this. */ until?: string }, MOST = 200_000;
 /** Stops as soon as there is enough. */
 class Words { text = ''; get full() { return this.text.length >= MOST; } add(s: string) { if (s && !this.full) this.text += `${s}\n`; } }
 
@@ -20,8 +20,9 @@ async function read(): Promise<string> {
     const { importPptx } = await import('@baobab/slides/pptx'), { itemWords } = await import('@baobab/slides');
     for (const s of (await importPptx(data, name)).presentation.slides) { for (const i of s.items) w.add(itemWords(i)); w.add(s.notes); }
   } else if (end === 'pdf') {
-    const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs'), pdf = await getDocument({ data, verbosity: 0, disableFontFace: true, useSystemFonts: false }).promise;
-    for (let n = 1; n <= Math.min(pdf.numPages, 1000) && !w.full; n++) { const page = await pdf.getPage(n); w.add((await page.getTextContent()).items.map((x) => ('str' in x ? x.str + (x.hasEOL ? '\n' : '') : '')).join('')); page.cleanup(); }
+    const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs'), pdf = await getDocument({ data, verbosity: 0, disableFontFace: true, useSystemFonts: false }).promise, on = async (n: number) => { const page = await pdf.getPage(n), text = (await page.getTextContent()).items.map((x) => ('str' in x ? x.str + (x.hasEOL ? '\n' : '') : '')).join(''); page.cleanup(); return text; };
+    if (until) { let text = ''; for (let n = pdf.numPages; n > 0 && !text.includes(until); n--) text = `${await on(n)}\n${text}`; return text; }
+    for (let n = 1; n <= Math.min(pdf.numPages, 1000) && !w.full; n++) w.add(await on(n));
   }
   return w.text.slice(0, MOST);
 }

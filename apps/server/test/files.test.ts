@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { unzipSync } from 'fflate';
 import { DEFAULT_META, plainText, sha256Hex } from '@baobab/docs';
 import { exportDocx, importDocx } from '@baobab/docs/docx';
+import { fillBody } from '@baobab/notes';
 import { PDFDocument } from 'pdf-lib';
 import * as Y from 'yjs';
 import { PdfMaker } from '../src/pdf.ts';
@@ -156,6 +157,13 @@ test('the contents of a PDF have the right page numbers, and lead there', { skip
   const h = (level: number, text: string) => ({ type: 'heading', attrs: { level }, content: [{ type: 'text', text }] }), cut = { type: 'pageBreak' }, content = { doc: { type: 'doc', content: [{ type: 'tableOfContents' }, cut, h(1, 'Water'), cut, cut, h(2, 'Boreholes'), cut, h(1, 'Roads')] }, meta: DEFAULT_META, comments: [] };
   const made = await new PdfMaker('/usr/bin/soffice').make(await exportDocx(content, { asset: async () => null, pdf: true }), 'docx'), { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs'), pdf = await getDocument({ data: new Uint8Array(made), verbosity: 0 }).promise, page = await pdf.getPage(1);
   const words = (await page.getTextContent()).items.map((i) => ('str' in i ? i.str : '')).join('').replace(/[.\s]+/g, ''); assert.equal(words, 'ContentsWater2Boreholes4Roads5'); assert.ok((await page.getAnnotations()).filter((a) => a.subtype === 'Link').length >= 3);
+});
+
+test('the index of a PDF has each page once, also when the pages begin with another number', { skip: !existsSync('/usr/bin/soffice') && 'LibreOffice is not installed' }, async (t) => {
+  const s = await start(t, { soffice: '/usr/bin/soffice' }), ama = await s.person(), file = await ama.file(), a = await ama.open(file), cut = { type: 'pageBreak' }, p = (text: string, ...marks: [string, string?, string?][]) => ({ type: 'paragraph', content: [{ type: 'text', text }, ...marks.map(([term, under = '', see = '']) => ({ type: 'indexMark', attrs: { term, under, see } }))] });
+  a.doc.transact(() => { fillBody(a.doc.getXmlFragment('body'), { type: 'doc', content: [p('One', ['Water']), p('Two', ['Water'], ['Water', 'wells']), cut, p('Three', ['Roads'], ['Boreholes', '', 'Water']), cut, p('Four', ['Water']), cut, { type: 'wordIndex' }] }); a.doc.getMap('meta').set('pageFrom', 5); }); await a.saved();
+  const made = (await ama.call('GET', `/api/files/${file}/export?format=pdf`)).bytes, { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs'), pdf = await getDocument({ data: new Uint8Array(made), verbosity: 0 }).promise; assert.equal(pdf.numPages, 4); const page = await pdf.getPage(4);
+  assert.equal((await page.getTextContent()).items.map((i) => ('str' in i ? i.str : '')).join('').replace(/\s+/g, ''), 'IndexBBoreholes,seeWaterRRoads,6WWater,5,7wells,58'.replace(/8$/, '')); assert.equal((await page.getAnnotations()).filter((x) => x.subtype === 'Link').length, 4);
 });
 
 test('a form becomes a PDF that can be filled in, with the answers given so far as words', { skip: !existsSync('/usr/bin/soffice') && 'LibreOffice is not installed' }, async () => {

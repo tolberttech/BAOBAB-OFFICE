@@ -17,6 +17,7 @@ import { t } from '../i18n.ts';
 import { Deletion, Insertion, Restyled } from './changes.ts';
 import { colorNumber } from './color.ts';
 import { Entry } from './entries.ts';
+import { IndexMark, WordIndex } from './wordindex.ts';
 import { SectionBreak } from './parts.ts';
 import { Chart } from './chart.ts';
 import { TextBox } from './textbox.ts';
@@ -214,5 +215,5 @@ export const documentExtensions = (picture: Partial<PictureOptions> = {}): AnyEx
   Table.extend({ addAttributes() { return { ...this.parent?.(), borders: { default: true, parseHTML: (e: HTMLElement) => e.getAttribute('data-borders') !== 'none', renderHTML: (a: Record<string, unknown>) => (a.borders === false ? { 'data-borders': 'none', class: 'no-borders' } : {}) } }; } }).configure({ resizable: true, cellMinWidth: 40 }),
   TableRow.extend({ addAttributes() { return { ...this.parent?.(), ...waitingRow('added'), ...waitingRow('gone') }; } }),
   ...[TableCell, TableHeader].map((x) => x.extend({ addAttributes() { return { ...this.parent?.(), ...background, ...waitingRow('added'), ...waitingRow('gone') }; } })),
-  Aloud, WordKeys, ParagraphFormat, ParagraphLook, Numbers, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Chart, TextBox, Counter, CrossRef, Entry, SectionBreak, Find, Proofs,
+  Aloud, WordKeys, ParagraphFormat, ParagraphLook, Numbers, PageBreak, Footnote, Contents, Picture.configure(picture), CommentMark, Insertion, Deletion, Restyled, Field, Citation, Bibliography, Equation, Chart, TextBox, Counter, CrossRef, IndexMark, WordIndex, Entry, SectionBreak, Find, Proofs,
 ];

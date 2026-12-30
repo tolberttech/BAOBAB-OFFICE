@@ -7,7 +7,7 @@ import {
   VerticalAlignTable, WidthType, XmlAttributeComponent, XmlComponent, type File, type IContext, type ILevelsOptions, type IParagraphOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from 'docx';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { cleanFill, FRAME_GAP, frameOf, stopsOf, isDiagram, dropOf, FIRST_LETTER, watermarkSize, pictureMark, AFTER_NUMBER, CAPTION, staysWith, cleanLabel, counterOf, isPlaceId, placesIn, showsOf, shownIn, BOX_STYLE, chartWords, cleanBox, logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
+import { hasIndex, indexOf, markField, marksOf, OWN_WORDS, writtenIn, cleanFill, FRAME_GAP, frameOf, stopsOf, isDiagram, dropOf, FIRST_LETTER, watermarkSize, pictureMark, AFTER_NUMBER, CAPTION, staysWith, cleanLabel, counterOf, isPlaceId, placesIn, showsOf, shownIn, BOX_STYLE, chartWords, cleanBox, logoHeight, LOGO, EDGE_KEYS, edgePieces, footZones, type Zones, zonesOf, shapeBefore, signed, styleBefore, choiceOf, cleanEntry, fieldText, hintOf, needsValue, type Choice, entryText, type Entry, type EntryKind, cited, HEADINGS, imageSize, imageType, PAGE_MM, paperOf, PARAGRAPH, partsOf, type PartSettings, otherSide, outline, parseMath, plainText, safeLink, type DocumentContent, type Node, walk, type Signed } from '../index.ts';
 import { ommlPart } from './omml.ts';
 
 export interface ExportOptions {
@@ -20,7 +20,13 @@ export interface ExportOptions {
   diagram?: (data: string, w: number, h: number, wide: number, high: number, id: number) => Promise<{ graphic: string; note: string }>;
   /** The file is only made to become a PDF with LibreOffice. */
   pdf?: boolean;
+  /** On which page each marked word of the index stands, in the order of the text. */
+  pages?: (number | undefined)[];
+  /** Only for a PDF: after the text, a list says on which page each marked word came. See `pagesSaid`. */
+  ask?: boolean;
 }
+/** Reads the list that `ask` puts at the end. */
+export function pagesSaid(text: string): (number | undefined)[] | null { const out: (number | undefined)[] = []; for (const m of text.replace(/\s+/g, '').matchAll(/#(\d+)=(\d+);/g)) out[Number(m[1])] = Number(m[2]); return out.length ? Array.from(out) : null; }
 
 class ChangeAttributes extends XmlAttributeComponent<{ id: number; author: string; date: string }> { protected override readonly xmlKeys = { id: 'w:id', author: 'w:author', date: 'w:date' }; }
 /** Marks what it holds as added or taken out. The library has such classes for plain text only. */
@@ -158,6 +164,10 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         const words = shown.get(n) ?? '', shows = showsOf(n.attrs?.shows), place = byId.get(String(n.attrs?.target)), name = place && `_Ref${place.id}${place.kind === 'caption' && shows === 'number' ? 'n' : place.kind === 'caption' && shows === 'text' ? 'w' : ''}`;
         out.push(...(!name ? [tracked(n, new TextRun({ ...runOptions(n, around), text: words }))] : shows === 'page' && options.pdf ? [new PageReference(name, { hyperlink: true })] : await fieldRuns(`${shows === 'page' ? 'PAGEREF' : 'REF'} ${name}${place?.kind === 'heading' && shows === 'number' && place.no ? ' \\r' : ''} \\h`, words, n, around, shows === 'page')));
       }
+      else if (n.type === 'indexMark') {
+        const at = spots.get(n); if (at === undefined) continue; if (options.pdf) { if (listsWords) out.push(new Bookmark({ id: `_Ix${at}`, children: [] })); continue; }
+        for (const x of ['<w:fldChar w:fldCharType="begin"/>', `<w:instrText xml:space="preserve"> ${quoted(markField(indexed[at]!.mark, own.see === 'see' ? 'See' : 'Voir'))} </w:instrText>`, '<w:fldChar w:fldCharType="end"/>']) out.push(tracked(n, raw(`<w:rPr><w:vanish/></w:rPr>${x}`) as unknown as XmlComponent));
+      }
       else if (n.type === 'footnote') {
         const id = Object.keys(footnotes).length + 1;
         footnotes[id] = { children: String(n.attrs?.text ?? '').split('\n').map((t) => new Paragraph({ children: [new TextRun({ text: ` ${printable(t)}`, size: '9pt' })] })) };
@@ -229,6 +239,16 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
     };
   };
 
+  // The index: every marked place has a name in a PDF, so that its number leads there. In a file for Word it is a field that Word can work out anew.
+  const own = OWN_WORDS[writtenIn(doc)], indexed = marksOf(doc), spots = new Map(indexed.map((m, i) => [m.node, i] as const)), listsWords = hasIndex(doc);
+  const raw = (xml: string) => ImportedXmlComponent.fromXmlString(`<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${xml}</w:r>`) as unknown as ParagraphChild;
+  const indexBlock = (): Paragraph[] => {
+    const known = options.pages, groups = indexOf(indexed.map((m) => m.mark), (at) => known?.[at]), out: Paragraph[] = [new Paragraph({ style: 'IndexTitle', children: [new TextRun(own.index)] })], first: ParagraphChild[] = options.pdf ? [] : [raw(`<w:fldChar w:fldCharType="begin"${known ? '' : ' w:dirty="true"'}/>`), raw('<w:instrText xml:space="preserve"> INDEX \\h "A" \\e ", " </w:instrText>'), raw('<w:fldChar w:fldCharType="separate"/>')];
+    if (!groups.length) return out; const put = (style: string, children: ParagraphChild[]) => out.push(new Paragraph({ style, ...(style === 'IndexHeading' ? { keepNext: true } : {}), children: [...first.splice(0), ...children] }));
+    for (const g of groups) { put('IndexHeading', [new TextRun(printable(g.letter))]); for (const l of g.lines) put(l.under ? 'Index2' : 'Index1', [new TextRun(printable(l.words)), ...l.pages.flatMap((p) => (options.pdf ? [new TextRun(', '), p.page === null ? new PageReference(`_Ix${p.at}`, { hyperlink: true }) : new InternalHyperlink({ anchor: `_Ix${p.at}`, children: [new TextRun(String(p.page))] })] : p.page === null ? [] : [new TextRun(`, ${p.page}`)])), ...l.see.map((s) => new TextRun({ children: [`, ${own.see} ${printable(s)}`] }))]); }
+    if (!options.pdf) out.push(new Paragraph({ style: 'Index1', children: [raw('<w:fldChar w:fldCharType="end"/>')] })); return out;
+  };
+
   // LibreOffice counts pages for the reference to a bookmark, but not for the entries of a table of contents.
   const marked = new Map(options.pdf && [...walk(doc)].some((n) => n.type === 'tableOfContents' && !n.attrs?.of) ? [...walk(doc)].filter((n) => n.type === 'heading' && (Number(n.attrs?.level) || 1) <= 3 && plainText(n)).map((n, i) => [n, `_Toc${i + 1}`] as const) : []);
   const listed = [...walk(doc)].flatMap((n) => { const c = counterOf(n); return c ? [{ n, label: cleanLabel(c.attrs?.label), words: printable(plainText({ ...n, content: [{ type: 'text', text: shown.get(c)! }, ...n.content!.slice(n.content!.indexOf(c) + 1)] })) }] : []; }), lists = new Set([...walk(doc)].filter((n) => n.type === 'tableOfContents' && n.attrs?.of).map((n) => cleanLabel(n.attrs!.of))), capped = new Map(options.pdf ? listed.filter((l) => lists.has(l.label)).map((l, i) => [l.n, `_Cap${i + 1}`] as const) : []);
@@ -265,10 +285,11 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
           const label = cleanLabel(n.attrs.of), mine = listed.filter((l) => l.label === label); if (options.pdf) for (const l of mine) out.push(line(l.words, capped.get(l.n)!, 1, around));
           else out.push(new TableOfContents('', { hyperlink: true, captionLabelIncludingNumbers: label.replace(/ /g, '_'), cachedEntries: mine.map((l) => ({ title: l.words, level: 1 })) })); break;
         }
-        out.push(new Paragraph({ style: 'TOCHeading', children: [new TextRun('Contents')] }));
+        out.push(new Paragraph({ style: 'TOCHeading', children: [new TextRun(own.contents)] }));
         if (options.pdf) { for (const [h, id] of marked) out.push(line(`${nos.has(h) ? `${nos.get(h)} ` : ''}${plainText(h)}`, id, Number(h.attrs?.level) || 1, around)); break; }
         out.push(new TableOfContents('Contents', { hyperlink: true, headingStyleRange: '1-3', cachedEntries: outline(doc, meta.headingNumbers).filter((h) => h.level <= 3).map((h) => ({ title: printable(h.number ? `${h.number} ${h.text}` : h.text), level: h.level })) }));
         break;
+      case 'wordIndex': out.push(...indexBlock()); break;
       case 'bibliography': for (const e of sources.entries) out.push(new Paragraph({ indent: { left: 480, hanging: 480 }, children: e.runs.map((r) => new TextRun({ text: printable(r.text), italics: r.italic })) })); break;
       case 'bulletList': case 'orderedList': {
         const level = around.list ? around.list.level + 1 : 0, depth = Math.min(level, 8);
@@ -380,7 +401,7 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
   const frame = meta.pageBorder === 'none' ? null : { style: { single: BorderStyle.SINGLE, thick: BorderStyle.SINGLE, double: BorderStyle.DOUBLE, dashed: BorderStyle.DASHED, dotted: BorderStyle.DOTTED }[meta.pageBorder], size: { single: 8, thick: 24, double: 6, dashed: 12, dotted: 16 }[meta.pageBorder], space: 24, color: bare(meta.pageBorderColor)! };
   const top = (p: PartSettings, words: string) => new Header({ children: [edge(p, zonesOf(words), 'top', markOf(p))] }), bottom = (p: PartSettings, words: string, where: PartSettings['pageNumbers']) => new Footer({ children: [edge(p, footZones(words, where, p.pageTotal), 'bottom')] });
   for (const { settings: p, here, content } of parts) {
-    const children = await blocks(content, { depth: 0, width: textWidth(p) }), [shortSide, longSide] = PAGE_MM[p.pageSize]; if (children.at(-1) instanceof Table) children.push(new Paragraph({}));
+    const children = await blocks(content, { depth: 0, width: textWidth(p) }), [shortSide, longSide] = PAGE_MM[p.pageSize]; if (children.at(-1) instanceof Table) children.push(new Paragraph({})); if (options.ask && content === parts.at(-1)!.content) indexed.forEach((_, i) => children.push(new Paragraph({ pageBreakBefore: !i, children: [new TextRun(`#${i}=`), new PageReference(`_Ix${i}`), new TextRun(';')] })));
     sections.push({
       properties: { ...(sections.length ? { type: here ? SectionType.CONTINUOUS : SectionType.NEXT_PAGE } : {}), page: {
         // The library swaps width and height itself for landscape pages.
@@ -413,6 +434,8 @@ export async function exportDocx({ doc, meta, comments }: DocumentContent, optio
         { id: 'Caption', name: 'caption', basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { italics: true, color: CAPTION.color.slice(1), size: `${CAPTION.size}pt` } },
         { id: 'TOCHeading', name: 'TOC Heading', basedOn: 'Normal', run: { bold: true }, paragraph: { spacing: { after: 60 }, keepNext: true } },
         ...[1, 2, 3].map((n) => ({ id: `TOC${n}`, name: `toc ${n}`, basedOn: 'Normal', paragraph: { spacing: { after: 60 }, indent: { left: (n - 1) * 240 } } })),
+        { id: 'IndexTitle', name: 'Index Title', basedOn: 'TOCHeading' }, { id: 'IndexHeading', name: 'index heading', basedOn: 'Normal', run: { bold: true }, paragraph: { spacing: { before: 120, after: 20 }, keepNext: true } },
+        ...[1, 2].map((n) => ({ id: `Index${n}`, name: `index ${n}`, basedOn: 'Normal', paragraph: { spacing: { after: 20 }, indent: { left: n * 240, hanging: 240 } } })),
       ],
     },
     numbering: { config: numbering }, footnotes,

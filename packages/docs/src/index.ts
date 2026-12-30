@@ -18,6 +18,7 @@ import { cleanEntry, entryText } from './entries.ts';
 export * from './entries.ts';
 export * from './parts.ts';
 export * from './edges.ts';
+export * from './wordindex.ts';
 import { CITE_STYLES, type CiteStyle } from './cite.ts';
 
 export interface Mark { type: string; attrs?: Record<string, any> }
@@ -132,7 +133,7 @@ export function* walk(node: Node): Generator<Node> {
   for (const child of node.content ?? []) yield* walk(child);
 }
 
-const BLOCKS = new Set(['paragraph', 'heading', 'codeBlock', 'tableRow', 'pageBreak', 'sectionBreak', 'horizontalRule', 'tableOfContents']);
+const BLOCKS = new Set(['paragraph', 'heading', 'codeBlock', 'tableRow', 'pageBreak', 'sectionBreak', 'horizontalRule', 'tableOfContents', 'wordIndex']);
 /** A diagram is kept in the place of a chart; what it is kept as begins with its form. */
 export const isDiagram = (data: unknown): data is string => typeof data === 'string' && data.startsWith('{"form":');
 /** The words of a chart: its title, its series and its points. Those of a diagram are its list. */

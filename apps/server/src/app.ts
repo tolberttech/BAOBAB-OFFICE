@@ -13,7 +13,8 @@ import { bookPaper, pagePaper } from '@baobab/notes/paper';
 import { planBook } from '@baobab/plans/table';
 import { fillDoc, logosOf } from '@baobab/sheets';
 import { z } from 'zod';
-import { exportDocx } from '@baobab/docs/docx';
+import { hasIndex } from '@baobab/docs';
+import { exportDocx, pagesSaid } from '@baobab/docs/docx';
 import { wordChart } from '@baobab/sheets/xlsx';
 import { formPaper } from '@baobab/forms/paper';
 import { readForm } from '@baobab/forms';
@@ -46,7 +47,7 @@ import { orgRoutes } from './orgs-routes.ts';
 import { newKind } from './opener.ts';
 import { stampLogos } from './logos.ts';
 import { PdfMaker } from './pdf.ts';
-import { UploadWords } from './words.ts';
+import { UploadWords, wordsIn } from './words.ts';
 import { canOpen, myTasks } from './tasks.ts';
 import { SheetWorker } from './sheets.ts';
 import { Teams } from './teams.ts';
@@ -162,7 +163,11 @@ export async function createApp(config: Config, db: Db) {
   app.post('/api/me/notices/test', async (r) => { const s = await me(r); limiter.hit(`notices-test:${s.user.id}`, 20, 3600); return { sent: await notices.test(s.id) }; });
   app.get('/api/me/activity', async (r) => accounts.activity((await me(r)).user.id));
 
-  const docx = async (file: string, doc: Y.Doc, author: string, pdf = false) => exportDocx(readDocument(doc), { asset: async (h) => (await files.asset(file, h))?.data ?? null, chart: async (d) => wordChart.write(d), diagram: async (...d) => wordDiagram.write(...d), author, pdf });
+  const docx = async (file: string, doc: Y.Doc, author: string, paper = false) => {
+    const content = readDocument(doc), write = (more: { ask?: boolean; pages?: (number | undefined)[] } = {}) => exportDocx(content, { ...more, asset: async (h) => (await files.asset(file, h))?.data ?? null, chart: async (d) => wordChart.write(d), diagram: async (...d) => wordDiagram.write(...d), author, pdf: paper });
+    // LibreOffice does not make an index. A first PDF says on which page each marked word comes, and the second one has the index with each page once.
+    if (!paper || !hasIndex(content.doc)) return write(); const first = await pdf.make(await write({ ask: true }), 'docx'), pages = pagesSaid(await wordsIn('index.pdf', new Uint8Array(first), '#0=')); return write(pages ? { pages } : {});
+  };
   const picture = (file: string) => async (h: string) => (await files.asset(file, h))?.data ?? null;
   const press = async ({ data, type, finish }: Awaited<ReturnType<typeof office>>) => { const made = await pdf.make(data, type); return finish ? finish(made) : made; };
   /** Any file in the form Microsoft Office reads, or with `pdf` in the form that makes the best PDF. */

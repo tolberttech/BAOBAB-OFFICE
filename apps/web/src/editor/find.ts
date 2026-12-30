@@ -14,8 +14,9 @@ export function search(doc: Node, query: string, matchCase: boolean): FindState[
   const want = fold(query);
   doc.descendants((block, pos) => {
     if (!block.isTextblock) return;
-    const text = fold(block.textBetween(0, block.content.size, undefined, '\ufffc'));
-    for (let i = text.indexOf(want); i >= 0; i = text.indexOf(want, i + want.length)) found.push({ from: pos + 1 + i, to: pos + 1 + i + want.length });
+    // Marks for the index stand between the letters, but nobody looks for them.
+    const gaps: number[] = []; block.forEach((n, off) => { if (n.type.name === 'indexMark') gaps.push(off); }); const all = block.textBetween(0, block.content.size, undefined, '\ufffc'), text = fold(gaps.length ? [...all.split('')].filter((_, i) => !gaps.includes(i)).join('') : all), place = (i: number) => { for (const g of gaps) if (g <= i) i++; return pos + 1 + i; };
+    for (let i = text.indexOf(want); i >= 0; i = text.indexOf(want, i + want.length)) found.push({ from: place(i), to: place(i + want.length - 1) + 1 });
     return false;
   });
   return found;

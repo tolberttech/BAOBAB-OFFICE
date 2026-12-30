@@ -5,7 +5,7 @@ import { FramePanel, ParagraphDialog } from './ParagraphLook.tsx';
 import './look.css';
 import type { Editor } from '@tiptap/core';
 import { useEditorState } from '@tiptap/react';
-import { Square, Network, Captions, CornerDownRight, AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, CaseSensitive, ChevronDown, Code, Highlighter, Image, IndentDecrease, IndentIncrease, Italic, Link, List, ListOrdered, ListTree, MessageSquarePlus, Minus, Plus, Quote, Redo2, RemoveFormatting, Rows3, Search, SeparatorHorizontal, Strikethrough, Subscript, Superscript, Table, TextSelect, Underline, Undo2, BookMarked, CalendarDays, ChartColumn, Omega, Sigma, RectangleHorizontal, SquareSplitVertical, ClipboardPen, TextCursorInput, Users } from 'lucide-react';
+import { BookmarkPlus, Square, Network, WholeWord, Captions, CornerDownRight, AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, CaseSensitive, ChevronDown, Code, Highlighter, Image, IndentDecrease, IndentIncrease, Italic, Link, List, ListOrdered, ListTree, MessageSquarePlus, Minus, Plus, Quote, Redo2, RemoveFormatting, Rows3, Search, SeparatorHorizontal, Strikethrough, Subscript, Superscript, Table, TextSelect, Underline, Undo2, BookMarked, CalendarDays, ChartColumn, Omega, Sigma, RectangleHorizontal, SquareSplitVertical, ClipboardPen, TextCursorInput, Users } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { type HeadingNumbers, BOX_LOOKS, HEADINGS, PARAGRAPH, safeLink, type Meta } from '@baobab/docs';
 import { pickFile } from '../actions.ts';
@@ -13,6 +13,7 @@ import { FONTS } from '../fonts.ts';
 import { locale, t } from '../i18n.ts';
 import { Symbols } from './Symbols.tsx';
 import { CaptionDialog, ListDialog, ReferDialog } from './CaptionDialogs.tsx';
+import { IndexDialog } from './IndexDialog.tsx';
 import { textBoxOf } from './textbox.ts';
 import { fieldsIn } from './entries.ts';
 import { Button, Field, IconButton, MenuItem, Popover } from '../ui/kit.tsx';
@@ -37,6 +38,7 @@ export function Toolbar({ editor, meta, onPictures, onComment, onFind, onPanel, 
   } });
   const [symbols, setSymbols] = useState(false), [asked, setAsked] = useState<'caption' | 'refer' | 'list' | 'paragraph' | null>(null), told = () => { setAsked(null); editor.commands.focus(); };
   useEffect(() => { const f = () => setAsked('paragraph'); editor.on('measures', f); return () => { editor.off('measures', f); }; }, [editor]);
+  const [mark, setMark] = useState<{ pos: number | null } | null>(null); useEffect(() => { if (!onPanel) return; const f = (x: { pos: number | null }) => setMark(x); editor.on('indexMark', f); return () => { editor.off('indexMark', f); }; }, [editor, !onPanel]);
   const c = () => editor.chain().focus();
   const setStyle = (v: string) => {
     let x = c();
@@ -77,9 +79,9 @@ export function Toolbar({ editor, meta, onPictures, onComment, onFind, onPanel, 
         <Popover menu label={t('Insert')} className="wide-button" button={<><Plus />{t('Insert')}</>}>{() => <>
           <MenuItem icon={<Table />} onClick={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>{t('Table')}</MenuItem>{onPanel && <><MenuItem icon={<SeparatorHorizontal />} hint="Ctrl ↵" onClick={() => c().insertPageBreak().run()}>{t('Page break')}</MenuItem><MenuItem icon={<RectangleHorizontal />} onClick={() => c().insertSideways().run()}>{t('Sideways page')}</MenuItem><MenuItem icon={<SquareSplitVertical />} onClick={() => { c().startPart().run(); onPanel('page'); }}>{t('Part with its own page setup')}</MenuItem><MenuItem icon={<Superscript />} onClick={() => c().insertContent({ type: 'footnote', attrs: { text: '' } }).run()}>{t('Footnote')}</MenuItem>
           <MenuItem icon={<ListTree />} onClick={() => c().insertContents().run()}>{t('Table of contents')}</MenuItem>
-          <MenuItem icon={<Captions />} onClick={() => setAsked('caption')}>{t('Caption…')}</MenuItem><MenuItem icon={<CornerDownRight />} onClick={() => setAsked('refer')}>{t('Reference to a heading or caption…')}</MenuItem><MenuItem icon={<ListOrdered />} onClick={() => setAsked('list')}>{t('List of figures or tables…')}</MenuItem></>}<MenuItem icon={<Minus />} onClick={() => c().setHorizontalRule().run()}>{t('Line')}</MenuItem><MenuItem icon={<Quote />} onClick={() => setStyle('quote')}>{t('Quote')}</MenuItem><hr />
+          <MenuItem icon={<Captions />} onClick={() => setAsked('caption')}>{t('Caption…')}</MenuItem><MenuItem icon={<CornerDownRight />} onClick={() => setAsked('refer')}>{t('Reference to a heading or caption…')}</MenuItem><MenuItem icon={<ListOrdered />} onClick={() => setAsked('list')}>{t('List of figures or tables…')}</MenuItem><MenuItem icon={<BookmarkPlus />} hint="Alt Shift X" onClick={() => setMark({ pos: null })}>{t('Mark for the index…')}</MenuItem><MenuItem icon={<WholeWord />} onClick={() => c().insertContent([{ type: 'wordIndex' }, { type: 'paragraph' }]).run()}>{t('Index')}</MenuItem></>}<MenuItem icon={<Minus />} onClick={() => c().setHorizontalRule().run()}>{t('Line')}</MenuItem><MenuItem icon={<Quote />} onClick={() => setStyle('quote')}>{t('Quote')}</MenuItem><hr />
           <MenuItem icon={<TextSelect />} disabled={!!s.box} onClick={() => c().insertTextBox().run()}>{t('Text box')}</MenuItem><MenuItem icon={<ChartColumn />} onClick={() => editor.emit('chart', { pos: null })}>{t('Chart…')}</MenuItem><MenuItem icon={<Network />} onClick={() => editor.emit('diagram', { pos: null })}>{t('Diagram…')}</MenuItem><MenuItem icon={<Sigma />} hint="Alt =" onClick={() => editor.emit('equation', { pos: null })}>{t('Equation…')}</MenuItem><MenuItem icon={<Omega />} onClick={() => setSymbols(true)}>{t('Symbol…')}</MenuItem><MenuItem icon={<CalendarDays />} onClick={() => c().insertContent({ type: 'text', text: new Date().toLocaleDateString(locale, { dateStyle: 'long' }) }).run()}>{t('Today’s date')}</MenuItem>{onPanel && <><MenuItem icon={<BookMarked />} onClick={() => onPanel('sources')}>{t('Source or bibliography…')}</MenuItem><MenuItem icon={<Users />} onClick={() => onPanel('merge')}>{t('Mail merge, labels, envelopes…')}</MenuItem><hr /><MenuItem icon={<TextCursorInput />} onClick={() => editor.emit('entry', { pos: null })}>{t('Form field…')}</MenuItem><MenuItem icon={<ClipboardPen />} disabled={!fieldsIn(editor.state.doc).length} onClick={onLock}>{t('Lock all but the form fields')}</MenuItem></>}</>}</Popover>
-        {asked === 'paragraph' && <ParagraphDialog editor={editor} onClose={told} />}{asked === 'caption' && <CaptionDialog editor={editor} onClose={told} />}{asked === 'refer' && <ReferDialog editor={editor} onClose={told} />}{asked === 'list' && <ListDialog editor={editor} onClose={told} />}
+        {asked === 'paragraph' && <ParagraphDialog editor={editor} onClose={told} />}{asked === 'caption' && <CaptionDialog editor={editor} onClose={told} />}{asked === 'refer' && <ReferDialog editor={editor} onClose={told} />}{mark && <IndexDialog editor={editor} pos={mark.pos} onClose={() => { setMark(null); editor.commands.focus(); }} />}{asked === 'list' && <ListDialog editor={editor} onClose={told} />}
         {symbols && <Symbols editor={editor} onClose={() => { setSymbols(false); editor.commands.focus(); }} />}
         {extra}
         <IconButton label={t('Find and replace')} onClick={onFind}><Search /></IconButton>

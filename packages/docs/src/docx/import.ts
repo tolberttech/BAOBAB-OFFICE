@@ -9,7 +9,7 @@ import { pictureAttrs, roomOf, type PictureLook } from '../picture.ts';
 import { bulletOf, HEADING_FORMS, type HeadingNumbers } from '../lists.ts';
 import { cleanStops, frameText } from '../frame.ts';
 import { unzipSync, strFromU8 } from 'fflate';
-import { cleanLabel, newPlaceId, type Shows, BOX_STYLE, chartWords, plainText, walk, cleanBox, type BoxAttrs, numberPlace, otherSide, type Zones, zonesText, shapeKey, shapeOf, sign, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, paperOf, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
+import { readMark, cleanLabel, newPlaceId, type Shows, BOX_STYLE, chartWords, plainText, walk, cleanBox, type BoxAttrs, numberPlace, otherSide, type Zones, zonesText, shapeKey, shapeOf, sign, styleKey, type Choice, choiceOf, cleanEntry, cleanFont, isDay, cleanMeta, DEFAULT_META, HEADINGS, imageType, PARAGRAPH, paperOf, partOf, type PartSettings, safeLink, sha256Hex, type Comment, type DocumentContent, type Mark, type Meta, type Node } from '../index.ts';
 import { all, child, find, findAll, parseXml, textOf, val, type El } from './xml.ts';
 import { readOmml } from './omml.ts';
 import { mathSource } from '../math.ts';
@@ -116,6 +116,9 @@ function pointing(instr: string, held: Node[]): Node[] {
   if (seq) return [{ type: 'counter', attrs: { label: seq[1]! }, content: held, ...marks }]; if (ref) return [{ type: 'crossRef', attrs: { target: ref[2]!, shows: ref[1] ? 'page' : /\\[rnw]/.test(instr) ? 'number' : 'label' }, content: held, ...marks }]; return held;
 }
 /** What a table of contents lists when it is not the headings. */
+const LISTING = /^\s*(TOC|INDEX)\b/;
+/** A table of contents, or the index of words. */
+const listing = (instr: string): Node => (/^\s*INDEX\b/.test(instr) ? { type: 'wordIndex' } : { type: 'tableOfContents', ...listOf(instr) });
 const listOf = (instr: string) => { const m = /\\[ac]\s+"?([^"\\]+)"?/.exec(instr); return m ? { attrs: { of: m[1]!.trim() } } : {}; };
 
 class Importer {
@@ -446,14 +449,14 @@ class Importer {
     const visit = (list: El[]) => {
       for (const [i, e] of list.entries()) {
         // The editor writes the title of a table of contents itself.
-        if (e.name === 'p' && val(child(e, 'pPr'), 'pStyle') === 'TOCHeading' && list[i + 1]?.name === 'sdt') continue;
+        if (e.name === 'p' && val(child(e, 'pPr'), 'pStyle') === 'TOCHeading' && list[i + 1]?.name === 'sdt') continue; if (e.name === 'p' && val(child(e, 'pPr'), 'pStyle') === 'IndexTitle') continue;
         // A large first letter stands in a frame of its own; here it belongs to the paragraph behind it.
         const frame = e.name === 'p' ? child(child(e, 'pPr'), 'framePr') : undefined; if (/^(drop|margin)$/.test(frame?.attrs.dropCap ?? '')) { const letter = findAll(e, 't').map(textOf).join('').trim(); if (letter && letter.length < 9) { cap = { letter, lines: Math.min(5, Math.max(2, Number(frame!.attrs.lines) || 3)) }; continue; } }
         if (e.name === 'p') { const made = this.paragraph(e, part), to = cap && made.find((b) => b.node.type === 'paragraph'); if (cap && to) { const next = to.node.content?.[0], joined = next?.type === 'text'; to.node.attrs = { ...to.node.attrs, drop: cap.lines }; to.node.content = [{ type: 'text', text: cap.letter + (joined ? next.text! : ''), ...(joined && next.marks ? { marks: next.marks } : {}) }, ...(to.node.content ?? []).slice(joined ? 1 : 0)]; cap = null; } flat.push(...made); }
         else if (e.name === 'tbl') flat.push({ node: this.table(e, part) });
         else if (e.name === 'sdt') {
           const gallery = find(child(e, 'sdtPr'), 'docPartGallery')?.attrs.val;
-          if (gallery === 'Table of Contents' || (find(e, 'instrText') && /^\s*TOC\b/.test(textOf(find(e, 'instrText')!)))) flat.push({ node: { type: 'tableOfContents', ...listOf(findAll(e, 'instrText').map(textOf).find((s) => /^\s*TOC\b/.test(s)) ?? '') } });
+          if (gallery === 'Table of Contents' || (find(e, 'instrText') && LISTING.test(textOf(find(e, 'instrText')!)))) flat.push({ node: listing(findAll(e, 'instrText').map(textOf).find((s) => LISTING.test(s)) ?? '') });
           else {
             // A field that is a whole paragraph stands around that paragraph; here it goes inside it.
             const inside = child(e, 'sdtContent')?.children ?? [], p = inside[0], pr = child(e, 'sdtPr');
@@ -468,7 +471,7 @@ class Importer {
     visit(elements);
     for (const [i, b] of flat.entries()) if (b.border) { const words = (x: Block | undefined) => (x && (x.node.type === 'paragraph' || x.node.type === 'heading') ? x : undefined), at = words(flat[i + 1]) ?? (words(flat[i - 1]) ? undefined : b); if (at) at.node.attrs = { ...at.node.attrs, ...b.border }; }
     // A table of contents written as a bare field gives one node per line; one is enough.
-    return this.gatherLists(flat.filter((b, i) => b.node.type !== 'tableOfContents' || flat[i - 1]?.node.type !== 'tableOfContents' || flat[i - 1]!.node.attrs?.of !== b.node.attrs?.of));
+    return this.gatherLists(flat.filter((b, i) => (b.node.type !== 'tableOfContents' && b.node.type !== 'wordIndex') || flat[i - 1]?.node.type !== b.node.type || flat[i - 1]!.node.attrs?.of !== b.node.attrs?.of));
   }
 
   private gatherLists(flat: Block[]): Node[] {
@@ -534,7 +537,7 @@ class Importer {
     let toc: string | undefined;
     const ctx = { part, style: style.run, heading: level, inline, extra, boxes, link: null as string | null, onToc: (instr: string) => { toc = instr; } };
     this.inlines(p.children, ctx);
-    const listing = toc ?? this.fields.find((f) => /^\s*TOC\b/.test(f.instr))?.instr; if (listing !== undefined) return [{ node: { type: 'tableOfContents', ...listOf(listing) } }];
+    const lists = toc ?? this.fields.find((f) => LISTING.test(f.instr))?.instr; if (lists !== undefined) return [{ node: listing(lists) }];
     const count = inline.findIndex((n) => n.type === 'counter'); if (count >= 0) {
       // The word before the number belongs to it. Without such a word the number stays as it is.
       const before = inline.slice(0, count), words = before.map((n) => n.text ?? '\u0000').join(''), label = words.replace(/\u00a0/g, ' ').trim(), c = inline[count]!, name = String(c.attrs!.label);
@@ -585,7 +588,7 @@ class Importer {
         break;
       }
       case 'fldSimple':
-        if (/^\s*TOC\b/.test(e.attrs.instr ?? '')) ctx.onToc(e.attrs.instr!); else if (POINTS.test(e.attrs.instr ?? '')) { const inline: Node[] = []; this.inlines(e.children, { ...ctx, inline }); ctx.inline.push(...pointing(e.attrs.instr!, inline)); } else { const name = mergeName(e.attrs.instr ?? ''), inline: Node[] = []; if (!name) { this.inlines(e.children, ctx); break; } this.inlines(e.children, { ...ctx, inline }); ctx.inline.push({ type: 'field', attrs: { name }, ...(inline[0]?.marks ? { marks: inline[0].marks } : {}) }); }
+        if (LISTING.test(e.attrs.instr ?? '')) ctx.onToc(e.attrs.instr!); else if (/^\s*XE\b/.test(e.attrs.instr ?? '')) { const mark = readMark(e.attrs.instr!); if (mark) ctx.inline.push({ type: 'indexMark', attrs: { ...mark } }); } else if (POINTS.test(e.attrs.instr ?? '')) { const inline: Node[] = []; this.inlines(e.children, { ...ctx, inline }); ctx.inline.push(...pointing(e.attrs.instr!, inline)); } else { const name = mergeName(e.attrs.instr ?? ''), inline: Node[] = []; if (!name) { this.inlines(e.children, ctx); break; } this.inlines(e.children, { ...ctx, inline }); ctx.inline.push({ type: 'field', attrs: { name }, ...(inline[0]?.marks ? { marks: inline[0].marks } : {}) }); }
         break;
       case 'ins': case 'moveTo': case 'del': case 'moveFrom': this.changed(e, () => this.inlines(e.children, ctx)); break;
       case 'sdt':
@@ -623,7 +626,8 @@ class Importer {
   private textRun(r: El, ctx: Parameters<Importer['inlines']>[1]) {
     const rPr = child(r, 'rPr');
     const props: RunProps = Object.assign({}, ctx.style, ...this.chain(val(rPr, 'rStyle')).map((s) => s.run), this.runProps(rPr));
-    if (props.hidden) return;
+    // Word hides the fields that mark words for the index.
+    if (props.hidden) r = { ...r, children: r.children.filter((c) => c.name === 'fldChar' || c.name === 'instrText') }; if (props.hidden && !r.children.length) return;
     const field = this.fields.at(-1);
     const link = ctx.link ?? (field?.showing ? safeLink(/^\s*HYPERLINK\s+"([^"]+)"/.exec(field.instr)?.[1]) : null);
     const marks = this.marks(props, ctx.heading, link), change = child(rPr, 'rPrChange');
@@ -639,7 +643,7 @@ class Importer {
           const type = c.attrs.fldCharType;
           if (type === 'begin') { this.fields.push({ instr: '', showing: false, form: child(c, 'ffData'), list: ctx.inline, at: ctx.inline.length }); } else if (type === 'separate' && this.fields.at(-1)) {
             const f = this.fields.at(-1)!; f.showing = true; f.choice = ifChoice(f.instr);
-          } else if (type === 'end') { const f = this.fields.pop(); if (f && /^\s*TOC\b/.test(f.instr)) ctx.onToc(f.instr); if (f) this.oldEntry(f, ctx.inline); if (f && f.list === ctx.inline && POINTS.test(f.instr)) ctx.inline.push(...pointing(f.instr, ctx.inline.splice(f.at!))); const name = f && mergeName(f.instr), outer = this.fields.at(-1), choice = f && (f.choice ?? (f.showing ? null : ifChoice(f.instr))); if (name && outer && !outer.showing) outer.instr += `{${name}}`; else if (this.fields.some((x) => x.choice)) { /* What another field shows. */ } else if (choice) push({ type: 'field', attrs: { ...choice }, ...(marks.length ? { marks } : {}) }); else if (name) push({ type: 'field', attrs: { name }, ...(marks.length ? { marks } : {}) }); }
+          } else if (type === 'end') { const f = this.fields.pop(); if (f && LISTING.test(f.instr)) ctx.onToc(f.instr); const word = f && /^\s*XE\b/.test(f.instr) ? readMark(f.instr) : null; if (word) push({ type: 'indexMark', attrs: { ...word }, ...(this.changes.length ? { marks: [...this.changes] } : {}) }); if (props.hidden) continue; if (f) this.oldEntry(f, ctx.inline); if (f && f.list === ctx.inline && POINTS.test(f.instr)) ctx.inline.push(...pointing(f.instr, ctx.inline.splice(f.at!))); const name = f && mergeName(f.instr), outer = this.fields.at(-1), choice = f && (f.choice ?? (f.showing ? null : ifChoice(f.instr))); if (name && outer && !outer.showing) outer.instr += `{${name}}`; else if (this.fields.some((x) => x.choice)) { /* What another field shows. */ } else if (choice) push({ type: 'field', attrs: { ...choice }, ...(marks.length ? { marks } : {}) }); else if (name) push({ type: 'field', attrs: { name }, ...(marks.length ? { marks } : {}) }); }
           continue;
         }
         if (c.name === 'instrText') { if (this.fields.at(-1)) this.fields.at(-1)!.instr += textOf(c); continue; }

@@ -1,3 +1,5 @@
+import { pageNumber } from './editor/captions.ts';
+import { marksIn } from './editor/wordindex.ts';
 import './editor/look.css';
 import { Collaboration } from '@tiptap/extension-collaboration';
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret';
@@ -136,7 +138,7 @@ function Document({ session, state, user }: { session: DocSession; state: Sessio
     try {
       const { exportDocx } = await import('@baobab/docs/docx');
       let missing = 0;
-      const bytes = await exportDocx(content(), { asset: async (h) => { const b = await assetBytes(file, h); if (!b) missing++; return b; }, chart: chartOut, diagram: diagramOut, author: user.name });
+      const pages = marksIn(editor.state.doc).map((m) => pageNumber(editor, m.pos)), bytes = await exportDocx(content(), { ...(pages.length && pages.every(Boolean) ? { pages } : {}), asset: async (h) => { const b = await assetBytes(file, h); if (!b) missing++; return b; }, chart: chartOut, diagram: diagramOut, author: user.name });
       download(new Blob([await seal(bytes) as Uint8Array<ArrayBuffer>], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), `${meta.title}.docx`);
       if (missing) toast(t('{n} pictures are not on this device, so the file has a note in their place. Download it again when you are online.', { n: missing }), { error: true });
     } catch (e) { toast(messageOf(e), { error: true }); } finally { setMaking(false); }

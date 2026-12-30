@@ -6,9 +6,9 @@ import { clean } from './files.ts';
 
 const ENDS = ['txt', 'md', 'csv', 'tsv', 'log', 'srt', 'vtt', 'docx', 'xlsx', 'xlsm', 'pptx', 'pptm', 'ppsx', 'potx', 'pdf'], MOST = 50 * 1024 * 1024, TIMEOUT = 45_000;
 export const hasWords = (name: string) => ENDS.includes(/\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toLowerCase() ?? '');
-export function wordsIn(name: string, data: Uint8Array<ArrayBuffer>): Promise<string> {
+export function wordsIn(name: string, data: Uint8Array<ArrayBuffer>, until?: string): Promise<string> {
   return new Promise((resolve) => {
-    const w = new Worker(new URL('./words-thread.ts', import.meta.url), { workerData: { name, data }, transferList: [data.buffer], resourceLimits: { maxOldGenerationSizeMb: 512 }, execArgv: ['--disable-warning=ExperimentalWarning'], env: {}, stdout: true, stderr: true });
+    const w = new Worker(new URL('./words-thread.ts', import.meta.url), { workerData: { name, data, until }, transferList: [data.buffer], resourceLimits: { maxOldGenerationSizeMb: 512 }, execArgv: ['--disable-warning=ExperimentalWarning'], env: {}, stdout: true, stderr: true });
     const timer = setTimeout(() => { void w.terminate(); resolve(''); }, TIMEOUT), end = (s: string) => { clearTimeout(timer); resolve(s); void w.terminate(); };
     w.once('message', end); w.once('error', () => end('')); w.once('exit', () => end(''));
   });
