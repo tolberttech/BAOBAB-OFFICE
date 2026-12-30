@@ -406,9 +406,9 @@ export async function createApp(config: Config, db: Db) {
   }
   // A form inside another website. Every other page refuses to be shown there, so that nobody can be led to press something in Baobab without knowing it.
   app.get('/e/:token', async (r, reply) => {
-    if (!existsSync(WEB)) throw notFound(); limiter.hit(`answer-look:${r.ip}`, 3000, 600); const where = await forms.framing((r.params as { token: string }).token.slice(0, 100));
+    limiter.hit(`answer-look:${r.ip}`, 3000, 600); const where = await forms.framing((r.params as { token: string }).token.slice(0, 100));
     if (where) reply.header('Content-Security-Policy', SECURITY['Content-Security-Policy'].replace("frame-ancestors 'none'", `frame-ancestors ${where}`)).header('Cross-Origin-Resource-Policy', 'cross-origin');
-    return reply.header('Cache-Control', 'no-store').type('text/html; charset=utf-8').send(await readFile(join(WEB, 'index.html')));
+    if (!existsSync(WEB)) throw notFound(); return reply.header('Cache-Control', 'no-store').type('text/html; charset=utf-8').send(await readFile(join(WEB, 'index.html')));
   });
   app.setNotFoundHandler((r, reply) => {
     if (r.method === 'GET' && !r.url.startsWith('/api/') && !/\.\w+$/.test(r.url.split('?')[0]!) && existsSync(WEB)) return reply.header('Cache-Control', 'no-cache').sendFile('index.html');

@@ -1,8 +1,8 @@
 /** Reading and changing PDF files: pages, words, drawings, signatures, notes and forms. All of it works without a connection. */
 import './look.css';
-import { ArrowDown, ArrowUp, CalendarDays, Check, CopyPlus, EyeOff, FileOutput, FilePlus2, Highlighter, ImagePlus, LoaderCircle, Minus, MousePointer2, PanelLeft, Pencil, Plus, Redo2, RotateCcw, RotateCw, Save, ScanText, Search, Signature, StickyNote, Trash2, Type, Undo2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, CalendarDays, Check, CopyPlus, EyeOff, FileOutput, FilePlus2, Highlighter, ImagePlus, LoaderCircle, Minus, MousePointer2, PanelLeft, Pencil, Plus, Redo2, RotateCcw, RotateCw, Save, ScanText, Search, Signature, StickyNote, Trash2, Type, Undo2, Volume2, X } from 'lucide-react';
 import { TextLayer } from 'pdfjs-dist';
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as Press, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as Press, type ReactNode } from 'react';
 import { sha256Hex } from '@baobab/docs';
 import { pickFile } from '../actions.ts';
 import { messageOf } from '../api.ts';
@@ -14,8 +14,11 @@ import { blackOn, blackOut, isBlack, linesIn, placesOf } from './black.ts';
 import type { Unseen } from './clean.ts';
 import type { Reader } from '../ocr.ts';
 import { draw, openPdf, type PDFDocumentProxy, type PDFPageProxy } from './read.ts';
+import { pdfReader } from './aloud.ts';
 import { ReadDialog } from '../ReadWords.tsx';
 import { asPng, SignDialog } from './Sign.tsx';
+
+const AloudBar = lazy(() => import('../aloud/Bar.tsx'));
 
 type Tool = 'choose' | 'text' | 'ink' | 'light' | 'note' | 'black';
 type Viewport = ReturnType<PDFPageProxy['getViewport']>;
@@ -30,7 +33,7 @@ export function PdfDesk({ bytes, name, editable, by, onSave, onTake, onDirty, mo
   const [src, setSrc] = useState<Sources | null>(null), [problem, setProblem] = useState(''), [asking, setAsking] = useState<{ wrong: boolean; answer: (s: string | null) => void } | null>(null), [locked, setLocked] = useState(false);
   const [past, setPast] = useState<{ list: Work[]; at: number }>({ list: [{ pages: [], values: {} }], at: 0 }), [saved, setSaved] = useState(0), work = past.list[past.at]!, [saving, setSaving] = useState(false), fresh = useRef(bytes), [data, setData] = useState(bytes); useEffect(() => setData(bytes), [bytes]);
   const [tool, setTool] = useState<Tool>('choose'), [held, setHeld] = useState<string | null>(null), [writing, setWriting] = useState<string | null>(null), [color, setColor] = useState(COLORS[0]!), [light, setLight] = useState(LIGHTS[0]!), [signing, setSigning] = useState(false), [sure, setSure] = useState(false), [reading, setReading] = useState(false), pictures = useRef(new Map<string, Uint8Array>()), urls = useRef(new Map<string, string>());
-  const [zoom, setZoom] = useState<number | null>(null), [side, setSide] = useState(innerWidth > 900), [picked, setPicked] = useState<Set<string>>(new Set()), [now, setNow] = useState(0), [finding, setFinding] = useState(false), [query, setQuery] = useState(''), [hits, setHits] = useState<number[]>([]), area = useRef<HTMLDivElement>(null), [wide, setWide] = useState(800), root = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState<number | null>(null), [side, setSide] = useState(innerWidth > 900), [picked, setPicked] = useState<Set<string>>(new Set()), [now, setNow] = useState(0), [finding, setFinding] = useState(false), [aloud, setAloud] = useState(false), [query, setQuery] = useState(''), [hits, setHits] = useState<number[]>([]), area = useRef<HTMLDivElement>(null), [wide, setWide] = useState(800), root = useRef<HTMLDivElement>(null);
   /** Typing in one field is one step to undo. */
   const field = useRef('');
   const can = editable && !locked, dirty = past.at !== saved, blacks = work.pages.reduce((n, p) => n + p.marks.filter(isBlack).length, 0);
@@ -96,10 +99,14 @@ export function PdfDesk({ bytes, name, editable, by, onSave, onTake, onDirty, mo
     return () => { gone = true; clearTimeout(timer); };
   }, [query, src, work.pages.length]);
 
+  const here = useRef({ pages: work.pages, now }); here.current = { pages: work.pages, now };
+  const reader = () => pdfReader({ pages: () => here.current.pages, now: () => here.current.now, view: (id) => views.current.get(id)?.el ?? null, area: area.current!, words: async (p) => { const page = await src!.docs[p.src]!.getPage(p.n + 1); return { items: (await page.getTextContent()).items, height: page.view[3]! }; } });
+
   const mark = work.pages.flatMap((p) => p.marks.map((m) => ({ page: p, m }))).find((x) => x.m.id === held) ?? null;
   const drop = () => { if (mark) { onPage(mark.page.id, (all) => all.filter((m) => m.id !== held)); setHeld(null); } };
   const key = (e: React.KeyboardEvent) => {
     const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), typing = (e.target as HTMLElement).matches('input, textarea, select');
+    if (ctrl && e.altKey && e.code === 'Space') { e.preventDefault(); setAloud((on) => !on); return; }
     if (ctrl && k === 's') { e.preventDefault(); if (can) void save(); } else if (ctrl && k === 'f') { e.preventDefault(); setFinding(true); setTimeout(() => root.current?.querySelector<HTMLElement>('.pdf-find input')?.focus()); }
     else if (typing) return; else if (can && ctrl && k === 'z') { e.preventDefault(); step(e.shiftKey ? 1 : -1); } else if (can && ctrl && k === 'y') { e.preventDefault(); step(1); }
     else if (ctrl && (k === '=' || k === '+')) { e.preventDefault(); setZoom(Math.min(4, scale * 1.2)); } else if (ctrl && k === '-') { e.preventDefault(); setZoom(Math.max(0.25, scale / 1.2)); } else if (ctrl && k === '0') { e.preventDefault(); setZoom(null); }
@@ -107,7 +114,7 @@ export function PdfDesk({ bytes, name, editable, by, onSave, onTake, onDirty, mo
     else if (mark && k.startsWith('arrow')) { e.preventDefault(); const d = e.shiftKey ? 10 : 1, [x, y] = spot(mark.m, k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0, k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0); onPage(mark.page.id, (all) => all.map((m) => (m.id === held ? { ...m, x, y } : m))); }
   };
   // Saving, finding and undoing also answer when the bar above the PDF was used last.
-  useEffect(() => { const f = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && 'sfzy'.includes(e.key.toLowerCase()) && !root.current?.contains(e.target as Node) && !document.querySelector('dialog[open]') && !(e.target as HTMLElement).matches?.('input, textarea')) key(e as unknown as React.KeyboardEvent); }; addEventListener('keydown', f); return () => removeEventListener('keydown', f); });
+  useEffect(() => { const f = (e: KeyboardEvent) => { if (!e.defaultPrevented && (e.ctrlKey || e.metaKey) && ('sfzy'.includes(e.key.toLowerCase()) || (e.altKey && e.code === 'Space')) && !root.current?.contains(e.target as Node) && !document.querySelector('dialog[open]') && !(e.target as HTMLElement).matches?.('input, textarea')) key(e as unknown as React.KeyboardEvent); }; addEventListener('keydown', f); return () => removeEventListener('keydown', f); });
   const [first, setFirst] = useState(612); useEffect(() => { const p = work.pages[0]; if (src && p) void src.docs[p.src]!.getPage(p.n + 1).then((x) => setFirst(x.getViewport({ scale: 1, rotation: (((x.rotate + p.turn) % 360) + 360) % 360 }).width)); }, [src, work.pages[0]?.id, work.pages[0]?.turn]);
   const scale = zoom ?? Math.min(1.6, Math.max(0.2, (wide - (wide < 700 ? 20 : 60)) / first));
   if (problem) return <div className="empty shown"><X /><p>{problem}</p>{more}</div>;
@@ -122,9 +129,10 @@ export function PdfDesk({ bytes, name, editable, by, onSave, onTake, onDirty, mo
           {mark?.m.kind === 'text' && <><IconButton label={t('Smaller')} onClick={() => resize(-2)}><Minus /></IconButton><IconButton label={t('Larger')} onClick={() => resize(2)}><Plus /></IconButton></>}{mark && <IconButton label={t('Delete')} onClick={drop}><Trash2 /></IconButton>}
           <span className="split" /><IconButton label={t('Undo')} disabled={past.at === 0} onClick={() => step(-1)}><Undo2 /></IconButton><IconButton label={t('Redo')} disabled={past.at === past.list.length - 1} onClick={() => step(1)}><Redo2 /></IconButton></>}
         <span className="space" /><span className="pdf-at">{t('Page {n} of {m}', { n: Math.min(now + 1, work.pages.length), m: work.pages.length })}</span>
-        <IconButton label={t('Find')} active={finding} onClick={() => setFinding(!finding)}><Search /></IconButton><IconButton label={t('Zoom out')} onClick={() => setZoom(Math.max(0.25, scale / 1.2))}><Minus /></IconButton><button type="button" className="icon-button" title={t('Fit the width')} onClick={() => setZoom(null)}>{Math.round(scale * 100)}%</button><IconButton label={t('Zoom in')} onClick={() => setZoom(Math.min(4, scale * 1.2))}><Plus /></IconButton>
+        <IconButton label={t('Find')} active={finding} onClick={() => setFinding(!finding)}><Search /></IconButton><IconButton label={t('Read aloud')} active={aloud} onClick={() => setAloud(!aloud)}><Volume2 /></IconButton><IconButton label={t('Zoom out')} onClick={() => setZoom(Math.max(0.25, scale / 1.2))}><Minus /></IconButton><button type="button" className="icon-button" title={t('Fit the width')} onClick={() => setZoom(null)}>{Math.round(scale * 100)}%</button><IconButton label={t('Zoom in')} onClick={() => setZoom(Math.min(4, scale * 1.2))}><Plus /></IconButton>
         {can && onSave && <Button look="primary" icon={saving ? <LoaderCircle className="spin" /> : <Save />} disabled={!dirty || saving} onClick={() => void save()}>{blacks ? t('Black out and save') : t('Save')}</Button>}
       </div>
+      {aloud && src && <Suspense fallback={null}><AloudBar open={reader} onClose={() => { setAloud(false); area.current?.focus({ preventScroll: true }); }} /></Suspense>}
       {finding && <div className="pdf-find"><Search /><input autoFocus aria-label={t('Find in this PDF')} placeholder={t('Find in this PDF')} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setFinding(false); setQuery(''); } if (e.key === 'Enter' && hits.length) jump(e.shiftKey ? hits.filter((h) => h < now).at(-1) ?? hits.at(-1)! : hits.find((h) => h > now) ?? hits[0]!); }} /><span role="status">{query.trim().length < 2 ? '' : hits.length === 1 ? t('On 1 page') : hits.length ? t('On {n} pages', { n: hits.length }) : t('Not found')}</span>{can && onTake && query.trim().length > 1 && <Button icon={<EyeOff />} disabled={saving} onClick={() => void blackAll()}>{t('Black out everywhere')}</Button>}<IconButton label={t('Close')} onClick={() => { setFinding(false); setQuery(''); }}><X /></IconButton></div>}
       {locked && editable && src && <p className="notice reading">{t('This PDF is protected with a password. You can read it here, but not change it.')}</p>}
       <div className="pdf-body">
@@ -185,7 +193,7 @@ function PageView({ doc, page, n, scale, tool, can, held, writing, values, light
     // Very large pages are drawn a little less sharp instead of not at all.
     const sharp = Math.min(devicePixelRatio, 2.5, Math.sqrt(16_000_000 / (v.width * v.height)));
     void draw(proxy, canvas.current!, scale * sharp, page.turn, true).then((x) => { task = x; if (gone) x.cancel(); x.promise.catch(() => {}); });
-    const text = new TextLayer({ textContentSource: proxy.streamTextContent(), container: layer, viewport: v }); void text.render().then(() => { if (!gone) layer.dispatchEvent(new Event('ready')); }).catch(() => {});
+    const text = new TextLayer({ textContentSource: proxy.streamTextContent(), container: layer, viewport: v }); void text.render().then(() => { if (gone) return; text.textDivs.forEach((d, i) => { d.dataset.i = String(i); }); layer.dispatchEvent(new Event('ready', { bubbles: true })); }).catch(() => {});
     return () => { gone = true; task?.cancel(); text.cancel(); };
   }, [near, proxy, v, page.turn, scale]);
   useEffect(() => { const layer = words.current; if (!layer) return; const show = () => { for (const s of layer.querySelectorAll('span')) s.classList.toggle('hit', query.length > 1 && !s.querySelector('span') && (s.textContent ?? '').toLowerCase().includes(query)); }; show(); layer.addEventListener('ready', show); return () => layer.removeEventListener('ready', show); }, [query, near]);
