@@ -27,6 +27,12 @@ test('folders: made, renamed, nested, moved, and never inside themselves', async
   const lost = randomUUID(); assert.equal((await kofi.call('PUT', `/api/files/${lost}`, { title: 'Mine', folder: a })).json.role, 'owner'); assert.equal((await inside(ama, a)).files.length, 0);
 });
 
+test('a list of only one kind of files', async (t) => {
+  const s = await start(t), ama = await s.person(); for (const [kind, title] of [['document', 'Letter'], ['spreadsheet', 'Costs'], ['file', 'photo.jpg']]) assert.equal((await ama.call('PUT', `/api/files/${randomUUID()}`, { title, kind })).status, 200);
+  const names = async (only: string, more = '') => (await ama.call('GET', `/api/files?view=recent&only=${only}${more}`)).json.files.map((f: any) => f.title); assert.deepEqual([await names('document'), await names('spreadsheet'), await names('plan'), await names('other'), await names('pdf'), await names('document', '&q=letter')], [['Letter'], ['Costs'], [], ['photo.jpg'], [], ['Letter']]);
+  assert.equal((await ama.call('GET', '/api/files?view=recent&only=evil')).status, 400);
+});
+
 test('a shared folder opens everything in it, also what is added later, and closes again', async (t) => {
   const s = await start(t), ama = await s.person(), kofi = await s.person('Kofi'), a = await folder(ama, 'Project'), b = await folder(ama, 'Budget', a), file = randomUUID(), can = async (role: string) => { const r = await kofi.call('GET', `/api/files/${file}`); return r.status === 200 ? r.json.role === role : role === 'none'; };
   await ama.call('PUT', `/api/files/${file}`, { title: 'Costs', folder: b }); assert.ok(await can('none'));

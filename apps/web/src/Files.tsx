@@ -12,6 +12,14 @@ import { Button, Dialog, Field, IconButton, MenuItem, Popover, toast } from './u
 /** Comes when it is opened, so that the first page stays light. */
 const Share = lazy(() => import('./editor/Share.tsx').then((m) => ({ default: m.Share })));
 
+/** Only files of one kind. */
+export const ONLY = [['document', 'Documents'], ['spreadsheet', 'Spreadsheets'], ['presentation', 'Presentations'], ['form', 'Forms'], ['plan', 'Plans'], ['notebook', 'Notebooks'], ['pdf', 'PDF files'], ['other', 'Other uploads']] as const;
+export type Only = (typeof ONLY)[number][0] | '';
+const isOf = (f: FileInfo, only: Only) => !only || (f.kind === 'file' ? only === (/\.pdf$/i.test(f.name ?? f.title) ? 'pdf' : 'other') : f.kind === only);
+/** When a file was last opened or changed, whichever is later. */
+const lately = (f: FileInfo) => (f.openedAt && f.openedAt > f.updatedAt ? f.openedAt : f.updatedAt);
+/** The part of a list a day belongs to. */
+function span(date: string): string { const day = new Date(); day.setHours(0, 0, 0, 0); const n = Math.ceil((+day - +new Date(date)) / 86_400_000); return n <= 0 ? 'Today' : n === 1 ? 'Yesterday' : n < 7 ? 'The last seven days' : n < 31 ? 'The last month' : 'Longer ago'; }
 export type Sort = 'updated' | 'name' | 'size';
 type Thing = { key: string; file: FileInfo; folder?: undefined } | { key: string; folder: Folder; file?: undefined };
 const DRAG = 'application/x-baobab-files', plainClick = (e: React.MouseEvent) => !e.ctrlKey && !e.metaKey && !e.shiftKey;
@@ -19,18 +27,18 @@ export const folderPath = (id: string | null) => (id ? `/folder/${id}` : '/mine'
 const remembered = <T extends string>(key: string, or: T) => (localStorage.getItem(key) as T | null) ?? or;
 
 export function useFiles(view: View, at: string | null) {
-  const [sort, setSort] = useState<Sort>(() => remembered('baobab-sort', 'updated')), [state, setState] = useState<Listing & { loaded: boolean; offline: boolean; gone: boolean; waiting: Set<string>; kept: Set<string> }>({ files: [], folders: [], path: [], folder: null, more: false, loaded: false, offline: false, gone: false, waiting: new Set(), kept: new Set() });
+  const [sort, setSort] = useState<Sort>(() => remembered('baobab-sort', 'updated')), [only, setOnly] = useState<Only>(''), [state, setState] = useState<Listing & { loaded: boolean; offline: boolean; gone: boolean; waiting: Set<string>; kept: Set<string> }>({ files: [], folders: [], path: [], folder: null, more: false, loaded: false, offline: false, gone: false, waiting: new Set(), kept: new Set() });
   const load = useCallback(async (offset = 0) => {
     const d = await local(), browse = view === 'mine';
     const [all, unsent, creates, kept, content] = await Promise.all([d.getAll('files'), d.getAllKeys('unsent'), d.getAllKeys('creates'), d.getAllKeys('kept'), d.getAll('uploads')]), waiting = new Set([...unsent, ...creates, ...content.map((u) => u.file)]), marks = { waiting, kept: new Set(kept) };
-    const fits = (f: FileInfo) => (view === 'trash' ? !!f.trashedAt : !f.trashedAt && (view === 'recent' || (browse ? (f.folder ?? null) === at && (at !== null || f.role === 'owner') : view === 'shared' ? f.role !== 'owner' : f.starred)));
-    const by = (f: FileInfo) => (view === 'recent' && f.openedAt && f.openedAt > f.updatedAt ? f.openedAt : f.updatedAt);
+    const fits = (f: FileInfo) => isOf(f, only) && (view === 'trash' ? !!f.trashedAt : !f.trashedAt && (view === 'recent' || (browse ? (f.folder ?? null) === at && (at !== null || f.role === 'owner') : view === 'shared' ? f.role !== 'owner' : f.starred)));
+    const by = (f: FileInfo) => (view === 'recent' ? lately(f) : f.updatedAt);
     const order = (a: FileInfo, b: FileInfo) => (browse && sort === 'name' ? a.title.localeCompare(b.title) : browse && sort === 'size' ? (b.size ?? -1) - (a.size ?? -1) : by(b).localeCompare(by(a)));
     const here = all.filter(fits).sort(order), tree = browse ? await known(at) : { folders: [], path: [], folder: null };
     // Show what is on the device at once; the server's list replaces it when it arrives.
     if (!offset) setState((s) => (s.loaded ? { ...s, ...marks } : { files: here, ...tree, more: false, loaded: here.length + tree.folders.length > 0, offline: false, gone: false, ...marks }));
     try {
-      const got = await api<Listing>('GET', `/files?view=${view}&offset=${offset}${browse ? `&folder=${at ?? 'top'}&sort=${sort}` : ''}`);
+      const got = await api<Listing>('GET', `/files?view=${view}&offset=${offset}${only && `&only=${only}`}${browse ? `&folder=${at ?? 'top'}&sort=${sort}` : ''}`);
       got.files = await keepInfo(got.files);
       const fresh = here.filter((f) => creates.includes(f.id) && !got.files.some((g) => g.id === f.id));
       setState((s) => ({ files: [...(offset ? s.files : fresh), ...got.files], folders: offset ? s.folders : got.folders, path: offset ? s.path : got.path ?? [], folder: offset ? s.folder : got.folder ?? null, more: got.more, loaded: true, offline: false, gone: false, ...marks }));
@@ -40,7 +48,7 @@ export function useFiles(view: View, at: string | null) {
       if (!offline && !gone) toast(messageOf(e), { error: true });
       if (!offset) setState({ files: gone ? [] : here, ...(gone ? { folders: [], path: [], folder: null } : tree), more: false, loaded: true, offline, gone, ...marks });
     }
-  }, [view, at, sort]);
+  }, [view, at, sort, only]);
   useEffect(() => {
     setState((s) => ({ ...s, loaded: false, files: [], folders: [], path: [], folder: null })); void load();
     const again = () => { if (document.visibilityState === 'visible') void load(); };
@@ -48,7 +56,7 @@ export function useFiles(view: View, at: string | null) {
     const timer = setInterval(again, 60_000);
     return () => { clearInterval(timer); removeEventListener('online', again); removeEventListener('focus', again); };
   }, [load]);
-  return { ...state, load, sort, setSort: (s: Sort) => { localStorage.setItem('baobab-sort', s); setSort(s); } };
+  return { ...state, load, only, setOnly, sort, setSort: (s: Sort) => { localStorage.setItem('baobab-sort', s); setSort(s); } };
 }
 
 export function KindIcon({ file }: { file: Pick<FileInfo, 'kind' | 'title'> & { name?: string | null } }) {
@@ -65,7 +73,7 @@ export function KindIcon({ file }: { file: Pick<FileInfo, 'kind' | 'title'> & { 
 type Doing = { what: 'share' | 'rename'; thing: Thing } | { what: 'move'; things: Thing[] } | { what: 'delete'; things: Thing[] } | { what: 'folder' } | { what: 'empty' };
 
 export function Files({ user, view, at, label, empty, icon, listing }: { user: User; view: View; at: string | null; label: string; empty: string; icon: ReactNode; listing: ReturnType<typeof useFiles> }) {
-  const { files, folders, path, folder, more, loaded, gone, waiting, kept, load, sort, setSort } = listing, browse = view === 'mine';
+  const { files, folders, path, folder, more, loaded, gone, waiting, kept, load, sort, setSort, only, setOnly } = listing, browse = view === 'mine';
   const [grid, setGrid] = useState(() => remembered<'list' | 'grid'>('baobab-look', 'list') === 'grid'), [picked, setPicked] = useState<Set<string>>(new Set()), [doing, setDoing] = useState<Doing | null>(null), [target, setTarget] = useState<string | null>(null), [joining, setJoining] = useState(false), last = useRef<string | null>(null), list = useRef<HTMLUListElement>(null);
   const things = useMemo<Thing[]>(() => [...folders.map((f) => ({ key: `d:${f.id}`, folder: f })), ...files.map((f) => ({ key: `f:${f.id}`, file: f }))], [files, folders]), chosen = things.filter((x) => picked.has(x.key));
   useEffect(() => { setPicked(new Set()); }, [view, at]);
@@ -127,19 +135,22 @@ export function Files({ user, view, at, label, empty, icon, listing }: { user: U
         : (!browse || !at) && <MenuItem icon={<LogOut />} onClick={() => (x.file ? leaveFile(x.file) : act(() => api('DELETE', `/folders/${x.folder!.id}/people/${user.id}`)))}>{t('Remove from my list')}</MenuItem>}
     </>;
   };
-  const row = (x: Thing) => {
+  // Lists by date say from when on the next files are.
+  const spans = view !== 'trash' && !(browse && sort !== 'updated') ? files.map((f) => span(view === 'recent' ? lately(f) : f.updatedAt)) : [], parted = new Set(spans).size > 1;
+  const row = (x: Thing, n: number) => {
     const f = x.file, d = x.folder, title = f?.title ?? d!.name, on = picked.has(x.key), href = d ? folderPath(d.id) : pathOf(f!), owner = (f ?? d)!.role === 'owner', shared = (f ?? d)!.shared;
     const small = f?.kind === 'file' && lookOf(f.name ?? f.title) === 'picture' && f.content && (f.size ?? 0) < 400_000;
+    const at0 = n - folders.length, starts = parted && at0 >= 0 && spans[at0] !== spans[at0 - 1] ? t(spans[at0]!) : undefined;
     return (
-      <li key={x.key} data-key={x.key} className={`${on ? 'picked' : ''}${target === x.key ? ' target' : ''}`} {...(d && d.role !== 'viewer' && view !== 'trash' ? dropOn(d.id, x.key) : {})} onContextMenu={(e) => { if ((e.target as HTMLElement).closest('.panel')) return; e.preventDefault(); e.currentTarget.querySelector<HTMLElement>('.popover-button')?.click(); }}
+      <li key={x.key} data-key={x.key} data-span={starts} className={`${on ? 'picked' : ''}${target === x.key ? ' target' : ''}`} {...(d && d.role !== 'viewer' && view !== 'trash' ? dropOn(d.id, x.key) : {})} onContextMenu={(e) => { if ((e.target as HTMLElement).closest('.panel')) return; e.preventDefault(); e.currentTarget.querySelector<HTMLElement>('.popover-button')?.click(); }}
         onDragStart={(e) => { if (view === 'trash') return; const keys = on ? [...picked] : [x.key]; e.dataTransfer.setData(DRAG, keys.join()); e.dataTransfer.effectAllowed = 'copyMove'; }}>
         <input type="checkbox" className="pick" checked={on} aria-label={t('Choose {title}', { title })} onChange={(e) => pick(x, (e.nativeEvent as MouseEvent).shiftKey)} />
         <a href={href} onClick={(e) => { if (view === 'trash' && d) { e.preventDefault(); return; } if (plainClick(e)) { e.preventDefault(); open(x); } }}>
-          {grid && <span className="cover" aria-hidden="true">{small ? <img src={`/api/files/${f.id}/content?show`} alt="" loading="lazy" draggable={false} /> : d ? <FolderIcon /> : <KindIcon file={f!} />}</span>}
+          {grid && <span className="cover" aria-hidden="true">{small ? <img src={`/api/files/${f.id}/content?show`} alt="" loading="lazy" draggable={false} /> : d ? <FolderIcon /> : f!.kind !== 'file' && f!.preview.trim() ? <><span className="sheet-of-paper">{f!.preview}</span><KindIcon file={f!} /></> : <KindIcon file={f!} />}</span>}
           {!grid && (d ? <FolderIcon className="kind folder" aria-label={t('Folder')} /> : <KindIcon file={f!} />)}
           <span className="name"><b>{title}</b>{!grid && f && <small>{f.kind === 'file' ? size(f.size ?? 0) : f.preview.replace(/\s+/g, ' ') || t('Empty')}</small>}</span>
           <span className="by">{(f ?? d)!.linked && <Link aria-label={t('Has a link')} />}{owner ? (shared ? t('Shared by me') : t('Only me')) : (f ?? d)!.owner}</span>
-          <span className="date">{f && kept.has(f.id) && <HardDriveDownload aria-label={t('Kept on this device')} />}{f && waiting.has(f.id) ? t('Not sent yet') : when((f ?? d)!.trashedAt ?? (f ?? d)!.updatedAt)}</span>
+          <span className="date">{f && kept.has(f.id) && <HardDriveDownload aria-label={t('Kept on this device')} />}{f && waiting.has(f.id) ? t('Not sent yet') : view === 'recent' && f && lately(f) !== f.updatedAt && Date.parse(lately(f)) - Date.parse(f.updatedAt) > 60_000 ? `${t('Opened')} · ${when(lately(f))}` : when((f ?? d)!.trashedAt ?? (f ?? d)!.updatedAt)}</span>
         </a>
         {d && view !== 'trash' && <span className="no-star" />}{f && view !== 'trash' && <IconButton label={f.starred ? t('Remove star') : t('Star')} active={f.starred} className="star" onClick={() => act(() => patchFile(f.id, { starred: !f.starred }))}><Star /></IconButton>}
         <Popover menu align="right" label={t('More for {title}', { title })} button={<Ellipsis />}>{() => items(x)}</Popover>
@@ -154,6 +165,7 @@ export function Files({ user, view, at, label, empty, icon, listing }: { user: U
         {at ? <nav className="path" aria-label={t('Where you are')}><a href={foreign ? '/shared' : '/mine'} className={target === 'top' ? 'target' : ''} {...(foreign ? {} : dropOn(null, 'top'))} onClick={(e) => { if (plainClick(e)) { e.preventDefault(); go(foreign ? '/shared' : '/mine'); } }}>{foreign ? t('Shared with me') : t('My files')}</a>
           {steps.map((s, n) => <span key={s.id}><ChevronRight aria-hidden="true" />{n === steps.length - 1 ? <h1>{s.name}</h1> : <a href={folderPath(s.id)} className={target === s.id ? 'target' : ''} {...dropOn(s.id, s.id)} onClick={(e) => { if (plainClick(e)) { e.preventDefault(); go(folderPath(s.id)); } }}>{s.name}</a>}</span>)}{folder && <IconButton label={t('Share this folder')} onClick={() => setDoing({ what: 'share', thing: { key: `d:${folder.id}`, folder } })}><UserPlus /></IconButton>}</nav> : <h1>{label}</h1>}
         <span className="space" />
+        {(files.length > 1 || only) && <select className="only" aria-label={t('Kind of file')} value={only} data-on={!!only || undefined} onChange={(e) => { setPicked(new Set()); setOnly(e.target.value as Only); }}><option value="">{t('All files')}</option>{ONLY.map(([k, name]) => <option key={k} value={k}>{t(name)}</option>)}</select>}
         {mayAdd && <><Button icon={<FolderPlus />} onClick={() => setDoing({ what: 'folder' })}>{t('New folder')}</Button>
           <Popover menu align="right" className="button" label={t('Upload')} button={<><Upload />{t('Upload')}</>}>{() => <><MenuItem icon={<Upload />} onClick={() => add(false)}>{t('Files')}</MenuItem><MenuItem icon={<FolderInput />} onClick={() => add(true)}>{t('A whole folder')}</MenuItem></>}</Popover></>}
         {view === 'trash' && things.length > 0 && <Button icon={<Trash2 />} onClick={() => setDoing({ what: 'empty' })}>{t('Empty the trash')}</Button>}
@@ -165,7 +177,7 @@ export function Files({ user, view, at, label, empty, icon, listing }: { user: U
             <Button look="quiet" icon={<FolderInput />} onClick={() => setDoing({ what: 'move', things: chosen })}>{t('Move')}</Button><Button look="quiet" icon={<Download />} onClick={() => zip(chosen)}>{t('Download')}</Button>{canJoin(chosen) && <Button look="quiet" icon={<Files2 />} aria-disabled={joining || undefined} aria-live="polite" onClick={() => void join(chosen)}>{joining ? t('Making the PDF…') : chosen.length > 1 ? t('Join as one PDF') : t('Make a PDF')}</Button>}<Button look="quiet" icon={<Star />} onClick={() => { setPicked(new Set()); void act(() => patch(chosen, { starred: true })); }}>{t('Star')}</Button><Button look="quiet" icon={<Trash2 />} onClick={() => trash(chosen)}>{t('Trash')}</Button></>}</div>
       ) : browse && things.length > 1 && <div className="sorting" role="group" aria-label={t('Sort by')}>{([['name', t('Name')], ['updated', t('Last changed')], ['size', t('Size')]] as [Sort, string][]).map(([s, name]) => <button key={s} type="button" aria-pressed={sort === s} onClick={() => setSort(s)}>{name}{sort === s && <ArrowDown />}</button>)}</div>}
       {gone && <div className="empty"><FolderSymlink /><p>{t('This folder does not exist, or it is no longer shared with you.')}</p></div>}
-      {loaded && !gone && !things.length && <div className="empty">{at ? <FolderIcon /> : icon}<p>{at ? t('This folder is empty.') : empty}</p>{mayAdd && <p>{t('Drop files here to upload them.')}</p>}</div>}
+      {loaded && !gone && !things.length && <div className="empty">{at ? <FolderIcon /> : icon}<p>{only ? t('There is no file of this kind here.') : at ? t('This folder is empty.') : empty}</p>{only && <Button onClick={() => setOnly('')}>{t('Show all files')}</Button>}{mayAdd && !only && <p>{t('Drop files here to upload them.')}</p>}</div>}
       <ul ref={list} className={grid ? 'files as-grid' : 'files'} aria-busy={!loaded}>{things.map(row)}</ul>
       {more && <Button onClick={() => load(files.length)}>{t('Show more')}</Button>}
 

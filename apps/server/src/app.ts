@@ -24,7 +24,7 @@ import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { Drive, PART, type Content } from './drive.ts';
 import { notFound, UserError } from './errors.ts';
-import { Files, MAX_MEDIA, MAX_ORIGINAL, readContent, readDocument, readOpen, type FileInfo, type Made, type View } from './files.ts';
+import { Files, ONLY, MAX_MEDIA, MAX_ORIGINAL, readContent, readDocument, readOpen, type FileInfo, type Made, type View } from './files.ts';
 import { Limiter } from './limits.ts';
 import { calendarRoutes } from './calendar-routes.ts';
 import { Calendars } from './calendar.ts';
@@ -214,8 +214,8 @@ export async function createApp(config: Config, db: Db) {
   // ---- Files -------------------------------------------------------------------------------------------------------
 
   app.get('/api/files', async (r) => {
-    const { user } = await me(r), q = z.object({ view: z.enum(['recent', 'mine', 'shared', 'starred', 'trash']).default('recent'), q: z.string().max(200).default(''), offset: z.coerce.number().int().min(0).default(0), folder: z.union([z.literal('top'), id]).optional(), sort: z.enum(['updated', 'name', 'size']).default('updated') }).parse(r.query);
-    const at = q.folder === 'top' ? null : q.folder, found = await files.list(user.id, q.view as View, q.q, q.offset, q.q ? undefined : at, q.sort);
+    const { user } = await me(r), q = z.object({ view: z.enum(['recent', 'mine', 'shared', 'starred', 'trash']).default('recent'), q: z.string().max(200).default(''), offset: z.coerce.number().int().min(0).default(0), folder: z.union([z.literal('top'), id]).optional(), sort: z.enum(['updated', 'name', 'size']).default('updated'), only: z.enum(ONLY).optional() }).parse(r.query);
+    const at = q.folder === 'top' ? null : q.folder, found = await files.list(user.id, q.view as View, q.q, q.offset, q.q ? undefined : at, q.sort, q.only);
     if (q.offset || q.q) return found; if (at) { const folder = await drive.folder(user.id, at, 'viewer'); return { ...found, folder, path: await drive.path(user.id, at), folders: await drive.list(user.id, 'mine', at) }; }
     return { ...found, folders: q.view === 'mine' && at === null ? await drive.list(user.id, 'mine') : q.view === 'shared' || q.view === 'trash' ? await drive.list(user.id, q.view) : [] };
   });

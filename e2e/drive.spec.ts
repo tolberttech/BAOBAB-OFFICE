@@ -94,7 +94,7 @@ test('the tables of a PDF become sheets with numbers that can be calculated with
 test('an uploaded file is found by the words in it, and the line around them is shown', async ({ page }) => {
   await register(page); await my(page); await upload(page, [{ ...(await lease()), name: 'contract.pdf' }, text('notes.txt', `${'Many other things first. '.repeat(20)}The well by the baobab tree gives <b>clean</b> water.`)]); await sent(page);
   // The words are read a moment after the upload, so the question is asked again until they are. Without a question the list shows the newest files, so only the line counts.
-  await page.keyboard.press('Control+k'); const ask = (q: string, name: RegExp) => expect(async () => { await page.getByRole('combobox').fill(''); await page.getByRole('combobox').fill(q); await expect(page.getByRole('option', { name }).locator('mark')).toBeVisible({ timeout: 1500 }); }).toPass();
+  await page.keyboard.press('Control+k'); const ask = (q: string, name: RegExp) => expect(async () => { await page.getByRole('combobox', { name: 'Find a file' }).fill(''); await page.getByRole('combobox', { name: 'Find a file' }).fill(q); await expect(page.getByRole('option', { name }).locator('mark')).toBeVisible({ timeout: 1500 }); }).toPass();
   await ask('clean wat', /notes\.txt/); const found = page.getByRole('option', { name: /notes\.txt/ });
   await expect(found.locator('mark')).toHaveText('wat'); await expect(found).toContainText('<b>clean</b> water.'); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/found.png` });
   await ask('tenant', /contract\.pdf/); await page.keyboard.press('Enter'); await expect(page).toHaveURL(/\/f\//);
