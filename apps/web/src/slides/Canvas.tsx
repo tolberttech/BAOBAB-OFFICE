@@ -200,6 +200,7 @@ function CellEdit({ desk, table, scale, show }: { desk: SlideDesk; table: TableI
   const go = (n: number) => { const w = table.cols.length, gone = (k: number) => { const y = Math.floor(k / w), x = k % w, j = y < table.rows.length && joinAt(table, y, x); return !!j && (j[0] !== y || j[1] !== x); }; let at = r * w + c + n; while (at >= 0 && gone(at)) at += n; if (at < 0) return; save(); written.current = null; if (at >= w * table.rows.length) desk.deck.addLine(s.id, table.id, 'rows', table.rows.length - 1); desk.editCell(table.id, Math.floor(at / w), at % w); };
   act.current = (e) => {
     const l = e.key.toLowerCase(), ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+    if (ctrl && !e.shiftKey && (l === '.' || l === ',')) return desk.raise(l === '.' ? 1 : -1);
     if (ctrl && !e.shiftKey && l.length === 1 && 'biuler'.includes(l)) { if (l === 'b' || l === 'i' || l === 'u') desk.mark(l); else desk.para({ align: ({ l: undefined, e: 'center', r: 'right' } as const)[l as 'l'] }); }
     else if (ctrl && (l === ']' || l === '[')) desk.indent(l === ']' ? 1 : -1); else if (e.key === 'Tab') go(e.shiftKey ? -1 : 1); else if (e.key === 'Enter' && ctrl) go(table.cols.length);
     else if (e.key === 'Escape') { desk.done(); document.querySelector<HTMLElement>('.canvas-focus')?.focus({ preventScroll: true }); } else return false;

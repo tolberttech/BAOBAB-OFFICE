@@ -1,6 +1,7 @@
 /** What is chosen on the screen, and everything that can be done with it. The slides themselves are in the Deck. */
 import type { Editor } from '@tiptap/core';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
+import { raise } from './words.ts';
 import type * as Y from 'yjs';
 import { cellLook, type Edges, type Line as Edge, type CellLook, type CellPara, type CellStyle, type Join, assetsOf, cleanItem, cleanSlide, Deck, designOf, facing, FIELDS, groundOf, holds, inkOn, isEmptyText, layoutItems, MASTER_PAGES, masterId, masterOf, ownLayouts, pageOf, showOf, plain, plainMaster, turnsOf, usual, words, type Color, type Does, type Enter, type Item, type Layout, type LineItem, type Look, type MasterPage, type OwnLayout, type Para, type Part, type Presentation, type Run, type ShapeItem, type Slide, type Stress, type TableItem, type Turn, type Way } from '@baobab/slides';
 import { alignUnits, around, mirrorAll, type Line } from './place.ts';
@@ -219,6 +220,14 @@ export class SlideDesk {
     const now = this.look(), s = this.s; if (!now || !s) return; const on = !now[k];
     if (this.editing && this.editor && !(k === 'b' && usual(this.textItems[0]!, 0, s, this.show.theme).b)) { this.editor.chain().focus().toggleMark(MARKS[k]).run(); return; }
     if (k === 'b') this.deck.run(() => { this.setAll({ bold: on ? 1 : 0 }, (i) => i.kind === 'shape'); this.runs(({ b: _, ...r }) => r); }); else this.runs(({ [k]: _, ...r }) => (on ? { ...r, [k]: 1 } : r));
+  }
+  /** The editor whose words are being changed now. */
+  private get writing(): Editor | null { const e = this.open ?? (this.editing ? this.editor : null); return e && !e.isDestroyed ? e : null; }
+  /** Whether the chosen words stand above (1) or below (-1) the line. */
+  get raised(): 1 | -1 | undefined { const e = this.writing; return e ? e.getAttributes('raised').up : this.textItems[0]?.text.find((p) => p.runs.length)?.runs[0]?.up; }
+  /** False for whole cells of a table: there it is only for chosen letters. */
+  raise(up: 1 | -1): boolean {
+    const e = this.writing; if (e) { raise(e, up); return true; } if (this.table) return false; const on = this.raised !== up; this.runs(({ up: _, ...r }) => (on ? { ...r, up } : r)); return true;
   }
   /** Colour, size or font. For a whole shape it is kept once, and for chosen words with those words. */
   dress(part: { color?: Color | null; size?: number | null; font?: string | null }) {

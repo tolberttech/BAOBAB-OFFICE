@@ -8,3 +8,5 @@
 .deck-words p[data-level="4"]:not([data-list=number]) { counter-set: n4; } .deck-words p[data-level="4"][data-list=number] { counter-increment: n4; } .deck-words p[data-level="4"][data-list=number]::before { content: counter(n4) "."; }
 /* A line without words has no bullet and takes no number, as in PowerPoint. While it is written in, it has. */
 .deck-words p[data-empty][data-level][data-list] { counter-increment: none; } .deck-words p[data-empty][data-level][data-list]::before { content: none; }
+/* Small letters above and below the line. They do not push the lines apart. */
+.raised { font-size: .68em; line-height: 0; }

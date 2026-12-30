@@ -22,7 +22,7 @@ export const SLOTS: Slot[] = ['dk1', 'lt1', 'dk2', 'lt2', 'a1', 'a2', 'a3', 'a4'
 export type Decor = 'none' | 'bar' | 'band' | 'stripes';
 export interface Theme { id: string; name: string; colors: Record<Slot, string>; head: string; body: string; /** The usual background. */ bg: Slot; decor: Decor; headBold?: 1 }
 
-export interface Run { text: string; b?: 1; i?: 1; u?: 1; s?: 1; color?: Color; size?: number; font?: string; link?: string }
+export interface Run { text: string; b?: 1; i?: 1; u?: 1; s?: 1; /** Small letters above (1) or below (-1) the line. */ up?: 1 | -1; color?: Color; size?: number; font?: string; link?: string }
 export type Align = 'left' | 'center' | 'right' | 'justify';
 export interface Para { runs: Run[]; align?: Align; level?: number; list?: 'bullet' | 'number'; line?: number; before?: number; after?: number }
 
@@ -183,8 +183,8 @@ export const letterLook = (l: CellLook) => ({ b: l.b ? 1 : undefined, i: l.i ? 1
 export function cellParas(text: string, style: CellStyle | undefined, l: CellLook): Para[] {
   const own = new Map(style?.paras), para = (n: number): Para => ({ ...own.get(n), runs: [] }), out: Para[] = [para(0)];
   for (const p of partsOfText(style ?? {}, text) ?? [{ text, look: {} }]) p.text.split('\n').forEach((x, n) => {
-    if (n) out.push(para(out.length)); if (!x) return; const { b = +l.b, i = +l.i, u = +l.u, s = +l.s, color, size, font, link } = p.look;
-    out.at(-1)!.runs.push({ text: x, ...(b ? { b: 1 } : {}), ...(i ? { i: 1 } : {}), ...(u ? { u: 1 } : {}), ...(s ? { s: 1 } : {}), ...(color ? { color: color as Color } : {}), ...(size ? { size } : {}), ...(font ? { font } : {}), ...(link ? { link } : {}) });
+    if (n) out.push(para(out.length)); if (!x) return; const { b = +l.b, i = +l.i, u = +l.u, s = +l.s, up, color, size, font, link } = p.look;
+    out.at(-1)!.runs.push({ text: x, ...(b ? { b: 1 } : {}), ...(i ? { i: 1 } : {}), ...(u ? { u: 1 } : {}), ...(s ? { s: 1 } : {}), ...(up ? { up } : {}), ...(color ? { color: color as Color } : {}), ...(size ? { size } : {}), ...(font ? { font } : {}), ...(link ? { link } : {}) });
   });
   return out;
 }
@@ -226,7 +226,7 @@ const ID = /^[\w-]{1,64}$/;
 const cleanHold = (v: unknown): Hold | undefined => { const o = obj(v), side = SIDES.find((s) => s === o.side); return typeof o.id === 'string' && ID.test(o.id) && side !== undefined ? { id: o.id, side, ...(cleanAt(o.at) === undefined ? {} : { at: cleanAt(o.at)! }) } : undefined; };
 export function cleanRun(raw: unknown): Run {
   const r = obj(raw);
-  return tidy({ text: str(r.text, 100_000), b: flag(r.b), i: flag(r.i), u: flag(r.u), s: flag(r.s), color: cleanColor(r.color), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, font: cleanFont(r.font) ?? undefined, link: safeLink(r.link) ?? undefined }) as Run;
+  return tidy({ text: str(r.text, 100_000), b: flag(r.b), i: flag(r.i), u: flag(r.u), s: flag(r.s), up: r.up === 1 || r.up === -1 ? r.up : undefined, color: cleanColor(r.color), size: typeof r.size === 'number' ? num(r.size, 4, 400, 18) : undefined, font: cleanFont(r.font) ?? undefined, link: safeLink(r.link) ?? undefined }) as Run;
 }
 /** Neighbours that look the same become one run, and a line break belongs to the words before it. The same words are then always written the same way. */
 function joined(runs: Run[]): Run[] {
@@ -235,7 +235,7 @@ function joined(runs: Run[]): Run[] {
     let { text } = r; if (!text) continue; const last = out.at(-1);
     if (last) { const n = /^\n*/.exec(text)![0].length; if (n) { last.text += text.slice(0, n); text = text.slice(n); } } else if (/^\n+$/.test(text)) { lead += text; continue; }
     if (!text) continue;
-    if (last && (['b', 'i', 'u', 's', 'color', 'size', 'font', 'link'] as const).every((k) => last[k] === r[k])) last.text += text; else { out.push({ ...r, text: lead + text }); lead = ''; }
+    if (last && (['b', 'i', 'u', 's', 'up', 'color', 'size', 'font', 'link'] as const).every((k) => last[k] === r[k])) last.text += text; else { out.push({ ...r, text: lead + text }); lead = ''; }
   }
   return lead ? [{ text: lead }] : out;
 }

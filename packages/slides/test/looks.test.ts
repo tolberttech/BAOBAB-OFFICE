@@ -80,7 +80,7 @@ test('a recorded show keeps when its clicks came, and PowerPoint gets the voice 
 
 test('words of one cell look different: they move with their words, lose to the whole cell, join, and go to PowerPoint and back', async () => {
   const d = live(show([{ ...table, head: 1 }])), at = () => d.read().slides[0]!.items[0] as TableItem, parts = (r: number, c: number) => (partsOfText(at().styles?.[`${r}:${c}`] ?? {}, at().rows[r]!.cells[c]!) ?? []).map((x) => [x.text, x.look]);
-  d.setCell('s1', 't', 1, 0, 'Rain in Kano', { runs: lookRuns({}, 'Rain in Kano', 8, 12, { b: 1, color: 'a2', size: 24 }) }); assert.deepEqual(parts(1, 0), [['Rain in ', {}], ['Kano', { b: 1, color: 'a2', size: 24 }]]);
+  d.setCell('s1', 't', 1, 0, 'Rain in Kano', { runs: lookRuns({}, 'Rain in Kano', 8, 12, { b: 1, color: 'a2', size: 24, up: -1 }) }); assert.deepEqual(parts(1, 0), [['Rain in ', {}], ['Kano', { b: 1, color: 'a2', size: 24, up: -1 }]]);
   // Written on without a word about the look, and undone.
   d.setCell('s1', 't', 1, 0, 'Much rain in Kano'); assert.deepEqual(parts(1, 0).map((x) => x[0]), ['Much rain in ', 'Kano']);
   // A plain word in a bold heading.
@@ -88,8 +88,8 @@ test('words of one cell look different: they move with their words, lose to the 
   assert.deepEqual(cellParas('Sun\n(hours)', { runs: lookRuns({ b: 1 }, 'Sun\n(hours)', 4, 11, { b: undefined }) }, cellLook(at(), 0, 1, {}, THEMES[0]!)), [{ runs: [{ text: 'Sun', b: 1 }] }, { runs: [{ text: '(hours)' }] }]);
   const { presentation, warnings } = await importPptx(await exportPptx(d.read(), { asset: async () => null }), 'x.pptx'), back = presentation.slides[0]!.items[0] as TableItem; assert.deepEqual(warnings, []); assert.deepEqual([back.styles, back.rows], [at().styles, at().rows]);
   // The whole cell gets a colour: the word keeps the rest of its look.
-  d.styleCells('s1', 't', [1, 0, 1, 0], { color: '#112233' }); assert.deepEqual(parts(1, 0)[1], ['Kano', { b: 1, size: 24 }]);
-  assert.ok(d.join('s1', 't', 1, 0, 'right')); assert.deepEqual(parts(1, 0), [['Much rain in ', {}], ['Kano', { b: 1, size: 24 }], ['\ne', {}]]);
+  d.styleCells('s1', 't', [1, 0, 1, 0], { color: '#112233' }); assert.deepEqual(parts(1, 0)[1], ['Kano', { b: 1, size: 24, up: -1 }]);
+  assert.ok(d.join('s1', 't', 1, 0, 'right')); assert.deepEqual(parts(1, 0), [['Much rain in ', {}], ['Kano', { b: 1, size: 24, up: -1 }], ['\ne', {}]]);
   // Colours that are none, and looks for other words, are not kept.
   const odd = cleanItem({ ...table, styles: { '1:1': { runs: { of: '1.x', at: [[0, 1, { color: 'url(x)' }]] } } } }) as TableItem; assert.equal(odd.styles, undefined);
 });

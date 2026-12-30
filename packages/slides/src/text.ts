@@ -4,7 +4,7 @@ import { cleanItem, cleanPara, itemWords, type Item, type Para, type Run } from 
 
 const ATTRS = ['align', 'level', 'list', 'line', 'before', 'after'] as const;
 /** The look of some words as the editor names it. */
-export const wordMarks = (r: Run) => { const { color, size, font } = r; return { ...(r.b ? { bold: {} } : {}), ...(r.i ? { italic: {} } : {}), ...(r.u ? { underline: {} } : {}), ...(r.s ? { strike: {} } : {}), ...(color || size || font ? { look: { color: color ?? null, size: size ?? null, font: font ?? null } } : {}), ...(r.link ? { link: { href: r.link } } : {}) }; };
+export const wordMarks = (r: Run) => { const { color, size, font } = r; return { ...(r.b ? { bold: {} } : {}), ...(r.i ? { italic: {} } : {}), ...(r.u ? { underline: {} } : {}), ...(r.s ? { strike: {} } : {}), ...(color || size || font ? { look: { color: color ?? null, size: size ?? null, font: font ?? null } } : {}), ...(r.link ? { link: { href: r.link } } : {}), ...(r.up ? { raised: { up: r.up } } : {}) }; };
 
 export function writeText(f: Y.XmlFragment, text: Para[]) {
   // A new part has no document yet, and nothing in it.
@@ -35,7 +35,7 @@ export function readText(f: Y.XmlFragment): Para[] {
       for (const d of c.toDelta() as { insert: unknown; attributes?: Record<string, any> }[]) {
         if (typeof d.insert !== 'string') continue;
         const a = d.attributes ?? {}, look = a.look ?? {};
-        runs.push({ text: d.insert, ...(a.bold ? { b: 1 } : {}), ...(a.italic ? { i: 1 } : {}), ...(a.underline ? { u: 1 } : {}), ...(a.strike ? { s: 1 } : {}), color: look.color, size: look.size, font: look.font, link: a.link?.href });
+        runs.push({ text: d.insert, ...(a.bold ? { b: 1 } : {}), ...(a.italic ? { i: 1 } : {}), ...(a.underline ? { u: 1 } : {}), ...(a.strike ? { s: 1 } : {}), up: a.raised?.up, color: look.color, size: look.size, font: look.font, link: a.link?.href });
       }
     }
     out.push(cleanPara({ ...e.getAttributes(), runs }));

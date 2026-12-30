@@ -4,7 +4,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { bandOf, bowOf, LINE, usual, type Run, type ShapeItem, type Slide, type Theme } from '@baobab/slides';
 import { artStyle, css, family, useFonts } from './View.tsx';
 
-const Piece = ({ r }: { r: Run }) => <tspan style={{ fill: r.color && css(r.color), fontSize: r.size && `${r.size}pt`, fontFamily: r.font && family(r.font), fontWeight: r.b ? 700 : undefined, fontStyle: r.i ? 'italic' : undefined, textDecoration: r.u ? 'underline' : r.s ? 'line-through' : undefined }}>{r.text}</tspan>;
+const Piece = ({ r }: { r: Run }) => <tspan style={{ fill: r.color && css(r.color), fontSize: r.up ? (r.size ? `${r.size * 0.68}pt` : '0.68em') : r.size && `${r.size}pt`, baselineShift: r.up && (r.up > 0 ? 'super' : 'sub'), fontFamily: r.font && family(r.font), fontWeight: r.b ? 700 : undefined, fontStyle: r.i ? 'italic' : undefined, textDecoration: r.u ? 'underline' : r.s ? 'line-through' : undefined }}>{r.text}</tspan>;
 /** Words in one of the forms. While somebody writes in them, they stand straight. */
 export function BentWords({ i, slide, theme }: { i: ShapeItem; slide: Pick<Slide, 'bg' | 'blend'>; theme: Theme }) {
   const art = i.art!, bend = art.bend!, id = useId(), u = usual(i, 0, slide, theme), ref = useRef<SVGGElement>(null), fonts = useFonts(), lines = i.text.filter((p) => p.runs.some((r) => r.text.trim())), size = (u.size * 4) / 3, bow = bend === 'arch' || bend === 'bowl' || bend === 'circle';

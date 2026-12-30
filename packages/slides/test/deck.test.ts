@@ -49,7 +49,8 @@ test('order, tables and undo', () => {
 
 test('words keep their looks in the shared document, and a version can be put back', () => {
   const d = live(1), id = d.read().slides[0]!.id, item = d.slide(id)!.items[1]!.id, text = [{ runs: [{ text: 'Big ', size: 40, color: 'a1' as const }, { text: 'red\nline', b: 1 as const, color: '#ff0000' as const, font: 'Georgia' }], align: 'center' as const }, { runs: [{ text: 'link', link: 'https://example.org/' }], level: 2, list: 'number' as const, line: 1.5, before: 4 }, { runs: [] }];
-  d.setText(id, item, () => text); const got = (d.slide(id)!.items[1] as ShapeItem).text; assert.equal(plain(got), 'Big red\nline\nlink\n'); assert.deepEqual(got[1], text[1]); assert.deepEqual(got[0]!.runs[0], text[0]!.runs[0]); assert.equal(got[0]!.align, 'center');
+  text.push({ runs: [{ text: 'm' }, { text: '2', up: 1 }, { text: ' H' }, { text: '2', up: -1, b: 1 }] } as never);
+  d.setText(id, item, () => text); const got = (d.slide(id)!.items[1] as ShapeItem).text; assert.equal(plain(got), 'Big red\nline\nlink\n\nm2 H2'); assert.deepEqual(got[1], text[1]); assert.deepEqual(got[3], text[3]); assert.deepEqual(got[0]!.runs[0], text[0]!.runs[0]); assert.equal(got[0]!.align, 'center');
   const kept = readDeck(d.doc); d.setTheme(THEMES[2]!); d.removeSlides([id]); d.addSlide('quote', null); d.replace(kept); assert.deepEqual(d.read(), kept); assert.match(deckText(d.doc), /^Slide 1\nBig red\nline\nlink/); d.undoer.undo(); assert.equal(d.read().theme.id, 'kente');
 });
 

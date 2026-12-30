@@ -77,6 +77,8 @@ test('single words in a shape look different, stay so when the text changes, and
   assert.deepEqual(await back(), ['Best month\nso far', parts()]);
   // Another text around them, then a colour for all.
   b.updateShape(id, { text: 'The best month\nso far' }); assert.ok(parts()!.some(([text, look]) => text === 'month' && (look as { b?: 1 }).b)); b.updateShape(id, { color: '#1d7a46' }); assert.deepEqual(parts()!.find(([text]) => text === 'month'), ['month', { b: 1, size: 20 }]); assert.deepEqual((await back())[1], parts());
+  // Small letters above and below the line.
+  b.updateShape(id, { ...partsOfWords([w('m'), w('2', { up: 1 }), w(' H'), w('2', { up: -1, b: 1 }), w('O')], {}), text: 'm2 H2O' }); assert.deepEqual(parts(), [['m', {}], ['2', { up: 1 }], [' H', {}], ['2', { b: 1, up: -1 }], ['O', {}]]); assert.deepEqual((await back())[1], parts());
   b.updateShape(id, b.sayingIn(s, '=B2')); assert.equal(now().runs, undefined);
   assert.equal(cleanShape({ ...BOX, runs: { of: 'x', at: 'evil' } }).runs, undefined);
 });

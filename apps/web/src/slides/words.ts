@@ -1,5 +1,5 @@
 /** The text editor inside a shape. It writes into the same shared words the rest of the slide is read from. */
-import { Extension, Mark, Node, type AnyExtension, type JSONContent } from '@tiptap/core';
+import { Extension, Mark, Node, type AnyExtension, type Editor, type JSONContent } from '@tiptap/core';
 import type { Node as PageNode } from '@tiptap/pm/model';
 import type { PartLook } from '@baobab/sheets';
 import { FocusNow } from '../editor/focus.ts';
@@ -40,6 +40,15 @@ const Link = Mark.create({
   parseHTML: () => [{ tag: 'a[href]', getAttrs: (e) => { const href = safeLink(e.getAttribute('href')); return href ? { href } : false; } }],
   renderHTML: () => ['span', { class: 'link' }, 0],
 });
+/** Small letters above or below the line. It comes after the other looks, so that their size is what it makes smaller. */
+const Raised = Mark.create({
+  name: 'raised',
+  addAttributes: () => ({ up: { default: 1, rendered: false } }),
+  parseHTML: () => [{ tag: 'sup', attrs: { up: 1 } }, { tag: 'sub', attrs: { up: -1 } }, { style: 'vertical-align=super', attrs: { up: 1 } }, { style: 'vertical-align=sub', attrs: { up: -1 } }],
+  renderHTML: ({ mark }) => [mark.attrs.up > 0 ? 'sup' : 'sub', { class: 'raised' }, 0],
+});
+/** Puts letters above (1) or below (-1) the line, or back on it. */
+export function raise(e: Editor, up: 1 | -1) { const c = e.chain().focus(); return (e.getAttributes('raised').up === up ? c.unsetMark('raised') : c.setMark('raised', { up })).run(); }
 export interface Leave { undo: () => void; redo: () => void; done: () => void }
 /** The words of a cell of a table as the editor holds them. Every look is said, so that a word in a bold heading can be plain. */
 export const pageOfCell = (list: Para[]): JSONContent => ({ type: 'doc', content: list.map((p) => ({ type: 'paragraph', attrs: { list: p.list ?? null, level: p.level ?? null, align: p.align ?? null }, content: p.runs.map((r) => ({ type: 'text', text: r.text, marks: Object.entries(wordMarks(r)).map(([type, attrs]) => ({ type, attrs })) })) })) });
@@ -51,13 +60,13 @@ export function parasOfCell(doc: PageNode): [number, CellPara][] {
 /** And the parts of the text one after the other. */
 export function partsOfCell(doc: PageNode): { text: string; look: PartLook | null }[] {
   const out: { text: string; look: PartLook | null }[] = [];
-  doc.forEach((p, _, n) => { if (n) out.push({ text: '\n', look: null }); p.descendants((x) => { if (x.type.name === 'hardBreak') out.push({ text: '\n', look: null }); else if (x.isText) { const to: unknown = x.marks.find((m) => m.type.name === 'link')?.attrs.href, has = (k: string) => (x.marks.some((m) => m.type.name === k) ? 1 : 0), l = x.marks.find((m) => m.type.name === 'look')?.attrs ?? {}; out.push({ text: x.text!, look: { b: has('bold'), i: has('italic'), u: has('underline'), s: has('strike'), ...(l.color ? { color: l.color } : {}), ...(l.size ? { size: l.size } : {}), ...(l.font ? { font: l.font } : {}), ...(typeof to === 'string' ? { link: to } : {}) } }); } }); }); return out;
+  doc.forEach((p, _, n) => { if (n) out.push({ text: '\n', look: null }); p.descendants((x) => { if (x.type.name === 'hardBreak') out.push({ text: '\n', look: null }); else if (x.isText) { const to: unknown = x.marks.find((m) => m.type.name === 'link')?.attrs.href, has = (k: string) => (x.marks.some((m) => m.type.name === k) ? 1 : 0), l = x.marks.find((m) => m.type.name === 'look')?.attrs ?? {}, high = x.marks.find((m) => m.type.name === 'raised')?.attrs.up; out.push({ text: x.text!, look: { b: has('bold'), i: has('italic'), u: has('underline'), s: has('strike'), ...(l.color ? { color: l.color } : {}), ...(l.size ? { size: l.size } : {}), ...(l.font ? { font: l.font } : {}), ...(high ? { up: high } : {}), ...(typeof to === 'string' ? { link: to } : {}) } }); } }); }); return out;
 }
 /** Without a shared fragment the words are only this editor's, as in a cell of a table. */
 export function wordExtensions(fragment: Y.XmlFragment | null, leave: Leave): AnyExtension[] {
   return [
     StarterKit.configure({ document: false, paragraph: false, blockquote: false, bulletList: false, orderedList: false, listItem: false, listKeymap: false, code: false, codeBlock: false, heading: false, horizontalRule: false, link: false, trailingNode: false, ...(fragment ? { undoRedo: false as const } : {}), dropcursor: false, gapcursor: false }),
-    Node.create({ name: 'doc', topNode: true, content: 'paragraph+' }), Paragraph, Look, Link, FocusNow,
+    Node.create({ name: 'doc', topNode: true, content: 'paragraph+' }), Paragraph, Look, Link, Raised, FocusNow,
     Extension.create({
       name: 'slideWords', priority: 1000,
       addProseMirrorPlugins: () => (fragment ? [ySyncPlugin(fragment)] : []),
@@ -65,7 +74,7 @@ export function wordExtensions(fragment: Y.XmlFragment | null, leave: Leave): An
         const now = () => this.editor.getAttributes('paragraph'), set = (a: object) => this.editor.commands.updateAttributes('paragraph', a), atStart = () => { const { empty, $from } = this.editor.state.selection; return empty && $from.parentOffset === 0; }, level = (by: number) => { const l = Math.min(4, Math.max(0, (now().level ?? 0) + by)); set({ level: l || null }); return true; };
         const back = () => { if (!atStart()) return false; if (now().list) return set({ list: null }); if (now().level) return level(-1); return false; };
         return {
-          Tab: () => level(1), 'Shift-Tab': () => level(-1), Backspace: back,
+          'Mod-.': () => raise(this.editor, 1), 'Mod-,': () => raise(this.editor, -1), Tab: () => level(1), 'Shift-Tab': () => level(-1), Backspace: back,
           Enter: () => { const { $from, empty } = this.editor.state.selection; return empty && !$from.parent.content.size && now().list ? (now().level ? level(-1) : set({ list: null })) : false; },
           Escape: () => { leave.done(); return true; }, ...(!fragment ? {} : { 'Mod-z': () => { leave.undo(); return true; }, 'Mod-y': () => { leave.redo(); return true; }, 'Shift-Mod-z': () => { leave.redo(); return true; } }),
         };

@@ -12,8 +12,8 @@ import type { Desk } from './desk.ts';
 function lines(text: string, x: Shape): Para[] {
   const own = new Map(x.cell ? [] : x.paras), out: Para[] = [{ ...own.get(0), runs: [] }]; let at = 0;
   for (const p of partsOfText(x, text) ?? [{ text, look: {} as PartLook }]) p.text.split('\n').forEach((words, n) => {
-    if (n) out.push({ ...own.get(++at), runs: [] }); if (!words) return; const { b = x.b, i = x.i, u, s, color, size, font } = p.look;
-    out.at(-1)!.runs.push({ text: words, ...(b ? { b: 1 } : {}), ...(i ? { i: 1 } : {}), ...(u ? { u: 1 } : {}), ...(s ? { s: 1 } : {}), ...(color ? { color: color as Color } : {}), ...(size ? { size } : {}), ...(font ? { font } : {}) });
+    if (n) out.push({ ...own.get(++at), runs: [] }); if (!words) return; const { b = x.b, i = x.i, u, s, up, color, size, font } = p.look;
+    out.at(-1)!.runs.push({ text: words, ...(b ? { b: 1 } : {}), ...(i ? { i: 1 } : {}), ...(u ? { u: 1 } : {}), ...(s ? { s: 1 } : {}), ...(up ? { up } : {}), ...(color ? { color: color as Color } : {}), ...(size ? { size } : {}), ...(font ? { font } : {}) });
   }); return out;
 }
 export default function ShapeWords({ desk, s, x, onDone }: { desk: Desk; s: SheetView; x: Shape; onDone: () => void }) {
