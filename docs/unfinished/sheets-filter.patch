@@ -1,0 +1,290 @@
+diff --git a/packages/sheets/src/book.ts b/packages/sheets/src/book.ts
+index 2cc507e..c4ec62e 100644
+--- a/packages/sheets/src/book.ts
++++ b/packages/sheets/src/book.ts
+@@ -12,11 +12,12 @@ import { movedRuns, without, WORDS, type Runs } from './runs.ts';
+ import { isAssetId, pictureAttrs, type PictureLook } from '@baobab/docs';
+ import * as Y from 'yjs';
+ import { Calculator, isFormula, SheetData, type Raw, type StoredFormula } from './calc.ts';
++import { cleanWhen, passer } from './filter.ts';
+ import { attempt, compare, criterion, FUNCTIONS, type Grid } from './functions.ts';
+ import { decode, encode, FormulaSyntax, parse, parseRef, shift, storedTable, tokens, type Ast, type Places, type TableNames } from './formula.ts';
+ import {
+   address, CHART_KINDS, columnNames, TABLE_LOOKS, cleanLook, cleanScalar, cleanStyle, COL_WIDTH, colName, DEFAULT_COLS, DEFAULT_ROWS, emptySheet, inside, MAX_CELLS, MAX_COLS, MAX_ROWS, meets, parseAddress, parseRange, rangeName, rect, ROW_HEIGHT, styleText, validSheetName,
+-  cleanGroup, cleanShape, rehung, rodAt, rodEnds, settleShapes, quoteSheet, type Shape, type Post, type Cell, type Chart, type Filter, type Line, type ListRule, type Note, type Rect, type Rule, type Scalar, type Sheet, type Style, type Picture, type Slicer, type Table, type TableLook, type Workbook, ICONS, type IconSet, ENTRY_KINDS,
++  cleanGroup, cleanShape, rehung, rodAt, rodEnds, settleShapes, quoteSheet, type Shape, type Post, type Cell, type Chart, type Filter, type Line, type ListRule, type Note, type Rect, type Rule, type Scalar, type Sheet, type Style, type Picture, type Slicer, type Table, type TableLook, type When, type Workbook, ICONS, type IconSet, ENTRY_KINDS,
+ } from './model.ts';
+ import { writeCsv } from './csv.ts';
+ import { validName } from './names.ts';
+@@ -63,7 +64,7 @@ type SavedShape = Omit<Shape, 'id'> & { sheet: string; z: number };
+ interface SavedSlicer { sheet: string; x: number; y: number; w: number; h: number; col?: string; pivot?: string; field?: string }
+ export interface SavedTable { sheet: string; range: string; name: string; look: TableLook; bands?: 1; totals?: 1 }
+ export type LiveTable = Omit<Table, 'range'> & { sheet: SheetView; q: Rect };
+-interface SavedFilter { range: string; keep: Record<string, string[]> }
++interface SavedFilter { range: string; keep: Record<string, string[]>; when?: Record<string, When> }
+ 
+ /** A live workbook made from a plain one. */
+ export function bookOf(w: Workbook): Book { const doc = new Y.Doc(); fillDoc(doc, w); return new Book(doc); }
+@@ -99,7 +100,7 @@ export function fillDoc(doc: Y.Doc, w: Workbook) {
+       const merges = new Y.Map<string>(); for (const m of s.merges) { const q = saved(m); if (q) { const [a, b] = q.split('|') as [string, string]; if (a !== b) merges.set(a, b); } }
+       const set = new Y.Map<unknown>([['name', s.name], ['order', made.findIndex((x) => x.id === id)], ['frozen', { rows: s.frozen.rows, cols: s.frozen.cols }]]);
+       if (s.protect) set.set('protect', { open: s.protect.open.map(saved).filter(Boolean) }); if (s.color) set.set('color', s.color); if (s.hidden) set.set('hidden', 1); if (s.paper) { const x = paperOut({ rows, cols }, cleanPaper(s.paper)); if (Object.keys(x).length) set.set('paper', x); }
+-      if (s.filter) { const q = saved(s.filter.range), first = parseRange(s.filter.range); if (q && first) set.set('filter', { range: q, keep: Object.fromEntries(Object.entries(s.filter.keep).map(([i, v]) => [cols[first.c1 + Number(i)], v])) }); }
++      if (s.filter) { const q = saved(s.filter.range), first = parseRange(s.filter.range); if (q && first) set.set('filter', { range: q, keep: Object.fromEntries(Object.entries(s.filter.keep).map(([i, v]) => [cols[first.c1 + Number(i)], v])), ...(s.filter.when ? { when: Object.fromEntries(Object.entries(s.filter.when).map(([i, v]) => [cols[first.c1 + Number(i)], v])) } : {}) }); }
+       const parts: Record<(typeof PARTS)[number], Y.Map<any>> = {
+         cells, look: lk, rowInfo: line(rows, s.rowInfo), colInfo: line(cols, s.colInfo), merges, set,
+         charts: new Y.Map(s.charts.map((c) => { const { sheet, ...rest } = c, on = sheet ? places.sheetByName(sheet) : id, t = made.find((x) => x.id === on), q = parseRange(c.range); const { skip, ...bare } = rest, kept = t && q ? skipIds(t, q, c) : []; return [c.id, { ...bare, ...(kept.length ? { skip: kept } : {}), ...(on !== id && on ? { sheet: on } : {}), range: t && q && q.r2 < t.rows.length && q.c2 < t.cols.length ? `${t.rows[q.r1]}:${t.cols[q.c1]}|${t.rows[q.r2]}:${t.cols[q.c2]}` : '' }]; })),
+@@ -139,7 +140,7 @@ export interface SheetView extends SheetData {
+   groups: { rows: Group[]; cols: Group[] };
+   /** The cells that may be filled in when the sheet is locked, or null when it is not. */
+   protect: Rect[] | null; /** How it is printed. */ paper: SheetPaper;
+-  merges: Rect[]; filter: { q: Rect; keep: Map<number, Set<string>>; } | null; filteredOut: Set<number>;
++  merges: Rect[]; filter: { q: Rect; keep: Map<number, Set<string>>; when: Map<number, When> } | null; filteredOut: Set<number>;
+   /** The top or left edge of each row and column, with one more for the end. */
+   tops: Float64Array; lefts: Float64Array;
+   /** Whether a row is one of the darker ones of a table that starts at `top`. Rows that cannot be seen do not count. */
+@@ -264,7 +265,7 @@ export class Book {
+     for (const [a, b] of map<string>(s.y, 'merges')) { const q = this.whereIs(s, `${a}|${b}`); if (q && (q.r1 !== q.r2 || q.c1 !== q.c2) && !s.merges.some((m) => meets(m, q))) s.merges.push(q); }
+     const saved = set.get('filter') as SavedFilter | undefined, q = saved && this.whereIs(s, String(saved.range));
+     s.filteredOut = new Set();
+-    s.filter = q ? { q, keep: new Map(Object.entries(saved.keep ?? {}).flatMap(([col, v]) => { const c = s.colAt.get(col); return c !== undefined && Array.isArray(v) ? [[c, new Set(v.map(String))] as const] : []; })) } : null;
++    s.filter = q ? { q, keep: new Map(Object.entries(saved.keep ?? {}).flatMap(([col, v]) => { const c = s.colAt.get(col); return c !== undefined && Array.isArray(v) ? [[c, new Set(v.map(String))] as const] : []; })), when: new Map(Object.entries(saved.when ?? {}).flatMap(([col, v]) => { const c = s.colAt.get(col), w = cleanWhen(v); return c !== undefined && w ? [[c, w] as const] : []; })) } : null;
+     this.findTall(s);
+   }
+   private findTall(s: SheetView) {
+@@ -292,9 +293,11 @@ export class Book {
+     s.tops = edges(s.rows.length, ROW_HEIGHT, 'rowInfo');
+     const nth = new Int32Array(s.rows.length + 1); for (let i = 0; i < s.rows.length; i++) nth[i + 1] = nth[i]! + (s.tops[i + 1]! > s.tops[i]! ? 1 : 0); s.bandOf = (r, top) => (nth[r]! - nth[top + 1]!) % 2 === 1;
+   }
++  /** Whether the filter shows a row, if `but` is not looked at. */
++  passes(s: SheetView, but = -1): (r: number) => boolean { const f = s.filter; if (!f) return () => true; const all = [...[...f.keep].filter(([c]) => c !== but).map(([c, v]) => (r: number) => v.has(this.text(s, r, c))), ...[...f.when].filter(([c]) => c !== but).map(([c, w]) => passer(this, s, f.q, c, w))]; return (r) => all.every((p) => p(r)); }
+   private applyFilter(s: SheetView) {
+     const out = new Set<number>();
+-    if (s.filter) for (let r = s.filter.q.r1 + 1; r <= s.filter.q.r2; r++) for (const [c, keep] of s.filter.keep) if (!keep.has(this.text(s, r, c))) { out.add(r); break; }
++    if (s.filter) { const passes = this.passes(s); for (let r = s.filter.q.r1 + 1; r <= s.filter.q.r2; r++) if (!passes(r)) out.add(r); }
+     if (out.size !== s.filteredOut.size || [...out].some((r) => !s.filteredOut.has(r))) { s.filteredOut = out; this.measure(s); this.calc.subtotalsChanged(); }
+   }
+ 
+@@ -736,7 +739,11 @@ export class Book {
+ 
+   // Filters
+   setFilter(s: SheetView, q: Rect | null) { this.allow(s); this.change(() => { if (q) map(s.y, 'set').set('filter', { range: this.save(s, q), keep: {} }); else map(s.y, 'set').delete('filter'); }); }
+-  keep(s: SheetView, c: number, values: string[] | null) { const f = map(s.y, 'set').get('filter') as SavedFilter | undefined; if (!f) return; const keep = { ...f.keep }; if (values) keep[s.cols[c]!] = values; else delete keep[s.cols[c]!]; this.change(() => map(s.y, 'set').set('filter', { ...f, keep })); }
++  keep(s: SheetView, c: number, values: string[] | null) { const f = map(s.y, 'set').get('filter') as SavedFilter | undefined; if (!f) return; const keep = { ...f.keep }, when = { ...f.when }, id = s.cols[c]!; delete when[id]; if (values) keep[id] = values; else delete keep[id]; this.change(() => map(s.y, 'set').set('filter', { ...f, keep, when })); }
++  /** A condition in place of a list of values. */
++  keepWhen(s: SheetView, c: number, w: When) { const f = map(s.y, 'set').get('filter') as SavedFilter | undefined, own = cleanWhen(w); if (!f || !own) return; const keep = { ...f.keep }, id = s.cols[c]!; delete keep[id]; this.change(() => map(s.y, 'set').set('filter', { ...f, keep, when: { ...f.when, [id]: own } })); }
++  /** Shows every row again and leaves the filter where it is. */
++  showAll(s: SheetView) { const f = map(s.y, 'set').get('filter') as SavedFilter | undefined; if (f) this.change(() => map(s.y, 'set').set('filter', { range: f.range, keep: {} })); }
+   /** The different values in a filtered column, in order. */
+   choices(s: SheetView, c: number): string[] { const seen = new Map<string, Value>(); if (s.filter) for (let r = s.filter.q.r1 + 1; r <= s.filter.q.r2; r++) { const x = this.text(s, r, c); if (!seen.has(x)) seen.set(x, this.value(s, r, c)); } const kindOf = (v: Value) => (v === null ? 9 : isError(v) ? 8 : typeof v === 'number' ? 0 : 1); return [...seen].sort(([a, x], [b, y]) => kindOf(x) - kindOf(y) || (typeof x === 'number' && typeof y === 'number' ? x - y : a.localeCompare(b))).map(([k]) => k); }
+ 
+@@ -1045,7 +1052,7 @@ export class Book {
+         ...emptySheet(s.name, s.id), rows: s.rows.length, cols: s.cols.length, cells, rowInfo: lines('rowInfo', s.rows.length), colInfo: lines('colInfo', s.cols.length), merges: s.merges.map(rangeName), frozen: s.frozen,
+         charts: this.charts(s).flatMap(({ q, on, sheet: _s, ...c }) => (q ? [{ ...c, range: rangeName(q), ...(on !== s ? { sheet: on.name } : {}) }] : [])),
+         rules: this.rulesOf(s).map(({ q, ...r }) => ({ ...r, range: rangeName(q) })), lists: [...map<ListRule>(s.y, 'lists').values()].flatMap((l) => { const q = l && this.whereIs(s, String(l.range)); return q ? [{ ...this.readable(s, l), range: rangeName(q) }] : []; }),
+-        ...(f ? { filter: { range: rangeName(f.q), keep: Object.fromEntries([...f.keep].map(([c, v]) => [c - f.q.c1, [...v]])) } satisfies Filter } : {}), ...(s.color ? { color: s.color } : {}), ...(s.hiddenSheet ? { hidden: 1 as const } : {}), ...(Object.keys(s.paper).length ? { paper: s.paper } : {}), ...(this.notes.size ? { notes: this.notesOf(s).flatMap((x) => x.list) } : {}), ...(s.protect ? { protect: { open: s.protect.map(rangeName) } } : {}),
++        ...(f ? { filter: { range: rangeName(f.q), keep: Object.fromEntries([...f.keep].map(([c, v]) => [c - f.q.c1, [...v]])), ...(f.when.size ? { when: Object.fromEntries([...f.when].map(([c, w]) => [c - f.q.c1, w])) } : {}) } satisfies Filter } : {}), ...(s.color ? { color: s.color } : {}), ...(s.hiddenSheet ? { hidden: 1 as const } : {}), ...(Object.keys(s.paper).length ? { paper: s.paper } : {}), ...(this.notes.size ? { notes: this.notesOf(s).flatMap((x) => x.list) } : {}), ...(s.protect ? { protect: { open: s.protect.map(rangeName) } } : {}),
+         ...(this.pictures.size && this.picturesOf(s).length ? { pictures: this.picturesOf(s) } : {}),
+         ...(this.shapes.size && this.shapesOf(s).length ? { shapes: this.shapesOf(s) } : {}),
+         ...(this.scenarios.size && this.scenariosOf(s).length ? { scenarios: this.scenariosOf(s) } : {}),
+diff --git a/packages/sheets/src/filter.ts b/packages/sheets/src/filter.ts
+new file mode 100644
+index 0000000..d7ae93b
+--- /dev/null
++++ b/packages/sheets/src/filter.ts
+@@ -0,0 +1,55 @@
++/** Conditions for the filter of a list: which rows of a column stay to be seen. */
++import { SheetError, type Book, type Edit, type SheetView } from './book.ts';
++import { DAY_SPANS, FILTER_TESTS, type DaySpan, type FilterTest, type Rect, type When } from './model.ts';
++import { fromSerial, isError, nowSerial, serial } from './values.ts';
++
++const hex = (x: unknown): string | undefined => (typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x) ? x.toLowerCase() : undefined), finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
++const BARE: FilterTest[] = ['empty', 'filled'];
++/** Only what a condition may hold, or null. It may come from a file or from somebody else. */
++export function cleanWhen(x: unknown): When | null {
++  if (!x || typeof x !== 'object') return null; const o = x as Record<string, unknown>;
++  if (Array.isArray(o.tests)) { const tests = o.tests.slice(0, 2).flatMap((y): [FilterTest, (string | number)?][] => { if (!Array.isArray(y) || !FILTER_TESTS.includes(y[0])) return []; const v: unknown = y[1]; return BARE.includes(y[0]) ? [[y[0]]] : finite(v) || (typeof v === 'string' && v !== '') ? [[y[0], typeof v === 'string' ? v.slice(0, 250) : v]] : []; }); return tests.length ? { tests, ...(o.any && tests.length > 1 ? { any: 1 } : {}) } : null; }
++  if (o.end === 'top' || o.end === 'bottom') return finite(o.n) ? { end: o.end, n: Math.max(1, Math.min(o.percent ? 100 : 500, Math.round(o.n))), ...(o.percent ? { percent: 1 } : {}) } : null;
++  if (o.mean === 'above' || o.mean === 'below') return { mean: o.mean }; if (DAY_SPANS.includes(o.day as DaySpan)) return { day: o.day as DaySpan };
++  if ('fill' in o) return { fill: hex(o.fill) ?? null }; if ('ink' in o) return { ink: hex(o.ink) ?? null };
++  if (Array.isArray(o.spans)) { const spans = o.spans.slice(0, 2000).filter((y): y is [number, number] => Array.isArray(y) && finite(y[0]) && finite(y[1])).map(([a, b]): [number, number] => [a, b]); return spans.length ? { spans, texts: (Array.isArray(o.texts) ? o.texts : []).slice(0, 5000).map(String) } : null; }
++  return null;
++}
++/** The first day of a time such as “this month”, and the day after its last. A week begins on Monday. */
++export function daySpan(x: DaySpan, now = nowSerial()): [number, number] {
++  const today = Math.floor(now), { y, m } = fromSerial(today), month = (n: number): [number, number] => [serial(y, m + n, 1), serial(y, m + n + 1, 1)], q = m - ((m - 1) % 3), quarter = (n: number): [number, number] => [serial(y, q + 3 * n, 1), serial(y, q + 3 * n + 3, 1)], week = today - ((today - 2) % 7), year = (n: number): [number, number] => [serial(y + n, 1, 1), serial(y + n + 1, 1, 1)];
++  return { today: [today, today + 1], yesterday: [today - 1, today], tomorrow: [today + 1, today + 2], thisWeek: [week, week + 7], lastWeek: [week - 7, week], nextWeek: [week + 7, week + 14], thisMonth: month(0), lastMonth: month(-1), nextMonth: month(1), thisQuarter: quarter(0), lastQuarter: quarter(-1), nextQuarter: quarter(1), thisYear: year(0), lastYear: year(-1), nextYear: year(1), yearToDate: [serial(y, 1, 1), today + 1] }[x] as [number, number];
++}
++/** Whether a row passes the condition of its column. Numbers are looked for in the whole list first, where the condition speaks about all of them. */
++export function passer(book: Book, s: SheetView, q: Rect, c: number, w: When): (r: number) => boolean {
++  const value = (r: number) => book.value(s, r, c), text = (r: number) => book.text(s, r, c), low = (x: unknown) => String(x).normalize('NFC').toLowerCase();
++  if ('tests' in w) {
++    const one = ([kind, v]: [FilterTest, (string | number)?]): ((r: number) => boolean) => {
++      if (kind === 'empty') return (r) => text(r).trim() === ''; if (kind === 'filled') return (r) => text(r).trim() !== ''; const word = low(v);
++      const equal = (r: number) => { const x = value(r); return typeof v === 'number' && typeof x === 'number' ? Math.abs(x - v) <= 1e-12 * Math.max(1, Math.abs(v)) : low(text(r)) === word; };
++      if (kind === 'equal') return equal; if (kind === 'notEqual') return (r) => !equal(r);
++      if (kind === 'contains') return (r) => low(text(r)).includes(word); if (kind === 'lacks') return (r) => !low(text(r)).includes(word); if (kind === 'begins') return (r) => low(text(r)).startsWith(word); if (kind === 'ends') return (r) => low(text(r)).endsWith(word);
++      return (r) => { const x = value(r); if (x === null || isError(x) || typeof x !== typeof v) return false; const d = typeof v === 'number' ? (equal(r) ? 0 : (x as number) - v) : String(x).localeCompare(String(v), undefined, { sensitivity: 'accent' }); return kind === 'greater' ? d > 0 : kind === 'atLeast' ? d >= 0 : kind === 'less' ? d < 0 : d <= 0; };
++    }, all = w.tests.map(one); return (r) => (w.any ? all.some((f) => f(r)) : all.every((f) => f(r)));
++  }
++  const number = (r: number) => { const x = value(r); return typeof x === 'number' ? x : null; };
++  if ('end' in w || 'mean' in w) {
++    const all: number[] = []; for (let r = q.r1 + 1; r <= q.r2; r++) { const x = number(r); if (x !== null) all.push(x); } if (!all.length) return () => false;
++    if ('mean' in w) { const mean = all.reduce((a, b) => a + b, 0) / all.length; return (r) => { const x = number(r); return x !== null && (w.mean === 'above' ? x > mean : x < mean); }; }
++    // Those that are as high as the last one that counts are shown too.
++    all.sort((a, b) => (w.end === 'top' ? b - a : a - b)); const edge = all[Math.min(all.length, w.percent ? Math.max(1, Math.floor((all.length * w.n) / 100)) : w.n) - 1]!; return (r) => { const x = number(r); return x !== null && (w.end === 'top' ? x >= edge : x <= edge); };
++  }
++  if ('day' in w) { const [a, b] = daySpan(w.day); return (r) => { const x = number(r); return x !== null && x >= a && x < b; }; }
++  if ('spans' in w) { const texts = new Set(w.texts); return (r) => { const x = number(r); return texts.has(text(r)) || (x !== null && w.spans.some(([a, b]) => x >= a && x < b)); }; }
++  return 'fill' in w ? (r) => (book.style(s, r, c).fill?.toLowerCase() ?? null) === w.fill : (r) => (book.style(s, r, c).color?.toLowerCase() ?? null) === w.ink;
++}
++/** The colours in a column of the filter, with null for cells without one. Fewer than two are no choice. */
++export function colorsIn(book: Book, s: SheetView, c: number, part: 'fill' | 'color'): (string | null)[] { const out = new Set<string | null>(), q = s.filter?.q; if (q) for (let r = q.r1 + 1; r <= q.r2 && out.size < 40; r++) out.add(hex(book.style(s, r, c)[part]) ?? null); return out.size > 1 ? [...out].sort((a, b) => (a === null ? 1 : b === null ? -1 : 0)) : []; }
++
++/** The heading and the rows that the filter leaves, on a sheet of their own. Formulas come along as their results. */
++export function copyShown(book: Book, s: SheetView, name: string): string {
++  const q = s.filter?.q; if (!q) throw new SheetError('There is no filter on this sheet.'); const rows: number[] = [q.r1]; for (let r = q.r1 + 1; r <= q.r2; r++) if (!s.hidden(r)) rows.push(r); if (rows.length < 2) throw new SheetError('The filter hides every row.');
++  if (rows.length * (q.c2 - q.c1 + 1) > 100_000) throw new SheetError('This is too much for one sheet. Let the filter show fewer rows.');
++  const edits: Edit[] = rows.flatMap((r, i) => Array.from({ length: q.c2 - q.c1 + 1 }, (_, k): Edit | null => { const v = book.value(s, r, q.c1 + k), style = book.style(s, r, q.c1 + k), look = Object.keys(style).length > 0, raw = isError(v) ? v.code : v === '' ? null : v; return raw === null && !look ? null : { r: i, c: k, raw, ...(look ? { style } : {}) }; }).filter((x) => x !== null));
++  return book.asOne(() => { const id = book.addSheet({ name, cols: [] }), t = book.sheet(id)!; book.ensure(t, rows.length, q.c2 - q.c1 + 1); book.edit(t, edits); book.change(() => { for (let c = q.c1; c <= q.c2; c++) { const wide = s.lefts[c + 1]! - s.lefts[c]!; if (wide > 0) book.resize(t, 'cols', c - q.c1, c - q.c1, wide); } }); book.freeze(t, 1, 0); return id; });
++}
+diff --git a/packages/sheets/src/index.ts b/packages/sheets/src/index.ts
+index 537c87c..e74b808 100644
+--- a/packages/sheets/src/index.ts
++++ b/packages/sheets/src/index.ts
+@@ -11,6 +11,7 @@ export { aheadIn, lookAhead, type AheadList } from './ahead.ts';
+ export { findBest, MOST_CHANGED, MOST_LIMITS, type Best, type Limit, type LimitKind, type Wish } from './best.ts';
+ export { compareScenarios, endsOf, makeWhatIf, MOST_CELLS, MOST_SCENARIOS, placesOfCells, scenarioSheet, scenarioShown, stepsFrom, type Compared, type Scenario, type Tried, type WhatIf } from './whatif.ts';
+ export { mainArea, putTogether, TOGETHER, type Part, type Together } from './together.ts';
++export { cleanWhen, colorsIn, copyShown, daySpan, passer } from './filter.ts';
+ export { goalSeek, linkAt, linkFormula, partsOf, removeDuplicates, safeLink, SPARKS, splitText, tidyText, type Spark, type Tidy } from './tools.ts';
+ export { canMend, headingOf, mend, MOST_TROUBLES, readersOf, readsOf, troublesOf, workedOut, type Source, type WorkStep, type Trouble, type TroubleKind } from './follow.ts';
+ export { FormulaSyntax, placesIn, shift, tokens } from './formula.ts';
+diff --git a/packages/sheets/src/model.ts b/packages/sheets/src/model.ts
+index 9d3b6e9..4f3ca0b 100644
+--- a/packages/sheets/src/model.ts
++++ b/packages/sheets/src/model.ts
+@@ -50,7 +50,13 @@ export interface ListRule {
+   /** Shown when a cell is chosen. */ hint?: string; /** Shown when something else is typed. */ message?: string; /** Warns, and lets the person go on. */ soft?: 1;
+ }
+ /** Column offset in the range (0 is the first) to the displayed values that stay visible. */
+-export interface Filter { range: string; keep: Record<number, string[]> }
++export interface Filter { range: string; keep: Record<number, string[]>; /** Conditions for the columns that have no list of values. */ when?: Record<number, When> }
++export const FILTER_TESTS = ['equal', 'notEqual', 'greater', 'atLeast', 'less', 'atMost', 'contains', 'lacks', 'begins', 'ends', 'empty', 'filled'] as const;
++export type FilterTest = (typeof FILTER_TESTS)[number];
++export const DAY_SPANS = ['today', 'yesterday', 'tomorrow', 'thisWeek', 'lastWeek', 'nextWeek', 'thisMonth', 'lastMonth', 'nextMonth', 'thisQuarter', 'lastQuarter', 'nextQuarter', 'thisYear', 'lastYear', 'nextYear', 'yearToDate'] as const;
++export type DaySpan = (typeof DAY_SPANS)[number];
++/** What the cells of a column must be like to be shown: one or two tests, the highest or lowest, against the average, a time, a colour (null: none), or dates that were chosen in Excel. */
++export type When = { tests: [FilterTest, (string | number)?][]; any?: 1 } | { end: 'top' | 'bottom'; n: number; percent?: 1 } | { mean: 'above' | 'below' } | { day: DaySpan } | { fill: string | null } | { ink: string | null } | { spans: [number, number][]; texts: string[] };
+ 
+ /** A picture over the cells. Its bytes are kept apart, named by their contents. */
+ export interface Picture extends Partial<Omit<PictureLook, 'side' | 'x' | 'y'>> { id: string; /** As that of a shape. */ group?: string; asset: string; x: number; y: number; w: number; h: number; /** What it shows, for people who cannot see it. */ alt: string }
+diff --git a/packages/sheets/src/slicers.ts b/packages/sheets/src/slicers.ts
+index b315123..bc0682f 100644
+--- a/packages/sheets/src/slicers.ts
++++ b/packages/sheets/src/slicers.ts
+@@ -2,6 +2,7 @@
+  * Filter buttons, which Excel calls slicers: a small window over the cells with a button for each value of a column. They belong either to
+  * the filter of their sheet, or to a pivot table and then to every other pivot table made from the same list.
+  */
++import { passer } from './filter.ts';
+ import { SheetError, type Book, type SheetView } from './book.ts';
+ import { colName, inside, parseAddress, type Slicer } from './model.ts';
+ import { betweenOf, headers, pivotDays, pivotHas, pivotItems, pivotText, readPivot, type Pivot } from './pivot.ts';
+@@ -28,7 +29,8 @@ function family(book: Book, one: Place): Place[] {
+ export function slicerState(book: Book, s: SheetView, x: Slicer): SlicerState | null {
+   if (x.pivot === undefined) {
+     const f = s.filter, c = x.column ?? -1; if (!f || c < f.q.c1 || c > f.q.c2) return null;
+-    const keep = f.keep.get(c), others = [...f.keep].filter(([k]) => k !== c), some = new Set<string>(); for (let r = f.q.r1 + 1; r <= f.q.r2; r++) if (others.every(([k, v]) => v.has(book.text(s, r, k)))) some.add(book.text(s, r, c));
++    // A condition on this column lets some of its values through as well.
++    const others = book.passes(s, c), some = new Set<string>(), own = f.when.has(c) ? new Set<string>() : undefined, passes = own && passer(book, s, f.q, c, f.when.get(c)!), keep = own ?? f.keep.get(c); for (let r = f.q.r1 + 1; r <= f.q.r2; r++) { const x = book.text(s, r, c); if (others(r)) some.add(x); if (passes?.(r)) own!.add(x); }
+     const items = book.choices(s, c).map((v) => ({ name: v, value: v, on: !keep || keep.has(v), some: some.has(v) })); return { title: book.text(s, f.q.r1, c), items, all: !keep };
+   }
+   const at = pivotAt(book, x), field = x.field ?? '', g = at && book.tableOf(at.s, at.p.data); if (!at || !g || g.rows < 2) return null;
+diff --git a/packages/sheets/src/xlsx/export.ts b/packages/sheets/src/xlsx/export.ts
+index 7bc78c4..65cc470 100644
+--- a/packages/sheets/src/xlsx/export.ts
++++ b/packages/sheets/src/xlsx/export.ts
+@@ -104,7 +104,7 @@ export function exportXlsx(book: Book, { results = true, values = false, assets,
+     if (notes.size) { put(`xl/comments${n + 1}.xml`, commentsXml([...notes.values()]), 'spreadsheetml.comments'); files[`xl/drawings/vmlDrawing${n + 1}.vml`] = strToU8(boxes([...notes.values()], n + 1)); }
+     put(`xl/worksheets/sheet${n + 1}.xml`, sheetXml(book, s, view, looks, str, drawing, own, known, n === w.sheets.findIndex((x) => !x.hidden), sparks, !!hung, values, start), 'spreadsheetml.worksheet');
+     const links = [...(drawn ? [['drawing', `../drawings/drawing${n + 1}.xml`]] : []), ...(notes.size ? [['comments', `../comments${n + 1}.xml`], ['vmlDrawing', `../drawings/vmlDrawing${n + 1}.vml`]] : []), ...(hung ? [['vmlDrawing', `../drawings/vmlDrawingHF${n + 1}.vml`]] : []), ...tables.map((x) => ['table', `../tables/table${x.no}.xml`])];
+-    for (const { t, q, no } of tables) { looks.tables.add(t.look); put(`xl/tables/table${no}.xml`, tableXml(book, s, t, q, no, known), 'spreadsheetml.table'); }
++    for (const { t, q, no } of tables) { looks.tables.add(t.look); put(`xl/tables/table${no}.xml`, tableXml(book, s, t, q, no, known, looks), 'spreadsheetml.table'); }
+     if (links.length) put(at, rels(links));
+     if (!drawn) return;
+     const live = book.charts(view).filter((c) => c.q), first = charts;
+@@ -156,7 +156,7 @@ function sheetXml(book: Book, s: Sheet, view: SheetView, looks: Looks, str: (s:
+   // Widths are counted in digits, which are 7 pixels wide in Excel and a little more in LibreOffice.
+   const digit = drawn ? 7.4 : 7, cols = Object.entries(s.colInfo).map(([i, l]) => `<col min="${Number(i) + 1}" max="${Number(i) + 1}" width="${((l.size ?? COL_WIDTH) / digit).toFixed(6)}" customWidth="1"${l.s || whole(Number(i)) ? ` style="${looks.id(l.s, whole(Number(i)))}"` : ''}${l.level ? ` outlineLevel="${l.level}"` : ''}${l.hidden ? ' hidden="1"' : ''}${shut(view.groups.cols, Number(i))}/>`).join('');
+   const { rows: fr, cols: fc } = s.frozen, corner = address(fr, fc), pane = fr && fc ? 'bottomRight' : fr ? 'bottomLeft' : 'topRight';
+-  const q = s.filter && !ofTable(s) && parseRange(s.filter.range), filter = q ? filterXml(s.filter!) : '';
++  const q = s.filter && !ofTable(s) && parseRange(s.filter.range), filter = q ? filterXml(s.filter!, looks) : '';
+   const paper = s.paper ?? {}, laid = book.pages(view, paper), fitted = paper.fit !== 'none' && (paper.fit === 'page' || !(paper.rowBreaks || paper.colBreaks)), mm = marginsOf(paper).map((n) => Math.round((n / 25.4) * 10_000) / 10_000), stops = (tag: string, l: number[] | undefined, max: number) => (l ? `<${tag} count="${l.length}" manualBreakCount="${l.length}">${l.map((n) => `<brk id="${n}" max="${max}" man="1"/>`).join('')}</${tag}>` : ''), logo = media || drawn ? paper.logo : undefined, other = !!(paper.first || logo?.first), words = (tag: string, foot: boolean, first: boolean, even = false) => { const has = logo && !!logo.foot === foot && (first || !logo.first), z = zonesOn(paper, foot, first, even), x = z || has ? zonesOut(z ?? ['', '', ''], drawn ? { drawn: { scale: laid?.scale ?? 1, foot, ...(logo && !!logo.foot === foot ? { h: logo.h, zone: logo.at } : {}), ...(has ? { at: logo.at } : {}) } } : { picture: has ? logo.at : undefined }) : ''; return x ? `<${tag}>${esc(x)}</${tag}>` : ''; };
+   // Excel forgets the pages somebody began by hand when it fits a sheet, so then the size is given in percent.
+   // LibreOffice counts the pages of each sheet by itself when it chooses between left and right ones.
+@@ -173,10 +173,20 @@ function sheetXml(book: Book, s: Sheet, view: SheetView, looks: Looks, str: (s:
+     + `${setup}${drawing}${sparksXml(sparks)}</worksheet>`;
+ }
+ 
+-const filterXml = (f: Filter) => `<autoFilter ref="${f.range}">${Object.entries(f.keep).map(([c, v]) => `<filterColumn colId="${c}"><filters${v.includes('') ? ' blank="1"' : ''}>${v.filter(Boolean).map((x) => `<filter val="${esc(x)}"/>`).join('')}</filters></filterColumn>`).join('')}</autoFilter>`;
++/** A condition as Excel writes it. Words with a star stand for “begins with” and the like. */
++function whenXml(w: When, looks: Looks): string {
++  if ('tests' in w) {
++    const plain = (v: string | number | undefined) => (typeof v === 'number' ? String(v) : (v ?? '').replace(/[*?~]/g, '~$&')), one = ([k, v]: [FilterTest, (string | number)?]) => { const x = plain(v), op = ({ notEqual: 'notEqual', lacks: 'notEqual', filled: 'notEqual', greater: 'greaterThan', atLeast: 'greaterThanOrEqual', less: 'lessThan', atMost: 'lessThanOrEqual' } as Partial<Record<FilterTest, string>>)[k]; return `<customFilter${op ? ` operator="${op}"` : ''} val="${esc(k === 'contains' || k === 'lacks' ? `*${x}*` : k === 'begins' ? `${x}*` : k === 'ends' ? `*${x}` : k === 'filled' ? ' ' : k === 'empty' ? '' : x)}"/>`; };
++    return w.tests.length === 1 && w.tests[0]![0] === 'empty' ? '<filters blank="1"/>' : `<customFilters${w.tests.length > 1 && !w.any ? ' and="1"' : ''}>${w.tests.map(one).join('')}</customFilters>`;
++  }
++  if ('end' in w) return `<top10${w.end === 'bottom' ? ' top="0"' : ''}${w.percent ? ' percent="1"' : ''} val="${w.n}"/>`; if ('mean' in w) return `<dynamicFilter type="${w.mean}Average"/>`; if ('day' in w) return `<dynamicFilter type="${w.day}"/>`;
++  if ('fill' in w || 'ink' in w) { const c = 'fill' in w ? w.fill : w.ink; return `<colorFilter dxfId="${looks.diff(c ? ('fill' in w ? { fill: c } : { color: c }) : {})}"${'ink' in w ? ' cellColor="0"' : ''}/>`; }
++  const texts = w.texts.filter(Boolean); return `<filters${w.texts.includes('') ? ' blank="1"' : ''}>${texts.map((x) => `<filter val="${esc(x)}"/>`).join('')}${w.spans.map(([a, b]) => { const x = fromSerial(a), n = b - a, kind = n > 200 ? 'year' : n > 1 ? 'month' : 'day'; return `<dateGroupItem year="${x.y}"${kind === 'year' ? '' : ` month="${x.m}"`}${kind === 'day' ? ` day="${x.d}"` : ''} dateTimeGrouping="${kind}"/>`; }).join('')}</filters>`;
++}
++const filterXml = (f: Filter, looks: Looks) => `<autoFilter ref="${f.range}">${[...Object.entries(f.keep).map(([c, v]) => [c, v] as const), ...Object.entries(f.when ?? {})].sort(([a], [b]) => Number(a) - Number(b)).map(([c, v]) => !Array.isArray(v) ? `<filterColumn colId="${c}">${whenXml(v as When, looks)}</filterColumn>` : `<filterColumn colId="${c}"><filters${v.includes('') ? ' blank="1"' : ''}>${v.filter(Boolean).map((x) => `<filter val="${esc(x)}"/>`).join('')}</filters></filterColumn>`).join('')}</autoFilter>`;
+ /** The table whose filter this is. Excel keeps that filter with the table. */
+ const ofTable = (s: Sheet) => (s.tables ?? []).find((t) => { const q = parseRange(t.range)!, f = s.filter && parseRange(s.filter.range); return f && f.r1 === q.r1 && f.c1 === q.c1 && f.c2 === q.c2 && f.r2 === q.r2 - (t.totals ? 1 : 0); });
+-function tableXml(book: Book, s: Sheet, t: Table, q: Rect, no: number, known: Map<string, 'name' | 'table'>): string {
++function tableXml(book: Book, s: Sheet, t: Table, q: Rect, no: number, known: Map<string, 'name' | 'table'>, looks: Looks): string {
+   const cols = book.places.table!({ id: t.id })!.cols, end = q.r2 - (t.totals ? 1 : 0), file = (f: string) => esc(excelFormula(operators(f, known)));
+   const col = (name: string, i: number) => {
+     const c = q.c1 + i, last = s.cells[address(q.r2, c)], first = s.cells[address(q.r1 + 1, c)]?.f, whole = first !== undefined && Array.from({ length: end - q.r1 }, (_, k) => s.cells[address(q.r1 + 1 + k, c)]?.f).every((f) => f === first), how = last?.f && /^SUBTOTAL\((101|103|104|105|109),/i.exec(last.f)?.[1];
+@@ -184,7 +194,7 @@ function tableXml(book: Book, s: Sheet, t: Table, q: Rect, no: number, known: Ma
+     // Only a formula made of names is the same text in every row. Others would be read as if they belonged to the first row.
+     return `<tableColumn id="${i + 1}" name="${esc(name)}"${total}>${whole && !tokens(first).some((x) => x.k === 'a1') ? `<calculatedColumnFormula>${file(first)}</calculatedColumnFormula>` : ''}${total.includes('custom') ? `<totalsRowFormula>${file(last!.f!)}</totalsRowFormula>` : ''}</tableColumn>`;
+   };
+-  return `${HEAD}<table xmlns="${NS}" id="${no}" name="${esc(t.name)}" displayName="${esc(t.name)}" ref="${t.range}"${t.totals ? ' totalsRowCount="1"' : ' totalsRowShown="0"'}>${ofTable(s) === t ? filterXml(s.filter!) : ''}<tableColumns count="${cols.length}">${cols.map((c, i) => col(c.name, i)).join('')}</tableColumns><tableStyleInfo name="Baobab ${t.look}" showFirstColumn="0" showLastColumn="0" showRowStripes="${t.bands ? 1 : 0}" showColumnStripes="0"/></table>`;
++  return `${HEAD}<table xmlns="${NS}" id="${no}" name="${esc(t.name)}" displayName="${esc(t.name)}" ref="${t.range}"${t.totals ? ' totalsRowCount="1"' : ' totalsRowShown="0"'}>${ofTable(s) === t ? filterXml(s.filter!, looks) : ''}<tableColumns count="${cols.length}">${cols.map((c, i) => col(c.name, i)).join('')}</tableColumns><tableStyleInfo name="Baobab ${t.look}" showFirstColumn="0" showLastColumn="0" showRowStripes="${t.bands ? 1 : 0}" showColumnStripes="0"/></table>`;
+ }
+ const TESTS = { between: 'between', notBetween: 'notBetween', equal: 'equal', notEqual: 'notEqual', greater: 'greaterThan', less: 'lessThan', atLeast: 'greaterThanOrEqual', atMost: 'lessThanOrEqual' };
+ function entryXml(l: ListRule): string {
+diff --git a/packages/sheets/src/xlsx/import.ts b/packages/sheets/src/xlsx/import.ts
+index d97e67f..8d6aa70 100644
+--- a/packages/sheets/src/xlsx/import.ts
++++ b/packages/sheets/src/xlsx/import.ts
+@@ -383,9 +383,25 @@ class Reader {
+   }
+   private filter(f: El | undefined, sheet: Sheet) {
+     const q = f && parseRange(f.attrs.ref ?? ''); if (!f || !q || q.r2 >= MAX_ROWS || q.c2 >= MAX_COLS) return;
+-    const columns = all(f, 'filterColumn').filter((c) => c.children.length), plain = columns.every((c) => child(c, 'filters') && !find(c, 'dateGroupItem')), keep: Record<number, string[]> = {};
+-    if (plain) { for (const c of columns) keep[Number(c.attrs.colId)] = [...all(child(c, 'filters'), 'filter').map((x) => x.attrs.val ?? ''), ...(on(child(c, 'filters')?.attrs.blank) ? [''] : [])]; for (let r = q.r1 + 1; columns.length && r <= q.r2; r++) if (sheet.rowInfo[r]?.hidden) { delete sheet.rowInfo[r]!.hidden; if (!Object.keys(sheet.rowInfo[r]!).length) delete sheet.rowInfo[r]; } } else this.warn('filter');
+-    sheet.filter = { range: rangeName(q), keep };
++    const columns = all(f, 'filterColumn').filter((c) => c.children.length), keep: Record<number, string[]> = {}, when: Record<number, When> = {}; let plain = true;
++    for (const c of columns) { const list = child(c, 'filters'), i = Number(c.attrs.colId); if (!(i >= 0 && i <= q.c2 - q.c1)) continue; if (list && !find(c, 'dateGroupItem')) { keep[i] = [...all(list, 'filter').map((x) => x.attrs.val ?? ''), ...(on(list.attrs.blank) ? [''] : [])]; continue; } const w = this.when(c); if (w) when[i] = w; else plain = false; }
++    if (plain) { for (let r = q.r1 + 1; columns.length && r <= q.r2; r++) if (sheet.rowInfo[r]?.hidden) { delete sheet.rowInfo[r]!.hidden; if (!Object.keys(sheet.rowInfo[r]!).length) delete sheet.rowInfo[r]; } } else this.warn('filter');
++    sheet.filter = { range: rangeName(q), keep, ...(Object.keys(when).length ? { when } : {}) };
++  }
++  /** The condition of a column, or null when there is none like it here. */
++  private when(c: El): When | null {
++    const list = child(c, 'filters'), own = child(c, 'customFilters'), top = child(c, 'top10'), time = child(c, 'dynamicFilter')?.attrs.type, color = child(c, 'colorFilter');
++    if (list) { const spans: [number, number][] = []; for (const x of all(list, 'dateGroupItem')) { const y = Number(x.attrs.year), m = Number(x.attrs.month), d = Number(x.attrs.day), kind = x.attrs.dateTimeGrouping; if (kind === 'year') spans.push([serial(y, 1, 1), serial(y + 1, 1, 1)]); else if (kind === 'month') spans.push([serial(y, m, 1), serial(y, m + 1, 1)]); else if (kind === 'day') spans.push([serial(y, m, d), serial(y, m, d) + 1]); else return null; } return cleanWhen({ spans, texts: [...all(list, 'filter').map((x) => x.attrs.val ?? ''), ...(on(list.attrs.blank) ? [''] : [])] }); }
++    if (own) {
++      const tests = all(own, 'customFilter').map(({ attrs: { operator = 'equal', val = '' } }): [FilterTest, (string | number)?] | null => {
++        const n = val.trim() !== '' && Number.isFinite(Number(val)) ? Number(val) : null, order = ({ greaterThan: 'greater', greaterThanOrEqual: 'atLeast', lessThan: 'less', lessThanOrEqual: 'atMost' } as Record<string, FilterTest>)[operator]; if (order) return val === '' ? null : [order, n ?? val]; const not = operator === 'notEqual'; if (!val.trim()) return [not ? 'filled' : 'empty'];
++        const parts = /^(\*?)((?:~.|[^~*?])*)(\*?)$/s.exec(val); if (!parts) return null; const [, a, mid, b] = parts, word = mid!.replace(/~(.)/gs, '$1'); if (!a && !b) return [not ? 'notEqual' : 'equal', n ?? word]; if (!word || (not && !(a && b))) return null; return [a && b ? (not ? 'lacks' : 'contains') : a ? 'ends' : 'begins', word];
++      }); return tests.length && tests.every((x) => x !== null) ? cleanWhen({ tests, ...(on(own.attrs.and) ? {} : { any: 1 }) }) : null;
++    }
++    if (top) return cleanWhen({ end: top.attrs.top !== undefined && !on(top.attrs.top) ? 'bottom' : 'top', n: Number(top.attrs.val), ...(on(top.attrs.percent) ? { percent: 1 } : {}) });
++    if (time) return time === 'aboveAverage' || time === 'belowAverage' ? { mean: time === 'aboveAverage' ? 'above' : 'below' } : cleanWhen({ day: time });
++    if (color) { const d = this.diffs[Number(color.attrs.dxfId)]; return color.attrs.cellColor !== undefined && !on(color.attrs.cellColor) ? cleanWhen({ ink: d?.color ?? null }) : cleanWhen({ fill: d?.fill ?? null }); }
++    return null;
+   }
+ 
+   // ---- Charts -------------------------------------------------------------------------------------------------------------------
